@@ -118,6 +118,30 @@
   overflow: hidden;
 }
 
+/* A fetched video lands: its picture is outlined in the accent, then the outline fades. */
+.media-panel__card.is-landed .media-panel__pic {
+  animation: media-landed 2400ms var(--ease-out);
+}
+
+@keyframes media-landed {
+  0%,
+  55% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  100% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .media-panel__card.is-landed .media-panel__pic {
+    animation: none;
+    border-color: var(--accent);
+  }
+}
+
 /* The list Thumb is a fixed 64×36: here it fills the card at 16:9. */
 .media-panel__pic .thumb {
   width: 100%;

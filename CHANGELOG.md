@@ -21,6 +21,9 @@
   picture in the media list is a frame of the video too, instead of the site's logo. The frames show up within
   about 2 seconds and fill in as they arrive (a 5-minute stream's whole strip took 23 s, now 13 s), and the picture
   takes about a second.
+- **You can tell a fetch worked**: when a video arrives while you're in another window (the sign-in window, your
+  browser), Craftora's taskbar button flashes until you open it, and the new video's card in the media list is
+  outlined in red for a moment so you see where it landed.
 - **Hovering a streamed video plays it**: its card in the media list, History and Home plays a small preview while
   the pointer rests on it, as files from your PC and other links already did.
 - **Episodes keep their episode in the name**: "Fetch this video" on a series page whose title is only the show

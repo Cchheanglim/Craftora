@@ -11,6 +11,8 @@ import "./MediaPanel.css";
 
 export interface MediaPanelProps {
   media: MediaItem[];
+  /** A video just fetched: its card is outlined for a moment. */
+  landed?: string | null;
   /** Media whose preview copy is still being made. */
   preparing: Set<string>;
   /** Media id → how making its captions from the sound is going. */
@@ -65,6 +67,7 @@ const STILL_TABS: { id: Tab; label: string; icon: IconName }[] = [
 
 export function MediaPanel({
   media,
+  landed,
   preparing,
   captioning,
   previewReady,
@@ -112,7 +115,7 @@ export function MediaPanel({
       <Thumb
         src={item.source.thumbnail || (item.source.image ? item.source.previewUrl : undefined)}
         icon={item.source.image ? "image" : item.hasVideo ? "film" : "music"}
-        // Streams (HLS) need hls.js, and live ones keep growing: those don't play here.
+        // Live ones keep growing: those don't play here (streams play through hls.js, in Thumb).
         play={item.hasVideo && !item.source.image && !item.source.live && item.source.previewUrl ? () => Promise.resolve(item.source.hoverUrl || item.source.previewUrl) : undefined}
       />
     );
@@ -206,7 +209,7 @@ export function MediaPanel({
                   {visuals.map((item) => (
                     <li
                       key={item.id}
-                      className={downloading.has(item.id) ? "media-panel__card is-downloading" : "media-panel__card"}
+                      className={`media-panel__card${downloading.has(item.id) ? " is-downloading" : ""}${item.id === landed ? " is-landed" : ""}`}
                       onPointerDown={drag(item)}
                       >
                       <span className="media-panel__pic">

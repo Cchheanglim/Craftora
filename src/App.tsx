@@ -197,7 +197,7 @@ import { AssistantPanel } from "./components/AssistantPanel";
 import { TextMenu } from "./components/TextMenu";
 import { WelcomeDialog, welcomeHidden } from "./components/WelcomeDialog";
 import { useConfirm } from "./components/ConfirmDialog";
-import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
+import { getCurrentWindow, ProgressBarStatus, UserAttentionType } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Ambient } from "./components/Ambient";
@@ -525,6 +525,14 @@ export default function App() {
   useGlideScroll();
   const [settings, setSettings] = useState<ExportSettings>(() => ({ ...DEFAULT_SETTINGS, imageEnhance: preference("imageEnhance"), imageAi: preference("imageAi") }));
   const [freshId, setFreshId] = useState<string | null>(null);
+  /** A fetched video's media card, outlined for a moment so it's clear where it landed. */
+  const [landed, setLanded] = useState<string | null>(null);
+  const landedTimer = useRef(0);
+  const showLanded = (id: string) => {
+    setLanded(id);
+    window.clearTimeout(landedTimer.current);
+    landedTimer.current = window.setTimeout(() => setLanded(null), 3000);
+  };
   const [queuedCount, setQueuedCount] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [engines, setEngines] = useState<EngineStatus | "checking" | "browser">(inDesktopApp ? "checking" : "browser");
@@ -1393,6 +1401,15 @@ export default function App() {
       // Read: no step left showing under the box while the details wait for a click.
       fetchLinks.current = [];
       setFetchStep(null);
+      // Fetched while Craftora is behind (the sign-in window, a browser): its taskbar button flashes until it's opened.
+      // The window's own word: the page said it had focus while minimized.
+      if (inDesktopApp) {
+        const window = getCurrentWindow();
+        void window
+          .isFocused()
+          .then((focused) => (focused ? undefined : window.requestUserAttention(UserAttentionType.Informational)))
+          .catch(() => {});
+      }
       // The user sees what the link holds before anything from it is added or downloaded.
       if (!(await fetchReview.review(source, link))) {
         if (found) void tellSignIn("Not added to Craftora.").catch(() => {});
@@ -1403,6 +1420,7 @@ export default function App() {
       // A live stream goes to Media only: drag in the parts you want as they're recorded. So does a
       // video with no known length yet (behind a site's bot check): it downloads first.
       const item = importSource(source, !source.live && source.duration > 0);
+      showLanded(item.id);
       if ((source.live || (!source.previewUrl && !source.downloadFirst && item.hasVideo)) && inDesktopApp) recordForEditing(item);
       else if ((!source.previewUrl || source.downloadFirst) && inDesktopApp) downloadForEditing(item);
       // A bot-checked site's video plays and downloads through this window: keep it (minimized is fine).
@@ -2879,6 +2897,7 @@ export default function App() {
           </>
         ) } : undefined}
       media={project.media}
+      landed={landed}
       preparing={preparing}
       captioning={captioning}
       previewReady={Object.fromEntries(
