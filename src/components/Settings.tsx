@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { checkAddress, errorText, getAdBlock, getProxy, inDesktopApp, setAdBlock, setProxy, type ProxyState } from "../lib/engine";
+import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, setAdBlock, setProxy, speechModels, type ProxyState, type SpeechModelId, type SpeechModels } from "../lib/engine";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
 import { Links, UpdateControls, type LinkSettings } from "./Home";
 import type { Updates } from "../lib/updates";
 import type { Colour, Theme } from "../lib/theme";
-import { preference, setPreference, type Preference } from "../lib/preferences";
+import { captionsModel, preference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
+import { Select } from "./Select";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
 import "./Settings.css";
 
@@ -189,7 +190,7 @@ function Preferences() {
   const rows: [Exclude<Preference, "imageEnhance" | "imageAi">, string, string, [string, string]][] = [
     ["finishSound", "Sound when a download or export finishes", "Plays whether Craftora is in front or not.", ["On", "Off"]],
     ["importToTimeline", "Files imported from this PC", "Just import: they wait under In this project. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
-    ["captionsOnGpu", "Make captions with", "Graphics card: faster, with a more accurate speech model (190 MB, downloaded once). A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],
+    ["captionsOnGpu", "Make captions with", "Graphics card: much faster. A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],
     ["showCat", "The cat in the GIFs tab", "Off: no cat and no speech bubble; an empty GIFs tab just says so.", ["Show", "Hide"]],
     ["fxFromAnywhere", "The editor's GIFs and Sound FX tabs", "From anywhere: every GIF and sound in your Media library, the Audio tab and any folder too. Off: only what's in the Media library's GIFs and Sound FX tabs.", ["From anywhere", "Only those tabs"]],
   ];
@@ -208,7 +209,54 @@ function Preferences() {
           />
         </Row>
       ))}
+      {inDesktopApp && <CaptionsModelRow />}
     </Group>
+  );
+}
+
+/** Which speech model makes captions from the sound, and room back from the ones downloaded but not used. */
+function CaptionsModelRow() {
+  const [models, setModels] = useState<SpeechModels | null>(null);
+  const [chosen, setChosen] = useState(captionsModel);
+  const [message, setMessage] = useState<string | null>(null);
+  const load = () => void speechModels(preference("captionsOnGpu")).then(setModels, () => {});
+  useEffect(load, []);
+  if (!models) return null;
+  const value = chosen ?? models.recommended;
+  const others = models.models.filter((m) => m.installed && m.id !== value);
+  const megabytes = (bytes: number) => Math.round(bytes / 1e6);
+  const deleteOthers = async () => {
+    setMessage(null);
+    try {
+      for (const m of others) await deleteSpeechModel(m.id);
+    } catch (err) {
+      setMessage(errorText(err));
+    }
+    load();
+  };
+  return (
+    <Row
+      label="Speech model for captions"
+      hint={`${SPEECH_MODEL_INFO[value].advice} Recommended for this PC: ${SPEECH_MODEL_INFO[models.recommended].name}.`}
+    >
+      <div className="set-speech">
+        <Select<SpeechModelId>
+          value={value}
+          options={SPEECH_MODELS.map((id) => ({ value: id, label: `${SPEECH_MODEL_INFO[id].name}, ${megabytes(models.models.find((m) => m.id === id)?.bytes ?? 0)} MB` }))}
+          onChange={(id) => {
+            setCaptionsModel(id);
+            setChosen(id);
+          }}
+          title="Speech model for captions"
+        />
+        {others.length > 0 && (
+          <button type="button" className="btn btn--ghost" onClick={() => void deleteOthers()}>
+            Delete the other downloaded models ({megabytes(others.reduce((sum, m) => sum + m.bytes, 0))} MB)
+          </button>
+        )}
+        {message && <p className="set-row__hint">{message}</p>}
+      </div>
+    </Row>
   );
 }
 

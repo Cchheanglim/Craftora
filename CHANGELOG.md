@@ -18,6 +18,10 @@
   longer writes made-up lines over music or silence ("Thank you for watching."). Short bits like "First," or
   "scratches." are no longer left on a line of their own, a link's sound shows how far its download has got, and a
   downloaded speech model is checked before it's used. Captions also come quicker on videos with a lot of music.
+- **Pick the speech model and the language**: the first time you make captions from the sound, Craftora shows the four
+  speech models (Base, Small, Medium, Large v3 Turbo) with what each is good at and marks the one that suits your PC.
+  Change it later in Settings, Preferences, where you can also delete models you no longer use. A language list beside
+  "Make captions from the sound" tells Craftora what language is spoken, for videos where it guessed wrong.
 - **Captions from the website can be taken off again**: clicking the ticked track in the list removes those
   captions from the video (it used to load the same track again).
 - **Streamed videos show their frames on the timeline**: a fetched video that plays as a stream used to repeat the
