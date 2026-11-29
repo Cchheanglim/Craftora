@@ -36,7 +36,8 @@ export function setPreference(name: Preference, on: boolean) {
   }
 }
 
-const SPEECH_MODELS: readonly SpeechModelId[] = ["base", "small", "medium", "turbo"];
+/** Smallest first. */
+export const SPEECH_MODELS: readonly SpeechModelId[] = ["base", "small", "medium", "turbo"];
 
 /** The speech model picked for captions from the sound; null until one is picked (the first time asks). */
 export function captionsModel(): SpeechModelId | null {

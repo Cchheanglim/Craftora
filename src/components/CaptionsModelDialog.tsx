@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { speechModels, type SpeechModelId, type SpeechModels } from "../lib/engine";
-import { preference, SPEECH_MODEL_INFO } from "../lib/preferences";
+import { preference, SPEECH_MODEL_INFO, SPEECH_MODELS } from "../lib/preferences";
 import "./CaptionsModelDialog.css";
-
-const MODELS: readonly SpeechModelId[] = ["base", "small", "medium", "turbo"];
 
 /** First-time speech model picker for Make captions from the sound. */
 export function CaptionsModelDialog({ onPick, onClose }: { onPick: (model: SpeechModelId) => void; onClose: () => void }) {
@@ -54,7 +52,7 @@ export function CaptionsModelDialog({ onPick, onClose }: { onPick: (model: Speec
         </div>
 
         <div className="captions-model__list">
-          {MODELS.map((id) => {
+          {SPEECH_MODELS.map((id) => {
             const entry = info?.models.find((m) => m.id === id);
             const isRecommended = info?.recommended === id;
             const isPicked = picked === id;

@@ -4,7 +4,9 @@ import { cutRanges, findSaid, transcript, wordsOf, type Project } from "../proje
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
+import { CAPTION_LANGUAGES, captionsLanguage, setCaptionsLanguage } from "../lib/preferences";
 import { Icon } from "./Icon";
+import { Select } from "./Select";
 import "./Transcript.css";
 
 interface TranscriptProps {
@@ -33,11 +35,23 @@ interface TranscriptProps {
 
 /** Captions are made only when asked: whisper keeps the processor busy for minutes. */
 function MakeCaptions({ onMake }: { onMake: () => void }) {
+  const [language, setLanguage] = useState(captionsLanguage);
   return (
-    <button type="button" className="btn btn--secondary" onClick={onMake}>
-      <Icon name="captions" size={14} />
-      Make captions from the sound
-    </button>
+    <span className="transcript__make">
+      <Select
+        value={language}
+        options={CAPTION_LANGUAGES.map((l) => ({ value: l.code, label: l.name }))}
+        onChange={(code) => {
+          setCaptionsLanguage(code);
+          setLanguage(code);
+        }}
+        title="Language of the speech"
+      />
+      <button type="button" className="btn btn--secondary" onClick={onMake}>
+        <Icon name="captions" size={14} />
+        Make captions from the sound
+      </button>
+    </span>
   );
 }
 
@@ -270,8 +284,8 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
         )}
         {onMakeCaptions && (
           <p className="transcript__muted">
-            Craftora listens to what's said and writes it down, on this PC: nothing is sent anywhere. The first time, it downloads a
-            speech model (148 MB, or 190 MB with a graphics card). A long video takes a few minutes and keeps the PC busy meanwhile.
+            Craftora listens to what's said and writes it down, on this PC: nothing is sent anywhere. The first time, it asks which
+            speech model to use and downloads it (148 to 574 MB). A long video takes a few minutes and keeps the PC busy meanwhile.
           </p>
         )}
       </div>

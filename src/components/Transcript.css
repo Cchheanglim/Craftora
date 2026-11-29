@@ -207,6 +207,18 @@
   flex: 1 1 auto;
 }
 
+/* The speech's language, then the button that makes captions in it; on its own line above it when the panel is narrow. */
+.transcript__make {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.transcript__make > * {
+  flex: 1 1 auto;
+}
+
 /* Save as .srt and Open captions file: equal halves at any panel width, one above the other when too narrow. */
 .transcript__actions--pair {
   display: grid;
