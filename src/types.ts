@@ -312,4 +312,6 @@ export interface Caption {
   start: number;
   end: number;
   text: string;
+  /** Who says it, for captions made from the sound: 1 for the first voice heard, 2 for the next… (speakers.rs). */
+  speaker?: number;
 }

@@ -3473,6 +3473,7 @@ export default function App() {
           {rightTab === "edit" && (selectedId === SHOWN_CAPTIONS || selectedTrack?.name === "Captions") && (
             <CaptionStyle
               layout={project.captionLayout ?? CAPTIONS}
+              speakers={project.media.some((m) => m.captions?.lines.some((l) => l.speaker))}
               onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "layoutCaptions", patch })}
               onCheckpoint={api.checkpoint}
               onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}

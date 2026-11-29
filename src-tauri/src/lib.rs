@@ -19,6 +19,7 @@ mod privacy;
 mod project;
 mod scan;
 mod signin;
+mod speakers;
 mod speech;
 mod store;
 mod upscale;

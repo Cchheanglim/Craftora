@@ -34,13 +34,17 @@ executable bundles Python and other components; their licences are listed in
 yt-dlp uses [Deno](https://github.com/denoland/deno) (MIT licence, Copyright 2018-2026 the Deno
 authors) to run the JavaScript that YouTube asks for before it lists a video's formats.
 
-## whisper.cpp (MIT) and the Whisper "base" speech model (MIT)
+## whisper.cpp (MIT), the Whisper speech models (MIT), Silero VAD (MIT) and CAM++ (Apache 2.0)
 
 Craftora runs `whisper-cli.exe` from [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 (MIT licence, Copyright (c) 2023-2026 The ggml authors) to make captions from a video's sound. The
-speech model, `ggml-base.bin`, is OpenAI's [Whisper](https://github.com/openai/whisper) base model
-(MIT licence, Copyright (c) 2022 OpenAI) converted for whisper.cpp; Craftora downloads it from
-[Hugging Face](https://huggingface.co/ggerganov/whisper.cpp) the first time it's needed.
+speech models (Base, Small, Medium, Large v3 Turbo) are OpenAI's [Whisper](https://github.com/openai/whisper)
+models (MIT licence, Copyright (c) 2022 OpenAI) converted for whisper.cpp; Craftora downloads the one picked from
+[Hugging Face](https://huggingface.co/ggerganov/whisper.cpp) the first time it's needed. With it come the
+[Silero VAD](https://github.com/snakers4/silero-vad) voice detector (MIT licence, Copyright (c) 2020-present Silero
+Team), converted by [ggml-org](https://huggingface.co/ggml-org/whisper-vad), and the 3D-Speaker
+[CAM++](https://github.com/modelscope/3D-Speaker) speaker model (Apache 2.0 licence, Alibaba / ModelScope), in the
+ONNX conversion published by [k2-fsa](https://huggingface.co/csukuangfj/speaker-embedding-models).
 
 ## ONNX Runtime (MIT)
 

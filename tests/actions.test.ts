@@ -271,6 +271,35 @@ test("captions go on a new Captions track, lined up with each clip after cuts an
   ]);
 });
 
+test("each speaker can have a colour, a dash where the speaker changes, or a name in front", async () => {
+  const { withShownCaptions } = await import("../src/project/actions");
+  const lines = [
+    { start: 1, end: 2, text: "Where were you?", speaker: 1 },
+    { start: 2, end: 3, text: "At work.", speaker: 2 },
+    { start: 3, end: 4, text: "Really?", speaker: 1 },
+    { start: 4, end: 5, text: "Yes.", speaker: 2 },
+    { start: 5, end: 6, text: "Fine.", speaker: 2 },
+  ];
+  const media = { ...mediaFromSource(source("video")), captions: { label: "Spoken", lines, speakers: ["Capri"] } };
+  let p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
+  p = applyEdit(p, { type: "addClip", clipId: "c", mediaId: media.id, at: 0 });
+  const shown = () => withShownCaptions(p).clips.filter((c) => c.text).map((c) => [c.text, c.color]);
+  // Colours are on by default: speaker 1 keeps the captions' colour, speaker 2 gets the first of the others.
+  expect(shown().slice(0, 2)).toEqual([["Where were you?", "#ffffff"], ["At work.", "#ffd400"]]);
+  p = applyEdit(p, { type: "layoutCaptions", patch: { speakerColours: false, speakerDash: true } });
+  expect(shown().map((s) => s[0])).toEqual(["Where were you?", "- At work.", "- Really?", "- Yes.", "Fine."]);
+  expect(new Set(shown().map((s) => s[1]))).toEqual(new Set(["#ffffff"]));
+  // A name in front wins over the dash; an unnamed speaker is "Speaker 2".
+  p = applyEdit(p, { type: "layoutCaptions", patch: { speakerNames: true } });
+  expect(shown().slice(0, 2).map((s) => s[0])).toEqual(["Capri: Where were you?", "Speaker 2: At work."]);
+  // On the timeline, a speaker's colour follows the captions' colour when it changes.
+  p = applyEdit(p, { type: "layoutCaptions", patch: { speakerColours: true } });
+  p = applyEdit(p, { type: "addCaptions", mediaId: media.id, trackId: "cap" });
+  p = applyEdit(p, { type: "layoutCaptions", patch: { color: "#ffd400" } });
+  expect(p.clips.filter((c) => c.trackId === "cap").slice(0, 2).map((c) => c.color)).toEqual(["#ffd400", "#5ce1ff"]);
+  expect(p.clips.find((c) => c.trackId === "cap")).not.toHaveProperty("speakerDash");
+});
+
 test("shown captions go into the export, at the chosen place, until they're on the timeline", async () => {
   const { withShownCaptions } = await import("../src/project/actions");
   const media = { ...mediaFromSource(source("video")), captions: { label: "English", lines: [{ start: 1, end: 3, text: "hello" }] } };
