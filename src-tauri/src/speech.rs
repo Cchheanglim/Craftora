@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_shell::process::CommandEvent;
 
@@ -15,20 +16,49 @@ use crate::captions::Caption;
 use crate::engine::{ffmpeg_dir, last_error, run_to_end, FFMPEG, WHISPER, YT_DLP};
 use crate::local::{normalize, OpenedFiles};
 
-/// A whisper.cpp speech model (multilingual: it finds the language), downloaded once.
+/// A whisper.cpp speech model (multilingual: it finds the language), downloaded once from Hugging Face.
 struct SpeechModel {
+    /// What the page calls it (`speech_models`, `make_captions`).
+    id: &'static str,
+    repo: &'static str,
     file: &'static str,
-    // shortcut: checks the size, not the SHA-256 (base 60ed5bc3…2efe, small ae85e4a9…11bb); add a hash check if a sha2 crate comes in.
     bytes: u64,
+    sha256: &'static str,
     /// Its `-dtw` preset.
     dtw: &'static str,
 }
 
-/// Quick on a laptop processor.
-const BASE: SpeechModel = SpeechModel { file: "ggml-base.bin", bytes: 147_951_465, dtw: "base" };
-/// On a graphics card (measured on a 12-minute film, RTX 3050): 33% words wrong instead of 36%, fewer lines
-/// before their words, and a 1h30 film in ~4.5 min instead of ~7.5. On the processor alone it takes twice as long.
-const SMALL: SpeechModel = SpeechModel { file: "ggml-small-q5_1.bin", bytes: 190_085_487, dtw: "small" };
+const fn whisper_model(id: &'static str, file: &'static str, bytes: u64, sha256: &'static str, dtw: &'static str) -> SpeechModel {
+    SpeechModel { id, repo: "ggerganov/whisper.cpp", file, bytes, sha256, dtw }
+}
+
+/// Smallest first. Base is quick on a laptop processor; Small on a graphics card (measured on a 12-minute film,
+/// RTX 3050) had 33% words wrong instead of 36% and did a 1h30 film in ~4.5 min instead of ~7.5.
+const MODELS: [SpeechModel; 4] = [
+    whisper_model("base", "ggml-base.bin", 147_951_465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", "base"),
+    whisper_model("small", "ggml-small-q5_1.bin", 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", "small"),
+    whisper_model("medium", "ggml-medium-q5_0.bin", 539_212_467, "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f", "medium"),
+    whisper_model("turbo", "ggml-large-v3-turbo-q5_0.bin", 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", "large.v3.turbo"),
+];
+
+/// Silero voice detection: whisper hears only the stretches with speech, so it can't make words up over music or
+/// silence (`--vad`). Downloaded with the first speech model.
+const VAD: SpeechModel = SpeechModel {
+    id: "vad",
+    repo: "ggml-org/whisper-vad",
+    file: "ggml-silero-v5.1.2.bin",
+    bytes: 885_098,
+    sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
+    dtw: "",
+};
+
+fn speech_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("speech"))
+}
+
+fn known_model(id: &str) -> Result<&'static SpeechModel, String> {
+    MODELS.iter().find(|m| m.id == id).ok_or_else(|| "Not a speech model.".into())
+}
 
 #[derive(Serialize, Clone)]
 struct Lines<'a> {
@@ -50,8 +80,9 @@ fn report(app: &AppHandle, id: &str, stage: &'static str, percent: f64) {
 
 /// The speech model on disk, downloading it the first time.
 async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("speech");
+    let dir = speech_dir(app)?;
     let path = dir.join(model.file);
+    // Its hash was checked when it downloaded.
     if std::fs::metadata(&path).is_ok_and(|m| m.len() == model.bytes) {
         return Ok(path);
     }
@@ -62,7 +93,7 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
         .build()
         .map_err(|e| e.to_string())?;
     let mut response = client
-        .get(format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}", model.file))
+        .get(format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file))
         .send()
         .await
         .map_err(|e| format!("Couldn't download the speech model: {e}"))?;
@@ -71,28 +102,35 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
     }
     let part = dir.join(format!("{}.part", model.file));
     let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
-    let (mut done, mut shown) = (0u64, -1.0);
+    let (mut done, mut shown, mut hash) = (0u64, -1.0, Sha256::new());
     while let Some(chunk) = response.chunk().await.map_err(|e| format!("The speech model stopped downloading: {e}"))? {
-        file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
         done += chunk.len() as u64;
+        if done > model.bytes {
+            break;
+        }
+        file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+        hash.update(&chunk);
         let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
-        if percent != shown {
+        // The voice detector is too small to show.
+        if percent != shown && model.id != VAD.id {
             shown = percent;
             report(app, id, "model", percent);
         }
     }
     drop(file);
-    if done != model.bytes {
+    if done != model.bytes || format!("{:x}", hash.finalize()) != model.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err("The speech model didn't download completely. Try again.".into());
+        return Err("The speech model didn't download properly. Try again.".into());
     }
     std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
     Ok(path)
 }
 
 /// Makes captions from what's said in a video: `source` is a file opened in Craftora (`local`) or
-/// a fetched link. `id` names its progress events (`speech-progress`).
+/// a fetched link. `id` names its progress events (`speech-progress`). `model` is a `speech_models` id (none: the
+/// recommended one), `language` a whisper language code (none: whisper finds it).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn make_captions(
     app: AppHandle,
     opened: State<'_, OpenedFiles>,
@@ -100,10 +138,10 @@ pub async fn make_captions(
     source: String,
     local: bool,
     gpu: bool,
+    model: Option<String>,
+    language: Option<String>,
 ) -> Result<Vec<Caption>, String> {
-    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Not a media id.".into());
-    }
+    check_id(&id)?;
     let file = if local {
         let path = normalize(Path::new(&source))?;
         if !opened.contains(&path) {
@@ -115,29 +153,50 @@ pub async fn make_captions(
     } else {
         return Err("Not a web link.".into());
     };
+    let language = language.unwrap_or_else(|| "auto".into());
+    if !(2..=4).contains(&language.len()) || !language.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err("Not a language.".into());
+    }
+    let cards = graphics_cards(&app).await;
+    let chosen = match model {
+        Some(m) => known_model(&m)?,
+        None => recommended(gpu, cards),
+    };
     // Settings → Preferences → Make captions with: the processor gets exactly what it had before.
-    let card = if gpu { graphics_card(&app).await } else { None };
-    let chosen = if card.is_some() { &SMALL } else { &BASE };
+    let card = if gpu { cards.own } else { None };
     let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(format!("speech-{id}"));
     std::fs::create_dir_all(&work).map_err(|e| format!("Couldn't make a working folder: {e}"))?;
     let started = std::time::Instant::now();
-    // Its own task, so Cancel can stop it: whisper, FFmpeg and yt-dlp end with it (`tie`).
-    let task = tauri::async_runtime::spawn({
+    let made = cancellable(&id, {
         let (app, id, work) = (app.clone(), id.clone(), work.clone());
-        async move { listen(&app, &id, (file, &source), chosen, &work, card).await }
-    });
-    RUNNING.lock().unwrap().insert(id.clone(), task.inner().abort_handle());
-    let made = task.await.unwrap_or_else(|_| Err("Cancelled".into()));
-    RUNNING.lock().unwrap().remove(&id);
-    crate::diag::note(format!("captions from the sound: {} in {:.0}s", if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
+        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card).await }
+    })
+    .await;
+    crate::diag::note(format!("captions from the sound ({}): {} in {:.0}s", chosen.id, if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
     let _ = std::fs::remove_dir_all(&work);
     made
 }
 
-/// Captions being made from the sound, by media id.
+fn check_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Not a media id.".into());
+    }
+    Ok(())
+}
+
+/// Captions being made from the sound (or a model downloading), by id.
 static RUNNING: Mutex<std::collections::BTreeMap<String, tokio::task::AbortHandle>> = Mutex::new(std::collections::BTreeMap::new());
 
-/// Stops making captions for `id` (nothing when it isn't running).
+/// Runs `work` as its own task, so Cancel can stop it: whisper, FFmpeg and yt-dlp end with it (`tie`).
+async fn cancellable<T: Send + 'static>(id: &str, work: impl std::future::Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
+    let task = tauri::async_runtime::spawn(work);
+    RUNNING.lock().unwrap().insert(id.to_owned(), task.inner().abort_handle());
+    let done = task.await.unwrap_or_else(|_| Err("Cancelled".into()));
+    RUNNING.lock().unwrap().remove(id);
+    done
+}
+
+/// Stops making captions (or downloading a model) for `id`; nothing when it isn't running.
 #[tauri::command]
 pub fn cancel_captions(id: String) {
     if let Some(task) = RUNNING.lock().unwrap().remove(&id) {
@@ -145,7 +204,60 @@ pub fn cancel_captions(id: String) {
     }
 }
 
-async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), chosen: &SpeechModel, work: &Path, card: Option<u32>) -> Result<Vec<Caption>, String> {
+#[derive(Serialize)]
+struct ModelState {
+    id: &'static str,
+    bytes: u64,
+    installed: bool,
+}
+
+#[derive(Serialize)]
+pub struct SpeechModels {
+    models: Vec<ModelState>,
+    recommended: &'static str,
+}
+
+/// The speech models, which are on this PC, and the one that suits it.
+#[tauri::command]
+pub async fn speech_models(app: AppHandle, gpu: bool) -> Result<SpeechModels, String> {
+    let dir = speech_dir(&app)?;
+    let models = MODELS
+        .iter()
+        .map(|m| ModelState { id: m.id, bytes: m.bytes, installed: std::fs::metadata(dir.join(m.file)).is_ok_and(|f| f.len() == m.bytes) })
+        .collect();
+    Ok(SpeechModels { models, recommended: recommended(gpu, graphics_cards(&app).await).id })
+}
+
+/// Downloads a speech model (and the voice detector) ahead of making captions; progress and Cancel go by `id`.
+#[tauri::command]
+pub async fn download_speech_model(app: AppHandle, id: String, model: String) -> Result<(), String> {
+    check_id(&id)?;
+    let chosen = known_model(&model)?;
+    cancellable(&id.clone(), async move {
+        self::model(&app, &id, chosen).await?;
+        self::model(&app, &id, &VAD).await.map(|_| ())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn delete_speech_model(app: AppHandle, model: String) -> Result<(), String> {
+    match std::fs::remove_file(speech_dir(&app)?.join(known_model(&model)?.file)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't delete the speech model: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// Large v3 Turbo with a graphics card of its own; Small with built-in graphics (a newer PC); Base otherwise.
+fn recommended(gpu: bool, cards: Cards) -> &'static SpeechModel {
+    match (gpu && cards.own.is_some(), cards.own.is_some() || cards.built_in) {
+        (true, _) => &MODELS[3],
+        (_, true) => &MODELS[1],
+        _ => &MODELS[0],
+    }
+}
+
+async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>) -> Result<Vec<Caption>, String> {
     // Reading a long file's sound takes a while too, so it's said for files as well as links.
     report(app, id, "sound", 0.0);
     let (input, title) = match file {
@@ -153,7 +265,7 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
             (path, stem)
         }
-        None => (link_sound(app, link, work).await?, std::fs::read_to_string(work.join("title.txt")).ok()),
+        None => (link_sound(app, id, link, work).await?, std::fs::read_to_string(work.join("title.txt")).ok()),
     };
     // whisper reads 16 kHz mono WAV.
     let wav = work.join("sound.wav");
@@ -186,13 +298,21 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         return Ok(lines);
     }
     let model = model(app, id, chosen).await?;
+    let vad = self::model(app, id, &VAD).await?;
     let mut captions: Vec<Caption> = Vec::new();
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
+        // Its own file: with `--vad` whisper's `-ot` counts in the speech it kept, not in the sound.
+        let piece = work.join(format!("piece-{n}.wav")).to_string_lossy().into_owned();
+        let (start, span) = (format!("{from:.3}"), format!("{:.3}", to - from));
+        let cut = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-ss", &start, "-t", &span, "-i", &wav_text, "-c", "copy", &piece]).await?;
+        if !cut.status.success() {
+            return Err("Craftora couldn't read this video's sound.".into());
+        }
         let out = work.join(format!("captions-{n}"));
-        whisper_piece(app, id, (&model, chosen.dtw), &wav_text, &out, card, (from, to, length)).await?;
+        let heard = whisper_piece(app, id, (&model, chosen.dtw, &vad), (&piece, language), &out, card, (from, to, length)).await?;
         let json = std::fs::read_to_string(out.with_extension("json")).map_err(|_| "whisper finished but made no captions.".to_string())?;
-        let mut lines = from_whisper_json(&json)?;
+        let mut lines = from_whisper_json(&json, &heard, from)?;
         for line in &mut lines {
             fit_to_speech(line, &silences);
         }
@@ -226,16 +346,24 @@ fn pieces(length: f64, silences: &[(f64, f64)]) -> Vec<(f64, f64)> {
     cuts.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
-/// Runs whisper on `from`–`to` seconds of the sound, writing `out`.json; progress is reported for the whole sound.
-async fn whisper_piece(app: &AppHandle, id: &str, (model, dtw): (&Path, &str), wav: &str, out: &Path, card: Option<u32>, (from, to, length): (f64, f64, f64)) -> Result<(), String> {
+/// Runs whisper on a piece of the sound (`from`–`to` seconds of it), writing `out`.json; progress is reported for the
+/// whole sound. Gives the stretches of the piece its voice detection kept (`heard_at`).
+async fn whisper_piece(
+    app: &AppHandle,
+    id: &str,
+    (model, dtw, vad): (&Path, &str, &Path),
+    (wav, language): (&str, &str),
+    out: &Path,
+    card: Option<u32>,
+    (from, to, length): (f64, f64, f64),
+) -> Result<Vec<(f64, f64)>, String> {
     // Half the processor: fetching, the preview and exports stay quick while captions are made.
     let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8)).to_string();
-    let (model, out) = (model.to_string_lossy().into_owned(), out.to_string_lossy().into_owned());
-    let (offset, duration) = (((from * 1000.0) as u64).to_string(), (((to - from) * 1000.0).ceil() as u64).to_string());
+    let (model, vad, out) = (model.to_string_lossy().into_owned(), vad.to_string_lossy().into_owned(), out.to_string_lossy().into_owned());
     // `-dtw` times each word (`from_whisper_json`; it needs flash attention off), measured 0.1–0.25 s from the
-    // speech even under music.
+    // speech even under music. `-vp 200`: with the default 30 ms the voice detection cut "The" off "The weather".
     let device = card.map(|n| n.to_string());
-    let mut args = vec!["-m", &model, "-f", wav, "-l", "auto", "-t", &threads, "-ot", &offset, "-d", &duration, "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
+    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "--vad", "-vm", &vad, "-vp", "200", "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
     match &device {
         // `-mc 0` (no earlier text carried into the next 30 s): on the graphics card whisper otherwise looped and wrote
         // 3 lines for a 12-minute film. On the processor it isn't needed and it lost lines (23 of 76 against 19).
@@ -247,7 +375,7 @@ async fn whisper_piece(app: &AppHandle, id: &str, (model, dtw): (&Path, &str), w
         .spawn()
         .map_err(|e| format!("Couldn't start whisper: {e}"))?;
     let _tied = crate::engine::tie(child.pid());
-    let (mut last_line, mut code) = (String::new(), None);
+    let (mut last_line, mut heard, mut code) = (String::new(), Vec::new(), None);
     while let Some(event) = rx.recv().await {
         match event {
             CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
@@ -255,9 +383,12 @@ async fn whisper_piece(app: &AppHandle, id: &str, (model, dtw): (&Path, &str), w
                 // prints only some, repeated and out of order. Each piece's JSON is read when it's done instead.
                 for line in String::from_utf8_lossy(&bytes).lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('[')) {
                     // "whisper_print_progress_callback: progress =  45%"
-                    match line.split("progress =").nth(1).and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
-                        Some(percent) => report(app, id, "listening", ((from + (to - from) * percent / 100.0) / length.max(1.0) * 100.0).min(100.0)),
-                        None => line.clone_into(&mut last_line),
+                    if let Some(percent) = line.split("progress =").nth(1).and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
+                        report(app, id, "listening", ((from + (to - from) * percent / 100.0) / length.max(1.0) * 100.0).min(100.0));
+                    } else if let Some(stretch) = kept_stretch(line) {
+                        heard.push(stretch);
+                    } else {
+                        line.clone_into(&mut last_line);
                     }
                 }
             }
@@ -268,7 +399,29 @@ async fn whisper_piece(app: &AppHandle, id: &str, (model, dtw): (&Path, &str), w
     if code != Some(0) {
         return Err(format!("Making captions failed: {last_line}"));
     }
-    Ok(())
+    Ok(heard)
+}
+
+/// A stretch whisper's voice detection kept: "whisper_vad: Including segment 3: 18.79 - 19.49 (duration: 0.70)".
+fn kept_stretch(line: &str) -> Option<(f64, f64)> {
+    let (_, rest) = line.split_once("Including segment ")?;
+    let (from, to) = rest.split_once(": ")?.1.split_once(" (")?.0.split_once(" - ")?;
+    Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
+}
+
+/// Where a time in what whisper heard falls in its piece of sound. With `--vad` it hears only the `kept` stretches,
+/// one after another with 0.1 s of silence between (measured: 13 stretches of 20.39 s made 21.59 s), and times its
+/// words in that; its segment times are moved back, its word times aren't. No stretches: the same time.
+fn heard_at(time: f64, kept: &[(f64, f64)]) -> f64 {
+    const GAP: f64 = 0.1;
+    let mut heard = 0.0;
+    for &(from, to) in kept {
+        if time < heard + (to - from) + GAP {
+            return from + (time - heard).clamp(0.0, to - from);
+        }
+        heard += to - from + GAP;
+    }
+    kept.last().map_or(time, |last| last.1)
 }
 
 #[derive(Deserialize)]
@@ -299,7 +452,8 @@ struct WhisperToken {
 /// whisper's full JSON (`-ojf` with `-dtw`) as caption lines, each timed by when its own words are said. A whisper
 /// segment can hold several sentences (measured: up to 25 s); shown whole, the editor cut it by letter count and its
 /// later sentences showed seconds early. So a line ends at a sentence's end, a pause, or 80 letters.
-fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
+/// `kept` and `from` place its times in the whole sound (`heard_at`, the piece's start).
+fn from_whisper_json(json: &str, kept: &[(f64, f64)], from: f64) -> Result<Vec<Caption>, String> {
     // Measured: a word is timed 0.1–0.25 s after it starts; a drawn-out one ("Soooo") about halfway through.
     const LEAD: f64 = 0.2;
     // After the last word's time: the rest of it, and a moment more (unless the next line starts).
@@ -307,6 +461,8 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     // A new line when a word comes this long after the last one, or this long after a comma.
     const PAUSE: f64 = 1.0;
     const COMMA_PAUSE: f64 = 0.5;
+    // Shorter, a comma doesn't end a line: "First," alone flashed by.
+    const COMMA_LINE: usize = 20;
     // As much as the editor shows at once (model.ts CAPTION_CHARS).
     const MOST: usize = 80;
     let parsed: WhisperJson = serde_json::from_str(json).map_err(|_| "whisper's captions couldn't be read.".to_string())?;
@@ -323,16 +479,16 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
             if inside {
                 continue;
             }
-            let at = (token.t_dtw >= 0 && token.text.chars().any(char::is_alphanumeric)).then_some(token.t_dtw as f64 / 100.0);
+            let at = (token.t_dtw >= 0 && token.text.chars().any(char::is_alphanumeric)).then(|| from + heard_at(token.t_dtw as f64 / 100.0, kept));
             let new_line = match (groups.last(), at) {
                 (None, _) => true,
                 (Some(line), Some(at)) if starts_word(&token.text) => {
                     let so_far: String = line.iter().map(|p| p.0).collect();
                     let so_far = so_far.trim();
                     let gap = last_at.map_or(0.0, |last| at - last);
-                    so_far.ends_with(['.', '?', '!', '…', '。', '？', '！', '។'])
+                    ends_sentence(so_far)
                         || gap > PAUSE
-                        || (so_far.ends_with([',', '，', '、']) && gap >= COMMA_PAUSE)
+                        || (so_far.ends_with([',', '，', '、']) && gap >= COMMA_PAUSE && so_far.chars().count() >= COMMA_LINE)
                         || so_far.chars().count() + token.text.chars().count() > MOST
                 }
                 _ => false,
@@ -352,7 +508,7 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
             let next = groups.get(i + 1).and_then(|g| g.iter().find_map(|p| p.1));
             let (start, end) = match (times.first(), times.last()) {
                 (Some(first), Some(last)) => ((first - LEAD).max(0.0), next.map_or(last + TAIL, |n| (last + TAIL).min(n - LEAD))),
-                _ => (segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0),
+                _ => (from + segment.offsets.from as f64 / 1000.0, from + segment.offsets.to as f64 / 1000.0),
             };
             lines.push(Caption { start, end: end.max(start + 0.3), text });
         }
@@ -363,13 +519,39 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
         lines[i - 1].end = lines[i - 1].end.min(next);
     }
     lines.retain(|c| c.end - c.start >= 0.05);
-    Ok(lines)
+    // A short line joins the one before when it comes within a pause and both fit: whisper's segments (and its
+    // voice detection's stretches) end mid-sentence, leaving "scratches." or "dogs," alone.
+    let count = |t: &str| t.chars().count();
+    let mut joined: Vec<Caption> = Vec::new();
+    for line in lines {
+        if let Some(last) = joined.last_mut()
+            && line.start - last.end < PAUSE
+            && !ends_sentence(&last.text)
+            && (count(&last.text) < COMMA_LINE || count(&line.text) < COMMA_LINE)
+            && count(&last.text) + 1 + count(&line.text) <= MOST
+        {
+            let space = if line.text.starts_with(unspaced) { "" } else { " " };
+            last.text = format!("{}{space}{}", last.text, line.text);
+            last.end = line.end;
+            continue;
+        }
+        joined.push(line);
+    }
+    Ok(joined)
+}
+
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end().ends_with(['.', '?', '!', '…', '。', '？', '！', '។'])
+}
+
+/// A letter of a script written without spaces: Thai, Lao, Myanmar, Khmer, Japanese, Chinese.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
 }
 
 /// Whether a caption line may start at this piece of whisper's text: a new word (after a space), or any letter of a
-/// script written without spaces (Thai, Myanmar, Khmer, Japanese, Chinese), never the middle of a word ("So" + "ooo").
+/// script written without spaces (`unspaced`), never the middle of a word ("So" + "ooo").
 fn starts_word(text: &str) -> bool {
-    let unspaced = |c: char| matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}');
     (text.starts_with(char::is_whitespace) && text.chars().any(char::is_alphanumeric)) || text.chars().next().is_some_and(unspaced)
 }
 
@@ -417,35 +599,50 @@ fn fit_to_speech(caption: &mut Caption, silences: &[(f64, f64)]) {
     }
 }
 
-/// The graphics card whisper should use: the first with memory of its own (`uma: 0`); graphics built into the
-/// processor share its memory and weren't measured. Asked once: whisper lists the cards, then stops on a dummy model.
-async fn graphics_card(app: &AppHandle) -> Option<u32> {
-    static FOUND: Mutex<Option<Option<u32>>> = Mutex::new(None);
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Cards {
+    /// The graphics card whisper should use: the first with memory of its own (`uma: 0`); graphics built into the
+    /// processor share its memory and weren't measured.
+    own: Option<u32>,
+    built_in: bool,
+}
+
+/// Asked once: whisper lists the cards, then stops on a dummy model.
+async fn graphics_cards(app: &AppHandle) -> Cards {
+    static FOUND: Mutex<Option<Cards>> = Mutex::new(None);
     if let Some(found) = *FOUND.lock().unwrap() {
         return found;
     }
-    let dir = app.path().app_cache_dir().ok()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let dummy = dir.join("graphics-card-check.bin");
-    std::fs::write(&dummy, b"x").ok()?;
-    let dummy = dummy.to_string_lossy().into_owned();
-    let output = run_to_end(app, WHISPER, &["-m", &dummy, "-f", &dummy]).await.ok()?;
-    let found = card_in(&String::from_utf8_lossy(&output.stderr));
-    crate::diag::note(format!("captions: graphics card {found:?}"));
+    let ask = async {
+        let dir = app.path().app_cache_dir().ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        let dummy = dir.join("graphics-card-check.bin");
+        std::fs::write(&dummy, b"x").ok()?;
+        let dummy = dummy.to_string_lossy().into_owned();
+        run_to_end(app, WHISPER, &["-m", &dummy, "-f", &dummy]).await.ok()
+    };
+    let found = ask.await.map(|output| cards_in(&String::from_utf8_lossy(&output.stderr))).unwrap_or_default();
+    crate::diag::note(format!("captions: graphics {found:?}"));
     *FOUND.lock().unwrap() = Some(found);
     found
 }
 
-/// The card's number in whisper's list: "ggml_vulkan: 0 = NVIDIA GeForce RTX 3050 Laptop GPU (NVIDIA) | uma: 0 | …".
-fn card_in(log: &str) -> Option<u32> {
-    log.lines().find_map(|line| {
-        let (number, rest) = line.trim().strip_prefix("ggml_vulkan: ")?.split_once(" = ")?;
-        if rest.contains("| uma: 0 |") { number.trim().parse().ok() } else { None }
-    })
+/// The cards in whisper's list: "ggml_vulkan: 0 = NVIDIA GeForce RTX 3050 Laptop GPU (NVIDIA) | uma: 0 | …".
+fn cards_in(log: &str) -> Cards {
+    let mut cards = Cards::default();
+    for line in log.lines() {
+        let Some((number, rest)) = line.trim().strip_prefix("ggml_vulkan: ").and_then(|l| l.split_once(" = ")) else { continue };
+        if rest.contains("| uma: 0 |") {
+            cards.own = cards.own.or(number.trim().parse().ok());
+        } else if rest.contains("| uma: 1 |") {
+            cards.built_in = true;
+        }
+    }
+    cards
 }
 
 /// Downloads just the sound of a fetched link (with its sign-in, Referer and bot-check settings).
-async fn link_sound(app: &AppHandle, link: &str, work: &Path) -> Result<PathBuf, String> {
+async fn link_sound(app: &AppHandle, id: &str, link: &str, work: &Path) -> Result<PathBuf, String> {
     let (link_args, _cookies) = crate::signin::link_args(app, link).await;
     let template = work.join("sound.%(ext)s").to_string_lossy().into_owned();
     let title = work.join("title.txt").to_string_lossy().into_owned();
@@ -453,6 +650,10 @@ async fn link_sound(app: &AppHandle, link: &str, work: &Path) -> Result<PathBuf,
     let mut args: Vec<String> = [
         "--no-playlist",
         "--no-warnings",
+        "--newline",
+        "--progress",
+        "--progress-template",
+        "download:CRAFTORA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
         "--encoding",
         "utf-8",
         "--ffmpeg-location",
@@ -468,10 +669,26 @@ async fn link_sound(app: &AppHandle, link: &str, work: &Path) -> Result<PathBuf,
     .map(String::from)
     .to_vec();
     args.extend(link_args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = run_to_end(app, YT_DLP, &args).await?;
-    if !output.status.success() {
-        return Err(last_error(&String::from_utf8_lossy(&output.stderr)).unwrap_or_else(|| "Couldn't get the video's sound.".into()));
+    let (mut rx, child) = crate::engine::command(app, YT_DLP)?.args(args).spawn().map_err(|e| format!("Couldn't start yt-dlp: {e}"))?;
+    let _tied = crate::engine::tie(child.pid());
+    let (mut said, mut code) = (String::new(), None);
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
+                for line in String::from_utf8_lossy(&bytes).lines() {
+                    match line.trim().strip_prefix("CRAFTORA|").and_then(sound_percent) {
+                        Some(percent) => report(app, id, "sound", percent),
+                        None => said.push_str(&format!("{line}
+")),
+                    }
+                }
+            }
+            CommandEvent::Terminated(end) => code = end.code,
+            _ => {}
+        }
+    }
+    if code != Some(0) {
+        return Err(last_error(&said).unwrap_or_else(|| "Couldn't get the video's sound.".into()));
     }
     std::fs::read_dir(work)
         .map_err(|e| e.to_string())?
@@ -479,6 +696,14 @@ async fn link_sound(app: &AppHandle, link: &str, work: &Path) -> Result<PathBuf,
         .map(|entry| entry.path())
         .find(|p| p.file_stem().is_some_and(|s| s == "sound") && p.extension().is_some_and(|e| e != "part" && e != "wav"))
         .ok_or_else(|| "yt-dlp finished but the sound file wasn't found.".into())
+}
+
+/// "1048576|4194304|NA" (downloaded, size, estimated size) as a percent.
+fn sound_percent(progress: &str) -> Option<f64> {
+    let mut numbers = progress.split('|').map(|n| n.trim().parse::<f64>().ok());
+    let (done, size, estimate) = (numbers.next()??, numbers.next().flatten(), numbers.next().flatten());
+    let size = size.or(estimate).filter(|s| *s > 0.0)?;
+    Some((done / size * 100.0).floor().min(100.0))
 }
 
 #[derive(Deserialize)]
@@ -628,9 +853,36 @@ mod tests {
     #[test]
     fn finds_a_graphics_card_of_its_own() {
         let log = "ggml_vulkan: Found 2 Vulkan devices:\nggml_vulkan: 0 = Intel(R) UHD Graphics (Intel Corporation) | uma: 1 | fp16: 1\nggml_vulkan: 1 = NVIDIA GeForce RTX 3050 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1\n";
-        assert_eq!(card_in(log), Some(1));
-        assert_eq!(card_in("ggml_vulkan: 0 = Intel(R) UHD Graphics (Intel Corporation) | uma: 1 | fp16: 1"), None);
-        assert_eq!(card_in("whisper_init_with_params_no_state: failed to load model"), None);
+        assert_eq!(cards_in(log), Cards { own: Some(1), built_in: true });
+        let built_in = cards_in("ggml_vulkan: 0 = Intel(R) UHD Graphics (Intel Corporation) | uma: 1 | fp16: 1");
+        assert_eq!(built_in, Cards { own: None, built_in: true });
+        let none = cards_in("whisper_init_with_params_no_state: failed to load model");
+        assert_eq!(none, Cards::default());
+        // A card of its own gets Turbo, unless Settings says the processor; built-in graphics Small; none Base.
+        let own = Cards { own: Some(0), built_in: false };
+        let picks = [(true, own), (false, own), (true, built_in), (true, none)].map(|(gpu, cards)| recommended(gpu, cards).id);
+        assert_eq!(picks, ["turbo", "small", "small", "base"]);
+    }
+
+    #[test]
+    fn places_words_heard_through_voice_detection() {
+        let log = "whisper_vad: Including segment 0: 15.20 - 15.84 (duration: 0.64)
+whisper_vad: Including segment 1: 16.03 - 17.31 (duration: 1.28)
+whisper_vad: Reduced audio from 1600000 to 345440 samples";
+        let kept: Vec<(f64, f64)> = log.lines().filter_map(kept_stretch).collect();
+        assert_eq!(kept, [(15.2, 15.84), (16.03, 17.31)]);
+        // In the first stretch, in the silence after it, in the second, past the end; nothing kept: unchanged.
+        let at = [0.3, 0.7, 0.74 + 0.5, 5.0].map(|t| (heard_at(t, &kept) * 100.0).round() / 100.0);
+        assert_eq!(at, [15.5, 15.84, 16.53, 17.31]);
+        assert_eq!(heard_at(3.0, &[]), 3.0);
+    }
+
+    #[test]
+    fn reads_sound_download_progress() {
+        assert_eq!(sound_percent("1048576|4194304|NA"), Some(25.0));
+        assert_eq!(sound_percent("1048576|NA|2097152.5"), Some(49.0));
+        assert_eq!(sound_percent("1048576|NA|NA"), None);
+        assert_eq!(sound_percent("NA|NA|NA"), None);
     }
 
     #[test]
@@ -646,10 +898,10 @@ mod tests {
             seg(30700, 37820, " I'll come with you, but only this once, did you hear that noise just now?", &glued.map(|(t, d)| tok(t, d))),
             seg(37820, 38500, " [Music]", &[tok(" [", 3800), tok("Music", 3810), tok("]", 3820)]),
             seg(38500, 40800, " (laughs) Okay.", &[tok(" (", 3910), tok("laugh", 3920), tok(")", 3930), tok(" Okay", 4000), tok(".", 4040)]),
-            seg(41000, 42500, " Again", &[tok(" Again", -1)]),
+            seg(41000, 42500, " Again.", &[tok(" Again", -1), tok(".", -1)]),
             seg(42500, 47000, "你好，我们走吧。他来了", &[tok("你好", 4300), tok("，", 4340), tok("我们", 4400), tok("走", 4420), tok("吧", 4440), tok("。", 4460), tok("他", 4600), tok("来了", 4620)]),
         );
-        let lines: Vec<(f64, f64, String)> = from_whisper_json(&json)
+        let lines: Vec<(f64, f64, String)> = from_whisper_json(&json, &[], 0.0)
             .unwrap()
             .into_iter()
             .map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text))
@@ -657,20 +909,27 @@ mod tests {
         let expected = [
             // A drawn-out word stays one word, and is still being said after its time.
             (13.42, 14.5, "Soooo."),
-            // Cut at the pauses after its commas, each part from its own first word.
-            (31.92, 33.3, "I'll come with you,"),
-            (33.3, 34.8, "but only this once,"),
+            // Cut at a pause after a comma, each part from its own first word; not where it would leave a short line.
+            (31.92, 34.8, "I'll come with you, but only this once,"),
             (34.8, 37.18, "did you hear that noise just now?"),
             // The tag's words don't time the line; one without word times keeps whisper's own.
             (39.8, 40.7, "Okay."),
-            (41.0, 42.5, "Again"),
+            (41.0, 42.5, "Again."),
             // No spaces: cut between characters, at a pause after a comma and at a sentence's end, timed by its last one.
-            (42.8, 43.7, "你好，"),
-            (43.8, 45.1, "我们走吧。"),
+            (42.8, 45.1, "你好，我们走吧。"),
             (45.8, 46.9, "他来了"),
         ];
         assert_eq!(lines, expected.map(|(a, b, t)| (a, b, t.to_string())));
-        assert!(from_whisper_json("not json").is_err());
+        assert!(from_whisper_json("not json", &[], 0.0).is_err());
+        // A later piece of the sound: its times start at the piece's. A segment ending mid-sentence leaves a short line,
+        // which joins the one before.
+        let piece = format!(
+            r#"{{"transcription":[{},{}]}}"#,
+            seg(0, 2000, " Check the lens for", &[tok(" Check", 50), tok(" the", 70), tok(" lens", 90), tok(" for", 110)]),
+            seg(2000, 3000, " scratches.", &[tok(" scratches", 150), tok(".", 190)]),
+        );
+        let moved: Vec<(f64, f64, String)> = from_whisper_json(&piece, &[], 300.0).unwrap().into_iter().map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text)).collect();
+        assert_eq!(moved, [(300.3, 302.2, "Check the lens for scratches.".to_string())]);
         assert_eq!(without_sound_tags(" ♪ la la ♪  [Music] (sighs)  bye "), "la la bye");
     }
 

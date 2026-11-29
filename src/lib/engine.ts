@@ -608,10 +608,23 @@ export const audioPeaks = (path: string) => invoke<number[]>("audio_peaks", { pa
 export const linkPeaks = (url: string) => invoke<number[]>("link_peaks", { url });
 /** A fetched video's captions (`MediaSource.captions.url`) as timed lines. */
 export const loadCaptions = (url: string, link: string) => invoke<Caption[]>("load_captions", { url, link });
-/** Captions made from what's said (whisper.cpp, on this PC); `source` is a file path or a link. */
-export const makeCaptions = (id: string, source: string, local: boolean, gpu: boolean) => invoke<Caption[]>("make_captions", { id, source, local, gpu });
-/** Stops `makeCaptions` for media `id` (it then fails with "Cancelled"). */
+/** Captions made from what's said (whisper.cpp, on this PC); `source` is a file path or a link. `model` is a
+ *  `SpeechModelId` (none: the recommended one), `language` a code like "en" or "km" (none: whisper finds it). */
+export const makeCaptions = (id: string, source: string, local: boolean, gpu: boolean, model?: SpeechModelId, language?: string) =>
+  invoke<Caption[]>("make_captions", { id, source, local, gpu, model, language });
+/** Stops `makeCaptions` (or `downloadSpeechModel`) for `id` (it then fails with "Cancelled"). */
 export const cancelCaptions = (id: string) => invoke<void>("cancel_captions", { id });
+/** Smallest first: Base 148 MB, Small 190 MB, Medium 539 MB, Large v3 Turbo 574 MB. */
+export type SpeechModelId = "base" | "small" | "medium" | "turbo";
+export interface SpeechModels {
+  models: { id: SpeechModelId; bytes: number; installed: boolean }[];
+  /** From the graphics: a card of its own (and `gpu`) Turbo, built-in graphics Small, none Base. */
+  recommended: SpeechModelId;
+}
+export const speechModels = (gpu: boolean) => invoke<SpeechModels>("speech_models", { gpu });
+/** Downloads a model ahead of making captions: progress is `onSpeechProgress` "model" for `id`. */
+export const downloadSpeechModel = (id: string, model: SpeechModelId) => invoke<void>("download_speech_model", { id, model });
+export const deleteSpeechModel = (model: SpeechModelId) => invoke<void>("delete_speech_model", { model });
 export interface SpeechProgress {
   id: string;
   /** "model": downloading the speech model (first time only); "sound": getting a link's sound. */

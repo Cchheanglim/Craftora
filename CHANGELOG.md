@@ -14,6 +14,10 @@
 
 **Fixed**
 
+- **Captions made from the sound are much better**: Craftora now listens only where someone is speaking, so it no
+  longer writes made-up lines over music or silence ("Thank you for watching."). Short bits like "First," or
+  "scratches." are no longer left on a line of their own, a link's sound shows how far its download has got, and a
+  downloaded speech model is checked before it's used. Captions also come quicker on videos with a lot of music.
 - **Captions from the website can be taken off again**: clicking the ticked track in the list removes those
   captions from the video (it used to load the same track again).
 - **Streamed videos show their frames on the timeline**: a fetched video that plays as a stream used to repeat the
