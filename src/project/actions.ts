@@ -31,6 +31,7 @@ import {
 } from "./model";
 import { boxOf, cropOf } from "./crop";
 import { newShapeClip, type ShapeId } from "./shapes";
+import type { CaptionLook } from "../types";
 
 export type ClipPatch = Partial<
   Pick<
@@ -129,6 +130,8 @@ export type EditAction =
    * (and on "Captions" tracks); with `line`, only in that media's caption playing at `line.at`.
    */
   | { type: "editCaptions"; find: string; replace: string; line?: { mediaId: string; at: number } }
+  /** One caption line's own look (the line saying media second `at`), over the captions' look; null takes it off. */
+  | { type: "styleCaption"; mediaId: string; at: number; look: CaptionLook | null }
   /** On a magnetic track, `start` picks the slot: the clip goes where its left edge lands. */
   | { type: "moveClip"; clipId: string; start: number; trackId?: string }
   /** Moves one edge of a clip to a timeline time. */
@@ -545,10 +548,12 @@ function edit(p: Project, action: EditAction): Project {
               in: 0,
               out: round((to - from) / clip.speed),
               text: spokenText(line.text, layout, captions?.speakers, line.speaker, lines[i - 1]?.speaker),
-              color: speakerColour(layout, line.speaker),
+              color: line.look?.color ?? speakerColour(layout, line.speaker, captions?.colours),
               speaker: line.speaker,
-              font: layout.font,
-              edge: layout.edge,
+              font: line.look && "font" in line.look ? line.look.font : layout.font,
+              edge: line.look && "edge" in line.look ? line.look.edge : layout.edge,
+              edgeColor: line.look && "edgeColor" in line.look ? line.look.edgeColor : layout.edgeColor,
+              edgeSize: line.look && "edgeSize" in line.look ? line.look.edgeSize : layout.edgeSize,
               size: layout.size,
               x: layout.x,
               y: layout.y,
@@ -798,9 +803,23 @@ function edit(p: Project, action: EditAction): Project {
     case "layoutCaptions": {
       const layout = { ...(p.captionLayout ?? CAPTIONS), ...action.patch };
       const captions = new Set(p.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
-      // The speaker switches aren't a clip's; a speaker's colour follows the captions' own.
-      const { speakerColours: _c, speakerDash: _d, speakerNames: _n, ...look } = layout;
-      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker) } : c)) };
+      // How speakers show isn't a clip's; a speaker's colour follows the captions' own.
+      const { speakers: _, ...look } = layout;
+      const colours = (c: Clip) => p.media.find((m) => m.id === c.mediaId)?.captions?.colours;
+      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)) } : c)) };
+    }
+
+    case "styleCaption": {
+      const media = p.media.map((m) => {
+        if (m.id !== action.mediaId || !m.captions) return m;
+        const lines = m.captions.lines.map((c) => {
+          if (action.at < c.start || action.at >= c.end) return c;
+          const { look: _, ...rest } = c;
+          return action.look ? { ...c, look: { ...c.look, ...action.look } } : rest;
+        });
+        return { ...m, captions: { ...m.captions, lines } };
+      });
+      return { ...p, media };
     }
 
     case "editCaptions": {

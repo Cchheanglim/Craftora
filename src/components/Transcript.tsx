@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTIONS, cutRanges, findSaid, speakerColour, speakerName, transcript, wordsOf, type Project } from "../project/model";
+import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, transcript, wordsOf, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
@@ -407,7 +407,7 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
                         <button
                           type="button"
                           className="transcript__speaker"
-                          style={{ color: speakerColour({ ...(project.captionLayout ?? CAPTIONS), speakerColours: true }, line.speaker) }}
+                          style={{ color: speakerOwnColour(project.captionLayout ?? CAPTIONS, line.speaker!, project.media.find((m) => m.id === line.mediaId)?.captions?.colours) }}
                           onMouseUp={(e) => e.stopPropagation()}
                           onClick={() => {
                             setNameDraft(namesOf(line.mediaId)?.[line.speaker! - 1] ?? "");

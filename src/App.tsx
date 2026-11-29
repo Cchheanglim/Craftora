@@ -92,7 +92,6 @@ import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCapti
 import { usePlayback } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, planExport, type ExportPlan } from "./project/exportPlan";
 import {
-  CAPTIONS,
   NO_CROP,
   mainTrack,
   showsPicture,
@@ -181,7 +180,8 @@ import { Tooltip } from "./components/Tooltip";
 import { useFetchReview } from "./components/FetchDetails";
 import { Preview } from "./components/Preview";
 import { TimelineEditor, beginMediaDrag, type ClipCommand } from "./components/TimelineEditor";
-import { AddText, CaptionStyle, Inspector, KEY_START, Slider, type ClipSection } from "./components/Inspector";
+import { AddText, Inspector, KEY_START, Slider, type ClipSection } from "./components/Inspector";
+import { CaptionsPanel } from "./components/CaptionsPanel";
 import { ExportPanel } from "./components/ExportPanel";
 import { ExportDialog } from "./components/ExportDialog";
 import { LayerStyleDialog } from "./components/LayerStyleDialog";
@@ -211,7 +211,7 @@ const FX_TABS = ["filters", "effects", "transitions", "shapes"] as const;
 /** A selected clip's own tabs beside Edit (Inspector `section`). */
 const CLIP_TABS = ["text", "adjust", "enhance", "background", "speed", "voicefx"] as const;
 /** The right panel's row: the selected clip's settings (Filters, Effects, Transitions and Shapes are in the left panel, MediaPanel). */
-const PANEL_TABS: { id: "edit" | "transcript" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
+const PANEL_TABS: { id: "edit" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
   { id: "edit", label: "Edit", icon: "pencil" },
   { id: "text", label: "Text", icon: "text" },
   { id: "adjust", label: "Adjust", icon: "sliders" },
@@ -220,6 +220,7 @@ const PANEL_TABS: { id: "edit" | "transcript" | "assistant" | (typeof CLIP_TABS)
   { id: "speed", label: "Speed", icon: "clock" },
   { id: "voicefx", label: "Voice", icon: "mic" },
   { id: "transcript", label: "Transcript", icon: "captions" },
+  { id: "captions", label: "Captions", icon: "brush" },
   { id: "assistant", label: "Assistant", icon: "sparkle" },
 ];
 /** The Image editor's tool strip: the panel tools' ids are MediaPanel tabs; Cut out and Crop act on the picked photo. */
@@ -554,7 +555,7 @@ export default function App() {
   /** Media whose preview copy is being made. */
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
   const [cuttingSilences, setCuttingSilences] = useState(false);
-  const [rightTab, setRightTab] = useState<"edit" | "transcript" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
+  const [rightTab, setRightTab] = useState<"edit" | "transcript" | "captions" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
   /** "AI edit" from the timeline, waiting for the Assistant tab to send it. */
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
   /** The export pop-up (Export, next to Queue). */
@@ -813,6 +814,11 @@ export default function App() {
   useEffect(() => {
     for (const id of usedFonts.split(",")) loadFont(id).catch(() => {});
   }, [usedFonts]);
+  // Captions picked (on the preview or their track): the Captions tab has everything about them.
+  const captionsPicked = selectedId === SHOWN_CAPTIONS || project.tracks.find((t) => t.id === selected?.trackId)?.name === "Captions";
+  useEffect(() => {
+    if (captionsPicked) setRightTab("captions");
+  }, [captionsPicked]);
   const pickTab = (tab: typeof rightTab) => {
     setSoundOpen(false);
     setRightTab(tab);
@@ -3412,6 +3418,14 @@ export default function App() {
           siteCaption={captionTarget()?.captions?.url}
           onSiteCaptions={loadSiteCaptions}
         />
+      ) : rightTab === "captions" ? (
+        <CaptionsPanel
+          project={project}
+          api={api}
+          time={playback.time}
+          onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}
+          onOpenCaptions={inDesktopApp ? () => void openCaptions() : undefined}
+        />
       ) : rightTab === "assistant" ? (
         <AssistantPanel api={api} current={currentProject} playhead={currentTime} seek={playback.seek} request={aiAsk} onRequested={() => setAiAsk(null)} />
       ) : rightTab === "sound" && selected?.mediaId ? (
@@ -3470,16 +3484,6 @@ export default function App() {
           ))}
           {/* Nothing picked in the Image editor: the picture's own size and background. */}
           {imageMode && !selected && rightTab !== "text" && <DocumentSummary project={project} api={api} onCanvasSize={() => setImageTool("size")} />}
-          {rightTab === "edit" && (selectedId === SHOWN_CAPTIONS || selectedTrack?.name === "Captions") && (
-            <CaptionStyle
-              layout={project.captionLayout ?? CAPTIONS}
-              speakers={project.media.some((m) => m.captions?.lines.some((l) => l.speaker))}
-              onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "layoutCaptions", patch })}
-              onCheckpoint={api.checkpoint}
-              onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}
-              onOpenCaptions={inDesktopApp ? () => void openCaptions() : undefined}
-            />
-          )}
           {rightTab === "edit" && selected && isBlock(selected) && (
             <p className="export__hint">
               {selected.effect ? "Effects" : "Filters"} have their own settings.{" "}
@@ -3550,11 +3554,6 @@ export default function App() {
                   .find((m) => m.id === selected.mediaId)
                   ?.source.chapters?.some((ch) => ch.start > selected.in + 0.2 && ch.start < selected.out - 0.2)
                   ? () => api.edit({ type: "splitByChapters", clipId: selected.id })
-                  : undefined
-              }
-              onAddCaptions={
-                selected.mediaId && project.media.find((m) => m.id === selected.mediaId)?.captions
-                  ? () => api.edit({ type: "addCaptions", mediaId: selected.mediaId!, trackId: `text-${crypto.randomUUID().slice(0, 8)}` })
                   : undefined
               }
               onDelete={remove}
