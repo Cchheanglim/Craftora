@@ -1129,6 +1129,10 @@ export default function App() {
     return () => void stop.then((unlisten) => unlisten());
   }, []);
   const [pickingModel, setPickingModel] = useState(false);
+  /** Media whose words are being made as a song's lyrics (the music taken out first); and the choice waiting while a
+   *  speech model is picked. */
+  const songs = useRef(new Set<string>());
+  const pickedSong = useRef(false);
   const speechTurn = useRef<Promise<unknown>>(Promise.resolve());
   // Captions wait their turn: on a slow connection, getting the model or a link's sound would slow
   // the fetch, preview, downloads and exports going on (and whisper would slow exports).
@@ -1138,14 +1142,19 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const unlisten = onSpeechProgress(({ id, stage, percent }) => {
-      // One count from 0 to 100% for the whole job, never back: getting the sound, listening, and Turbo's and Base's
-      // second, quick listen ("sounds"). Only a model's first download has a count of its own.
-      const twice = captionsModel() === "turbo" || captionsModel() === "base";
-      const making = stage === "sound" ? percent * 0.15 : stage === "sounds" ? 90 + percent / 10 : 15 + percent * (twice ? 0.75 : 0.85);
+      // One count from 0 to 100% for the whole job, never back: getting the sound, a song's music taken out ("voice"),
+      // listening, and Turbo's and Base's second, quick listen ("sounds"). Only a model's first download has a count of
+      // its own.
+      const song = songs.current.has(id);
+      const twice = !song && (captionsModel() === "turbo" || captionsModel() === "base");
+      const making = song
+        ? stage === "sound" ? percent * 0.1 : stage === "voice" ? 10 + percent * 0.3 : 40 + percent * 0.6
+        : stage === "sound" ? percent * 0.15 : stage === "sounds" ? 90 + percent / 10 : 15 + percent * (twice ? 0.75 : 0.85);
+      const what = song ? "making lyrics" : "making captions";
       setCaptioning((all) => {
         if (stage === "model") return { ...all, [id]: `getting ready for captions, ${Math.floor(percent)}%` };
-        const before = all[id]?.startsWith("making captions") ? Number(/(\d+)%$/.exec(all[id])?.[1] ?? 0) : 0;
-        return { ...all, [id]: `making captions, ${Math.max(before, Math.floor(making))}%` };
+        const before = all[id]?.startsWith(what) ? Number(/(\d+)%$/.exec(all[id])?.[1] ?? 0) : 0;
+        return { ...all, [id]: `${what}, ${Math.max(before, Math.floor(making))}%` };
       });
     });
     // Each finished piece (about 5 minutes) shows while the rest is still being made.
@@ -1172,13 +1181,16 @@ export default function App() {
       })
     : [];
   // Only when asked (Transcript → Make captions): it keeps the processor busy for minutes.
-  const makeSpokenCaptions = () => {
+  const makeSpokenCaptions = (song = false) => {
     if (captionsModel() === null) {
+      pickedSong.current = song;
       setPickingModel(true);
       return;
     }
     for (const m of uncaptioned) {
       const s = m.source;
+      if (song) songs.current.add(m.id);
+      else songs.current.delete(m.id);
       stoppedCaptions.current.delete(m.id);
       setCaptioning((all) => ({ ...all, [m.id]: "captions waiting…" }));
       const done = (label?: string) =>
@@ -1189,7 +1201,7 @@ export default function App() {
       speechTurn.current = speechTurn.current.then(async () => {
         while (!idle.current) await new Promise((r) => window.setTimeout(r, 3_000));
         if (stoppedCaptions.current.has(m.id)) return;
-        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"), captionsModel() ?? undefined, captionsLanguage())
+        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"), captionsModel() ?? undefined, captionsLanguage(), song)
           .then((lines) => {
             done();
             // The finished file replaces the lines shown along the way.
@@ -3589,7 +3601,7 @@ export default function App() {
         />
       )}
       {fetchReview.dialog}
-      {pickingModel && <CaptionsModelDialog onClose={() => setPickingModel(false)} onPick={(model) => { setCaptionsModel(model); setPickingModel(false); makeSpokenCaptions(); }} />}
+      {pickingModel && <CaptionsModelDialog onClose={() => setPickingModel(false)} onPick={(model) => { setCaptionsModel(model); setPickingModel(false); makeSpokenCaptions(pickedSong.current); }} />}
       <NewImageDialog
         open={newImageOpen}
         // The open picture first.

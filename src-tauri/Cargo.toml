@@ -38,6 +38,8 @@ tauri-plugin-clipboard-manager = "2"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "directml", "api-24"] }
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# The voice alone from a song (vocals.rs): its spectrogram needs a Fourier transform of 7680 samples.
+realfft = "3"
 # Opening Craftora again while it downloads from the tray brings back the one running, instead of a second copy
 # resuming the same downloads (lib.rs; release builds only).
 tauri-plugin-single-instance = "2"

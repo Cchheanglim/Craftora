@@ -46,6 +46,16 @@ Team), converted by [ggml-org](https://huggingface.co/ggml-org/whisper-vad), and
 [CAM++](https://github.com/modelscope/3D-Speaker) speaker model (Apache 2.0 licence, Alibaba / ModelScope), in the
 ONNX conversion published by [k2-fsa](https://huggingface.co/csukuangfj/speaker-embedding-models).
 
+## Ultimate Vocal Remover's UVR-MDX-NET-Voc_FT (MIT), realfft (MIT) and rustfft (MIT / Apache 2.0)
+
+"Make lyrics from the song" takes the music out first with UVR-MDX-NET-Voc_FT, a model trained by the developers of
+[Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (Anjok07 and aufr33), who let other
+apps use their models under the MIT licence with credit to UVR and its developers. Craftora downloads it the first
+time lyrics are made, from a [Hugging Face copy](https://huggingface.co/Blane187/all_public_uvr_models) of UVR's
+public models, and runs it with ONNX Runtime. Its spectrogram is made with
+[realfft](https://github.com/HEnquist/realfft) (MIT licence, Copyright (c) 2020 Henrik Enquist and RealFFT
+contributors), built on [rustfft](https://github.com/ejmahler/RustFFT) (MIT or Apache 2.0 licence).
+
 ## ONNX Runtime (MIT)
 
 Craftora ships [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.24.4 (MIT licence,

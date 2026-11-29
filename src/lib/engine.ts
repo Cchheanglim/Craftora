@@ -609,9 +609,10 @@ export const linkPeaks = (url: string) => invoke<number[]>("link_peaks", { url }
 /** A fetched video's captions (`MediaSource.captions.url`) as timed lines. */
 export const loadCaptions = (url: string, link: string) => invoke<Caption[]>("load_captions", { url, link });
 /** Captions made from what's said (whisper.cpp, on this PC); `source` is a file path or a link. `model` is a
- *  `SpeechModelId` (none: the recommended one), `language` a code like "en" or "km" (none: whisper finds it). */
-export const makeCaptions = (id: string, source: string, local: boolean, gpu: boolean, model?: SpeechModelId, language?: string) =>
-  invoke<Caption[]>("make_captions", { id, source, local, gpu, model, language });
+ *  `SpeechModelId` (none: the recommended one), `language` a code like "en" or "km" (none: whisper finds it). `song`:
+ *  the music is taken out first, so the singing is heard. */
+export const makeCaptions = (id: string, source: string, local: boolean, gpu: boolean, model?: SpeechModelId, language?: string, song?: boolean) =>
+  invoke<Caption[]>("make_captions", { id, source, local, gpu, model, language, song });
 /** Stops `makeCaptions` (or `downloadSpeechModel`) for `id` (it then fails with "Cancelled"). */
 export const cancelCaptions = (id: string) => invoke<void>("cancel_captions", { id });
 /** Smallest first: Base 148 MB, Small 190 MB, Medium 539 MB, Large v3 Turbo 574 MB. */
@@ -628,8 +629,8 @@ export const deleteSpeechModel = (model: SpeechModelId) => invoke<void>("delete_
 export interface SpeechProgress {
   id: string;
   /** "model": downloading the speech model (first time only); "sound": getting a link's sound. */
-  /** "sounds": listening again for laughs and sighs (after Turbo or Base). */
-  stage: "model" | "sound" | "listening" | "sounds";
+  /** "sounds": listening again for laughs and sighs (after Turbo or Base). "voice": taking a song's music out. */
+  stage: "model" | "sound" | "voice" | "listening" | "sounds";
   percent: number;
 }
 /** Captions for each finished piece of the sound (about 5 minutes), before the whole video is done. */

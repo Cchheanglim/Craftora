@@ -63,6 +63,17 @@ const SPEAKER: SpeechModel = SpeechModel {
     dtw: "",
 };
 
+/// The voice alone from a song (`vocals.rs`): UVR-MDX-NET-Voc_FT, by Ultimate Vocal Remover's developers, who let
+/// other apps use their models with credit (MIT). Downloaded the first time lyrics are made.
+const VOCALS: SpeechModel = SpeechModel {
+    id: "vocals",
+    repo: "Blane187/all_public_uvr_models",
+    file: "UVR-MDX-NET-Voc_FT.onnx",
+    bytes: 66_762_490,
+    sha256: "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+    dtw: "",
+};
+
 /// A caption line made from the sound, and who says it: 1 for the first voice heard, 2 for the next… (none when the
 /// speakers couldn't be told apart, or for a song's lyrics).
 #[derive(Serialize, Clone)]
@@ -166,7 +177,8 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
 
 /// Makes captions from what's said in a video: `source` is a file opened in Craftora (`local`) or
 /// a fetched link. `id` names its progress events (`speech-progress`). `model` is a `speech_models` id (none: the
-/// recommended one), `language` a whisper language code (none: whisper finds it).
+/// recommended one), `language` a whisper language code (none: whisper finds it). `song`: it's sung, so the music is
+/// taken out first (`vocals.rs`) and there's no second listen for laughs.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn make_captions(
@@ -178,6 +190,7 @@ pub async fn make_captions(
     gpu: bool,
     model: Option<String>,
     language: Option<String>,
+    song: Option<bool>,
 ) -> Result<Vec<SpokenLine>, String> {
     check_id(&id)?;
     let file = if local {
@@ -207,7 +220,7 @@ pub async fn make_captions(
     let started = std::time::Instant::now();
     let made = cancellable(&id, {
         let (app, id, work) = (app.clone(), id.clone(), work.clone());
-        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card).await }
+        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card, song.unwrap_or(false)).await }
     })
     .await;
     crate::diag::note(format!("captions from the sound ({}): {} in {:.0}s", chosen.id, if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
@@ -296,7 +309,7 @@ fn recommended(gpu: bool, cards: Cards) -> &'static SpeechModel {
     }
 }
 
-async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>) -> Result<Vec<SpokenLine>, String> {
+async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>, song: bool) -> Result<Vec<SpokenLine>, String> {
     // Reading a long file's sound takes a while too, so it's said for files as well as links.
     report(app, id, "sound", 0.0);
     let (input, title) = match file {
@@ -317,6 +330,9 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     .await?;
     if !converted.status.success() || !wav.is_file() {
         return Err("Craftora couldn't read this video's sound.".into());
+    }
+    if song {
+        voice_alone(app, id, &input, &wav, work).await?;
     }
 
     // Where it's quiet, to fit each line to its words (`fit_to_speech`). Quick, even for hours of sound.
@@ -379,7 +395,7 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     }
     // Turbo and Base hardly ever write a laugh or a sigh ("(laughs)"; on a 30-minute episode 3 and 1, Small 17): Small
     // listens again to the sound between their lines (57 s more for that episode on an RTX 3050).
-    if chosen.id == "turbo" || chosen.id == "base" {
+    if !song && (chosen.id == "turbo" || chosen.id == "base") {
         report(app, id, "sounds", 0.0);
         let small = self::model(app, id, &MODELS[1]).await?;
         let spans: Vec<(f64, f64)> = captions.iter().map(|c| (c.line.start, c.line.end)).collect();
@@ -400,6 +416,34 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         before.end = before.end.min(next).max(before.start);
     }
     Ok(captions)
+}
+
+/// Puts the voice alone from `input` (a song) in `wav`, for whisper: on two songs it heard 2–14 points more of the
+/// words right than over the music.
+// shortcut: the whole song is held in memory (44.1 kHz stereo: 10 MB a minute, twice); read it in pieces if hour-long songs come up.
+async fn voice_alone(app: &AppHandle, id: &str, input: &str, wav: &Path, work: &Path) -> Result<(), String> {
+    report(app, id, "voice", 0.0);
+    let model = self::model(app, id, &VOCALS).await?;
+    let raw = work.join("song.raw");
+    let raw_text = raw.to_string_lossy().into_owned();
+    let read = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-i", input, "-vn", "-ac", "2", "-ar", "44100", "-f", "f32le", &raw_text]).await?;
+    if !read.status.success() {
+        return Err("Craftora couldn't read this song's sound.".into());
+    }
+    let mix: Vec<f32> = std::fs::read(&raw).map_err(|e| e.to_string())?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    crate::cutout::ensure_ort_loaded(app)?;
+    let (app2, id2) = (app.clone(), id.to_string());
+    let voice = tauri::async_runtime::spawn_blocking(move || crate::vocals::voice_only(&model, &mix, |p| report(&app2, &id2, "voice", p)))
+        .await
+        .map_err(|e| e.to_string())??;
+    std::fs::write(&raw, voice.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).map_err(|e| e.to_string())?;
+    let wav_text = wav.to_string_lossy().into_owned();
+    let made = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", &raw_text, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", &wav_text]).await?;
+    let _ = std::fs::remove_file(&raw);
+    if !made.status.success() {
+        return Err("Craftora couldn't take the music out of this song.".into());
+    }
+    Ok(())
 }
 
 /// The lines with who says them (`speakers.rs`); none when the speakers can't be told apart.
