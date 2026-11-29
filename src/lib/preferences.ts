@@ -1,3 +1,5 @@
+import type { SpeechModelId } from "./engine";
+
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
 export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere";
 
@@ -31,5 +33,77 @@ export function setPreference(name: Preference, on: boolean) {
     localStorage.setItem(`craftora.${name}`, on ? "1" : "0");
   } catch {
     /* not saved: the default stays */
+  }
+}
+
+const SPEECH_MODELS: readonly SpeechModelId[] = ["base", "small", "medium", "turbo"];
+
+/** The speech model picked for captions from the sound; null until one is picked (the first time asks). */
+export function captionsModel(): SpeechModelId | null {
+  try {
+    const saved = localStorage.getItem("craftora.captionsModel");
+    return SPEECH_MODELS.find((m) => m === saved) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCaptionsModel(model: SpeechModelId) {
+  try {
+    localStorage.setItem("craftora.captionsModel", model);
+  } catch {
+    /* not saved: the next time asks again */
+  }
+}
+
+/** What each speech model is like, for picking one (measured on 100 s of sound, speech.rs). */
+export const SPEECH_MODEL_INFO: Record<SpeechModelId, { name: string; advice: string }> = {
+  base: { name: "Base", advice: "Quick on any PC. Makes more mistakes with accents, noise and languages other than English." },
+  small: { name: "Small", advice: "Better words, still quick with a graphics card. About 3 times slower than Base on the processor alone." },
+  medium: { name: "Medium", advice: "Fewer mistakes again, but slow without a graphics card." },
+  turbo: { name: "Large v3 Turbo", advice: "The best words, in the most languages. Needs a graphics card: on the processor alone it's very slow." },
+};
+
+/** Languages whisper can be told the sound is in (codes it takes); "auto" lets it find out. */
+export const CAPTION_LANGUAGES: { code: string; name: string }[] = [
+  { code: "auto", name: "Find the language" },
+  { code: "en", name: "English" },
+  { code: "km", name: "Khmer" },
+  { code: "th", name: "Thai" },
+  { code: "vi", name: "Vietnamese" },
+  { code: "lo", name: "Lao" },
+  { code: "my", name: "Burmese" },
+  { code: "zh", name: "Chinese" },
+  { code: "ja", name: "Japanese" },
+  { code: "ko", name: "Korean" },
+  { code: "id", name: "Indonesian" },
+  { code: "ms", name: "Malay" },
+  { code: "tl", name: "Filipino" },
+  { code: "hi", name: "Hindi" },
+  { code: "ar", name: "Arabic" },
+  { code: "tr", name: "Turkish" },
+  { code: "ru", name: "Russian" },
+  { code: "fr", name: "French" },
+  { code: "de", name: "German" },
+  { code: "es", name: "Spanish" },
+  { code: "pt", name: "Portuguese" },
+  { code: "it", name: "Italian" },
+];
+
+/** The language captions from the sound are made in: a `CAPTION_LANGUAGES` code, "auto" at first. */
+export function captionsLanguage(): string {
+  try {
+    const saved = localStorage.getItem("craftora.captionsLanguage");
+    return CAPTION_LANGUAGES.some((l) => l.code === saved) ? (saved as string) : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function setCaptionsLanguage(code: string) {
+  try {
+    localStorage.setItem("craftora.captionsLanguage", code);
+  } catch {
+    /* not saved: "auto" stays */
   }
 }

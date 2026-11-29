@@ -92,29 +92,45 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let mut response = client
-        .get(format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file))
-        .send()
-        .await
-        .map_err(|e| format!("Couldn't download the speech model: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Couldn't download the speech model: its server answered {}.", response.status()));
-    }
+    let url = format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file);
     let part = dir.join(format!("{}.part", model.file));
     let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
     let (mut done, mut shown, mut hash) = (0u64, -1.0, Sha256::new());
-    while let Some(chunk) = response.chunk().await.map_err(|e| format!("The speech model stopped downloading: {e}"))? {
-        done += chunk.len() as u64;
-        if done > model.bytes {
+    // A dropped connection carries on from where it stopped (measured: one dropped during a 574 MB model).
+    for tries in 1.. {
+        let mut request = client.get(&url);
+        if done > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={done}-"));
+        }
+        let mut response = request.send().await.map_err(|e| format!("Couldn't download the speech model: {e}"))?;
+        if !response.status().is_success() || (done > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT) {
+            return Err(format!("Couldn't download the speech model: its server answered {}.", response.status()));
+        }
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(_) if tries < 3 => break,
+                Err(e) => return Err(format!("The speech model stopped downloading: {e}")),
+            };
+            done += chunk.len() as u64;
+            if done > model.bytes {
+                break;
+            }
+            file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+            hash.update(&chunk);
+            let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
+            // The voice detector is too small to show.
+            if percent != shown && model.id != VAD.id {
+                shown = percent;
+                report(app, id, "model", percent);
+            }
+        }
+        if done >= model.bytes {
             break;
         }
-        file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
-        hash.update(&chunk);
-        let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
-        // The voice detector is too small to show.
-        if percent != shown && model.id != VAD.id {
-            shown = percent;
-            report(app, id, "model", percent);
+        if tries == 3 {
+            return Err("The speech model stopped downloading. Try again.".into());
         }
     }
     drop(file);
@@ -362,8 +378,9 @@ async fn whisper_piece(
     let (model, vad, out) = (model.to_string_lossy().into_owned(), vad.to_string_lossy().into_owned(), out.to_string_lossy().into_owned());
     // `-dtw` times each word (`from_whisper_json`; it needs flash attention off), measured 0.1–0.25 s from the
     // speech even under music. `-vp 200`: with the default 30 ms the voice detection cut "The" off "The weather".
+    // `-vsd 500`: cut at every 0.1 s pause, Small lost its punctuation and words ("long trunks, and that's cool").
     let device = card.map(|n| n.to_string());
-    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "--vad", "-vm", &vad, "-vp", "200", "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
+    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "--vad", "-vm", &vad, "-vp", "200", "-vsd", "500", "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
     match &device {
         // `-mc 0` (no earlier text carried into the next 30 s): on the graphics card whisper otherwise looped and wrote
         // 3 lines for a 12-minute film. On the processor it isn't needed and it lost lines (23 of 76 against 19).
