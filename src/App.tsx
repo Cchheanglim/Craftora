@@ -808,7 +808,8 @@ export default function App() {
     else if (soundOpen && selectedHasSound && rightTab === panelBack.current) setRightTab("sound");
   }, [rightTab, selected, soundOpen, selectedHasSound]);
   // Library fonts the project's texts use: loaded for the preview once (Segoe UI shows until then, or if offline).
-  const usedFonts = [...new Set(project.clips.map((c) => c.font ?? ""))].join(",");
+  // The captions' font too: captions from a video's sound or website aren't clips.
+  const usedFonts = [...new Set([...project.clips.map((c) => c.font ?? ""), project.captionLayout?.font ?? ""])].join(",");
   useEffect(() => {
     for (const id of usedFonts.split(",")) loadFont(id).catch(() => {});
   }, [usedFonts]);

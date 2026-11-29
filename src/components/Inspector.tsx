@@ -745,18 +745,11 @@ export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: {
 }
 
 /** Font, colour and edge of text: a text clip's own, or every caption's. */
-function TextLook({ id, look, onChange, onCheckpoint }: { id: string; look: Look; onChange: (patch: Look, live?: boolean) => void; onCheckpoint?: () => void }) {
+function TextLook({ look, onChange, onCheckpoint }: { look: Look; onChange: (patch: Look, live?: boolean) => void; onCheckpoint?: () => void }) {
   return (
     <>
-      <div className="insp__field">
-        <label htmlFor={`${id}-font`}>Font</label>
-        <Select<string>
-          id={`${id}-font`}
-          value={look.font ?? ""}
-          options={[{ value: "", label: "Segoe UI" }, ...TEXT_FONTS.map((f) => ({ value: f.id as string, label: f.label }))]}
-          onChange={(font) => onChange({ font: (font || undefined) as TextFont | undefined })}
-        />
-      </div>
+      {/* The Text tool's library: a font is downloaded before it's used, else the preview kept Segoe UI. */}
+      <FontLibrary selected={look.font} onChange={(patch) => onChange({ font: patch.font })} />
       <ColorField color={look.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
       <fieldset className="insp__field">
         <legend>Edge</legend>
@@ -796,7 +789,7 @@ export function CaptionStyle({
       </header>
       <p className="insp__meta">Changes every caption. Drag them on the preview to move them.</p>
       <Slider id="captions-size" label="Size" min={0.02} max={0.15} step={0.005} value={layout.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
-      <TextLook id="captions" look={layout} onChange={onChange} onCheckpoint={onCheckpoint} />
+      <TextLook look={layout} onChange={onChange} onCheckpoint={onCheckpoint} />
       {onSaveSrt && (
         <button type="button" className="btn btn--secondary" onClick={onSaveSrt} title="For YouTube and video players: the captions as a file next to the video">
           <Icon name="download" size={14} />
