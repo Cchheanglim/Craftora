@@ -85,7 +85,7 @@ import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/use
 import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
-import { preference } from "./lib/preferences";
+import { captionsLanguage, captionsModel, preference, setCaptionsModel } from "./lib/preferences";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch } from "./project/actions";
@@ -197,6 +197,7 @@ import { AssistantPanel } from "./components/AssistantPanel";
 import { TextMenu } from "./components/TextMenu";
 import { WelcomeDialog, welcomeHidden } from "./components/WelcomeDialog";
 import { useConfirm } from "./components/ConfirmDialog";
+import { CaptionsModelDialog } from "./components/CaptionsModelDialog";
 import { getCurrentWindow, ProgressBarStatus, UserAttentionType } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1120,6 +1121,7 @@ export default function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  const [pickingModel, setPickingModel] = useState(false);
   const speechTurn = useRef<Promise<unknown>>(Promise.resolve());
   // Captions wait their turn: on a slow connection, getting the model or a link's sound would slow
   // the fetch, preview, downloads and exports going on (and whisper would slow exports).
@@ -1131,7 +1133,7 @@ export default function App() {
     const unlisten = onSpeechProgress(({ id, stage, percent }) =>
       setCaptioning((all) => ({
         ...all,
-        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? "getting the sound for captions…" : `making captions, ${Math.floor(percent)}%`,
+        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? (percent > 0 ? `getting the sound for captions, ${Math.floor(percent)}%` : "getting the sound for captions…") : `making captions, ${Math.floor(percent)}%`,
       })),
     );
     // Each finished piece (about 5 minutes) shows while the rest is still being made.
@@ -1160,6 +1162,10 @@ export default function App() {
     : [];
   // Only when asked (Transcript → Make captions): it keeps the processor busy for minutes.
   const makeSpokenCaptions = () => {
+    if (captionsModel() === null) {
+      setPickingModel(true);
+      return;
+    }
     for (const m of uncaptioned) {
       const s = m.source;
       stoppedCaptions.current.delete(m.id);
@@ -1172,7 +1178,7 @@ export default function App() {
       speechTurn.current = speechTurn.current.then(async () => {
         while (!idle.current) await new Promise((r) => window.setTimeout(r, 3_000));
         if (stoppedCaptions.current.has(m.id)) return;
-        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"))
+        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"), captionsModel() ?? undefined, captionsLanguage())
           .then((lines) => {
             done();
             // The finished file replaces the lines shown along the way.
@@ -3578,6 +3584,7 @@ export default function App() {
         />
       )}
       {fetchReview.dialog}
+      {pickingModel && <CaptionsModelDialog onClose={() => setPickingModel(false)} onPick={(model) => { setCaptionsModel(model); setPickingModel(false); makeSpokenCaptions(); }} />}
       <NewImageDialog
         open={newImageOpen}
         // The open picture first.
