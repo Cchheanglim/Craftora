@@ -10,7 +10,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  flex-shrink: 0;
   padding: var(--space-3) var(--space-5) var(--space-2);
+}
+
+/* A short panel shrinks the lines below, never the search box or the buttons. */
+.transcript__tools > * {
+  flex-shrink: 0;
 }
 
 .transcript__find {
@@ -236,9 +242,13 @@
 /* The speech's language, then the button that makes captions in it; on its own line above it when the panel is narrow. */
 .transcript__make {
   display: flex;
-  flex: 1 1 100%;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* A whole row among the empty transcript's buttons. */
+.transcript__actions .transcript__make {
+  flex: 1 1 100%;
 }
 
 .transcript__make > * {

@@ -1137,12 +1137,17 @@ export default function App() {
   idle.current = !busy && !queue.jobs.some((j) => (j.status === "downloading" && !j.record) || j.status === "encoding");
   useEffect(() => {
     if (!inDesktopApp) return;
-    const unlisten = onSpeechProgress(({ id, stage, percent }) =>
-      setCaptioning((all) => ({
-        ...all,
-        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? (percent > 0 ? `getting the sound for captions, ${Math.floor(percent)}%` : "getting the sound for captions…") : stage === "sounds" ? `finishing captions, ${Math.floor(percent)}%` : `making captions, ${Math.floor(percent)}%`,
-      })),
-    );
+    const unlisten = onSpeechProgress(({ id, stage, percent }) => {
+      // One count from 0 to 100% for the whole job, never back: getting the sound, listening, and Turbo's and Base's
+      // second, quick listen ("sounds"). Only a model's first download has a count of its own.
+      const twice = captionsModel() === "turbo" || captionsModel() === "base";
+      const making = stage === "sound" ? percent * 0.15 : stage === "sounds" ? 90 + percent / 10 : 15 + percent * (twice ? 0.75 : 0.85);
+      setCaptioning((all) => {
+        if (stage === "model") return { ...all, [id]: `getting ready for captions, ${Math.floor(percent)}%` };
+        const before = all[id]?.startsWith("making captions") ? Number(/(\d+)%$/.exec(all[id])?.[1] ?? 0) : 0;
+        return { ...all, [id]: `making captions, ${Math.max(before, Math.floor(making))}%` };
+      });
+    });
     // Each finished piece (about 5 minutes) shows while the rest is still being made.
     const unlines = onSpeechLines((id, lines) => {
       const current = projectRef.current.media.find((m) => m.id === id);
@@ -1155,16 +1160,15 @@ export default function App() {
       void unlines.then((stop) => stop());
     };
   }, [api]);
-  // Media that captions can be made for from its sound: none yet, unfinished, made before each
-  // sentence got its own line, or the site's automatic ones (sometimes in the wrong language). Not
-  // while it's being done (a failed try can be tried again).
+  // Media that captions can be made for from its sound: unless they're made already (finished, each sentence its own
+  // line). The site's or a file's captions don't count: they may be wrong, late or in another language. Not while
+  // it's being done (a failed try can be tried again).
   const uncaptioned = inDesktopApp
     ? project.media.filter((m) => {
         const s = m.source;
-        const machine = (label?: string) => Boolean(label?.endsWith("(automatic)"));
-        const made = m.captions && !m.captions.partial && !machine(m.captions.label) && (m.captions.bySentence || m.captions.label !== SPOKEN);
+        const made = m.captions?.label === SPOKEN && m.captions.bySentence && !m.captions.partial;
         const going = captioning[m.id] && captioning[m.id] !== "couldn't make captions";
-        return !made && !going && (!s.captions || machine(s.captions.label)) && m.hasAudio && !s.image && !s.live && !m.missing;
+        return !made && !going && m.hasAudio && !s.image && !s.live && !m.missing;
       })
     : [];
   // Only when asked (Transcript → Make captions): it keeps the processor busy for minutes.

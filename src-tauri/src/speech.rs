@@ -328,13 +328,18 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     report(app, id, "listening", 0.0);
     // whisper reads 16 kHz, 16-bit mono: 32,000 bytes a second after the 44-byte header.
     let length = std::fs::metadata(&wav).map_or(0.0, |m| m.len().saturating_sub(44) as f64 / 32_000.0);
+    let mut lyrics = None;
     if (30.0..=900.0).contains(&length)
         && let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty())
-        && let Some(lines) = song_lyrics(title, length).await.filter(|l| !l.is_empty())
+        && let Some((lines, same_length)) = song_lyrics(title, length).await.filter(|(l, _)| !l.is_empty())
     {
-        crate::diag::note("captions: song lyrics found");
-        report(app, id, "listening", 100.0);
-        return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
+        if same_length {
+            crate::diag::note("captions: song lyrics found");
+            report(app, id, "listening", 100.0);
+            return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
+        }
+        // A music video is often longer than the song (an intro, an ending): its lyrics are timed by the singing.
+        lyrics = Some(lines);
     }
     let model = model(app, id, chosen).await?;
     let vad = self::model(app, id, &VAD).await?;
@@ -348,7 +353,7 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         }
     };
     let mut captions: Vec<SpokenLine> = Vec::new();
-    // The language whisper found in the speech: left to find it, the sounds pass heard EP10's gaps as Javanese.
+    // The language whisper found in the speech: left to find it, the sounds pass heard a 30-minute episode's gaps as Javanese.
     let mut found: Option<String> = None;
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
@@ -366,6 +371,11 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
             let _ = app.emit("speech-lines", Lines { id, lines: &lines });
         }
         captions.extend(lines);
+    }
+    if let Some(lines) = lyrics.and_then(|l| fit_lyrics(&l, &captions.iter().map(|c| c.line.clone()).collect::<Vec<_>>(), length)) {
+        crate::diag::note("captions: song lyrics fitted to the singing");
+        report(app, id, "sounds", 100.0);
+        return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
     }
     // Turbo and Base hardly ever write a laugh or a sigh ("(laughs)"; on a 30-minute episode 3 and 1, Small 17): Small
     // listens again to the sound between their lines (57 s more for that episode on an RTX 3050).
@@ -991,8 +1001,41 @@ struct LrcHit {
     synced: Option<String>,
 }
 
-/// Timed lyrics for a song from lrclib.net, when a hit matches both its name and its length (within 2 s).
-async fn song_lyrics(title: &str, length: f64) -> Option<Vec<Caption>> {
+/// Timed lyrics for a song from lrclib.net, when a hit matches its name: the one nearest the video's length (within
+/// a minute), and whether it's the same length (within 2 s) and so timed right as it is.
+async fn song_lyrics(title: &str, length: f64) -> Option<(Vec<Caption>, bool)> {
+    let client = crate::privacy::client_builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(8)).build().ok()?;
+    for query in song_queries(title) {
+        let Ok(response) = client.get("https://lrclib.net/api/search").query(&[("q", &query)]).send().await else { continue };
+        let hits: Vec<LrcHit> = response.json().await.unwrap_or_default();
+        let best = hits
+            .into_iter()
+            .filter(|hit| !hit.instrumental.unwrap_or(false) && same_song(&query, hit) && hit.synced.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            .filter_map(|hit| Some(((hit.duration? - length).abs(), hit)))
+            .filter(|(off, _)| *off <= 60.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((off, hit)) = best {
+            // Read to the song's own end: `fit_lyrics` moves lines from past the video's end (a cut) into it.
+            let song = hit.duration.unwrap_or(length).max(length);
+            return Some((parse_lrc(hit.synced.as_deref().unwrap_or_default(), song), off <= 2.0));
+        }
+    }
+    None
+}
+
+/// What a video's song is looked up by: for a title like `Show | “Song” by Singer | Music Video` or `Singer ft Other —
+/// Song`, the singer and the song; then the title without what's in brackets ("(Official Video)").
+fn song_queries(title: &str) -> Vec<String> {
+    let mut queries = Vec::new();
+    for (open, close) in [('“', '”'), ('"', '"'), ('「', '」')] {
+        if let Some((_, rest)) = title.split_once(open)
+            && let Some((song, after)) = rest.split_once(close)
+        {
+            let singer = after.trim_start().strip_prefix("by ").and_then(|s| s.split(['|', '(', '[']).next()).unwrap_or_default();
+            queries.push(format!("{} {}", singer.trim(), song.trim()).trim().to_string());
+            break;
+        }
+    }
     let mut kept = String::new();
     let mut close = None;
     for c in title.chars() {
@@ -1006,27 +1049,99 @@ async fn song_lyrics(title: &str, length: f64) -> Option<Vec<Caption>> {
         }
     }
     let cleaned = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    let query = if cleaned.is_empty() { title } else { &cleaned };
-    let hits: Vec<LrcHit> = crate::privacy::client_builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(8))
-        .build()
-        .ok()?
-        .get("https://lrclib.net/api/search")
-        .query(&[("q", query)])
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let synced = hits.into_iter().find_map(|hit| {
-        if hit.instrumental.unwrap_or(false) || !hit.duration.is_some_and(|d| (d - length).abs() <= 2.0) || !same_song(query, &hit) {
-            return None;
+    // "Singer ft Other — Song": lrclib found nothing for such a title whole, but did for "Singer Song".
+    for part in cleaned.split('|') {
+        if let Some((singer, song)) = [" — ", " – ", " - "].iter().find_map(|dash| part.split_once(dash)) {
+            let lower = singer.to_ascii_lowercase();
+            let singer = [" ft", " feat"].iter().filter_map(|ft| lower.find(ft)).min().map_or(singer, |at| &singer[..at]);
+            queries.push(format!("{} {}", singer.trim(), song.trim()));
+            break;
         }
-        hit.synced.filter(|s| !s.trim().is_empty())
-    })?;
-    Some(parse_lrc(&synced, length))
+    }
+    queries.push(if cleaned.is_empty() { title.to_string() } else { cleaned });
+    queries.dedup();
+    queries
+}
+
+/// Lyrics timed by the singing. Their words are matched, in order, to the words whisper heard (the most words in the
+/// same order: lines the video cut, or whisper missed, are skipped), and a line with half its words found moves by
+/// their middle move. Whole lines couldn't be told apart: a song's ending repeats one line again and again. A line
+/// whisper didn't hear moves with its neighbours; one that fits between them neither way was cut from the video (a
+/// music video dropped a chorus's end) and goes. None when too few lines are found: another song, or version of it.
+fn fit_lyrics(lyrics: &[Caption], heard: &[Caption], length: f64) -> Option<Vec<Caption>> {
+    // Each word, its line, and about when it's sung: at a steady pace from the line's start (a lyric line lasts until
+    // the next one, pause and all; whisper's ends with its last word).
+    let spread = |lines: &[Caption]| -> Vec<(String, usize, f64)> {
+        let mut all = Vec::new();
+        for (n, line) in lines.iter().enumerate() {
+            let text = plain(&line.text);
+            let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+            for (i, word) in words.iter().enumerate() {
+                all.push(((*word).to_string(), n, line.start + 0.3 * i as f64));
+            }
+        }
+        all
+    };
+    let (sung, said) = (spread(lyrics), spread(heard));
+    // most[i][j]: the most words of sung[i..] found in said[j..], in order.
+    let mut most = vec![vec![0_u32; said.len() + 1]; sung.len() + 1];
+    for i in (0..sung.len()).rev() {
+        for j in (0..said.len()).rev() {
+            most[i][j] = if sung[i].0 == said[j].0 { most[i + 1][j + 1] + 1 } else { most[i + 1][j].max(most[i][j + 1]) };
+        }
+    }
+    let mut moves: Vec<Vec<f64>> = vec![Vec::new(); lyrics.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < sung.len() && j < said.len() {
+        if sung[i].0 == said[j].0 {
+            moves[sung[i].1].push(said[j].2 - sung[i].2);
+            (i, j) = (i + 1, j + 1);
+        } else if most[i + 1][j] >= most[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let counts: Vec<usize> = (0..lyrics.len()).map(|n| sung.iter().filter(|w| w.1 == n).count()).collect();
+    let shift: Vec<Option<f64>> = moves
+        .iter_mut()
+        .zip(&counts)
+        .map(|(m, &count)| {
+            (m.len() >= 2 && m.len() * 2 >= count).then(|| {
+                m.sort_by(f64::total_cmp);
+                m[m.len() / 2]
+            })
+        })
+        .collect();
+    let found = shift.iter().flatten().count();
+    if found < 3 || found * 3 < counts.iter().filter(|&&c| c >= 3).count() {
+        return None;
+    }
+    let mut out: Vec<Caption> = Vec::new();
+    for (i, line) in lyrics.iter().enumerate() {
+        let start = match shift[i] {
+            Some(s) => line.start + s,
+            None => {
+                let before = (0..i).rev().find_map(|k| shift[k].map(|s| (k, s)));
+                let after = (i + 1..lyrics.len()).find_map(|k| shift[k].map(|s| (k, s)));
+                // Between where the found line before ends and the one after starts (half a second either way).
+                let from = before.map_or(0.0, |(k, s)| lyrics[k].end + s) - 0.5;
+                let to = after.map_or(length, |(k, s)| lyrics[k].start + s) + 0.5;
+                let long = line.end - line.start;
+                match [before, after].into_iter().flatten().map(|(_, s)| line.start + s).find(|t| *t >= from && t + long <= to) {
+                    Some(t) => t,
+                    None => continue,
+                }
+            }
+        };
+        out.push(Caption { start, end: start + (line.end - line.start), text: line.text.clone() });
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    for k in 1..out.len() {
+        let next = out[k].start;
+        out[k - 1].end = out[k - 1].end.min(next);
+    }
+    Some(out.into_iter().map(|l| Caption { end: l.end.min(length), ..l }).filter(|l| l.start >= 0.0 && l.end - l.start >= 0.3).collect())
 }
 
 fn plain(s: &str) -> String {
@@ -1044,8 +1159,8 @@ fn plain(s: &str) -> String {
 fn same_song(query: &str, hit: &LrcHit) -> bool {
     let q = plain(query);
     let t = hit.track.as_deref().map(plain).unwrap_or_default();
-    let a = hit.artist.as_deref().map(plain).unwrap_or_default();
-    !t.is_empty() && (q == t || (!a.is_empty() && q.contains(&t) && q.contains(&a)))
+    let singers: Vec<String> = hit.artist.as_deref().unwrap_or_default().split(['&', ',', '/', ';', '•']).map(plain).filter(|a| !a.is_empty()).collect();
+    !t.is_empty() && (q == t || (q.contains(&t) && singers.iter().any(|a| q.contains(a.as_str()))))
 }
 
 // shortcut: lines end at the next line (LRC has no end times; the `lyricsfile` field has word times, not read); a video whose intro differs from the released song by up to 2 s gets lyrics that much early/late.
@@ -1278,11 +1393,11 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
     #[test]
     fn reads_timed_song_lyrics() {
         let lrc = "\
-[ar:Joji]
+[ar:Ana Rivers]
 [00:15.20] (Ooh)
 [00:18.50]
-[00:22.125]She'd take the world off my shoulders
-[00:40.00][01:10.00]Cause sometimes I look in her eyes
+[00:22.125]Paper boats along the river
+[00:40.00][01:10.00]Every lamp is burning low
 [00:43.00]
 ";
         let lines: Vec<(f64, f64, String)> = parse_lrc(lrc, 120.0).into_iter().map(|c| (c.start, c.end, c.text)).collect();
@@ -1291,10 +1406,10 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             [
                 (15.2, 18.5, "(Ooh)".into()),
                 // Over 10 s before the 00:40 line: capped at 10 s.
-                (22.125, 32.125, "She'd take the world off my shoulders".into()),
+                (22.125, 32.125, "Paper boats along the river".into()),
                 // Two time tags: same line at 00:40 (ended by the empty 00:43 line) and at 01:10 (capped at 10 s).
-                (40.0, 43.0, "Cause sometimes I look in her eyes".into()),
-                (70.0, 80.0, "Cause sometimes I look in her eyes".into()),
+                (40.0, 43.0, "Every lamp is burning low".into()),
+                (70.0, 80.0, "Every lamp is burning low".into()),
             ]
         );
         let hit = |track: &str, artist: &str| LrcHit {
@@ -1304,19 +1419,54 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             instrumental: Some(false),
             synced: None,
         };
-        assert!(same_song("Joji - Glimpse of Us", &hit("Glimpse of Us", "Joji")));
+        assert!(same_song("Ana Rivers - Paper Boats", &hit("Paper Boats", "Ana Rivers")));
         assert!(!same_song("my trip home", &hit("Home", "X")));
-        assert!(same_song("Glimpse of Us", &hit("Glimpse of Us", "Joji")));
+        assert!(same_song("Paper Boats", &hit("Paper Boats", "Ana Rivers")));
+        assert!(same_song("Ana Rivers Song of the Night", &hit("Song of the Night", "Ana Rivers & Ben Hall")));
     }
 
-    /// Against lrclib.net: `cargo test --lib -- --ignored --nocapture finds_a_songs`.
+    #[test]
+    fn looks_a_music_video_up_by_its_song() {
+        assert_eq!(
+            song_queries("Some Show | “Song of the Night” by Ana Rivers | Music Video"),
+            ["Ana Rivers Song of the Night", "Some Show | “Song of the Night” by Ana Rivers | Music Video"]
+        );
+        assert_eq!(song_queries("Ana Rivers - Paper Boats (Official Video)"), ["Ana Rivers Paper Boats", "Ana Rivers - Paper Boats"]);
+        assert_eq!(
+            song_queries("Ana Rivers ft Ben Hall — Night Drive (from the series Some Show)"),
+            ["Ana Rivers Night Drive", "Ana Rivers ft Ben Hall — Night Drive"]
+        );
+    }
+
+    #[test]
+    fn times_lyrics_by_the_singing() {
+        let line = |start: f64, text: &str| Caption { start, end: start + 3.0, text: text.into() };
+        let lyrics = [line(1.0, "Paper boats along the river carry every name"), line(8.5, "Morning comes and finds the windows open wide"), line(16.0, "Somewhere past the bridges someone hums along"), line(24.0, "Every lamp is burning low tonight")];
+        // whisper, 15 s later (an intro), one word wrong and a line it didn't hear.
+        let heard = [line(16.1, "Paper boats along the river carry every game"), line(23.4, "Morning comes and finds the windows open wide"), line(39.2, "Every lamp is burning low tonight")];
+        let fitted = fit_lyrics(&lyrics, &heard, 300.0).expect("fitted");
+        assert_eq!(fitted.iter().map(|l| (l.start * 10.0).round() / 10.0).collect::<Vec<_>>(), [16.1, 23.4, 30.9, 39.2]);
+        // A video that cuts a chorus's end: the lines after the cut move back, the cut ones go.
+        let lyrics = [line(10.0, "Maybe later we will meet downtown"), line(17.0, "Follow me across the hill"), line(20.0, "You are my quiet summer"), line(25.0, "Round and round the lights go"), line(30.0, "Waiting for the snow to fall")];
+        let heard = [line(9.1, "Maybe later we will meet downtown"), line(16.2, "Round and round the light go"), line(21.3, "Waiting for the snow to fall")];
+        let fitted = fit_lyrics(&lyrics, &heard, 60.0).expect("fitted");
+        assert_eq!(fitted.iter().map(|l| (l.text.as_str(), (l.start * 10.0).round() / 10.0)).collect::<Vec<_>>(), [("Maybe later we will meet downtown", 9.1), ("Round and round the lights go", 16.2), ("Waiting for the snow to fall", 21.3)]);
+        // Another song: nothing fits.
+        assert!(fit_lyrics(&lyrics, &[line(5.0, "Something else entirely here"), line(9.0, "And more words")], 300.0).is_none());
+    }
+
+    /// Against lrclib.net, for a song named on the command line (none is kept in the code):
+    /// `SONG_TITLE="Singer - Song" SONG_LENGTH=200 cargo test --lib -- --ignored --nocapture finds_a_songs`.
     #[tokio::test]
     #[ignore]
     async fn finds_a_songs_lyrics() {
-        let lines = song_lyrics("Joji - Glimpse of Us (Official Video)", 234.03).await.expect("found");
+        let title = std::env::var("SONG_TITLE").expect("SONG_TITLE");
+        let length: f64 = std::env::var("SONG_LENGTH").expect("SONG_LENGTH").parse().expect("seconds");
+        let (lines, same_length) = song_lyrics(&title, length).await.expect("found");
+        println!("same length: {same_length}");
         for c in &lines {
             println!("{:.2}	{:.2}	{}", c.start, c.end, c.text);
         }
-        assert!(lines.len() > 20 && lines[0].text.starts_with("She'd take the world"));
+        assert!(lines.len() > 5);
     }
 }

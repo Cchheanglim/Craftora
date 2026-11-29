@@ -1049,7 +1049,7 @@ mod tests {
     fn giphy_page_link_rewrites_to_direct_gif() {
         assert_eq!(
             rewrite_giphy_url(
-                "https://giphy.com/gifs/anime-kilianimes-cyberpunk-edgerunners-2-bWYLkVeIKxNIhah4yM"
+                "https://giphy.com/gifs/cat-dance-bWYLkVeIKxNIhah4yM"
             ),
             "https://i.giphy.com/bWYLkVeIKxNIhah4yM.gif"
         );
