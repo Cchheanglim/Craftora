@@ -628,7 +628,8 @@ export const deleteSpeechModel = (model: SpeechModelId) => invoke<void>("delete_
 export interface SpeechProgress {
   id: string;
   /** "model": downloading the speech model (first time only); "sound": getting a link's sound. */
-  stage: "model" | "sound" | "listening";
+  /** "sounds": listening again for laughs and sighs (after Turbo or Base). */
+  stage: "model" | "sound" | "listening" | "sounds";
   percent: number;
 }
 /** Captions for each finished piece of the sound (about 5 minutes), before the whole video is done. */

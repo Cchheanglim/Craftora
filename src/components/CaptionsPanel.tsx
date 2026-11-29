@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CAPTIONS, clipEnd, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, TEXT_FONTS, transcript, type Project, type SpeakerLook, type TextFont } from "../project/model";
+import { CAPTIONS, clipEnd, isSoundNote, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, TEXT_FONTS, transcript, type Project, type SpeakerLook, type TextFont } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { CaptionLook } from "../types";
 import { loadFont } from "../lib/fonts";
@@ -27,6 +27,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const withCaptions = project.media.filter((m) => m.captions?.lines.length);
   const speakersShow: SpeakerLook = layout.speakers ?? "colours";
+  const hasSounds = withCaptions.some((m) => m.captions!.lines.some((l) => isSoundNote(l.text)));
   const spoken = withCaptions
     .map((m) => ({ media: m, count: Math.max(0, ...m.captions!.lines.map((l) => l.speaker ?? 0)) }))
     .filter((s) => s.count > 0);
@@ -150,6 +151,19 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
           </fieldset>
           {!oneLine && (
             <Slider id="captions-size" label="Size" min={0.02} max={0.15} step={0.005} value={layout.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={api.checkpoint} onChange={(size) => api.editLive({ type: "layoutCaptions", patch: { size } })} />
+          )}
+          {hasSounds && (
+            <fieldset className="insp__field">
+              <legend>Sounds</legend>
+              <div className="segmented" role="group" aria-label="Sounds">
+                {([[true, "Show"], [false, "Hide"]] as const).map(([on, label]) => (
+                  <button key={label} type="button" aria-pressed={(layout.sounds !== false) === on} onClick={() => api.edit({ type: "layoutCaptions", patch: { sounds: on } })}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="insp__hint">Laughs, giggles, sighs and other sounds a voice makes, like "(laughs)", when the speech model writes them.</p>
+            </fieldset>
           )}
           <p className="insp__meta">Drag the captions on the preview to move them.</p>
         </section>

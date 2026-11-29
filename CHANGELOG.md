@@ -23,6 +23,10 @@
   another person cuts in. In the Captions tab, show them as colours (at first), "- " where the speaker changes, their
   name in front, or not at all (Off). Name each speaker and pick their colour there, or click "Speaker 1" in the
   Transcript. The speaker model is 28 MB and downloads with the speech model.
+- **Laughs and other voice sounds in captions**: when the speech model writes a laugh, giggle, chuckle, sigh, gasp,
+  scream or sob, it shows as its own caption, like "(laughs)", and a Sounds switch in the Captions tab hides them.
+  Music and other noises are still left out, and the same sound said over and over shows once. Medium and Small write
+  these; Large v3 Turbo rarely does.
 - **A Captions tab**: everything about captions in one place, next to Transcript (clicking captions on the preview
   opens it): the Text tool's style presets (Classic, Outline, Bold…), font, colour, edge and size for all captions, or
   for just the line at the playhead ("This line"), the speakers, Add captions to the timeline (moved from the Edit

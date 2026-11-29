@@ -20,6 +20,7 @@ import {
   unmarked,
   transitionLength,
   CAPTIONS,
+  isSoundNote,
   speakerColour,
   spokenText,
   type CaptionLayout,
@@ -539,7 +540,7 @@ function edit(p: Project, action: EditAction): Project {
         lines.forEach((line, i) => {
           const from = Math.max(line.start, clip.in);
           const to = Math.min(line.end, clip.out);
-          if (to - from < 0.05) return;
+          if (to - from < 0.05 || (layout.sounds === false && isSoundNote(line.text))) return;
           added.push(
             newClip({
               id: `${action.trackId}-${added.length}`,
@@ -804,7 +805,7 @@ function edit(p: Project, action: EditAction): Project {
       const layout = { ...(p.captionLayout ?? CAPTIONS), ...action.patch };
       const captions = new Set(p.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
       // How speakers show isn't a clip's; a speaker's colour follows the captions' own.
-      const { speakers: _, ...look } = layout;
+      const { speakers: _, sounds: _s, ...look } = layout;
       const colours = (c: Clip) => p.media.find((m) => m.id === c.mediaId)?.captions?.colours;
       return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)) } : c)) };
     }
