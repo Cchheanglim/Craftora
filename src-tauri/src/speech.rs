@@ -348,11 +348,14 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         }
     };
     let mut captions: Vec<SpokenLine> = Vec::new();
+    // The language whisper found in the speech: left to find it, the sounds pass heard EP10's gaps as Javanese.
+    let mut found: Option<String> = None;
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
         let out = work.join(format!("captions-{n}"));
         whisper_piece(app, (id, "listening"), (&model, Some(chosen.dtw)), (&wav_text, language), &out, card, (from, to, length)).await?;
         let json = std::fs::read_to_string(out.with_extension("json")).map_err(|_| "whisper finished but made no captions.".to_string())?;
+        found = found.or_else(|| heard_language(&json));
         let mut lines = split_turns(without_made_up(from_whisper_json(&json)?, &speech, captions.last().map(|c| c.line.text.as_str())));
         for line in &mut lines {
             fit_to_speech(line, &silences);
@@ -370,6 +373,7 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         report(app, id, "sounds", 0.0);
         let small = self::model(app, id, &MODELS[1]).await?;
         let spans: Vec<(f64, f64)> = captions.iter().map(|c| (c.line.start, c.line.end)).collect();
+        let language = found.as_deref().filter(|_| language == "auto").unwrap_or(language);
         match voice_sounds(app, id, &small, (&wav, language), work, card, &sound_gaps(&spans, &silences, length)).await {
             Ok(notes) => {
                 crate::diag::note(format!("captions: {} sounds between the lines", notes.len()));
@@ -600,6 +604,12 @@ fn kept_stretch(line: &str) -> Option<(f64, f64)> {
     let (_, rest) = line.split_once("Including segment ")?;
     let (from, to) = rest.split_once(": ")?.1.split_once(" (")?.0.split_once(" - ")?;
     Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
+}
+
+/// The language whisper heard ("result": {"language": "en"}), the one it was told when it was told one.
+fn heard_language(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value["result"]["language"].as_str().filter(|l| *l != "auto").map(str::to_string)
 }
 
 #[derive(Deserialize)]
@@ -1083,6 +1093,13 @@ fn lrc_time(tag: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_heard() {
+        assert_eq!(heard_language(r#"{"result": {"language": "en"}, "transcription": []}"#).as_deref(), Some("en"));
+        assert_eq!(heard_language(r#"{"result": {"language": "auto"}}"#), None);
+        assert_eq!(heard_language("not json"), None);
+    }
 
     #[test]
     fn lines_fit_their_words() {

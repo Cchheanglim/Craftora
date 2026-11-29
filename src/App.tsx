@@ -1140,7 +1140,7 @@ export default function App() {
     const unlisten = onSpeechProgress(({ id, stage, percent }) =>
       setCaptioning((all) => ({
         ...all,
-        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? (percent > 0 ? `getting the sound for captions, ${Math.floor(percent)}%` : "getting the sound for captions…") : stage === "sounds" ? `listening for laughs, ${Math.floor(percent)}%` : `making captions, ${Math.floor(percent)}%`,
+        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? (percent > 0 ? `getting the sound for captions, ${Math.floor(percent)}%` : "getting the sound for captions…") : stage === "sounds" ? `finishing captions, ${Math.floor(percent)}%` : `making captions, ${Math.floor(percent)}%`,
       })),
     );
     // Each finished piece (about 5 minutes) shows while the rest is still being made.

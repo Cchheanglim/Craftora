@@ -59,10 +59,10 @@ export function setCaptionsModel(model: SpeechModelId) {
 
 /** What each speech model is like, for picking one (measured on 100 s of sound, speech.rs). */
 export const SPEECH_MODEL_INFO: Record<SpeechModelId, { name: string; advice: string }> = {
-  base: { name: "Base", advice: "Quick on any PC. Makes more mistakes with accents, noise and languages other than English. Laughs and sighs come from a second listen, which downloads Small (190 MB)." },
+  base: { name: "Base", advice: "Quick on any PC. Makes more mistakes with accents, noise and languages other than English." },
   small: { name: "Small", advice: "Better words, still quick with a graphics card. About 3 times slower than Base on the processor alone." },
-  medium: { name: "Medium", advice: "Fewer mistakes again, and writes laughs, giggles and sighs, like \"(laughs)\". Slow without a graphics card." },
-  turbo: { name: "Large v3 Turbo", advice: "The best words, in the most languages, and laughs, giggles and sighs too (heard in a quick second listen). Needs a graphics card: on the processor alone it's very slow." },
+  medium: { name: "Medium", advice: "Fewer mistakes again. Slow without a graphics card." },
+  turbo: { name: "Large v3 Turbo", advice: "The best words, in the most languages. Needs a graphics card: on the processor alone it's very slow." },
 };
 
 /** Languages whisper can be told the sound is in (codes it takes); "auto" lets it find out. */

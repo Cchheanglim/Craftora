@@ -306,7 +306,7 @@ test("speakers show as colours, a dash where the speaker changes, a name in fron
   expect(p.clips.find((c) => c.trackId === "cap")).not.toHaveProperty("speakers");
 });
 
-test("a voice's sounds show as captions unless they're hidden", async () => {
+test("a voice's sounds show as captions", async () => {
   const { withShownCaptions } = await import("../src/project/actions");
   const lines = [
     { start: 1, end: 2, text: "Stop it!" },
@@ -317,8 +317,6 @@ test("a voice's sounds show as captions unless they're hidden", async () => {
   p = applyEdit(p, { type: "addClip", clipId: "c", mediaId: media.id, at: 0 });
   const shown = () => withShownCaptions(p).clips.filter((c) => c.text).map((c) => c.text);
   expect(shown()).toEqual(["Stop it!", "(giggles)"]);
-  p = applyEdit(p, { type: "layoutCaptions", patch: { sounds: false } });
-  expect(shown()).toEqual(["Stop it!"]);
 });
 
 test("one caption line can have its own font and look, over the captions' look", async () => {

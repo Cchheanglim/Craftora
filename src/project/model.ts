@@ -431,12 +431,7 @@ export interface CaptionLayout {
   /** Captions made from the sound: each speaker in a colour of their own ("colours", when absent), "- " where the
    * speaker changes, their name in front, or plain captions ("off"). */
   speakers?: SpeakerLook;
-  /** A voice's sounds made from the sound ("(laughs)", "(sighs)") as captions; shown unless false. */
-  sounds?: boolean;
 }
-
-/** A caption that's a voice's sound, not words: "(laughs)" (speech.rs `sound_notes`). */
-export const isSoundNote = (text: string) => /^\(.*\)$/.test(text.trim());
 
 export const CAPTIONS: CaptionLayout = { x: 0.5, y: 0.9, size: 0.055 };
 
