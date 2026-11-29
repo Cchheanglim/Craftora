@@ -101,6 +101,32 @@
   color: var(--text);
 }
 
+/* A turn's speaker, above its first line: their caption colour, a button to name them. */
+.transcript__speaker,
+.transcript__speaker-input {
+  display: block;
+  margin-bottom: 2px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.transcript__speaker {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: text;
+}
+
+.transcript__speaker:hover {
+  text-decoration: underline;
+}
+
+.transcript__speaker-input {
+  width: 100%;
+  max-width: 200px;
+  padding: 2px 6px;
+}
+
 .transcript__time {
   flex-shrink: 0;
   align-self: flex-start;

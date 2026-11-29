@@ -19,6 +19,12 @@
   music stay in. Sound notes like "*Gasp*" no longer become captions. Short bits like "First," or "scratches." are no
   longer left on a line of their own, a link's sound shows how far its download has got, and a downloaded speech
   model is checked before it's used, and picks up where it stopped if the connection drops.
+- **Captions know who is speaking**: captions made from the sound tell the voices apart, and a line is cut where
+  another person cuts in. Show it as you like, each on or off in the Captions panel: a colour per speaker (on at
+  first), "- " where the speaker changes, or the speaker's name in front. Name the speakers in the Transcript (click
+  "Speaker 1"). The speaker model is 28 MB and downloads with the speech model.
+- **Caption fonts work**: a font picked for the captions now downloads and shows (they used to stay in Segoe UI), and
+  the Captions panel has the same font list as the Text tool, each font shown in its own look.
 - **Pick the speech model and the language**: the first time you make captions from the sound, Craftora shows the four
   speech models (Base, Small, Medium, Large v3 Turbo) with what each is good at and marks the one that suits your PC.
   Change it later in Settings, Preferences, where you can also delete models you no longer use. A language list beside

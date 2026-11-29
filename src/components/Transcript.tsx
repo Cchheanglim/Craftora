@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { cutRanges, findSaid, transcript, wordsOf, type Project } from "../project/model";
+import { CAPTIONS, cutRanges, findSaid, speakerColour, speakerName, transcript, wordsOf, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
@@ -167,6 +167,20 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
   /** The line being retyped (its id), and its text so far. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  /** The speaker being renamed (its media and number), and the name so far. */
+  const [naming, setNaming] = useState<{ mediaId: string; speaker: number } | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const namesOf = (mediaId?: string) => project.media.find((m) => m.id === mediaId)?.captions?.speakers;
+  const rename = () => {
+    const media = project.media.find((m) => m.id === naming?.mediaId);
+    if (naming && media?.captions) {
+      const names = [...(media.captions.speakers ?? [])];
+      while (names.length < naming.speaker) names.push("");
+      names[naming.speaker - 1] = nameDraft.trim();
+      api.refreshMedia(media.id, { captions: { ...media.captions, speakers: names } });
+    }
+    setNaming(null);
+  };
   const cancelled = useRef(false);
   const listRef = useRef<HTMLOListElement>(null);
   const currentRef = useRef<HTMLLIElement>(null);
@@ -372,6 +386,37 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
               ) : (
                 <>
                   <span className="transcript__text">
+                    {/* Who speaks, where the speaker changes: click to name them. */}
+                    {line.speaker && line.mediaId && line.speaker !== lines[i - 1]?.speaker &&
+                      (naming?.mediaId === line.mediaId && naming.speaker === line.speaker ? (
+                        <input
+                          className="field transcript__speaker-input"
+                          aria-label={`Name for ${speakerName(namesOf(line.mediaId), line.speaker)}`}
+                          autoFocus
+                          value={nameDraft}
+                          onChange={(e) => setNameDraft(e.target.value)}
+                          onBlur={rename}
+                          onMouseUp={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Escape") setNaming(null);
+                            if (e.key === "Enter") e.currentTarget.blur();
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="transcript__speaker"
+                          style={{ color: speakerColour({ ...(project.captionLayout ?? CAPTIONS), speakerColours: true }, line.speaker) }}
+                          onMouseUp={(e) => e.stopPropagation()}
+                          onClick={() => {
+                            setNameDraft(namesOf(line.mediaId)?.[line.speaker! - 1] ?? "");
+                            setNaming({ mediaId: line.mediaId!, speaker: line.speaker! });
+                          }}
+                        >
+                          {speakerName(namesOf(line.mediaId), line.speaker)}
+                        </button>
+                      ))}
                     {words[i].map((w, j) => kept(i, j) && (
                       <span
                         key={j}

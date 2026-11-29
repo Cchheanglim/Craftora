@@ -772,8 +772,11 @@ export function CaptionStyle({
   onCheckpoint,
   onSaveSrt,
   onOpenCaptions,
+  speakers,
 }: {
   layout: CaptionLayout;
+  /** Some captions know who says them (made from the sound): their speaker switches show. */
+  speakers?: boolean;
   /** `live` skips the undo step (use after `onCheckpoint`). */
   onChange: (patch: Partial<CaptionLayout>, live?: boolean) => void;
   onCheckpoint: () => void;
@@ -789,6 +792,25 @@ export function CaptionStyle({
       </header>
       <p className="insp__meta">Changes every caption. Drag them on the preview to move them.</p>
       <Slider id="captions-size" label="Size" min={0.02} max={0.15} step={0.005} value={layout.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
+      {speakers && (
+        <fieldset className="insp__field">
+          <legend>Speakers</legend>
+          <div className="segmented" role="group" aria-label="Speakers">
+            {(
+              [
+                ["speakerColours", "Colours", layout.speakerColours !== false],
+                ["speakerDash", "Dash", Boolean(layout.speakerDash)],
+                ["speakerNames", "Names", Boolean(layout.speakerNames)],
+              ] as const
+            ).map(([key, label, on]) => (
+              <button key={key} type="button" aria-pressed={on} onClick={() => onChange({ [key]: !on })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="insp__hint">A colour per speaker, "- " where the speaker changes, or their name in front. Rename them in the Transcript.</p>
+        </fieldset>
+      )}
       <TextLook look={layout} onChange={onChange} onCheckpoint={onCheckpoint} />
       {onSaveSrt && (
         <button type="button" className="btn btn--secondary" onClick={onSaveSrt} title="For YouTube and video players: the captions as a file next to the video">

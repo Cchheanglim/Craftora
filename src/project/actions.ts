@@ -20,6 +20,8 @@ import {
   unmarked,
   transitionLength,
   CAPTIONS,
+  speakerColour,
+  spokenText,
   type CaptionLayout,
   type Clip,
   type MediaItem,
@@ -523,17 +525,18 @@ function edit(p: Project, action: EditAction): Project {
     }
 
     case "addCaptions": {
-      const lines = captionLines(p.media.find((m) => m.id === action.mediaId)?.captions?.lines ?? []);
+      const captions = p.media.find((m) => m.id === action.mediaId)?.captions;
+      const lines = captionLines(captions?.lines ?? []);
       // shortcut: reversed clips get no captions; map them backwards if anyone reverses captioned clips.
       const clips = p.clips.filter((c) => c.mediaId === action.mediaId && !c.reverse);
       if (lines.length === 0 || clips.length === 0 || p.tracks.some((t) => t.id === action.trackId)) return p;
       const layout = p.captionLayout ?? CAPTIONS;
       const added: Clip[] = [];
       for (const clip of clips) {
-        for (const line of lines) {
+        lines.forEach((line, i) => {
           const from = Math.max(line.start, clip.in);
           const to = Math.min(line.end, clip.out);
-          if (to - from < 0.05) continue;
+          if (to - from < 0.05) return;
           added.push(
             newClip({
               id: `${action.trackId}-${added.length}`,
@@ -541,8 +544,9 @@ function edit(p: Project, action: EditAction): Project {
               start: round(clip.start + (from - clip.in) / clip.speed),
               in: 0,
               out: round((to - from) / clip.speed),
-              text: line.text,
-              color: layout.color ?? "#ffffff",
+              text: spokenText(line.text, layout, captions?.speakers, line.speaker, lines[i - 1]?.speaker),
+              color: speakerColour(layout, line.speaker),
+              speaker: line.speaker,
               font: layout.font,
               edge: layout.edge,
               size: layout.size,
@@ -550,7 +554,7 @@ function edit(p: Project, action: EditAction): Project {
               y: layout.y,
             }),
           );
-        }
+        });
       }
       if (added.length === 0) return p;
       const { project } = withTrack(p, false, action.trackId);
@@ -794,7 +798,9 @@ function edit(p: Project, action: EditAction): Project {
     case "layoutCaptions": {
       const layout = { ...(p.captionLayout ?? CAPTIONS), ...action.patch };
       const captions = new Set(p.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
-      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...layout } : c)) };
+      // The speaker switches aren't a clip's; a speaker's colour follows the captions' own.
+      const { speakerColours: _c, speakerDash: _d, speakerNames: _n, ...look } = layout;
+      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker) } : c)) };
     }
 
     case "editCaptions": {

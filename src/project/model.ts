@@ -97,6 +97,8 @@ export interface MediaItem {
     wordTimed?: boolean;
     /** Made from the sound with a line per sentence or pause, each timed by its own words (speech.rs `from_whisper_json`). */
     bySentence?: boolean;
+    /** Names given to its speakers (`Caption.speaker` 1 is the first); "Speaker 1"… where none is given. */
+    speakers?: string[];
   };
 }
 
@@ -281,6 +283,8 @@ export interface Clip {
   font?: TextFont;
   /** What keeps text readable over the picture: an outline or a dark box; a soft shadow when absent. */
   edge?: TextEdge;
+  /** A caption's speaker (`Caption.speaker`), for its colour when the captions' look changes. */
+  speaker?: number;
   /** Text style presets: the edge's colour (#rrggbb; a see-through black when absent) and its strength (thicker outline,
    * longer shadow; 1 when absent). Absent both, text draws exactly as before them. */
   edgeColor?: string;
@@ -419,9 +423,36 @@ export interface CaptionLayout {
   color?: string;
   font?: TextFont;
   edge?: TextEdge;
+  /** Captions made from the sound: each speaker in a colour of their own (on unless turned off), "- " where the
+   * speaker changes, or their name in front. */
+  speakerColours?: boolean;
+  speakerDash?: boolean;
+  speakerNames?: boolean;
 }
 
 export const CAPTIONS: CaptionLayout = { x: 0.5, y: 0.9, size: 0.055 };
+
+/** Colours for speakers after the first (who keeps the captions' own colour), as TV subtitles use them. */
+export const SPEAKER_COLOURS = ["#ffd400", "#5ce1ff", "#7dff8a", "#ff9ad5", "#ffa64d", "#c9a4ff"];
+
+export const speakerName = (names: string[] | undefined, speaker: number) => names?.[speaker - 1]?.trim() || `Speaker ${speaker}`;
+
+/** A caption's colour: its speaker's when "Colour per speaker" is on (the default), else the captions' own. */
+export function speakerColour(layout: CaptionLayout, speaker?: number): string {
+  const own = layout.color ?? "#ffffff";
+  if (layout.speakerColours === false || !speaker || speaker === 1) return own;
+  const others = SPEAKER_COLOURS.filter((c) => c !== own.toLowerCase());
+  return others[(speaker - 2) % others.length];
+}
+
+/** A caption's text with its speaker shown as the captions' look asks: "Capri: …" (Name in front), or "- …" where the
+ * speaker changes from the line before (Dash at each turn). */
+export function spokenText(text: string, layout: CaptionLayout, names: string[] | undefined, speaker?: number, before?: number): string {
+  if (!speaker) return text;
+  if (layout.speakerNames) return `${speakerName(names, speaker)}: ${text}`;
+  if (layout.speakerDash && before && before !== speaker) return `- ${text}`;
+  return text;
+}
 
 /** Shortest clip a trim or split may leave, in seconds. */
 export const MIN_CLIP = 0.2;
@@ -783,7 +814,7 @@ export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption
     let start = line.start;
     return pieces.map((text) => {
       const end = start + ((line.end - line.start) * text.length) / total;
-      const piece = { start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000, text };
+      const piece = { ...line, start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000, text };
       start = end;
       return piece;
     });
@@ -831,6 +862,9 @@ export interface TranscriptLine {
   mediaStart: number;
   mediaEnd: number;
   text: string;
+  mediaId?: string;
+  /** Who says it (`Caption.speaker`). */
+  speaker?: number;
 }
 
 /** What's said on the timeline, in order, from the captions of every clip that has them. */
@@ -851,7 +885,7 @@ export function transcript(p: Project): TranscriptLine[] {
       if (seen.has(key)) continue;
       seen.add(key);
       const end = Math.round((clip.start + (to - clip.in) / clip.speed) * 1000) / 1000;
-      lines.push({ id: `${clip.id}@${from}`, clipId: clip.id, start, end, mediaStart: piece.start, mediaEnd: piece.end, text: piece.text });
+      lines.push({ id: `${clip.id}@${from}`, clipId: clip.id, start, end, mediaStart: piece.start, mediaEnd: piece.end, text: piece.text, mediaId: clip.mediaId, speaker: piece.speaker });
     }
   }
   return lines.sort((a, b) => a.start - b.start);

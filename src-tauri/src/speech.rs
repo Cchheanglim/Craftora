@@ -52,6 +52,27 @@ const VAD: SpeechModel = SpeechModel {
     dtw: "",
 };
 
+/// Tells the speakers apart (`speakers.rs`): 3D-Speaker CAM++, trained on Chinese and English voices (Apache 2.0).
+/// Downloaded with the first speech model.
+const SPEAKER: SpeechModel = SpeechModel {
+    id: "speaker",
+    repo: "csukuangfj/speaker-embedding-models",
+    file: "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    bytes: 28_281_165,
+    sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+    dtw: "",
+};
+
+/// A caption line made from the sound, and who says it: 1 for the first voice heard, 2 for the next… (none when the
+/// speakers couldn't be told apart, or for a song's lyrics).
+#[derive(Serialize, Clone)]
+pub struct SpokenLine {
+    #[serde(flatten)]
+    line: Caption,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker: Option<u32>,
+}
+
 fn speech_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("speech"))
 }
@@ -63,7 +84,7 @@ fn known_model(id: &str) -> Result<&'static SpeechModel, String> {
 #[derive(Serialize, Clone)]
 struct Lines<'a> {
     id: &'a str,
-    lines: &'a [Caption],
+    lines: &'a [SpokenLine],
 }
 
 #[derive(Serialize, Clone)]
@@ -156,7 +177,7 @@ pub async fn make_captions(
     gpu: bool,
     model: Option<String>,
     language: Option<String>,
-) -> Result<Vec<Caption>, String> {
+) -> Result<Vec<SpokenLine>, String> {
     check_id(&id)?;
     let file = if local {
         let path = normalize(Path::new(&source))?;
@@ -251,7 +272,8 @@ pub async fn download_speech_model(app: AppHandle, id: String, model: String) ->
     let chosen = known_model(&model)?;
     cancellable(&id.clone(), async move {
         self::model(&app, &id, chosen).await?;
-        self::model(&app, &id, &VAD).await.map(|_| ())
+        self::model(&app, &id, &VAD).await?;
+        self::model(&app, &id, &SPEAKER).await.map(|_| ())
     })
     .await
 }
@@ -273,7 +295,7 @@ fn recommended(gpu: bool, cards: Cards) -> &'static SpeechModel {
     }
 }
 
-async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>) -> Result<Vec<Caption>, String> {
+async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>) -> Result<Vec<SpokenLine>, String> {
     // Reading a long file's sound takes a while too, so it's said for files as well as links.
     report(app, id, "sound", 0.0);
     let (input, title) = match file {
@@ -311,21 +333,48 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     {
         crate::diag::note("captions: song lyrics found");
         report(app, id, "listening", 100.0);
-        return Ok(lines);
+        return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
     }
     let model = model(app, id, chosen).await?;
     let vad = self::model(app, id, &VAD).await?;
     let speech = speech_stretches(app, &model, &vad, &wav_text).await;
-    let mut captions: Vec<Caption> = Vec::new();
+    // Captions still come when the speakers can't be told apart, just without who says them.
+    let mut speakers = match self::model(app, id, &SPEAKER).await.and_then(|path| crate::speakers::Speakers::new(app, &path)) {
+        Ok(speakers) => Some(speakers),
+        Err(e) => {
+            crate::diag::note(format!("captions: no speakers ({e})"));
+            None
+        }
+    };
+    let mut captions: Vec<SpokenLine> = Vec::new();
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
         let out = work.join(format!("captions-{n}"));
         whisper_piece(app, id, (&model, chosen.dtw), (&wav_text, language), &out, card, (from, to, length)).await?;
         let json = std::fs::read_to_string(out.with_extension("json")).map_err(|_| "whisper finished but made no captions.".to_string())?;
-        let mut lines = without_made_up(from_whisper_json(&json)?, &speech, captions.last().map(|c| c.text.as_str()));
+        let mut lines = split_turns(without_made_up(from_whisper_json(&json)?, &speech, captions.last().map(|c| c.line.text.as_str())));
         for line in &mut lines {
             fit_to_speech(line, &silences);
         }
+        let who = match speakers.take() {
+            Some(mut found) => {
+                // Seconds of work for a long piece: off the async threads.
+                let (spans, wav) = (lines.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(), wav.clone());
+                let (found, who) = tauri::async_runtime::spawn_blocking(move || {
+                    let who = found.label(&wav, &spans);
+                    (found, who)
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                speakers = Some(found);
+                who.unwrap_or_else(|e| {
+                    crate::diag::note(format!("captions: speakers failed ({e})"));
+                    Vec::new()
+                })
+            }
+            None => Vec::new(),
+        };
+        let lines: Vec<SpokenLine> = lines.into_iter().enumerate().map(|(i, line)| SpokenLine { line, speaker: who.get(i).copied().filter(|&n| n > 0) }).collect();
         // Each piece's lines go to the editor as soon as it's done: a long video's captions fill in as they're made.
         if n + 1 < all.len() {
             let _ = app.emit("speech-lines", Lines { id, lines: &lines });
@@ -334,10 +383,29 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     }
     // A line at the end of one piece mustn't overlap the first of the next.
     for i in 1..captions.len() {
-        let next = captions[i].start;
-        captions[i - 1].end = captions[i - 1].end.min(next).max(captions[i - 1].start);
+        let next = captions[i].line.start;
+        let before = &mut captions[i - 1].line;
+        before.end = before.end.min(next).max(before.start);
     }
     Ok(captions)
+}
+
+/// whisper marks a second speaker in a line with " - " ("How could you-- - Shut up!") and may start a line with "- ":
+/// the dashes go (the editor adds its own), and the line is cut there, each part timed by its share of the letters.
+fn split_turns(lines: Vec<Caption>) -> Vec<Caption> {
+    let mut out = Vec::new();
+    for line in lines {
+        let text = line.text.strip_prefix("- ").unwrap_or(&line.text);
+        let parts: Vec<&str> = text.split(" - ").map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
+        let letters = parts.iter().map(|p| p.chars().count()).sum::<usize>().max(1) as f64;
+        let mut at = line.start;
+        for part in parts {
+            let end = at + (line.end - line.start) * part.chars().count() as f64 / letters;
+            out.push(Caption { start: at, end, text: part.to_string() });
+            at = end;
+        }
+    }
+    out
 }
 
 /// Where a long sound is cut into pieces of about 5 minutes, so their captions show while the rest is made: in the
@@ -914,6 +982,17 @@ whisper_vad: Including segment 1: 16.03 - 17.31 (duration: 1.28)
 whisper_vad: Reduced audio from 1600000 to 345440 samples";
         let kept: Vec<(f64, f64)> = log.lines().filter_map(kept_stretch).collect();
         assert_eq!(kept, [(15.2, 15.84), (16.03, 17.31)]);
+    }
+
+    #[test]
+    fn cuts_a_line_where_whisper_marks_another_speaker() {
+        let lines = split_turns(vec![
+            Caption { start: 0.0, end: 4.0, text: "How could you-- - Shut up!".into() },
+            Caption { start: 5.0, end: 6.0, text: "- Of course I am!".into() },
+            Caption { start: 7.0, end: 8.0, text: "A well-known place - you know?".into() },
+        ]);
+        let got: Vec<(f64, f64, &str)> = lines.iter().map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text.as_str())).collect();
+        assert_eq!(got, [(0.0, 2.61, "How could you--"), (2.61, 4.0, "Shut up!"), (5.0, 6.0, "Of course I am!"), (7.0, 7.67, "A well-known place"), (7.67, 8.0, "you know?")]);
     }
 
     #[test]
