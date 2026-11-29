@@ -14,10 +14,11 @@
 
 **Fixed**
 
-- **Captions made from the sound are much better**: Craftora now listens only where someone is speaking, so it no
-  longer writes made-up lines over music or silence ("Thank you for watching."). Short bits like "First," or
-  "scratches." are no longer left on a line of their own, a link's sound shows how far its download has got, and a
-  downloaded speech model is checked before it's used. Captions also come quicker on videos with a lot of music.
+- **Captions made from the sound are much better**: lines whisper makes up over music or silence ("Thank you for
+  watching.", "Transcription by CastingWords", a word repeated over and over) are left out, while lines shouted over
+  music stay in. Sound notes like "*Gasp*" no longer become captions. Short bits like "First," or "scratches." are no
+  longer left on a line of their own, a link's sound shows how far its download has got, and a downloaded speech
+  model is checked before it's used, and picks up where it stopped if the connection drops.
 - **Pick the speech model and the language**: the first time you make captions from the sound, Craftora shows the four
   speech models (Base, Small, Medium, Large v3 Turbo) with what each is good at and marks the one that suits your PC.
   Change it later in Settings, Preferences, where you can also delete models you no longer use. A language list beside

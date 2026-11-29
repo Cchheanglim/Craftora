@@ -315,20 +315,14 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     }
     let model = model(app, id, chosen).await?;
     let vad = self::model(app, id, &VAD).await?;
+    let speech = speech_stretches(app, &model, &vad, &wav_text).await;
     let mut captions: Vec<Caption> = Vec::new();
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
-        // Its own file: with `--vad` whisper's `-ot` counts in the speech it kept, not in the sound.
-        let piece = work.join(format!("piece-{n}.wav")).to_string_lossy().into_owned();
-        let (start, span) = (format!("{from:.3}"), format!("{:.3}", to - from));
-        let cut = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-ss", &start, "-t", &span, "-i", &wav_text, "-c", "copy", &piece]).await?;
-        if !cut.status.success() {
-            return Err("Craftora couldn't read this video's sound.".into());
-        }
         let out = work.join(format!("captions-{n}"));
-        let heard = whisper_piece(app, id, (&model, chosen.dtw, &vad), (&piece, language), &out, card, (from, to, length)).await?;
+        whisper_piece(app, id, (&model, chosen.dtw), (&wav_text, language), &out, card, (from, to, length)).await?;
         let json = std::fs::read_to_string(out.with_extension("json")).map_err(|_| "whisper finished but made no captions.".to_string())?;
-        let mut lines = from_whisper_json(&json, &heard, from)?;
+        let mut lines = without_made_up(from_whisper_json(&json)?, &speech, captions.last().map(|c| c.text.as_str()));
         for line in &mut lines {
             fit_to_speech(line, &silences);
         }
@@ -362,25 +356,24 @@ fn pieces(length: f64, silences: &[(f64, f64)]) -> Vec<(f64, f64)> {
     cuts.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
-/// Runs whisper on a piece of the sound (`from`–`to` seconds of it), writing `out`.json; progress is reported for the
-/// whole sound. Gives the stretches of the piece its voice detection kept (`heard_at`).
+/// Runs whisper on `from`–`to` seconds of the sound, writing `out`.json; progress is reported for the whole sound.
 async fn whisper_piece(
     app: &AppHandle,
     id: &str,
-    (model, dtw, vad): (&Path, &str, &Path),
+    (model, dtw): (&Path, &str),
     (wav, language): (&str, &str),
     out: &Path,
     card: Option<u32>,
     (from, to, length): (f64, f64, f64),
-) -> Result<Vec<(f64, f64)>, String> {
+) -> Result<(), String> {
     // Half the processor: fetching, the preview and exports stay quick while captions are made.
     let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8)).to_string();
-    let (model, vad, out) = (model.to_string_lossy().into_owned(), vad.to_string_lossy().into_owned(), out.to_string_lossy().into_owned());
+    let (model, out) = (model.to_string_lossy().into_owned(), out.to_string_lossy().into_owned());
+    let (offset, duration) = (((from * 1000.0) as u64).to_string(), (((to - from) * 1000.0).ceil() as u64).to_string());
     // `-dtw` times each word (`from_whisper_json`; it needs flash attention off), measured 0.1–0.25 s from the
-    // speech even under music. `-vp 200`: with the default 30 ms the voice detection cut "The" off "The weather".
-    // `-vsd 500`: cut at every 0.1 s pause, Small lost its punctuation and words ("long trunks, and that's cool").
+    // speech even under music. No `--vad`: on an anime episode it threw away half the lines, shouted over music.
     let device = card.map(|n| n.to_string());
-    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "--vad", "-vm", &vad, "-vp", "200", "-vsd", "500", "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
+    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "-ot", &offset, "-d", &duration, "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
     match &device {
         // `-mc 0` (no earlier text carried into the next 30 s): on the graphics card whisper otherwise looped and wrote
         // 3 lines for a 12-minute film. On the processor it isn't needed and it lost lines (23 of 76 against 19).
@@ -392,7 +385,7 @@ async fn whisper_piece(
         .spawn()
         .map_err(|e| format!("Couldn't start whisper: {e}"))?;
     let _tied = crate::engine::tie(child.pid());
-    let (mut last_line, mut heard, mut code) = (String::new(), Vec::new(), None);
+    let (mut last_line, mut code) = (String::new(), None);
     while let Some(event) = rx.recv().await {
         match event {
             CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
@@ -402,8 +395,6 @@ async fn whisper_piece(
                     // "whisper_print_progress_callback: progress =  45%"
                     if let Some(percent) = line.split("progress =").nth(1).and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
                         report(app, id, "listening", ((from + (to - from) * percent / 100.0) / length.max(1.0) * 100.0).min(100.0));
-                    } else if let Some(stretch) = kept_stretch(line) {
-                        heard.push(stretch);
                     } else {
                         line.clone_into(&mut last_line);
                     }
@@ -416,7 +407,18 @@ async fn whisper_piece(
     if code != Some(0) {
         return Err(format!("Making captions failed: {last_line}"));
     }
-    Ok(heard)
+    Ok(())
+}
+
+/// Where someone seems to be speaking: whisper's voice detection alone (`-d 10` ends the listening at once; 6 s for a
+/// 30-minute episode). Only a hint for `without_made_up`: it missed a third of that episode's shouted lines even at 0.15.
+async fn speech_stretches(app: &AppHandle, model: &Path, vad: &Path, wav: &str) -> Vec<(f64, f64)> {
+    let (model, vad) = (model.to_string_lossy(), vad.to_string_lossy());
+    let args = ["-m", &model, "-f", wav, "-ng", "-d", "10", "--vad", "-vm", &vad, "-vp", "200", "-vsd", "500", "-vt", "0.15"];
+    match run_to_end(app, WHISPER, &args).await {
+        Ok(output) => [output.stderr, output.stdout].iter().flat_map(|o| String::from_utf8_lossy(o).lines().filter_map(kept_stretch).collect::<Vec<_>>()).collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// A stretch whisper's voice detection kept: "whisper_vad: Including segment 3: 18.79 - 19.49 (duration: 0.70)".
@@ -424,21 +426,6 @@ fn kept_stretch(line: &str) -> Option<(f64, f64)> {
     let (_, rest) = line.split_once("Including segment ")?;
     let (from, to) = rest.split_once(": ")?.1.split_once(" (")?.0.split_once(" - ")?;
     Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
-}
-
-/// Where a time in what whisper heard falls in its piece of sound. With `--vad` it hears only the `kept` stretches,
-/// one after another with 0.1 s of silence between (measured: 13 stretches of 20.39 s made 21.59 s), and times its
-/// words in that; its segment times are moved back, its word times aren't. No stretches: the same time.
-fn heard_at(time: f64, kept: &[(f64, f64)]) -> f64 {
-    const GAP: f64 = 0.1;
-    let mut heard = 0.0;
-    for &(from, to) in kept {
-        if time < heard + (to - from) + GAP {
-            return from + (time - heard).clamp(0.0, to - from);
-        }
-        heard += to - from + GAP;
-    }
-    kept.last().map_or(time, |last| last.1)
 }
 
 #[derive(Deserialize)]
@@ -469,8 +456,7 @@ struct WhisperToken {
 /// whisper's full JSON (`-ojf` with `-dtw`) as caption lines, each timed by when its own words are said. A whisper
 /// segment can hold several sentences (measured: up to 25 s); shown whole, the editor cut it by letter count and its
 /// later sentences showed seconds early. So a line ends at a sentence's end, a pause, or 80 letters.
-/// `kept` and `from` place its times in the whole sound (`heard_at`, the piece's start).
-fn from_whisper_json(json: &str, kept: &[(f64, f64)], from: f64) -> Result<Vec<Caption>, String> {
+fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     // Measured: a word is timed 0.1–0.25 s after it starts; a drawn-out one ("Soooo") about halfway through.
     const LEAD: f64 = 0.2;
     // After the last word's time: the rest of it, and a moment more (unless the next line starts).
@@ -496,7 +482,7 @@ fn from_whisper_json(json: &str, kept: &[(f64, f64)], from: f64) -> Result<Vec<C
             if inside {
                 continue;
             }
-            let at = (token.t_dtw >= 0 && token.text.chars().any(char::is_alphanumeric)).then(|| from + heard_at(token.t_dtw as f64 / 100.0, kept));
+            let at = (token.t_dtw >= 0 && token.text.chars().any(char::is_alphanumeric)).then_some(token.t_dtw as f64 / 100.0);
             let new_line = match (groups.last(), at) {
                 (None, _) => true,
                 (Some(line), Some(at)) if starts_word(&token.text) => {
@@ -525,7 +511,7 @@ fn from_whisper_json(json: &str, kept: &[(f64, f64)], from: f64) -> Result<Vec<C
             let next = groups.get(i + 1).and_then(|g| g.iter().find_map(|p| p.1));
             let (start, end) = match (times.first(), times.last()) {
                 (Some(first), Some(last)) => ((first - LEAD).max(0.0), next.map_or(last + TAIL, |n| (last + TAIL).min(n - LEAD))),
-                _ => (from + segment.offsets.from as f64 / 1000.0, from + segment.offsets.to as f64 / 1000.0),
+                _ => (segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0),
             };
             lines.push(Caption { start, end: end.max(start + 0.3), text });
         }
@@ -572,7 +558,7 @@ fn starts_word(text: &str) -> bool {
     (text.starts_with(char::is_whitespace) && text.chars().any(char::is_alphanumeric)) || text.chars().next().is_some_and(unspaced)
 }
 
-/// Text without whisper's sound tags ("[Music]", "(laughs)", "♪"): the small model calls cries and groans music.
+/// Text without whisper's sound tags ("[Music]", "(laughs)", "*Gasp*", "♪"): the small model calls cries and groans music.
 fn without_sound_tags(text: &str) -> String {
     let mut kept = String::new();
     let mut close = None;
@@ -581,12 +567,52 @@ fn without_sound_tags(text: &str) -> String {
             Some(end) if c == end => close = None,
             Some(_) => {}
             None if c == '[' => close = Some(']'),
+            None if c == '*' => close = Some('*'),
             None if c == '(' => close = Some(')'),
             None if !matches!(c, '♪' | '♫' | '♬' | '♩') => kept.push(c),
             None => {}
         }
     }
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Lines whisper makes up where no one speaks (found on an anime episode and over music): a stock phrase ("Thank you.",
+/// "Transcription by CastingWords"), a word looping ("drip, drip, drip…"), or the line before said again (one line 8
+/// times, 2 s apart). Only outside `speech`, so a real "Thank you." in a scene stays. `before`: the line before these.
+fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&str>) -> Vec<Caption> {
+    const STOCK: [&str; 11] = [
+        "thank you",
+        "thank you very much",
+        "thank you for watching",
+        "thanks for watching",
+        "thank you so much for watching",
+        "please subscribe",
+        "subscribe",
+        "you",
+        "bye",
+        "transcription by castingwords",
+        "subtitles by the amara org community",
+    ];
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(String::from).collect()
+    };
+    let mut last = before.map(words).unwrap_or_default();
+    let mut kept = Vec::new();
+    for line in lines {
+        let said = words(&line.text);
+        let longest_run = said.chunk_by(|a, b| a == b).map(<[String]>::len).max().unwrap_or(0);
+        let distinct = said.iter().collect::<std::collections::BTreeSet<_>>().len();
+        let looping = longest_run >= 5 || (said.len() >= 8 && distinct * 4 <= said.len());
+        let echo = said.len() >= 3 && last.len() >= 3 && said[said.len() - 3..] == last[last.len() - 3..];
+        let heard: f64 = speech.iter().map(|&(a, b)| (b.min(line.end) - a.max(line.start)).max(0.0)).sum();
+        let outside = heard < 0.2 * (line.end - line.start);
+        let made_up = outside && (STOCK.contains(&said.join(" ").as_str()) || looping || echo);
+        last = said;
+        if !made_up {
+            kept.push(line);
+        }
+    }
+    kept
 }
 
 /// Trims a line to the sound inside it. whisper starts a line where the last one ended and ends it
@@ -882,16 +908,35 @@ mod tests {
     }
 
     #[test]
-    fn places_words_heard_through_voice_detection() {
+    fn reads_where_someone_speaks() {
         let log = "whisper_vad: Including segment 0: 15.20 - 15.84 (duration: 0.64)
 whisper_vad: Including segment 1: 16.03 - 17.31 (duration: 1.28)
 whisper_vad: Reduced audio from 1600000 to 345440 samples";
         let kept: Vec<(f64, f64)> = log.lines().filter_map(kept_stretch).collect();
         assert_eq!(kept, [(15.2, 15.84), (16.03, 17.31)]);
-        // In the first stretch, in the silence after it, in the second, past the end; nothing kept: unchanged.
-        let at = [0.3, 0.7, 0.74 + 0.5, 5.0].map(|t| (heard_at(t, &kept) * 100.0).round() / 100.0);
-        assert_eq!(at, [15.5, 15.84, 16.53, 17.31]);
-        assert_eq!(heard_at(3.0, &[]), 3.0);
+    }
+
+    #[test]
+    fn drops_lines_made_up_where_no_one_speaks() {
+        let line = |start: f64, text: &str| Caption { start, end: start + 2.0, text: text.into() };
+        // Someone speaks at 10–20 s only (the voice detection's stretches).
+        let speech = [(10.0, 20.0)];
+        let lines = vec![
+            line(0.0, "Transcription by CastingWords"),
+            line(12.0, "Thank you."),
+            line(30.0, "Thank you."),
+            line(40.0, "Talia! Stop! Don't do this!"),
+            line(50.0, "Drip, drip, drip, drip, drip, drip"),
+            line(60.0, "Shut up! Shut up! Shut up!"),
+            line(70.0, "You know that I don't like you."),
+            line(72.0, "You know that I don't like you."),
+        ];
+        let kept: Vec<String> = without_made_up(lines, &speech, None).into_iter().map(|c| c.text).collect();
+        // A real "Thank you." where someone speaks stays; so does a shouted line the detection missed, and the first of
+        // a repeated line.
+        assert_eq!(kept, ["Thank you.", "Talia! Stop! Don't do this!", "Shut up! Shut up! Shut up!", "You know that I don't like you."]);
+        // The line before these counts too: a piece's first line saying the last piece's last line again goes.
+        assert!(without_made_up(vec![line(80.0, "and children on bicycles.")], &speech, Some("dogs and children on bicycles.")).is_empty());
     }
 
     #[test]
@@ -918,7 +963,7 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             seg(41000, 42500, " Again.", &[tok(" Again", -1), tok(".", -1)]),
             seg(42500, 47000, "你好，我们走吧。他来了", &[tok("你好", 4300), tok("，", 4340), tok("我们", 4400), tok("走", 4420), tok("吧", 4440), tok("。", 4460), tok("他", 4600), tok("来了", 4620)]),
         );
-        let lines: Vec<(f64, f64, String)> = from_whisper_json(&json, &[], 0.0)
+        let lines: Vec<(f64, f64, String)> = from_whisper_json(&json)
             .unwrap()
             .into_iter()
             .map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text))
@@ -937,17 +982,16 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             (45.8, 46.9, "他来了"),
         ];
         assert_eq!(lines, expected.map(|(a, b, t)| (a, b, t.to_string())));
-        assert!(from_whisper_json("not json", &[], 0.0).is_err());
-        // A later piece of the sound: its times start at the piece's. A segment ending mid-sentence leaves a short line,
-        // which joins the one before.
+        assert!(from_whisper_json("not json").is_err());
+        // A segment ending mid-sentence leaves a short line, which joins the one before.
         let piece = format!(
             r#"{{"transcription":[{},{}]}}"#,
             seg(0, 2000, " Check the lens for", &[tok(" Check", 50), tok(" the", 70), tok(" lens", 90), tok(" for", 110)]),
             seg(2000, 3000, " scratches.", &[tok(" scratches", 150), tok(".", 190)]),
         );
-        let moved: Vec<(f64, f64, String)> = from_whisper_json(&piece, &[], 300.0).unwrap().into_iter().map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text)).collect();
-        assert_eq!(moved, [(300.3, 302.2, "Check the lens for scratches.".to_string())]);
-        assert_eq!(without_sound_tags(" ♪ la la ♪  [Music] (sighs)  bye "), "la la bye");
+        let moved: Vec<(f64, f64, String)> = from_whisper_json(&piece).unwrap().into_iter().map(|c| ((c.start * 100.0).round() / 100.0, (c.end * 100.0).round() / 100.0, c.text)).collect();
+        assert_eq!(moved, [(0.3, 2.2, "Check the lens for scratches.".to_string())]);
+        assert_eq!(without_sound_tags(" ♪ la la ♪  [Music] (sighs) *Gasp* bye "), "la la bye");
     }
 
     #[test]
