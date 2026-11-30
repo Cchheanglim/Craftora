@@ -189,8 +189,12 @@ export function Inspector({
               )}
               {!clip.edge && <Slider id="insp-text-soft" label="Softness" min={0} max={0.5} step={0.01} value={clip.edgeBlur ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(edgeBlur) => onChange({ edgeBlur: edgeBlur || undefined }, true)} />}
               <ColorField label="Edge color" color={clip.edgeColor ?? "#111111"} onChange={(edgeColor, live) => onChange({ edgeColor }, live)} onCheckpoint={onCheckpoint} />
-              <Slider id="insp-text-glow" label="Glow" min={0} max={0.5} step={0.01} value={clip.glow ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(glow) => onChange({ glow: glow || undefined }, true)} />
-              {Boolean(clip.glow) && <ColorField label="Glow color" color={clip.glowColor ?? "#ffffff"} onChange={(glowColor, live) => onChange({ glowColor }, live)} onCheckpoint={onCheckpoint} />}
+            </>
+          )}
+          <Slider id="insp-text-glow" label="Glow" min={0} max={0.5} step={0.01} value={clip.glow ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(glow) => onChange({ glow: glow || undefined }, true)} />
+          {Boolean(clip.glow) && <ColorField label="Glow color" color={clip.glowColor ?? "#ffffff"} onChange={(glowColor, live) => onChange({ glowColor }, live)} onCheckpoint={onCheckpoint} />}
+          {still && (
+            <>
               <Slider id="insp-text-spacing" label="Spacing" min={-0.1} max={0.5} step={0.01} value={clip.spacing ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(spacing) => onChange({ spacing: spacing || undefined }, true)} />
               <Slider id="insp-text-angle" label="Angle" min={-180} max={180} step={1} value={clip.rotate ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(rotate) => onChange({ rotate: rotate || undefined }, true)} />
             </>

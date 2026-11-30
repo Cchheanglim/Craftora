@@ -227,7 +227,8 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       edge: c.edge,
       edgeColor: c.edgeColor,
       edgeSize: c.edgeSize,
-      ...(still && role === "text" && { edgeBlur: c.edgeBlur, glow: c.glow, glowColor: c.glowColor, spacing: c.spacing }),
+      ...(role === "text" && c.glow && { glow: c.glow, glowColor: c.glowColor }),
+      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing }),
     };
   });
   const media = used.map((m) => {
