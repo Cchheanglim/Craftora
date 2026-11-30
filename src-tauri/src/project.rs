@@ -21,8 +21,14 @@ use crate::jobs::{
 };
 use crate::local::{normalize, probe, OpenedFiles, ProbeInfo};
 
-/// Video and sound clips: each one is an FFmpeg input.
-const MAX_CLIPS: usize = 150;
+/// Video and sound clips: a sanity bound on the timeline sent (a long one is drawn in parts, `PART_INPUTS`).
+const MAX_CLIPS: usize = 5000;
+/// Inputs one FFmpeg run opens at most: each open video holds a decoder with a thread per core, measured at ~150 MB
+/// and ~34 threads for a 1080p H.264 file on 16 threads (60 at once took 6.5 GB). A timeline with more is drawn in
+/// parts, each opening only the clips that show in it, and joined.
+/// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
+/// long 4K timelines run out of memory.
+const PART_INPUTS: usize = 16;
 /// Text clips are only drawn on the picture: a 3-hour video's captions fit.
 const MAX_TEXT_CLIPS: usize = 5000;
 const MAX_TEXT: usize = 500;
@@ -279,6 +285,11 @@ struct ClipSpec {
     edge_color: Option<String>,
     #[serde(default)]
     edge_size: Option<f64>,
+    /// A glow round the letters (the Neon style): its blur in shares of the letter height and its colour (#rrggbb).
+    #[serde(default)]
+    glow: Option<f64>,
+    #[serde(default)]
+    glow_color: Option<String>,
     /// Text animations (textMotion.ts `TextMotion`), drawn as the preview draws them; still text when absent.
     #[serde(default)]
     motion: Option<Motion>,
@@ -827,7 +838,11 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
         }
         // A style preset's edge: a #rrggbb colour (it goes into the filter graph) and a sane strength.
         let hex = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit());
-        if clip.edge_color.as_deref().is_some_and(|c| !hex(c)) || clip.edge_size.is_some_and(|k| !(0.5..=6.0).contains(&k)) {
+        if clip.edge_color.as_deref().is_some_and(|c| !hex(c))
+            || clip.edge_size.is_some_and(|k| !(0.5..=6.0).contains(&k))
+            || clip.glow_color.as_deref().is_some_and(|c| !hex(c))
+            || clip.glow.is_some_and(|g| !(0.0..=0.5).contains(&g))
+        {
             return Err("A text on the timeline has an invalid style.".into());
         }
         if !(0.0..=1.0).contains(&clip.opacity) {
@@ -1152,207 +1167,21 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         }
     }
 
-    // 2. One input per clip, starting at the clip's first frame.
+    // 2–3. The inputs and the filter graph, in one run; in parts joined after when that would open too many inputs.
     let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
-    let mut inputs: Vec<String> = Vec::new();
-    let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
-    // Where each clip's input options start in `inputs` (the graphics-card export adds its own there).
-    let mut input_at: HashMap<usize, usize> = HashMap::new();
-    let mut smooth_of: HashMap<usize, usize> = HashMap::new();
-    let mut next_input = 0usize;
-    for (i, clip) in spec.clips.iter().enumerate() {
-        let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
-        input_at.insert(i, inputs.len());
-        inputs.extend(clip_input_args(clip, source, fps));
-        input_of.insert(i, (next_input, source));
-        next_input += 1;
-        if smoothed.contains(&i) {
-            inputs.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), format!("smooth-{i}.txt")]);
-            smooth_of.insert(i, next_input);
-            next_input += 1;
+    let spans = input_spans(spec, &sources, &smoothed);
+    let window =if spans.iter().map(|s| s.2).sum::<usize>() <= PART_INPUTS {
+        None
+    } else {
+        // An image is its first frame only.
+        let frames = if still { 1 } else { export_frames(total, fps) };
+        let parts = parts(&spans, fps, frames)?;
+        if parts.len() > 1 {
+            return render_parts(app, spec, &sources, &smoothed, work, output, background, &parts, total).await;
         }
-    }
-
-    // Shapes: each one's picture, read once (`loop` repeats it in the graph).
-    let mut shape_of: HashMap<usize, usize> = HashMap::new();
-    for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| is_video && c.role == Role::Shape) {
-        let bytes = shape_bytes(&clip.picture).ok_or("A shape couldn't be read. Try the export again.")?;
-        let path = work.join(format!("shape{i}.png"));
-        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't prepare a shape: {e}"))?;
-        inputs.extend(["-i".into(), path.to_string_lossy().into_owned()]);
-        shape_of.insert(i, next_input);
-        next_input += 1;
-    }
-
-    // 3. The filter graph.
-    let mut graph: Vec<String> = Vec::new();
-    if is_video {
-        let background = match background {
-            Some(colour) => colour.to_string(),
-            None if spec.background.is_empty() => "black".to_string(),
-            None => format!("0x{}", &spec.background[1..]),
-        };
-        // An image keeps every pixel's colour (4:2:0 video colour blurs coloured edges, e.g. red text on blue).
-        let (pixels, mix) = if still { ("yuv444p", ":format=yuv444") } else { ("yuv420p", "") };
-        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}[base]", secs(total)));
-        let mut picture = String::from("base");
-        let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio).collect();
-        // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
-        // preview shows them).
-        layered.sort_by_key(|(_, c)| (matches!(c.role, Role::Effect) as u8 + 2 * matches!(c.role, Role::Text | Role::Shape) as u8, c.layer));
-        for (i, clip) in layered {
-            let (start, end) = (secs(clip.start), secs(clip.end()));
-            match clip.role {
-                Role::Video => {
-                    let Some(&(k, source)) = input_of.get(&i) else { continue };
-                    if !source.info.has_video {
-                        continue;
-                    }
-                    let chain = match smooth_of.get(&i) {
-                        Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
-                        None => format!("[{k}:v]{}", clip.picture_chain(w, h, fps)),
-                    };
-                    // A filter and an effect dropped on this clip draw on its own picture, timed from its first frame;
-                    // a removed colour goes first, from the picture as it comes.
-                    let own: String = clip
-                        .key
-                        .and_then(key_filter)
-                        .into_iter()
-                        .chain(clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)))
-                        .chain(effect_filter(&clip.effect, 0.0, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| format!(",{f}")))
-                        .collect();
-                    // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
-                    graph.push(format!(
-                        "{chain},fps={fps}{own},format=yuva420p{}{}{},setpts=PTS+{start}/TB[v{i}]",
-                        clip.transition_moves(fps),
-                        clip.reveal_in(i, fps),
-                        clip.picture_fades()
-                    ));
-                    graph.push(format!(
-                        "[{picture}][v{i}]overlay=x='{x}*(W-w){}':y='{y}*(H-h){}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
-                        clip.slide('W'),
-                        clip.slide('H'),
-                        x = clip.x,
-                        y = clip.y
-                    ));
-                    picture = format!("p{i}");
-                }
-                Role::Shape => {
-                    let Some(&k) = shape_of.get(&i) else { continue };
-                    // One frame repeated for the clip's time, faded like a picture, then moved to where the clip starts.
-                    let frames = (clip.length() * f64::from(fps)).ceil() as u64;
-                    graph.push(format!(
-                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{},setpts=PTS+{start}/TB[s{i}]",
-                        clip.picture_fades()
-                    ));
-                    graph.push(format!("[{picture}][s{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
-                    picture = format!("p{i}");
-                }
-                Role::Text => {
-                    let size = ((h as f64) * clip.size).round().max(8.0) as u32;
-                    let color = clip.color.trim_start_matches('#');
-                    let font = font_path(&clip.text, &clip.font);
-                    // As the preview draws them (Preview.css): an outline about 5% of the letter height, or a box; a
-                    // style preset colours the edge (`validate` checked it) and makes it stronger.
-                    let k = clip.edge_size.unwrap_or(1.0);
-                    let tint = clip.edge_color.as_deref().map(|c| format!("0x{}", c.trim_start_matches('#')));
-                    let edge = match (clip.edge.as_str(), &tint) {
-                        ("outline", _) => format!("borderw={}:bordercolor={}", (f64::from(size) * 0.05 * k).round().max(1.0), tint.as_deref().unwrap_or("black")),
-                        ("box", _) => format!("box=1:boxcolor={}:boxborderw={}", tint.as_deref().unwrap_or("black@0.6"), (f64::from(size) * 0.2).round()),
-                        (_, None) if clip.edge_size.is_none() => "shadowcolor=black@0.6:shadowx=2:shadowy=2".into(),
-                        (_, _) => {
-                            let off = (f64::from(size) * 0.06 * k).round().max(1.0);
-                            format!("shadowcolor={}:shadowx={off}:shadowy={off}", tint.as_deref().unwrap_or("black@0.6"))
-                        }
-                    };
-                    // Its animation (textMotion.ts), at `u` seconds into the clip: opacity times the fades, size about the
-                    // text's middle (`text_w/s` is its width at full size), and a move down by a share of the frame.
-                    let still = Motion::default();
-                    let motion = clip.motion.as_ref().unwrap_or(&still);
-                    let u = format!("(t-{})", secs(clip.start));
-                    let (cycle_scale, cycle_dy) = motion.cycle.as_ref().map_or((None, None), |c| {
-                        let u = format!("mod(t-{},{:.4})", secs(clip.start), c.period);
-                        (lerp(&c.scale, &u), lerp(&c.dy, &u))
-                    });
-                    let scale = [lerp(&motion.scale, &u), cycle_scale].into_iter().flatten().collect::<Vec<_>>();
-                    let dy = [lerp(&motion.dy, &u), cycle_dy].into_iter().flatten().collect::<Vec<_>>();
-                    let opacity = (clip.opacity < 1.0).then(|| format!("{:.3}", clip.opacity));
-                    let alpha = [clip.text_alpha(), lerp(&motion.alpha, &u), opacity].into_iter().flatten().collect::<Vec<_>>();
-                    let alpha = if alpha.is_empty() { String::new() } else { format!(":alpha='{}'", alpha.join("*")) };
-                    let (x, y) = (clip.x, clip.y);
-                    let place = if scale.is_empty() && dy.is_empty() {
-                        format!("fontsize={size}:fontcolor=0x{color}:{edge}:x='(w-text_w)*{x}':y='(h-text_h)*{y}'")
-                    } else {
-                        let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
-                        let dy = if dy.is_empty() { "0".into() } else { dy.join("+") };
-                        format!("fontsize='max(1,{size}*{s})':fontcolor=0x{color}:{edge}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
-                    };
-                    // Typewriter: each typed part for its time, then the whole text. Each goes in a file so no character
-                    // can break the filter syntax.
-                    let mut from = clip.start;
-                    let mut draws = Vec::new();
-                    for (k, typed) in motion.typing.iter().enumerate() {
-                        let until = clip.start + typed.until;
-                        if !typed.text.is_empty() {
-                            let file = format!("text{i}-{k}.txt");
-                            std::fs::write(work.join(&file), typed.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
-                            draws.push(format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{place}{alpha}:enable='gte(t,{})*lt(t,{})'", secs(from), secs(until)));
-                        }
-                        from = until;
-                    }
-                    let file = format!("text{i}.txt");
-                    std::fs::write(work.join(&file), clip.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
-                    let start = if motion.typing.is_empty() { start.clone() } else { secs(from) };
-                    draws.push(format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{place}{alpha}:enable='between(t,{start},{end})'"));
-                    graph.push(format!("[{picture}]{}[p{i}]", draws.join(",")));
-                    picture = format!("p{i}");
-                }
-                Role::Effect => {
-                    // For the block's time only.
-                    let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
-                    let filters: Vec<String> = if clip.effect.is_empty() {
-                        clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)).map(|f| timed(f.trim_start_matches(','), &on)).collect()
-                    } else {
-                        effect_filter(&clip.effect, clip.start, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| timed(&f, &on)).into_iter().collect()
-                    };
-                    if filters.is_empty() {
-                        continue;
-                    }
-                    graph.push(format!("[{picture}]{}[p{i}]", filters.join(",")));
-                    picture = format!("p{i}");
-                }
-                Role::Audio => {}
-            }
-        }
-        graph.push(format!("[{picture}]format=yuv420p[outv]"));
-    }
-    let sound_from = graph.len();
-
-    // Every sound, placed at its clip's start.
-    let mut sounds: Vec<String> = Vec::new();
-    for (i, clip) in spec.clips.iter().enumerate() {
-        let Some(&(k, source)) = input_of.get(&i) else { continue };
-        if !source.info.has_audio || clip.volume <= 0.0 {
-            continue;
-        }
-        let delay = (clip.start * 1000.0).round() as u64;
-        graph.push(format!(
-            "[{k}:a]asetpts=PTS-STARTPTS{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
-            clip.sound_edits()
-        ));
-        sounds.push(format!("[s{i}]"));
-    }
-    let sound = match sounds.len() {
-        0 => None,
-        1 => Some(sounds[0].trim_matches(['[', ']']).to_string()),
-        n => {
-            graph.push(format!("{}amix=inputs={n}:duration=longest:normalize=0[mix]", sounds.join("")));
-            Some("mix".to_string())
-        }
+        Some(parts[0])
     };
-    if sound.is_none() && !is_video {
-        return Err("There's no sound on the timeline to save.".into());
-    }
+    let Drawing { mut inputs, input_at, input_of, graph, sound_from, sound } = draw(spec, &sources, &smoothed, work, background, window)?;
 
     // The cover: a picture stream marked as the file's cover, which players and File Explorer show.
     let cover = if is_video && matches!(spec.container, Container::Mp4 | Container::Mkv) { cover_file(&spec.cover, work)? } else { None };
@@ -1410,13 +1239,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         match &sound {
             Some(label) if !still => {
                 args.extend(["-map".into(), format!("[{label}]")]);
-                let codec: &[&str] = match spec.container {
-                    Container::Mp3 => &["-c:a", "libmp3lame", "-b:a", "320k"],
-                    Container::Wav => &["-c:a", "pcm_s16le"],
-                    Container::Flac => &["-c:a", "flac"],
-                    _ => &["-c:a", "aac", "-b:a", "192k"],
-                };
-                args.extend(codec.iter().map(|s| s.to_string()));
+                args.extend(sound_codec(spec.container));
             }
             _ => args.push("-an".into()),
         }
@@ -1442,6 +1265,363 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         }
     }
     result
+}
+
+/// The sound codec for a container's sound.
+fn sound_codec(container: Container) -> Vec<String> {
+    let codec: &[&str] = match container {
+        Container::Mp3 => &["-c:a", "libmp3lame", "-b:a", "320k"],
+        Container::Wav => &["-c:a", "pcm_s16le"],
+        Container::Flac => &["-c:a", "flac"],
+        _ => &["-c:a", "aac", "-b:a", "192k"],
+    };
+    codec.iter().map(|s| s.to_string()).collect()
+}
+
+/// Frames in an export `total` seconds long (what `-t` keeps).
+fn export_frames(total: f64, fps: u32) -> u64 {
+    (total * f64::from(fps) - 1e-6).ceil().max(1.0) as u64
+}
+
+/// Whether something from `start` to `end` seconds shows in export frames `first..last`, with a frame to spare each
+/// way (one too many costs a little decoding; one too few would leave a hole).
+fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
+    let f = f64::from(fps);
+    start * f <= last as f64 + 1.0 && end * f >= first as f64 - 1.0
+}
+
+/// Each clip that opens inputs (`draw`): its start and end in seconds and how many it opens.
+fn input_spans(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<usize>) -> Vec<(f64, f64, usize)> {
+    let is_video = spec.output != Output::Audio;
+    let opens = |i: usize, c: &ClipSpec| {
+        if is_video && c.role == Role::Shape {
+            1
+        } else if c.media_id.as_deref().is_some_and(|id| sources.contains_key(id)) {
+            1 + usize::from(smoothed.contains(&i))
+        } else {
+            0
+        }
+    };
+    spec.clips.iter().enumerate().map(|(i, c)| (c.start, c.end(), opens(i, c))).filter(|s| s.2 > 0).collect()
+}
+
+/// The export's `frames` cut into parts (`first..last` frames) that each open at most `PART_INPUTS` inputs.
+/// `spans`: each clip's start and end in seconds and the inputs it opens. A cut falls just before a clip's first frame,
+/// so a clip across a cut is drawn in both parts, each keeping its own frames. Err when more than `PART_INPUTS` play
+/// at the same moment.
+fn parts(spans: &[(f64, f64, usize)], fps: u32, frames: u64) -> Result<Vec<(u64, u64)>, String> {
+    let mut spans = spans.to_vec();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut parts = Vec::new();
+    let mut first = 0;
+    while first < frames {
+        let mut open = 0;
+        let mut last = frames;
+        for &(start, _, opens) in spans.iter().filter(|s| in_part(s.0, s.1, (first, frames), fps)) {
+            if open + opens > PART_INPUTS {
+                // The latest cut that leaves this clip out (`in_part`).
+                last = ((start * f64::from(fps)).ceil() - 2.0).max(0.0) as u64;
+                break;
+            }
+            open += opens;
+        }
+        if last <= first {
+            return Err(format!("More than {PART_INPUTS} videos and sounds play at the same moment. Put some of them one after another."));
+        }
+        parts.push((first, last));
+        first = last;
+    }
+    Ok(parts)
+}
+
+/// What one FFmpeg run reads and draws (`draw`).
+struct Drawing<'a> {
+    inputs: Vec<String>,
+    /// Where each clip's input options start in `inputs` (the graphics-card export adds its own there).
+    input_at: HashMap<usize, usize>,
+    input_of: HashMap<usize, (usize, &'a Source)>,
+    graph: Vec<String>,
+    /// Where the sound's filters start in `graph`.
+    sound_from: usize,
+    /// The sound's label, if there is any.
+    sound: Option<String>,
+}
+
+/// One input per clip, starting at the clip's first frame, and the filter graph: `[outv]` the picture, `sound` the
+/// sound. `window`: only export frames `first..last`, from the clips that show in them; the picture and sound then start
+/// at its first frame (sound kept on through it, silent where there is none, so parts join without a gap).
+fn draw<'a>(
+    spec: &RenderSpec,
+    sources: &'a HashMap<&str, Source>,
+    smoothed: &HashSet<usize>,
+    work: &Path,
+    background: Option<&str>,
+    window: Option<(u64, u64)>,
+) -> Result<Drawing<'a>, String> {
+    let (w, h, fps) = (spec.width, spec.height, spec.fps);
+    let still = spec.output == Output::Image;
+    let is_video = spec.output != Output::Audio;
+    let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+    let shows = |c: &ClipSpec| window.is_none_or(|part| in_part(c.start, c.end(), part, fps));
+    let mut inputs: Vec<String> = Vec::new();
+    let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
+    let mut input_at: HashMap<usize, usize> = HashMap::new();
+    let mut smooth_of: HashMap<usize, usize> = HashMap::new();
+    let mut next_input = 0usize;
+    for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| shows(c)) {
+        let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
+        input_at.insert(i, inputs.len());
+        inputs.extend(clip_input_args(clip, source, fps));
+        input_of.insert(i, (next_input, source));
+        next_input += 1;
+        if smoothed.contains(&i) {
+            inputs.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), format!("smooth-{i}.txt")]);
+            smooth_of.insert(i, next_input);
+            next_input += 1;
+        }
+    }
+
+    // Shapes: each one's picture, read once (`loop` repeats it in the graph).
+    let mut shape_of: HashMap<usize, usize> = HashMap::new();
+    for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| is_video && c.role == Role::Shape && shows(c)) {
+        let bytes = shape_bytes(&clip.picture).ok_or("A shape couldn't be read. Try the export again.")?;
+        let path = work.join(format!("shape{i}.png"));
+        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't prepare a shape: {e}"))?;
+        inputs.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+        shape_of.insert(i, next_input);
+        next_input += 1;
+    }
+
+    // 3. The filter graph.
+    let mut graph: Vec<String> = Vec::new();
+    if is_video {
+        let background = match background {
+            Some(colour) => colour.to_string(),
+            None if spec.background.is_empty() => "black".to_string(),
+            None => format!("0x{}", &spec.background[1..]),
+        };
+        // An image keeps every pixel's colour (4:2:0 video colour blurs coloured edges, e.g. red text on blue).
+        let (pixels, mix) = if still { ("yuv444p", ":format=yuv444") } else { ("yuv420p", "") };
+        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}[base]", secs(total)));
+        let mut picture = String::from("base");
+        let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio && shows(c)).collect();
+        // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
+        // preview shows them).
+        layered.sort_by_key(|(_, c)| (matches!(c.role, Role::Effect) as u8 + 2 * matches!(c.role, Role::Text | Role::Shape) as u8, c.layer));
+        for (i, clip) in layered {
+            let (start, end) = (secs(clip.start), secs(clip.end()));
+            match clip.role {
+                Role::Video => {
+                    let Some(&(k, source)) = input_of.get(&i) else { continue };
+                    if !source.info.has_video {
+                        continue;
+                    }
+                    let chain = match smooth_of.get(&i) {
+                        Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
+                        None => format!("[{k}:v]{}", clip.picture_chain(w, h, fps)),
+                    };
+                    // A filter and an effect dropped on this clip draw on its own picture, timed from its first frame;
+                    // a removed colour goes first, from the picture as it comes.
+                    let own: String = clip
+                        .key
+                        .and_then(key_filter)
+                        .into_iter()
+                        .chain(clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)))
+                        .chain(effect_filter(&clip.effect, 0.0, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| format!(",{f}")))
+                        .collect();
+                    // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
+                    graph.push(format!(
+                        "{chain},fps={fps}{own},format=yuva420p{}{}{},setpts=PTS+{start}/TB[v{i}]",
+                        clip.transition_moves(fps),
+                        clip.reveal_in(i, fps),
+                        clip.picture_fades()
+                    ));
+                    graph.push(format!(
+                        "[{picture}][v{i}]overlay=x='{x}*(W-w){}':y='{y}*(H-h){}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
+                        clip.slide('W'),
+                        clip.slide('H'),
+                        x = clip.x,
+                        y = clip.y
+                    ));
+                    picture = format!("p{i}");
+                }
+                Role::Shape => {
+                    let Some(&k) = shape_of.get(&i) else { continue };
+                    // One frame repeated for the clip's time, faded like a picture, then moved to where the clip starts.
+                    let frames = (clip.length() * f64::from(fps)).ceil() as u64;
+                    graph.push(format!(
+                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{},setpts=PTS+{start}/TB[s{i}]",
+                        clip.picture_fades()
+                    ));
+                    graph.push(format!("[{picture}][s{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
+                    picture = format!("p{i}");
+                }
+                Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix)?,
+                Role::Effect => {
+                    // For the block's time only.
+                    let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
+                    let filters: Vec<String> = if clip.effect.is_empty() {
+                        clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)).map(|f| timed(f.trim_start_matches(','), &on)).collect()
+                    } else {
+                        effect_filter(&clip.effect, clip.start, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| timed(&f, &on)).into_iter().collect()
+                    };
+                    if filters.is_empty() {
+                        continue;
+                    }
+                    graph.push(format!("[{picture}]{}[p{i}]", filters.join(",")));
+                    picture = format!("p{i}");
+                }
+                Role::Audio => {}
+            }
+        }
+        // A part starts at its first frame; the picture runs from 0 before it, as effects count frames from there.
+        let part = window.map_or(String::new(), |(first, last)| format!(",trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS"));
+        graph.push(format!("[{picture}]format=yuv420p{part}[outv]"));
+    }
+    let sound_from = graph.len();
+
+    // Every sound, placed at its clip's start.
+    let mut sounds: Vec<String> = Vec::new();
+    for (i, clip) in spec.clips.iter().enumerate() {
+        let Some(&(k, source)) = input_of.get(&i) else { continue };
+        if !source.info.has_audio || clip.volume <= 0.0 {
+            continue;
+        }
+        let delay = (clip.start * 1000.0).round() as u64;
+        graph.push(format!(
+            "[{k}:a]asetpts=PTS-STARTPTS{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
+            clip.sound_edits()
+        ));
+        sounds.push(format!("[s{i}]"));
+    }
+    let sound = match sounds.len() {
+        0 => None,
+        1 => Some(sounds[0].trim_matches(['[', ']']).to_string()),
+        n => {
+            graph.push(format!("{}amix=inputs={n}:duration=longest:normalize=0[mix]", sounds.join("")));
+            Some("mix".to_string())
+        }
+    };
+    let heard = |c: &ClipSpec| c.volume > 0.0 && c.media_id.as_deref().and_then(|id| sources.get(id)).is_some_and(|s| s.info.has_audio);
+    let sound = match window {
+        // Every part has the same sound track, to the sample, so the parts join into one.
+        Some((first, last)) if !still && spec.clips.iter().any(heard) => {
+            let sample = |frame: u64| frame * 48000 / u64::from(fps);
+            let from = sound.map_or("anullsrc=r=48000:cl=stereo".to_string(), |label| format!("[{label}]apad"));
+            graph.push(format!("{from},atrim=start_sample={}:end_sample={},asetpts=PTS-STARTPTS[part]", sample(first), sample(last)));
+            Some("part".to_string())
+        }
+        _ => sound,
+    };
+    if sound.is_none() && !is_video {
+        return Err("There's no sound on the timeline to save.".into());
+    }
+    Ok(Drawing { inputs, input_at, input_of, graph, sound_from, sound })
+}
+
+/// A timeline that would open more than `PART_INPUTS` inputs at once, drawn in `parts`: each part's picture encoded as
+/// the export's (its sound kept exact, as 32-bit WAV), then the pictures joined without encoding them again and the
+/// sound encoded once, so the joins neither show nor click.
+#[allow(clippy::too_many_arguments)]
+async fn render_parts(
+    app: &AppHandle,
+    spec: &RenderSpec,
+    sources: &HashMap<&str, Source>,
+    smoothed: &HashSet<usize>,
+    work: &Path,
+    output: &Path,
+    background: Option<&str>,
+    parts: &[(u64, u64)],
+    total: f64,
+) -> Result<(), String> {
+    let jobs = app.state::<Jobs>();
+    let encoder = if spec.output != Output::Audio { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
+    // The same encoder for every part (the pictures are joined as they are): if one fails on the graphics card, all are
+    // made again on the processor.
+    let mut sound = false;
+    let mut result = Err("Nothing to export.".to_string());
+    for encoder in [Some(encoder), encoder.is_hardware().then_some(Encoder::Software)].into_iter().flatten() {
+        for (j, &part) in parts.iter().enumerate() {
+            let args;
+            (args, sound) = part_args(spec, draw(spec, sources, smoothed, work, background, Some(part))?, work, j, encoder)?;
+            let from = part.0 as f64 / f64::from(spec.fps);
+            result = run_streaming(app, &spec.id, FFMPEG, args, Some(work), |line| {
+                let micros: f64 = line.strip_prefix("out_time_us=")?.trim().parse().ok()?;
+                let percent = ((from + micros / 1_000_000.0) / total.max(0.1) * 100.0).clamp(0.0, 100.0);
+                Some(progress_event(&spec.id, "encoding", Some(percent)))
+            })
+            .await;
+            if result.is_err() {
+                break;
+            }
+        }
+        if result.is_ok() || jobs.is_cancelled(&spec.id) || jobs.is_paused(&spec.id) {
+            break;
+        }
+    }
+    result?;
+    let args = join_args(spec, parts.len(), sound, work, output, total)?;
+    // Quick (only the sound is encoded): the progress stays where the parts left it.
+    run_streaming(app, &spec.id, FFMPEG, args, Some(work), |_| None).await
+}
+
+/// FFmpeg's arguments for part `j` (`render_parts`), run in `work`: `part-{j}.mp4` the picture (MP4 keeps exact frame
+/// times; MKV rounds them to milliseconds, which uneven-times the joined video), `part-{j}.wav` the sound.
+/// Also whether it has sound.
+fn part_args(spec: &RenderSpec, drawing: Drawing, work: &Path, j: usize, encoder: Encoder) -> Result<(Vec<String>, bool), String> {
+    let graph_file = work.join(format!("graph-{j}.txt"));
+    std::fs::write(&graph_file, drawing.graph.join(";")).map_err(|e| format!("Couldn't prepare the export: {e}"))?;
+    let mut args: Vec<String> = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    args.extend(drawing.inputs);
+    args.extend(["-/filter_complex".into(), graph_file.to_string_lossy().into_owned()]);
+    if spec.output != Output::Audio {
+        args.extend(["-map".into(), "[outv]".into()]);
+        args.extend(encoder.args(spec.quality));
+        args.extend(["-r".into(), spec.fps.to_string(), format!("part-{j}.mp4")]);
+    }
+    let sound = drawing.sound.is_some();
+    if let Some(label) = drawing.sound {
+        args.extend(["-map".into(), format!("[{label}]"), "-c:a".into(), "pcm_f32le".into(), format!("part-{j}.wav")]);
+    }
+    Ok((args, sound))
+}
+
+/// FFmpeg's arguments that join `count` parts (`part_args`) into `output`: the pictures as they are, the sound encoded
+/// once, the cover added.
+fn join_args(spec: &RenderSpec, count: usize, sound: bool, work: &Path, output: &Path, total: f64) -> Result<Vec<String>, String> {
+    let is_video = spec.output != Output::Audio;
+    let mut inputs: Vec<String> = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    let mut maps: Vec<String> = Vec::new();
+    let mut index = 0;
+    let mut join = |ext: &str, inputs: &mut Vec<String>| -> Result<usize, String> {
+        let list = format!("parts-{ext}.txt");
+        let files: String = (0..count).map(|j| format!("file 'part-{j}.{ext}'\n")).collect();
+        std::fs::write(work.join(&list), files).map_err(|e| format!("Couldn't prepare the export: {e}"))?;
+        inputs.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), list]);
+        index += 1;
+        Ok(index - 1)
+    };
+    if is_video {
+        let k = join("mp4", &mut inputs)?;
+        maps.extend(["-map".into(), format!("{k}:v"), "-c:v".into(), "copy".into()]);
+    }
+    if sound {
+        let k = join("wav", &mut inputs)?;
+        maps.extend(["-map".into(), format!("{k}:a")]);
+        maps.extend(sound_codec(spec.container));
+    }
+    let cover = if is_video && matches!(spec.container, Container::Mp4 | Container::Mkv) { cover_file(&spec.cover, work)? } else { None };
+    if let Some(path) = cover {
+        maps.extend(["-map".into(), format!("{index}:v"), "-c:v:1".into(), "copy".into(), "-disposition:v:1".into(), "attached_pic".into()]);
+        inputs.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+    }
+    inputs.extend(maps);
+    inputs.extend(["-t".into(), secs(total)]);
+    if spec.container == Container::Mp4 {
+        inputs.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    inputs.push(output.to_string_lossy().into_owned());
+    Ok(inputs)
 }
 
 /// One video clip that fills the whole export, with nothing drawn over it, can be drawn entirely on an NVIDIA
@@ -1494,10 +1674,117 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
     ))
 }
 
+/// Draws text clip `i` over `picture` as the preview does (Preview.css, textMotion.ts): its glow, then its letters.
+/// The new picture's label.
+fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str) -> Result<String, String> {
+    let (start, end) = (secs(clip.start), secs(clip.end()));
+    let mut picture = picture.to_string();
+    let size = ((h as f64) * clip.size).round().max(8.0) as u32;
+    let color = clip.color.trim_start_matches('#');
+    let font_file = font_path(&clip.text, &clip.font);
+    let font = font_file.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+    // The preview's lines are 1.15 letter heights apart (Preview.css); drawtext's are the font's own line
+    // height (FreeType's, whole pixels), often more.
+    let lines = match std::fs::read(&font_file).ok().and_then(|b| line_height(&b)) {
+        Some(lh) if clip.text.contains('\n') => format!(":line_spacing={}", (1.15 * f64::from(size)).round() - (lh * f64::from(size)).round()),
+        _ => String::new(),
+    };
+    // As the preview draws them (Preview.css): an outline about 5% of the letter height, or a box; a
+    // style preset colours the edge (`validate` checked it) and makes it stronger. `glow`: the glow's
+    // mask, white letters and outline only (the preview's glow is round the letters, not the box).
+    let k = clip.edge_size.unwrap_or(1.0);
+    let tint = clip.edge_color.as_deref().map(|c| format!("0x{}", c.trim_start_matches('#')));
+    let edge = |glow: bool| match (clip.edge.as_str(), &tint) {
+        ("outline", _) => format!("borderw={}:bordercolor={}", (f64::from(size) * 0.05 * k).round().max(1.0), if glow { "white" } else { tint.as_deref().unwrap_or("black") }),
+        // shortcut: the glow leaves out the Shadow edge, which the preview's glow also spreads from (a faint
+        // offset, the Neon style has an outline); draw the shadow into the mask if a shadowed glow looks off.
+        _ if glow => "box=0".into(),
+        ("box", _) => format!("box=1:boxcolor={}:boxborderw={}", tint.as_deref().unwrap_or("black@0.6"), (f64::from(size) * 0.2).round()),
+        (_, None) if clip.edge_size.is_none() => "shadowcolor=black@0.6:shadowx=2:shadowy=2".into(),
+        (_, _) => {
+            let off = (f64::from(size) * 0.06 * k).round().max(1.0);
+            format!("shadowcolor={}:shadowx={off}:shadowy={off}", tint.as_deref().unwrap_or("black@0.6"))
+        }
+    };
+    // Its animation (textMotion.ts), at `u` seconds into the clip: opacity times the fades, size about the
+    // text's middle (`text_w/s` is its width at full size), and a move down by a share of the frame.
+    let still = Motion::default();
+    let motion = clip.motion.as_ref().unwrap_or(&still);
+    let u = format!("(t-{})", secs(clip.start));
+    let (cycle_scale, cycle_dy) = motion.cycle.as_ref().map_or((None, None), |c| {
+        let u = format!("mod(t-{},{:.4})", secs(clip.start), c.period);
+        (lerp(&c.scale, &u), lerp(&c.dy, &u))
+    });
+    let scale = [lerp(&motion.scale, &u), cycle_scale].into_iter().flatten().collect::<Vec<_>>();
+    let dy = [lerp(&motion.dy, &u), cycle_dy].into_iter().flatten().collect::<Vec<_>>();
+    let opacity = (clip.opacity < 1.0).then(|| format!("{:.3}", clip.opacity));
+    let alpha = [clip.text_alpha(), lerp(&motion.alpha, &u), opacity].into_iter().flatten().collect::<Vec<_>>();
+    let alpha = if alpha.is_empty() { String::new() } else { format!(":alpha='{}'", alpha.join("*")) };
+    let (x, y) = (clip.x, clip.y);
+    // shortcut: line_spacing is whole pixels and doesn't grow with the size animation, so a growing or
+    // shrinking multi-line text (pop) sits a little tighter or looser while it moves; draw each line on its
+    // own if that shows.
+    let place = |paint: &str, edge: &str| {
+        if scale.is_empty() && dy.is_empty() {
+            format!("fontsize={size}:fontcolor={paint}:{edge}{lines}:x='(w-text_w)*{x}':y='(h-text_h)*{y}'")
+        } else {
+            let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
+            let dy = if dy.is_empty() { "0".into() } else { dy.join("+") };
+            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
+        }
+    };
+    // Typewriter: each typed part for its time, then the whole text. Each goes in a file so no character
+    // can break the filter syntax.
+    let mut from = clip.start;
+    let mut parts = Vec::new();
+    for (k, typed) in motion.typing.iter().enumerate() {
+        let until = clip.start + typed.until;
+        if !typed.text.is_empty() {
+            let file = format!("text{i}-{k}.txt");
+            std::fs::write(work.join(&file), typed.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
+            parts.push((file, format!("gte(t,{})*lt(t,{})", secs(from), secs(until))));
+        }
+        from = until;
+    }
+    let file = format!("text{i}.txt");
+    std::fs::write(work.join(&file), clip.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
+    let shown = if motion.typing.is_empty() { start.clone() } else { secs(from) };
+    parts.push((file, format!("between(t,{shown},{end})")));
+    let draws = |place: String| {
+        parts
+            .iter()
+            .map(|(file, on)| format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{place}{alpha}:enable='{on}'"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // The glow (as the preview's drop-shadow: blurred by `glow` letter heights): the letters drawn white
+    // on black and blurred, as the see-through of a sheet in the glow's colour, laid under the letters.
+    // Only for the clip's time; drawtext can't blur, nor draw onto see-through pixels. The preview's blur is three box
+    // blurs (Chromium's, ending sooner than a true Gaussian): boxblur three times matched its fall-off within 2%. A wide
+    // one is blurred at half size, the same to within 2% and about 4× faster (a whole-frame blur is the slow part).
+    if let Some(glow) = clip.glow.filter(|g| *g > 0.0) {
+        let glow_color = clip.glow_color.as_deref().unwrap_or("#ffffff").trim_start_matches('#');
+        let sheet = format!("s={w}x{h}:r={fps}:d={}", secs(clip.length()));
+        let radius = 0.94 * glow * f64::from(size);
+        let blur = if radius >= 4.0 {
+            format!("scale=iw/2:ih/2:flags=area,boxblur={}:3,scale={w}:{h}:flags=bilinear", (radius / 2.0).round().min(f64::from(w.min(h) / 4)))
+        } else {
+            format!("boxblur={}:3", radius.round().max(1.0))
+        };
+        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{start}/TB,{},{blur}[gm{i}]", draws(place("white", &edge(true)))));
+        graph.push(format!("color=0x{glow_color}:{sheet},format=rgba,setpts=PTS+{start}/TB[gc{i}]"));
+        graph.push(format!("[gc{i}][gm{i}]alphamerge[g{i}]"));
+        graph.push(format!("[{picture}][g{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[q{i}]"));
+        picture = format!("q{i}");
+    }
+    graph.push(format!("[{picture}]{}[p{i}]", draws(place(&format!("0x{color}"), &edge(false)))));
+    Ok(format!("p{i}"))
+}
+
 /// The chosen font (`font`, model.ts `TEXT_FONTS`), or a bold Windows font, that has the text's
-/// letters, escaped for FFmpeg's filter syntax. drawtext shows a missing letter as an empty box
-/// and, unlike the preview, never tries another font.
-fn font_path(text: &str, font: &str) -> String {
+/// letters. drawtext shows a missing letter as an empty box and, unlike the preview, never tries
+/// another font.
+fn font_path(text: &str, font: &str) -> PathBuf {
     let fonts = std::env::var("WINDIR").map(|w| PathBuf::from(w).join("Fonts")).unwrap_or_else(|_| PathBuf::from(r"C:\Windows\Fonts"));
     let has = |from: char, to: char| text.chars().any(|c| (from..=to).contains(&c));
     // Segoe UI has neither Khmer nor music notes and other symbols (♪ ♫ →…).
@@ -1519,16 +1806,27 @@ fn font_path(text: &str, font: &str) -> String {
     let latin = !has('\u{1780}', '\u{17FF}') && !has('\u{2190}', '\u{2BFF}');
     // A font from the library (fonts.rs), downloaded when it was picked: `validate` refuses the export without it.
     if let Some(file) = crate::fonts::installed(font).filter(|_| latin) {
-        return file.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+        return file;
     }
-    let path = chosen
+    chosen
         .iter()
         .filter(|_| latin)
         .chain(names)
         .map(|name| fonts.join(name))
         .find(|p| p.exists())
-        .unwrap_or_else(|| fonts.join("arial.ttf"));
-    path.to_string_lossy().replace('\\', "/").replace(':', "\\:")
+        .unwrap_or_else(|| fonts.join("arial.ttf"))
+}
+
+/// A TrueType/OpenType font file's line height over its size, as FreeType (so drawtext) spaces lines: the `hhea`
+/// table's ascender − descender + line gap, over the `head` table's units per em. None if it can't be read.
+fn line_height(font: &[u8]) -> Option<f64> {
+    let int = |at: usize, n: usize| font.get(at..at + n).map(|b| b.iter().fold(0u32, |v, &x| v << 8 | u32::from(x)));
+    let table = |tag: &[u8]| (0..int(4, 2)? as usize).map(|t| 12 + 16 * t).find(|&at| font.get(at..at + 4) == Some(tag)).and_then(|at| int(at + 8, 4)).map(|o| o as usize);
+    let (head, hhea) = (table(b"head")?, table(b"hhea")?);
+    let signed = |at: usize| int(at, 2).map(|v| f64::from(v as u16 as i16));
+    let em = int(head + 18, 2)?;
+    let height = signed(hhea + 4)? - signed(hhea + 6)? + signed(hhea + 8)?;
+    (em > 0 && height > 0.0).then(|| height / f64::from(em))
 }
 
 /// Writes the editor's cover (a JPEG data URL) into the working folder; None without one.
@@ -1899,9 +2197,12 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_input_args, cover_bytes, effect_filter, frame_step, gif_args, gpu_picture, jpg_q, key_filter, lerp, look_filter, piece_frames, pieces, timed, ClipSpec, Motion, RenderSpec, Source, TransitionKind};
+    use super::{
+        clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
+        look_filter, part_args, parts, piece_frames, pieces, secs, timed, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind, PART_INPUTS,
+    };
     use crate::local::ProbeInfo;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::Path;
 
     #[test]
@@ -2006,11 +2307,159 @@ mod tests {
     }
 
     #[test]
+    fn cuts_a_long_timeline_into_parts_that_each_open_few_inputs() {
+        // 600 half-second clips one after another, and a sound under every 50 of them.
+        let mut spans: Vec<(f64, f64, usize)> = (0..600).map(|i| (f64::from(i) * 0.5, f64::from(i + 1) * 0.5, 1)).collect();
+        spans.extend((0..6).map(|i| (f64::from(i) * 50.0, f64::from(i + 1) * 50.0, 1)));
+        let frames = export_frames(300.0, 30);
+        assert_eq!(frames, 9000);
+        let cut = parts(&spans, 30, frames).unwrap();
+        assert_eq!(cut.first().unwrap().0, 0);
+        assert_eq!(cut.last().unwrap().1, frames);
+        assert!(cut.windows(2).all(|w| w[0].1 == w[1].0 && w[0].0 < w[0].1));
+        for &part in &cut {
+            let open: usize = spans.iter().filter(|s| in_part(s.0, s.1, part, 30)).map(|s| s.2).sum();
+            assert!(open <= PART_INPUTS, "{part:?} opens {open}");
+        }
+        assert!(cut.len() < 60, "{} parts", cut.len());
+        // A clip that shows at a frame is in the part with that frame.
+        assert!(in_part(1.0, 1.5, (30, 31), 30) && in_part(1.0, 1.5, (44, 45), 30));
+        assert!(!in_part(1.0, 1.5, (60, 90), 30) && !in_part(1.0, 1.5, (0, 20), 30));
+        // More at one moment than a part can open.
+        let stacked = vec![(0.0, 2.0, 1); PART_INPUTS + 1];
+        assert!(parts(&stacked, 30, 60).is_err());
+    }
+
+    /// Runs the bundled FFmpeg (or FFprobe) in `dir`; its output.
+    fn run_bundled(program: &str, args: &[String], dir: &Path) -> String {
+        let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("bin/ffmpeg/{program}.exe"));
+        let out = std::process::Command::new(exe).args(args).current_dir(dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{text}");
+        text
+    }
+
+    /// A timeline too long for one run, exported in parts, matches the one-pass export: as many frames and the same
+    /// picture. `cargo test --lib long_timeline -- --ignored --nocapture`; `CRAFTORA_CLIPS=600` for a long one (parts
+    /// only: one pass can't open that many).
+    #[test]
+    #[ignore = "exports with FFmpeg for a minute or more"]
+    fn exports_a_long_timeline_in_parts_like_one_pass() {
+        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
+        let dir = std::env::temp_dir().join(format!("craftora-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=20 -f lavfi -i sine=f=440:d=20 -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest clip.mp4"), &dir);
+        // Half-second clips from all over the file, a crossfade into every 4th, and a caption over every 3 clips.
+        let mut clips: Vec<String> = (0..n)
+            .map(|i| {
+                let (start, from) = (i as f64 * 0.5, (i as f64 * 1.37) % 18.0);
+                let fade = if i % 4 == 1 { r#","transitionIn":0.2"# } else { "" };
+                format!(r#"{{"role":"video","layer":{},"mediaId":"a","start":{start},"in":{from},"out":{}{fade}}}"#, i % 2, from + 0.5)
+            })
+            .collect();
+        clips.extend((0..n / 3).map(|i| format!(r##"{{"role":"text","layer":5,"start":{},"in":0,"out":1.5,"text":"Line {i}","color":"#ffffff"}}"##, i as f64 * 1.5)));
+        let spec: RenderSpec = serde_json::from_str(&format!(
+            r#"{{"id":"t","media":[],"clips":[{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#,
+            clips.join(",")
+        ))
+        .unwrap();
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false } };
+        let sources = HashMap::from([("a", source)]);
+        let none = HashSet::new();
+        let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+
+        let clock = std::time::Instant::now();
+        let cut = parts(&input_spans(&spec, &sources, &none), 30, export_frames(total, 30)).unwrap();
+        let mut sound = false;
+        for (j, &part) in cut.iter().enumerate() {
+            let (part_args, has_sound) = part_args(&spec, draw(&spec, &sources, &none, &dir, None, Some(part)).unwrap(), &dir, j, Encoder::Software).unwrap();
+            sound = has_sound;
+            run_bundled("ffmpeg", &part_args, &dir);
+        }
+        run_bundled("ffmpeg", &join_args(&spec, cut.len(), sound, &dir, &dir.join("parts.mp4"), total).unwrap(), &dir);
+        eprintln!("{n} clips in {} parts: {:.1} s", cut.len(), clock.elapsed().as_secs_f64());
+        let count = |file: &str| run_bundled("ffprobe", &args(&format!("-v error -count_frames -show_entries stream=codec_type,nb_read_frames,duration -of csv=p=0 {file}")), &dir);
+        let counted = count("parts.mp4");
+        eprintln!("parts: {counted}");
+        assert!(counted.contains(&format!("video,{total:.6},{}", export_frames(total, 30))) || counted.contains(&format!(",{}", export_frames(total, 30))), "{counted}");
+
+        if n <= 64 {
+            let clock = std::time::Instant::now();
+            let one = draw(&spec, &sources, &none, &dir, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), one.graph.join(";")).unwrap();
+            let mut pass: Vec<String> = args("-y -v error");
+            pass.extend(one.inputs);
+            pass.extend(args("-/filter_complex graph.txt -map [outv]"));
+            pass.extend(Encoder::Software.args(super::Quality::Fast));
+            pass.extend(args(&format!("-r 30 -map [{}] -c:a aac -b:a 192k -t {} one.mp4", one.sound.unwrap(), secs(total))));
+            run_bundled("ffmpeg", &pass, &dir);
+            eprintln!("one pass: {:.1} s; {}", clock.elapsed().as_secs_f64(), count("one.mp4"));
+            // Frame by frame: one frame out of place (testsrc2 moves every frame) would be far below the rest.
+            run_bundled("ffmpeg", &args("-i one.mp4 -i parts.mp4 -lavfi [0:v][1:v]psnr=stats_file=psnr.txt -f null -"), &dir);
+            let db: Vec<f64> = std::fs::read_to_string(dir.join("psnr.txt"))
+                .unwrap()
+                .lines()
+                .filter_map(|l| l.split("psnr_avg:").nth(1)?.split_whitespace().next()?.parse().ok())
+                .collect();
+            let (low, at) = db.iter().enumerate().map(|(k, &v)| (v, k)).fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a });
+            eprintln!("parts against one pass: {} frames, lowest {low:.1} dB at frame {at}; cuts {cut:?}", db.len());
+            assert!(db.len() == 720.max(export_frames(total, 30) as usize) && low > 30.0);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn takes_only_a_jpeg_as_the_cover() {
         assert_eq!(cover_bytes("data:image/jpeg;base64,/9j/4AAQ").unwrap()[..3], [0xFF, 0xD8, 0xFF]);
         assert!(cover_bytes("data:image/png;base64,iVBORw0KGgo=").is_none());
         assert!(cover_bytes("data:image/jpeg;base64,aGVsbG8=").is_none());
         assert!(cover_bytes("not a picture").is_none());
+    }
+
+    #[test]
+    fn reads_a_fonts_line_height_from_its_tables() {
+        // A font file with just a table list (head, hhea) and the numbers read: 2048 units per em, ascender 2210,
+        // descender −514, line gap 0 (Segoe UI Bold's).
+        let mut font = vec![0u8; 12 + 2 * 16];
+        font[4..6].copy_from_slice(&2u16.to_be_bytes());
+        for (t, (tag, offset)) in [(b"head", 44u32), (b"hhea", 100)].into_iter().enumerate() {
+            font[12 + 16 * t..16 + 16 * t].copy_from_slice(tag);
+            font[20 + 16 * t..24 + 16 * t].copy_from_slice(&offset.to_be_bytes());
+        }
+        font.resize(140, 0);
+        font[44 + 18..44 + 20].copy_from_slice(&2048u16.to_be_bytes());
+        font[104..106].copy_from_slice(&2210i16.to_be_bytes());
+        font[106..108].copy_from_slice(&(-514i16).to_be_bytes());
+        assert!((super::line_height(&font).unwrap() - 2724.0 / 2048.0).abs() < 1e-9);
+        assert!(super::line_height(&font[..60]).is_none());
+        assert!(super::line_height(b"not a font").is_none());
+    }
+
+    #[test]
+    fn draws_a_glow_under_the_letters_and_lines_as_far_apart_as_the_preview() {
+        let work = std::env::temp_dir().join("craftora-draw-text-test");
+        std::fs::create_dir_all(&work).unwrap();
+        let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r##"{{"role":"text","layer":1,"start":1,"in":0,"out":2,"color":"#ffffff","size":0.1,{json}}}"##)).unwrap();
+        let mut graph = Vec::new();
+        let neon = clip(r##""text":"Hi\nthere","x":0.5,"y":0.5,"edge":"outline","glow":0.1,"glowColor":"#ff2d78""##);
+        assert_eq!(super::draw_text(&mut graph, 3, &neon, "p2", &work, (1280, 720, 30), "").unwrap(), "p3");
+        std::fs::write(work.join("graph.txt"), format!("color=0x203040:s=1280x720:r=30:d=4[p2];{}", graph.join(";"))).unwrap();
+        // A sheet in the glow's colour for the clip's 2 s from 1 s, seen through the letters blurred by 0.1 × 72 px.
+        assert!(graph[0].starts_with("color=black:s=1280x720:r=30:d=2.000,format=gray,setpts=PTS+1.000/TB,drawtext="));
+        assert!(graph[0].contains("fontcolor=white:borderw=4:bordercolor=white") && graph[0].ends_with(",scale=iw/2:ih/2:flags=area,boxblur=3:3,scale=1280:720:flags=bilinear[gm3]"));
+        assert_eq!(graph[1], "color=0xff2d78:s=1280x720:r=30:d=2.000,format=rgba,setpts=PTS+1.000/TB[gc3]");
+        assert_eq!(graph[3], "[p2][g3]overlay=0:0:eof_action=pass:repeatlast=0:enable='between(t,1.000,3.000)'[q3]");
+        assert!(graph[4].starts_with("[q3]drawtext=") && graph[4].contains("fontcolor=0xffffff:borderw=4:bordercolor=black"));
+        // Lines 1.15 × 72 = 83 px apart: Segoe UI Bold's own are 1.33 × 72 = 96.
+        if std::path::Path::new(r"C:\Windows\Fonts\segoeuib.ttf").exists() {
+            assert!(graph[4].contains(":line_spacing=-13:"));
+        }
+        // One line, no glow: just the letters, as before.
+        graph.clear();
+        super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "").unwrap();
+        assert_eq!(graph.len(), 1);
+        assert!(!graph[0].contains("line_spacing") && graph[0].contains("shadowcolor=black@0.6:shadowx=2:shadowy=2"));
     }
 
     #[test]

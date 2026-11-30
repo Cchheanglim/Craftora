@@ -899,7 +899,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
             const lines = textLines(clip.text ?? "", clip.size, frame, clip.font, clip.spacing);
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
-            const shadows = still && textShadowFilter(clip);
+            // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
+            const shadows = still ? textShadowFilter(clip) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             return (
               <div
                 key={clip.id}
