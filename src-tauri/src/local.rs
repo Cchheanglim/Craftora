@@ -645,18 +645,149 @@ pub async fn voice_track(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
 }
 
 const VOICE_TRACKS: &str = "voices";
+const REVERSED: &str = "reversed";
 
-/// Voice previews not used for a week (each is made again when needed). Called at start-up.
+/// Voice and reversed previews not used for a week (each is made again when needed). Called at start-up.
 pub(crate) fn clean_voice_tracks(app: &AppHandle) {
-    let Ok(dir) = app.path().app_cache_dir().map(|d| d.join(VOICE_TRACKS)) else { return };
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(cache) = app.path().app_cache_dir() else { return };
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    for entry in entries.flatten() {
-        let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
+    for dir in [VOICE_TRACKS, REVERSED] {
+        let Ok(entries) = std::fs::read_dir(cache.join(dir)) else { continue };
+        for entry in entries.flatten() {
+            let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
+}
+
+/// Seconds turned around at a time: FFmpeg's `reverse` holds every frame it turns around in memory (3 s of 720p at
+/// 60 fps peaked at 470 MB; 5 s at 620 MB).
+const REVERSE_PIECE: f64 = 3.0;
+
+/// The pieces `start..end` is reversed in, from the end back, so joined in this order they play `end` back to
+/// `start`. A last bit under half a second joins the piece before it (a piece too short for a frame would be empty).
+fn reverse_pieces(start: f64, end: f64) -> Vec<(f64, f64)> {
+    let n = ((end - start - 0.5) / REVERSE_PIECE).ceil().max(1.0) as usize;
+    (0..n)
+        .map(|i| (if i + 1 == n { start } else { end - (i + 1) as f64 * REVERSE_PIECE }, end - i as f64 * REVERSE_PIECE))
+        .collect()
+}
+
+/// A reversed clip's preview: `start..end` of an opened file played backwards, its sound too (through the clip's voice,
+/// after `areverse` as the export does), made once into Craftora's cache. The page can't play backwards (it stepped the
+/// picture back by seeking, choppy and silent), so it plays this copy forwards instead.
+#[tauri::command]
+pub async fn reverse_preview(
+    app: AppHandle,
+    opened: State<'_, OpenedFiles>,
+    path: String,
+    start: f64,
+    end: f64,
+    voice: String,
+    pitch: f64,
+) -> Result<String, String> {
+    let path = normalize(Path::new(&path))?;
+    if !opened.contains(&path) {
+        return Err("Open the file first.".into());
+    }
+    let probe = run_probe(&app, &path).await?;
+    let has_video = probe.streams.iter().any(|s| s.is_video());
+    let has_audio = probe.streams.iter().any(|s| s.is_audio());
+    let length = probe.format.duration.as_deref().and_then(|d| d.parse::<f64>().ok()).unwrap_or(f64::MAX);
+    let (start, end) = (start.max(0.0), end.min(length));
+    if !(end - start > 0.04) || !(has_video || has_audio) {
+        return Err("Nothing to reverse.".into());
+    }
+    let voice = crate::project::voice_filter(&voice, pitch);
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let mut hasher = DefaultHasher::new();
+    (&path, modified, format!("{start:.3}-{end:.3}"), &voice).hash(&mut hasher);
+    let name = format!("{:016x}", hasher.finish());
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(REVERSED);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the reversed preview: {e}"))?;
+    let out = dir.join(format!("{name}.mp4"));
+    if !out.is_file() {
+        let pieces = reverse_pieces(start, end);
+        let parts: Vec<PathBuf> = (0..pieces.len()).map(|i| dir.join(format!("{name}.part{i}.mkv"))).collect();
+        let list = dir.join(format!("{name}.list.txt"));
+        // shortcut: un-reversing or trimming the clip meanwhile doesn't stop this (the copy is kept for next time); stop
+        // it if long reversed clips turn out to be edited often.
+        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video, has_audio, &voice).await;
+        for file in parts.iter().chain([&list]) {
+            let _ = std::fs::remove_file(file);
+        }
+        made?;
+    }
+    let out = normalize(&out)?;
+    allow_preview(&app, &out)?;
+    opened.allow(out.clone());
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// Each piece cut and turned around into its part (sound as plain samples, so the joins have no gaps), then the parts
+/// joined into `out` (a small H.264 copy like `make_preview`'s, sound in AAC).
+#[allow(clippy::too_many_arguments)]
+async fn make_reversed(
+    app: &AppHandle,
+    path: &Path,
+    pieces: &[(f64, f64)],
+    parts: &[PathBuf],
+    list: &Path,
+    out: &Path,
+    has_video: bool,
+    has_audio: bool,
+    voice: &str,
+) -> Result<(), String> {
+    let failed = |output: &std::process::Output| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        format!("Couldn't make the reversed preview: {}", stderr.lines().last().unwrap_or("FFmpeg stopped unexpectedly."))
+    };
+    let input = path.to_string_lossy();
+    let mut joined = String::new();
+    for (&(from, to), part) in pieces.iter().zip(parts) {
+        let (ss, t, part_text) = (format!("{from:.3}"), format!("{:.3}", to - from), part.to_string_lossy());
+        let mut args = vec!["-y", "-hide_banner", "-v", "error", "-ss", &ss, "-t", &t, "-i", &input, "-sn", "-dn"];
+        if has_video {
+            args.extend([
+                "-map", "0:v:0",
+                "-vf", "scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "30",
+            ]);
+        }
+        if has_audio {
+            args.extend(["-map", "0:a:0", "-af", "areverse", "-c:a", "pcm_s16le", "-ac", "2"]);
+        }
+        args.extend(["-f", "matroska", &part_text]);
+        let output = run_to_end(app, FFMPEG, &args).await?;
+        if !output.status.success() {
+            return Err(failed(&output));
+        }
+        // Next to the list, so the plain file name is enough (no quoting of the folder's path).
+        joined.push_str(&format!("file '{}'\n", part.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    std::fs::write(list, joined).map_err(|e| format!("Couldn't make the reversed preview: {e}"))?;
+    let (list_text, tmp) = (list.to_string_lossy(), out.with_extension("part"));
+    let tmp_text = tmp.to_string_lossy();
+    let mut args = vec!["-y", "-hide_banner", "-v", "error", "-f", "concat", "-i", &list_text];
+    if has_video {
+        args.extend(["-c:v", "copy"]);
+    }
+    let voice = voice.trim_start_matches(',');
+    if has_audio {
+        if !voice.is_empty() {
+            args.extend(["-af", voice]);
+        }
+        args.extend(["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
+    }
+    args.extend(["-movflags", "+faststart", "-f", "mp4", &tmp_text]);
+    let output = run_to_end(app, FFMPEG, &args).await?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(failed(&output));
+    }
+    std::fs::rename(&tmp, out).map_err(|e| format!("Couldn't save the reversed preview: {e}"))
 }
 
 /// The sound wave of a fetched link, from the light stream `MediaSource.peaks_url` names.
@@ -732,7 +863,17 @@ pub async fn detect_silences(
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces};
+
+    #[test]
+    fn reverses_in_pieces_from_the_end() {
+        let rounded = |s: f64, e: f64| reverse_pieces(s, e).iter().map(|&(a, b)| ((a * 100.0).round() / 100.0, (b * 100.0).round() / 100.0)).collect::<Vec<_>>();
+        assert_eq!(rounded(2.0, 9.3), vec![(6.3, 9.3), (3.3, 6.3), (2.0, 3.3)]);
+        // A last bit under half a second goes with the piece before it.
+        assert_eq!(rounded(0.0, 6.2), vec![(3.2, 6.2), (0.0, 3.2)]);
+        assert_eq!(rounded(1.0, 1.2), vec![(1.0, 1.2)]);
+        assert_eq!(rounded(0.0, 3.0), vec![(0.0, 3.0)]);
+    }
 
     #[test]
     fn encodes_bytes_to_base64() {

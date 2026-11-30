@@ -137,7 +137,7 @@ impl Program {
     fn models(self) -> Result<Vec<ModelInfo>, String> {
         let list: &[&str] = match self {
             Program::Claude => {
-                return Ok([("haiku", "Haiku, quickest"), ("sonnet", "Sonnet, quick and smart"), ("opus", "Opus, best and slowest")]
+                return Ok([("haiku", "Haiku, smallest"), ("sonnet", "Sonnet, quick and smart"), ("opus", "Opus, best and slower")]
                     .map(|(id, label)| ModelInfo { id: id.into(), label: label.into() })
                     .into());
             }

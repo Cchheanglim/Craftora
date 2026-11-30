@@ -46,6 +46,10 @@ pub struct Caption {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// When each of its words (split at spaces) starts, in media seconds: whisper's own word times (`speech.rs`).
+    /// None for a website's or a file's captions and for lyrics, whose words are timed by their share of the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<f64>>,
 }
 
 /// Picks the uploader's captions in the video's language (else English, else any), or failing that
@@ -284,7 +288,7 @@ pub(crate) fn parse_vtt(text: &str) -> Vec<Caption> {
             }
         }
         if !fresh.is_empty() && end - start >= 0.05 {
-            out.push(Caption { start, end, text: fresh.join(" ") });
+            out.push(Caption { start, end, text: fresh.join(" "), words: None });
         }
     }
     // One line at a time: each ends when the next one starts.
@@ -443,9 +447,9 @@ mod tests {
     #[test]
     fn writes_srt() {
         let lines = [
-            Caption { start: 1.0, end: 3.25, text: "Hello\n\nthere".into() },
-            Caption { start: 2.0, end: 2.5, text: "  ".into() },
-            Caption { start: 3725.5, end: 3727.0, text: "Bye".into() },
+            Caption { start: 1.0, end: 3.25, text: "Hello\n\nthere".into(), words: None },
+            Caption { start: 2.0, end: 2.5, text: "  ".into(), words: None },
+            Caption { start: 3725.5, end: 3727.0, text: "Bye".into(), words: None },
         ];
         assert_eq!(srt(&lines), "1\r\n00:00:01,000 --> 00:00:03,250\r\nHello\r\nthere\r\n\r\n2\r\n01:02:05,500 --> 01:02:07,000\r\nBye\r\n\r\n");
     }
@@ -456,8 +460,8 @@ mod tests {
         assert_eq!(
             parse_vtt(vtt),
             vec![
-                Caption { start: 1.0, end: 3.5, text: "Hello & welcome to the zoo".into() },
-                Caption { start: 64.0, end: 65.0, text: "Bye".into() },
+                Caption { start: 1.0, end: 3.5, text: "Hello & welcome to the zoo".into(), words: None },
+                Caption { start: 64.0, end: 65.0, text: "Bye".into(), words: None },
             ]
         );
     }
@@ -468,8 +472,8 @@ mod tests {
         assert_eq!(
             parse_vtt(vtt),
             vec![
-                Caption { start: 0.0, end: 2.0, text: "hello there".into() },
-                Caption { start: 2.01, end: 4.0, text: "how are you".into() },
+                Caption { start: 0.0, end: 2.0, text: "hello there".into(), words: None },
+                Caption { start: 2.01, end: 4.0, text: "how are you".into(), words: None },
             ]
         );
     }
@@ -498,8 +502,8 @@ mod tests {
         assert_eq!(
             parse_vtt(&caption_text(srt.as_bytes())),
             vec![
-                Caption { start: 1.25, end: 4.0, text: "First line and second".into() },
-                Caption { start: 60.0, end: 62.5, text: "Bye".into() },
+                Caption { start: 1.25, end: 4.0, text: "First line and second".into(), words: None },
+                Caption { start: 60.0, end: 62.5, text: "Bye".into(), words: None },
             ]
         );
 
@@ -507,14 +511,14 @@ mod tests {
             .into_iter()
             .chain("1\r\n00:00:02,000 --> 00:00:05,000\r\nHello\r\n".encode_utf16().flat_map(u16::to_le_bytes))
             .collect();
-        assert_eq!(parse_vtt(&caption_text(&utf16)), vec![Caption { start: 2.0, end: 5.0, text: "Hello".into() }]);
+        assert_eq!(parse_vtt(&caption_text(&utf16)), vec![Caption { start: 2.0, end: 5.0, text: "Hello".into(), words: None }]);
 
         let lrc = "\u{feff}[00:10.50]First verse\r\n[00:14.00]Second verse\r\n";
         assert_eq!(
             crate::speech::parse_lrc(&caption_text(lrc.as_bytes()), f64::MAX),
             vec![
-                Caption { start: 10.5, end: 14.0, text: "First verse".into() },
-                Caption { start: 14.0, end: 24.0, text: "Second verse".into() },
+                Caption { start: 10.5, end: 14.0, text: "First verse".into(), words: None },
+                Caption { start: 14.0, end: 24.0, text: "Second verse".into(), words: None },
             ]
         );
 

@@ -450,6 +450,65 @@ test("the transcript follows the timeline, words are timed in their line, and pi
   ]);
 });
 
+test("whisper's own word times time the transcript's words, and the pieces of a long line", async () => {
+  const { transcript, wordsOf, readableCaptions } = await import("../src/project/model");
+  const lines = [{ start: 4, end: 6, text: "Um the battery lasts", words: [4.1, 4.6, 4.8, 5.5] }];
+  const media = { ...mediaFromSource(source("video")), captions: { label: "Speech", lines } };
+  let p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
+  p = applyEdit(p, { type: "addClip", clipId: "c", mediaId: media.id, at: 0 });
+  const said = transcript(p);
+  // Each word until the next starts (the space between takes none); the last until the line ends.
+  const timed = (line: (typeof said)[number]) => wordsOf(line).filter((w) => w.word).map((w) => [w.text, w.start, w.end]);
+  expect(timed(said[0])).toEqual([
+    ["Um", 4.1, 4.6],
+    ["the", 4.6, 4.8],
+    ["battery", 4.8, 5.5],
+    ["lasts", 5.5, 6],
+  ]);
+  // An edit that changes how many words there are: estimated by where they sit, as for a website's captions.
+  expect(timed({ ...said[0], text: "Um the new battery lasts" })[0][1]).toBe(4);
+  // A long line's pieces start at their own first words and keep their words' times.
+  const text = "After the war the gods came down to the mountain and asked who would guard the gate, and the monkey king answered him";
+  const words = text.split(" ").map((_, i) => 10 + i * 0.5);
+  const pieces = readableCaptions([{ start: 10, end: 30, text, words }]);
+  expect(pieces.length).toBe(2);
+  const second = pieces[0].text.split(" ").length;
+  expect([pieces[0].end, pieces[1].start, pieces[1].end]).toEqual([words[second], words[second], 30]);
+  expect(pieces.flatMap((piece) => piece.words)).toEqual(words);
+});
+
+test("a reversed clip shows and says its captions last first, each reading forwards", async () => {
+  const { transcript, wordsOf, timelineTimeAt } = await import("../src/project/model");
+  const { withShownCaptions } = await import("../src/project/actions");
+  const lines = [
+    { start: 1, end: 3, text: "hello there" },
+    { start: 6, end: 8, text: "goodbye" },
+  ];
+  const media = { ...mediaFromSource(source("video")), captions: { label: "English", lines } };
+  let p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
+  p = applyEdit(p, { type: "addClip", clipId: "c", mediaId: media.id, at: 0 });
+  p = applyEdit(p, { type: "updateClip", clipId: "c", patch: { reverse: true } });
+  // Media 0-10 played backwards from 0:00: "goodbye" (media 6-8) at 2-4, "hello there" (media 1-3) at 7-9.
+  const shown = withShownCaptions(p).clips.filter((c) => c.text).map((c) => [c.text, c.start, c.out]);
+  expect(shown.sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual([
+    ["goodbye", 2, 2],
+    ["hello there", 7, 2],
+  ]);
+  p = applyEdit(p, { type: "addCaptions", mediaId: media.id, trackId: "cap" });
+  expect(p.clips.filter((c) => c.trackId === "cap").map((c) => [c.text, c.start])).toEqual([
+    ["hello there", 7],
+    ["goodbye", 2],
+  ]);
+  const said = transcript(p);
+  expect(said.map((l) => [l.text, l.start, l.end])).toEqual([
+    ["goodbye", 2, 4],
+    ["hello there", 7, 9],
+  ]);
+  // Its words are said from the last: "there" before "hello".
+  const [hello, , there] = wordsOf(said[1]);
+  expect(timelineTimeAt(p.clips[0], there.end)).toBeLessThan(timelineTimeAt(p.clips[0], hello.end));
+});
+
 test("a flash whitens the outgoing clip, then brings the incoming one up from white", () => {
   const media = mediaFromSource(source("video"));
   let p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
