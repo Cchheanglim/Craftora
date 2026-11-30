@@ -221,6 +221,7 @@ pub fn run() {
             assistant::assistant_generate,
             agents::agents_scan,
             agents::agent_run,
+            agents::agent_models,
             agents::local_models,
             agents::local_generate,
             drop::save_gif_from,

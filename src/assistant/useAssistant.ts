@@ -12,7 +12,7 @@ import { ShortIds } from "./tools";
 import { runTurn, type Answer, type Content } from "./conversation";
 import { friendlyError, reliable } from "./reliable";
 import { fromAnthropic, fromOpenAI, toAnthropic, toOpenAI, type Provider, type Request } from "./providers";
-import { isKeyed, targetOf, type Found, type Source } from "./agents";
+import { isKeyed, OWN_MODEL, targetOf, type Found, type Source } from "./agents";
 import { fromAgentText, toAgentPrompt } from "./agentText";
 
 export interface ModelInfo {
@@ -44,13 +44,16 @@ export const listModels = (provider: Provider) =>
 
 /** The agent programs and local AI servers on this PC, found or not. */
 export const scanAgents = () => call<Found[]>("agents_scan");
+/** The models an AI program on this PC can use besides its own setting (quicker ones say so). */
+export const agentModels = (program: string) => call<ModelInfo[]>("agent_models", { program });
 /** The models a local AI server has; also how an address is checked before it's kept. */
 export const localModels = (address: string) => call<ModelInfo[]>("local_models", { address });
 
 /** One request to `source`, translated from and back to the conversation's (Gemini's) shape. */
 function generateWith(source: Source): (model: string, body: unknown) => Promise<Answer> {
   if (source.startsWith("program:"))
-    return async (_model, body) => fromAgentText(await call<string>("agent_run", { program: targetOf(source), prompt: toAgentPrompt(body as Request) }));
+    return async (model, body) =>
+      fromAgentText(await call<string>("agent_run", { program: targetOf(source), prompt: toAgentPrompt(body as Request), model: model === OWN_MODEL.id ? null : model }));
   if (source.startsWith("server:"))
     return async (model, body) => fromOpenAI(await call("local_generate", { address: targetOf(source), body: toOpenAI(model, body as Request) }));
   const provider = source as Provider;

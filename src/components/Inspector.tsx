@@ -1036,7 +1036,7 @@ export function AddText({ onAdd, still }: { onAdd: (size?: number) => void; /** 
 }
 
 /** The font library (model.ts `TEXT_FONTS`), by kind; a library font downloads the first time it's picked (lib/fonts.ts). */
-function FontLibrary({ selected, onChange }: { selected?: TextFont; onChange: (patch: ClipPatch) => void }) {
+export function FontLibrary({ selected, onChange }: { selected?: TextFont; onChange: (patch: ClipPatch) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const pick = (id?: TextFont) => {

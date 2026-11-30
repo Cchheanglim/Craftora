@@ -6,6 +6,7 @@ import type { ProjectApi } from "../project/useProject";
 import {
   fallbackModels,
   hasKey,
+  agentModels,
   listModels,
   localModels,
   preferredModel,
@@ -189,14 +190,22 @@ export function AssistantPanel({ api, current, playhead, seek, request, onReques
     setModels(null);
     setModelsError(null);
     setModel("");
-    // Agent programs use whatever model they're set up with.
-    if (provider.startsWith("program:")) {
-      setModels([OWN_MODEL]);
-      setModel(OWN_MODEL.id);
-      return;
-    }
     let live = true;
-    (isKeyed(provider) ? listModels(provider) : localModels(targetOf(provider)))
+    // AI programs start on the model they're set up with; a quicker one of theirs can be picked (they list theirs).
+    const program = provider.startsWith("program:");
+    if (program) {
+      const saved = remembered(modelKey(provider));
+      setModels([OWN_MODEL]);
+      setModel(saved ?? OWN_MODEL.id);
+    }
+    (program
+      ? agentModels(targetOf(provider))
+          .catch(() => [])
+          .then((list) => [OWN_MODEL, ...list])
+      : isKeyed(provider)
+        ? listModels(provider)
+        : localModels(targetOf(provider))
+    )
       .then((list) => {
         if (!live) return;
         setModels(list);
@@ -276,26 +285,22 @@ export function AssistantPanel({ api, current, playhead, seek, request, onReques
           ]}
           onChange={(next) => (next === CONNECT ? setConnecting(true) : chooseProvider(next as Source))}
         />
-        {!provider.startsWith("program:") && (
-          <>
-            <label htmlFor="asst-model" className="sr-only">
-              Model
-            </label>
-            <Select
-              id="asst-model"
-              value={model}
-              disabled={busy || !models?.length}
-              options={[
-                ...(!models ? [{ value: "", label: modelsError ? "Couldn't load models" : "Loading models…" }] : []),
-                ...(models?.length === 0 ? [{ value: "", label: isKeyed(provider) ? "No usable models for this key" : "No models found" }] : []),
-                ...recommended.map((m) => ({ value: m.id, label: `${m.label}${m.why ? ` (${m.why})` : ""}` })),
-                ...(model && !recommended.some((m) => m.id === model) ? [{ value: model, label: models?.find((m) => m.id === model)?.label ?? model }] : []),
-                ...(models && models.length > recommended.length ? [{ value: SEARCH, label: `Search all ${models.length} models…` }] : []),
-              ]}
-              onChange={(next) => (next === SEARCH ? setSearching(true) : chooseModel(next))}
-            />
-          </>
-        )}
+        <label htmlFor="asst-model" className="sr-only">
+          Model
+        </label>
+        <Select
+          id="asst-model"
+          value={model}
+          disabled={busy || !models?.length}
+          options={[
+            ...(!models ? [{ value: "", label: modelsError ? "Couldn't load models" : "Loading models…" }] : []),
+            ...(models?.length === 0 ? [{ value: "", label: isKeyed(provider) ? "No usable models for this key" : "No models found" }] : []),
+            ...recommended.map((m) => ({ value: m.id, label: `${m.label}${m.why ? ` (${m.why})` : ""}` })),
+            ...(model && !recommended.some((m) => m.id === model) ? [{ value: model, label: models?.find((m) => m.id === model)?.label ?? model }] : []),
+            ...(models && models.length > recommended.length ? [{ value: SEARCH, label: `Search all ${models.length} models…` }] : []),
+          ]}
+          onChange={(next) => (next === SEARCH ? setSearching(true) : chooseModel(next))}
+        />
         <button type="button" className="btn btn--ghost" onClick={() => void startOver()} disabled={busy || entries.length === 0} title="Start a new conversation">
           New chat
         </button>

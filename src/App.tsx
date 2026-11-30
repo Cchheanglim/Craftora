@@ -455,21 +455,9 @@ export default function App() {
   // The painting tools' settings and the foreground/background colours (for this session).
   const [paintSettings, setPaintSettings] = useState(PAINT_START);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
-  // Image editor selection (marquee, lasso, wand…): what painting, Delete, Fill and new masks act on. Not saved.
-  // shortcut: selection changes aren't undo steps (Reselect brings the last one back); put them in history if asked.
-  const [selection, setSelection] = useState<Selection | null>(null);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
   selectSettingsRef.current = selectSettings;
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
-  const lastSelection = useRef<Selection | null>(null);
-  const changeSelection = (next: Selection | null) => {
-    if (next && isEmpty(next)) next = null;
-    if (selectionRef.current) lastSelection.current = selectionRef.current;
-    selectionRef.current = next;
-    setSelection(next);
-  };
   const [selectNote, setSelectNote] = useState("");
   /** The do-anything box asked to remove this layer's background: its Cut out tab starts it. */
   const [cutRequest, setCutRequest] = useState<string | null>(null);
@@ -604,6 +592,18 @@ export default function App() {
   const [welcoming, setWelcoming] = useState(() => !welcomeHidden());
 
   const api = useProject(() => (inDesktopApp ? emptyProject() : demoProject()));
+  // Image editor selection (marquee, lasso, wand…): what painting, Delete, Fill and new masks act on. Not saved; each
+  // change is an undo step, as in photo editors.
+  const selection = api.selection;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const lastSelection = useRef<Selection | null>(null);
+  const changeSelection = (next: Selection | null) => {
+    if (next && isEmpty(next)) next = null;
+    if (selectionRef.current) lastSelection.current = selectionRef.current;
+    selectionRef.current = next;
+    api.select(next);
+  };
   const { project } = api;
   // The Image editor is the editor's layout for an image project (Layers instead of the timeline, nothing timed).
   const imageMode = inEditor && Boolean(project.image);
@@ -625,7 +625,7 @@ export default function App() {
   // Another picture, or this one resized: the old selection doesn't fit it.
   useEffect(() => {
     lastSelection.current = null;
-    setSelection(null);
+    api.select(null, true);
   }, [projectId, project.image?.width, project.image?.height]);
   const imageView = useImageView(project.image ?? NO_IMAGE);
   const duration = projectDuration(project);
