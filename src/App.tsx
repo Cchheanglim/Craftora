@@ -92,7 +92,6 @@ import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCapti
 import { usePlayback } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, planExport, type ExportPlan } from "./project/exportPlan";
 import {
-  CAPTIONS,
   NO_CROP,
   mainTrack,
   showsPicture,
@@ -181,7 +180,8 @@ import { Tooltip } from "./components/Tooltip";
 import { useFetchReview } from "./components/FetchDetails";
 import { Preview } from "./components/Preview";
 import { TimelineEditor, beginMediaDrag, type ClipCommand } from "./components/TimelineEditor";
-import { AddText, CaptionStyle, Inspector, KEY_START, Slider, type ClipSection } from "./components/Inspector";
+import { AddText, Inspector, KEY_START, Slider, type ClipSection } from "./components/Inspector";
+import { CaptionsPanel } from "./components/CaptionsPanel";
 import { ExportPanel } from "./components/ExportPanel";
 import { ExportDialog } from "./components/ExportDialog";
 import { LayerStyleDialog } from "./components/LayerStyleDialog";
@@ -211,7 +211,7 @@ const FX_TABS = ["filters", "effects", "transitions", "shapes"] as const;
 /** A selected clip's own tabs beside Edit (Inspector `section`). */
 const CLIP_TABS = ["text", "adjust", "enhance", "background", "speed", "voicefx"] as const;
 /** The right panel's row: the selected clip's settings (Filters, Effects, Transitions and Shapes are in the left panel, MediaPanel). */
-const PANEL_TABS: { id: "edit" | "transcript" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
+const PANEL_TABS: { id: "edit" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
   { id: "edit", label: "Edit", icon: "pencil" },
   { id: "text", label: "Text", icon: "text" },
   { id: "adjust", label: "Adjust", icon: "sliders" },
@@ -220,6 +220,7 @@ const PANEL_TABS: { id: "edit" | "transcript" | "assistant" | (typeof CLIP_TABS)
   { id: "speed", label: "Speed", icon: "clock" },
   { id: "voicefx", label: "Voice", icon: "mic" },
   { id: "transcript", label: "Transcript", icon: "captions" },
+  { id: "captions", label: "Captions", icon: "brush" },
   { id: "assistant", label: "Assistant", icon: "sparkle" },
 ];
 /** The Image editor's tool strip: the panel tools' ids are MediaPanel tabs; Cut out and Crop act on the picked photo. */
@@ -554,7 +555,7 @@ export default function App() {
   /** Media whose preview copy is being made. */
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
   const [cuttingSilences, setCuttingSilences] = useState(false);
-  const [rightTab, setRightTab] = useState<"edit" | "transcript" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
+  const [rightTab, setRightTab] = useState<"edit" | "transcript" | "captions" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
   /** "AI edit" from the timeline, waiting for the Assistant tab to send it. */
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
   /** The export pop-up (Export, next to Queue). */
@@ -813,6 +814,11 @@ export default function App() {
   useEffect(() => {
     for (const id of usedFonts.split(",")) loadFont(id).catch(() => {});
   }, [usedFonts]);
+  // Captions picked (on the preview or their track): the Captions tab has everything about them.
+  const captionsPicked = selectedId === SHOWN_CAPTIONS || project.tracks.find((t) => t.id === selected?.trackId)?.name === "Captions";
+  useEffect(() => {
+    if (captionsPicked) setRightTab("captions");
+  }, [captionsPicked]);
   const pickTab = (tab: typeof rightTab) => {
     setSoundOpen(false);
     setRightTab(tab);
@@ -1123,6 +1129,10 @@ export default function App() {
     return () => void stop.then((unlisten) => unlisten());
   }, []);
   const [pickingModel, setPickingModel] = useState(false);
+  /** Media whose words are being made as a song's lyrics (the music taken out first); and the choice waiting while a
+   *  speech model is picked. */
+  const songs = useRef(new Set<string>());
+  const pickedSong = useRef(false);
   const speechTurn = useRef<Promise<unknown>>(Promise.resolve());
   // Captions wait their turn: on a slow connection, getting the model or a link's sound would slow
   // the fetch, preview, downloads and exports going on (and whisper would slow exports).
@@ -1131,12 +1141,22 @@ export default function App() {
   idle.current = !busy && !queue.jobs.some((j) => (j.status === "downloading" && !j.record) || j.status === "encoding");
   useEffect(() => {
     if (!inDesktopApp) return;
-    const unlisten = onSpeechProgress(({ id, stage, percent }) =>
-      setCaptioning((all) => ({
-        ...all,
-        [id]: stage === "model" ? `getting ready for captions, ${Math.floor(percent)}%` : stage === "sound" ? (percent > 0 ? `getting the sound for captions, ${Math.floor(percent)}%` : "getting the sound for captions…") : `making captions, ${Math.floor(percent)}%`,
-      })),
-    );
+    const unlisten = onSpeechProgress(({ id, stage, percent }) => {
+      // One count from 0 to 100% for the whole job, never back: getting the sound, a song's music taken out ("voice"),
+      // listening, and Turbo's and Base's second, quick listen ("sounds"). Only a model's first download has a count of
+      // its own.
+      const song = songs.current.has(id);
+      const twice = !song && (captionsModel() === "turbo" || captionsModel() === "base");
+      const making = song
+        ? stage === "sound" ? percent * 0.1 : stage === "voice" ? 10 + percent * 0.3 : 40 + percent * 0.6
+        : stage === "sound" ? percent * 0.15 : stage === "sounds" ? 90 + percent / 10 : 15 + percent * (twice ? 0.75 : 0.85);
+      const what = song ? "making lyrics" : "making captions";
+      setCaptioning((all) => {
+        if (stage === "model") return { ...all, [id]: `getting ready for captions, ${Math.floor(percent)}%` };
+        const before = all[id]?.startsWith(what) ? Number(/(\d+)%$/.exec(all[id])?.[1] ?? 0) : 0;
+        return { ...all, [id]: `${what}, ${Math.max(before, Math.floor(making))}%` };
+      });
+    });
     // Each finished piece (about 5 minutes) shows while the rest is still being made.
     const unlines = onSpeechLines((id, lines) => {
       const current = projectRef.current.media.find((m) => m.id === id);
@@ -1149,26 +1169,28 @@ export default function App() {
       void unlines.then((stop) => stop());
     };
   }, [api]);
-  // Media that captions can be made for from its sound: none yet, unfinished, made before each
-  // sentence got its own line, or the site's automatic ones (sometimes in the wrong language). Not
-  // while it's being done (a failed try can be tried again).
+  // Media that captions can be made for from its sound: unless they're made already (finished, each sentence its own
+  // line). The site's or a file's captions don't count: they may be wrong, late or in another language. Not while
+  // it's being done (a failed try can be tried again).
   const uncaptioned = inDesktopApp
     ? project.media.filter((m) => {
         const s = m.source;
-        const machine = (label?: string) => Boolean(label?.endsWith("(automatic)"));
-        const made = m.captions && !m.captions.partial && !machine(m.captions.label) && (m.captions.bySentence || m.captions.label !== SPOKEN);
+        const made = m.captions?.label === SPOKEN && m.captions.bySentence && !m.captions.partial;
         const going = captioning[m.id] && captioning[m.id] !== "couldn't make captions";
-        return !made && !going && (!s.captions || machine(s.captions.label)) && m.hasAudio && !s.image && !s.live && !m.missing;
+        return !made && !going && m.hasAudio && !s.image && !s.live && !m.missing;
       })
     : [];
   // Only when asked (Transcript → Make captions): it keeps the processor busy for minutes.
-  const makeSpokenCaptions = () => {
+  const makeSpokenCaptions = (song = false) => {
     if (captionsModel() === null) {
+      pickedSong.current = song;
       setPickingModel(true);
       return;
     }
     for (const m of uncaptioned) {
       const s = m.source;
+      if (song) songs.current.add(m.id);
+      else songs.current.delete(m.id);
       stoppedCaptions.current.delete(m.id);
       setCaptioning((all) => ({ ...all, [m.id]: "captions waiting…" }));
       const done = (label?: string) =>
@@ -1179,7 +1201,7 @@ export default function App() {
       speechTurn.current = speechTurn.current.then(async () => {
         while (!idle.current) await new Promise((r) => window.setTimeout(r, 3_000));
         if (stoppedCaptions.current.has(m.id)) return;
-        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"), captionsModel() ?? undefined, captionsLanguage())
+        return makeCaptions(m.id, s.url, Boolean(s.local), preference("captionsOnGpu"), captionsModel() ?? undefined, captionsLanguage(), song)
           .then((lines) => {
             done();
             // The finished file replaces the lines shown along the way.
@@ -3412,6 +3434,14 @@ export default function App() {
           siteCaption={captionTarget()?.captions?.url}
           onSiteCaptions={loadSiteCaptions}
         />
+      ) : rightTab === "captions" ? (
+        <CaptionsPanel
+          project={project}
+          api={api}
+          time={playback.time}
+          onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}
+          onOpenCaptions={inDesktopApp ? () => void openCaptions() : undefined}
+        />
       ) : rightTab === "assistant" ? (
         <AssistantPanel api={api} current={currentProject} playhead={currentTime} seek={playback.seek} request={aiAsk} onRequested={() => setAiAsk(null)} />
       ) : rightTab === "sound" && selected?.mediaId ? (
@@ -3470,16 +3500,6 @@ export default function App() {
           ))}
           {/* Nothing picked in the Image editor: the picture's own size and background. */}
           {imageMode && !selected && rightTab !== "text" && <DocumentSummary project={project} api={api} onCanvasSize={() => setImageTool("size")} />}
-          {rightTab === "edit" && (selectedId === SHOWN_CAPTIONS || selectedTrack?.name === "Captions") && (
-            <CaptionStyle
-              layout={project.captionLayout ?? CAPTIONS}
-              speakers={project.media.some((m) => m.captions?.lines.some((l) => l.speaker))}
-              onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "layoutCaptions", patch })}
-              onCheckpoint={api.checkpoint}
-              onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}
-              onOpenCaptions={inDesktopApp ? () => void openCaptions() : undefined}
-            />
-          )}
           {rightTab === "edit" && selected && isBlock(selected) && (
             <p className="export__hint">
               {selected.effect ? "Effects" : "Filters"} have their own settings.{" "}
@@ -3552,11 +3572,6 @@ export default function App() {
                   ? () => api.edit({ type: "splitByChapters", clipId: selected.id })
                   : undefined
               }
-              onAddCaptions={
-                selected.mediaId && project.media.find((m) => m.id === selected.mediaId)?.captions
-                  ? () => api.edit({ type: "addCaptions", mediaId: selected.mediaId!, trackId: `text-${crypto.randomUUID().slice(0, 8)}` })
-                  : undefined
-              }
               onDelete={remove}
               canSplit={playback.time > selected.start && playback.time < clipEnd(selected)}
             />
@@ -3586,7 +3601,7 @@ export default function App() {
         />
       )}
       {fetchReview.dialog}
-      {pickingModel && <CaptionsModelDialog onClose={() => setPickingModel(false)} onPick={(model) => { setCaptionsModel(model); setPickingModel(false); makeSpokenCaptions(); }} />}
+      {pickingModel && <CaptionsModelDialog onClose={() => setPickingModel(false)} onPick={(model) => { setCaptionsModel(model); setPickingModel(false); makeSpokenCaptions(pickedSong.current); }} />}
       <NewImageDialog
         open={newImageOpen}
         // The open picture first.

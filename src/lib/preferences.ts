@@ -61,7 +61,7 @@ export function setCaptionsModel(model: SpeechModelId) {
 export const SPEECH_MODEL_INFO: Record<SpeechModelId, { name: string; advice: string }> = {
   base: { name: "Base", advice: "Quick on any PC. Makes more mistakes with accents, noise and languages other than English." },
   small: { name: "Small", advice: "Better words, still quick with a graphics card. About 3 times slower than Base on the processor alone." },
-  medium: { name: "Medium", advice: "Fewer mistakes again, but slow without a graphics card." },
+  medium: { name: "Medium", advice: "Fewer mistakes again. Slow without a graphics card." },
   turbo: { name: "Large v3 Turbo", advice: "The best words, in the most languages. Needs a graphics card: on the processor alone it's very slow." },
 };
 

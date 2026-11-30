@@ -13,13 +13,11 @@ import {
   isShape as shapeClip,
   isText as textClip,
   presetAt,
-  type CaptionLayout,
   type Clip,
   type Crop,
   type MediaItem,
   type Position,
   type TextAnim,
-  type TextEdge,
   type TextFont,
   type Track,
 } from "../project/model";
@@ -76,8 +74,6 @@ interface InspectorProps {
   onCutSilences?: () => void;
   cuttingSilences?: boolean;
   onSplitChapters?: () => void;
-  /** The video came with captions: put them on the timeline as text. */
-  onAddCaptions?: () => void;
   onDelete: () => void;
   /** A moved or renamed file: let the user find it. */
   onRelink: (media: MediaItem) => void;
@@ -121,7 +117,6 @@ export function Inspector({
   onCutSilences,
   cuttingSilences,
   onSplitChapters,
-  onAddCaptions,
   onDelete,
   onRelink,
   onPickColour,
@@ -663,13 +658,6 @@ export function Inspector({
             </div>
           )}
 
-          {onAddCaptions && media?.captions && (
-            <button type="button" className="btn btn--secondary" onClick={onAddCaptions} title={`Put the ${media.captions.label} captions on the timeline as text you can edit`}>
-              <Icon name="captions" size={14} />
-              Add captions · {media.captions.label}
-            </button>
-          )}
-
           {(onCutSilences || onSplitChapters) && (
             <div className="insp__pair">
               {onCutSilences && (
@@ -716,8 +704,6 @@ export function Inspector({
 }
 
 /** A labelled range with its value; one undo step per drag. */
-type Look = { color?: string; font?: TextFont; edge?: TextEdge };
-
 /** A few quick colours, and any colour on the wheel (open already when the colour is none of the quick ones). */
 export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: { color?: string; onChange: (color: string, live?: boolean) => void; onCheckpoint?: () => void; label?: string }) {
   const current = color ?? "#ffffff";
@@ -741,90 +727,6 @@ export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: {
       </div>
       {wheel && <ColorWheel color={current} onChange={onChange} onCheckpoint={onCheckpoint} />}
     </fieldset>
-  );
-}
-
-/** Font, colour and edge of text: a text clip's own, or every caption's. */
-function TextLook({ look, onChange, onCheckpoint }: { look: Look; onChange: (patch: Look, live?: boolean) => void; onCheckpoint?: () => void }) {
-  return (
-    <>
-      {/* The Text tool's library: a font is downloaded before it's used, else the preview kept Segoe UI. */}
-      <FontLibrary selected={look.font} onChange={(patch) => onChange({ font: patch.font })} />
-      <ColorField color={look.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
-      <fieldset className="insp__field">
-        <legend>Edge</legend>
-        <div className="segmented" role="group" aria-label="Edge">
-          {([[undefined, "Shadow"], ["outline", "Outline"], ["box", "Box"]] as const).map(([edge, label]) => (
-            <button key={label} type="button" aria-pressed={look.edge === edge} onClick={() => onChange({ edge })}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-    </>
-  );
-}
-
-/** How every caption looks (and where it's saved as .srt): shown when the captions are selected. */
-export function CaptionStyle({
-  layout,
-  onChange,
-  onCheckpoint,
-  onSaveSrt,
-  onOpenCaptions,
-  speakers,
-}: {
-  layout: CaptionLayout;
-  /** Some captions know who says them (made from the sound): their speaker switches show. */
-  speakers?: boolean;
-  /** `live` skips the undo step (use after `onCheckpoint`). */
-  onChange: (patch: Partial<CaptionLayout>, live?: boolean) => void;
-  onCheckpoint: () => void;
-  /** Absent in the browser preview. */
-  onSaveSrt?: () => void;
-  onOpenCaptions?: () => void;
-}) {
-  return (
-    <section className="insp" aria-labelledby="captions-title">
-      <header className="insp__head">
-        <Icon name="captions" size={14} />
-        <h2 id="captions-title">Captions</h2>
-      </header>
-      <p className="insp__meta">Changes every caption. Drag them on the preview to move them.</p>
-      <Slider id="captions-size" label="Size" min={0.02} max={0.15} step={0.005} value={layout.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
-      {speakers && (
-        <fieldset className="insp__field">
-          <legend>Speakers</legend>
-          <div className="segmented" role="group" aria-label="Speakers">
-            {(
-              [
-                ["speakerColours", "Colours", layout.speakerColours !== false],
-                ["speakerDash", "Dash", Boolean(layout.speakerDash)],
-                ["speakerNames", "Names", Boolean(layout.speakerNames)],
-              ] as const
-            ).map(([key, label, on]) => (
-              <button key={key} type="button" aria-pressed={on} onClick={() => onChange({ [key]: !on })}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="insp__hint">A colour per speaker, "- " where the speaker changes, or their name in front. Rename them in the Transcript.</p>
-        </fieldset>
-      )}
-      <TextLook look={layout} onChange={onChange} onCheckpoint={onCheckpoint} />
-      {onSaveSrt && (
-        <button type="button" className="btn btn--secondary" onClick={onSaveSrt} title="For YouTube and video players: the captions as a file next to the video">
-          <Icon name="download" size={14} />
-          Save as .srt
-        </button>
-      )}
-      {onOpenCaptions && (
-        <button type="button" className="btn btn--secondary" onClick={onOpenCaptions} title="Use an .srt, .vtt or .lrc caption file from this PC">
-          <Icon name="upload" size={14} />
-          Open captions file
-        </button>
-      )}
-    </section>
   );
 }
 
@@ -1020,7 +922,7 @@ const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeCo
 ];
 
 /** Text tab: the style presets as tiles, each "Aa" drawn in its style. */
-function TextStyles({ clip, onChange }: { clip: Clip; onChange: (patch: ClipPatch) => void }) {
+export function TextStyles({ clip, onChange }: { clip: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize">; onChange: (patch: ClipPatch) => void }) {
   const same = (p: (typeof TEXT_STYLES)[number]["patch"]) => (clip.color ?? "#ffffff") === p.color && clip.edge === p.edge && clip.edgeColor === p.edgeColor && clip.edgeSize === p.edgeSize;
   return (
     <fieldset className="insp__group">

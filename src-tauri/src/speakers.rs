@@ -107,7 +107,7 @@ fn windows(start: f64, end: f64) -> Vec<(f64, f64)> {
 }
 
 /// `from`–`to` seconds of a 16-bit mono WAV as samples from -1 to 1.
-fn read_samples(wav: &Path, from: f64, to: f64) -> Result<Vec<f32>, String> {
+pub(crate) fn read_samples(wav: &Path, from: f64, to: f64) -> Result<Vec<f32>, String> {
     let mut file = std::fs::File::open(wav).map_err(|e| format!("Couldn't read the sound: {e}"))?;
     // FFmpeg may put a LIST chunk before the samples: find "data".
     let mut head = vec![0u8; 4096];

@@ -1388,6 +1388,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   // A removed colour goes first, from the picture as it comes (the export keys before the colour steps too).
   const key = clip.chroma && keyLine(clip.chroma) ? `url(#key-${clip.id})` : undefined;
   const fx = key ? { mirror: false, bars: 0, layers: [], ...own, filter: [key, own?.filter].filter(Boolean).join(" ") } : own;
+  // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
+  // still resize it.
+  const fillsFrame = !rotate && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001;
   const box: CSSProperties = {
     width: `${fitWidth * clip.size * 100}%`,
     aspectRatio: String(aspect),
@@ -1409,7 +1412,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
 
   return (
     <div
-      className={selected ? "preview__picture is-selected" : "preview__picture"}
+      className={selected && !fillsFrame ? "preview__picture is-selected" : "preview__picture"}
       data-clip={clip.id}
       style={{
         ...box,

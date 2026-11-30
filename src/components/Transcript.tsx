@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTIONS, cutRanges, findSaid, speakerColour, speakerName, transcript, wordsOf, type Project } from "../project/model";
+import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, transcript, wordsOf, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
@@ -18,7 +18,7 @@ interface TranscriptProps {
   /** How making captions from the sound is going, while it is. */
   captionStatus?: string;
   /** Makes captions from the sound for the media that has none; absent when there's nothing to do. */
-  onMakeCaptions?: () => void;
+  onMakeCaptions?: (song: boolean) => void;
   /** Stops making captions from the sound; absent when nothing is being made. */
   onCancelCaptions?: () => void;
   /** Saves the captions as an .srt file; absent in the browser preview. */
@@ -34,7 +34,7 @@ interface TranscriptProps {
 }
 
 /** Captions are made only when asked: whisper keeps the processor busy for minutes. */
-function MakeCaptions({ onMake }: { onMake: () => void }) {
+function MakeCaptions({ onMake }: { onMake: (song: boolean) => void }) {
   const [language, setLanguage] = useState(captionsLanguage);
   return (
     <span className="transcript__make">
@@ -47,9 +47,14 @@ function MakeCaptions({ onMake }: { onMake: () => void }) {
         }}
         title="Language of the speech"
       />
-      <button type="button" className="btn btn--secondary" onClick={onMake}>
+      <button type="button" className="btn btn--secondary" onClick={() => onMake(false)}>
         <Icon name="captions" size={14} />
         Make captions from the sound
+      </button>
+      {/* A song: the music is taken out first, so the singing is heard (a little slower). */}
+      <button type="button" className="btn btn--secondary" onClick={() => onMake(true)}>
+        <Icon name="music" size={14} />
+        Make lyrics from the song
       </button>
     </span>
   );
@@ -407,7 +412,7 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
                         <button
                           type="button"
                           className="transcript__speaker"
-                          style={{ color: speakerColour({ ...(project.captionLayout ?? CAPTIONS), speakerColours: true }, line.speaker) }}
+                          style={{ color: speakerOwnColour(project.captionLayout ?? CAPTIONS, line.speaker!, project.media.find((m) => m.id === line.mediaId)?.captions?.colours) }}
                           onMouseUp={(e) => e.stopPropagation()}
                           onClick={() => {
                             setNameDraft(namesOf(line.mediaId)?.[line.speaker! - 1] ?? "");

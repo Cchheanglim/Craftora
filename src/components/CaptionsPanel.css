@@ -1,0 +1,98 @@
+/* Captions tab: the look controls, then Speakers, then the caption file, each a section of the Edit panel's kind. */
+.captions-panel + .captions-panel {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+/* A plain wrapper for the look controls, so "This line" with no caption at the playhead can turn them all off. */
+.captions-panel__controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.captions-panel__controls:disabled {
+  opacity: 0.45;
+}
+
+/* The caption "This line" changes, quoted. */
+.captions-panel__line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.captions-panel__line q {
+  color: var(--text);
+}
+
+.captions-panel__speakers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.captions-panel__speakers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.captions-panel__speakers input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The speaker's caption colour; a click shows the others. */
+.captions-panel__dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.captions-panel__swatches {
+  display: flex;
+  flex-basis: 100%;
+  gap: 6px;
+  padding-left: 26px;
+}
+
+.captions-panel__swatches button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.captions-panel__swatches button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.captions-panel__files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2);
+}

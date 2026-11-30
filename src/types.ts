@@ -314,4 +314,9 @@ export interface Caption {
   text: string;
   /** Who says it, for captions made from the sound: 1 for the first voice heard, 2 for the next… (speakers.rs). */
   speaker?: number;
+  /** This line's own look (Captions tab, "This line"), over the captions' look. */
+  look?: CaptionLook;
 }
+
+/** How a caption looks, as a text clip's look. */
+export type CaptionLook = Pick<Clip, "font" | "color" | "edge" | "edgeColor" | "edgeSize">;

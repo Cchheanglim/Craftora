@@ -63,6 +63,17 @@ const SPEAKER: SpeechModel = SpeechModel {
     dtw: "",
 };
 
+/// The voice alone from a song (`vocals.rs`): UVR-MDX-NET-Voc_FT, by Ultimate Vocal Remover's developers, who let
+/// other apps use their models with credit (MIT). Downloaded the first time lyrics are made.
+const VOCALS: SpeechModel = SpeechModel {
+    id: "vocals",
+    repo: "Blane187/all_public_uvr_models",
+    file: "UVR-MDX-NET-Voc_FT.onnx",
+    bytes: 66_762_490,
+    sha256: "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+    dtw: "",
+};
+
 /// A caption line made from the sound, and who says it: 1 for the first voice heard, 2 for the next… (none when the
 /// speakers couldn't be told apart, or for a song's lyrics).
 #[derive(Serialize, Clone)]
@@ -90,7 +101,8 @@ struct Lines<'a> {
 #[derive(Serialize, Clone)]
 struct Progress<'a> {
     id: &'a str,
-    /// "model" (downloading it, first time only), "sound" (getting and reading the audio) or "listening".
+    /// "model" (downloading it, first time only), "sound" (getting and reading the audio), "listening", or "sounds"
+    /// (listening again for laughs and sighs, after Turbo).
     stage: &'static str,
     percent: f64,
 }
@@ -165,7 +177,8 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
 
 /// Makes captions from what's said in a video: `source` is a file opened in Craftora (`local`) or
 /// a fetched link. `id` names its progress events (`speech-progress`). `model` is a `speech_models` id (none: the
-/// recommended one), `language` a whisper language code (none: whisper finds it).
+/// recommended one), `language` a whisper language code (none: whisper finds it). `song`: it's sung, so the music is
+/// taken out first (`vocals.rs`) and there's no second listen for laughs.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn make_captions(
@@ -177,6 +190,7 @@ pub async fn make_captions(
     gpu: bool,
     model: Option<String>,
     language: Option<String>,
+    song: Option<bool>,
 ) -> Result<Vec<SpokenLine>, String> {
     check_id(&id)?;
     let file = if local {
@@ -206,7 +220,7 @@ pub async fn make_captions(
     let started = std::time::Instant::now();
     let made = cancellable(&id, {
         let (app, id, work) = (app.clone(), id.clone(), work.clone());
-        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card).await }
+        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card, song.unwrap_or(false)).await }
     })
     .await;
     crate::diag::note(format!("captions from the sound ({}): {} in {:.0}s", chosen.id, if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
@@ -295,7 +309,7 @@ fn recommended(gpu: bool, cards: Cards) -> &'static SpeechModel {
     }
 }
 
-async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>) -> Result<Vec<SpokenLine>, String> {
+async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str), (chosen, language): (&SpeechModel, &str), work: &Path, card: Option<u32>, song: bool) -> Result<Vec<SpokenLine>, String> {
     // Reading a long file's sound takes a while too, so it's said for files as well as links.
     report(app, id, "sound", 0.0);
     let (input, title) = match file {
@@ -317,6 +331,9 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     if !converted.status.success() || !wav.is_file() {
         return Err("Craftora couldn't read this video's sound.".into());
     }
+    if song {
+        voice_alone(app, id, &input, &wav, work).await?;
+    }
 
     // Where it's quiet, to fit each line to its words (`fit_to_speech`). Quick, even for hours of sound.
     let silences = run_to_end(app, FFMPEG, &["-hide_banner", "-nostats", "-i", &wav_text, "-af", "silencedetect=n=-35dB:d=0.4", "-f", "null", "-"])
@@ -327,13 +344,18 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     report(app, id, "listening", 0.0);
     // whisper reads 16 kHz, 16-bit mono: 32,000 bytes a second after the 44-byte header.
     let length = std::fs::metadata(&wav).map_or(0.0, |m| m.len().saturating_sub(44) as f64 / 32_000.0);
+    let mut lyrics = None;
     if (30.0..=900.0).contains(&length)
         && let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty())
-        && let Some(lines) = song_lyrics(title, length).await.filter(|l| !l.is_empty())
+        && let Some((lines, same_length)) = song_lyrics(title, length).await.filter(|(l, _)| !l.is_empty())
     {
-        crate::diag::note("captions: song lyrics found");
-        report(app, id, "listening", 100.0);
-        return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
+        if same_length {
+            crate::diag::note("captions: song lyrics found");
+            report(app, id, "listening", 100.0);
+            return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
+        }
+        // A music video is often longer than the song (an intro, an ending): its lyrics are timed by the singing.
+        lyrics = Some(lines);
     }
     let model = model(app, id, chosen).await?;
     let vad = self::model(app, id, &VAD).await?;
@@ -347,39 +369,45 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         }
     };
     let mut captions: Vec<SpokenLine> = Vec::new();
+    // The language whisper found in the speech: left to find it, the sounds pass heard a 30-minute episode's gaps as Javanese.
+    let mut found: Option<String> = None;
     let all = pieces(length, &silences);
     for (n, &(from, to)) in all.iter().enumerate() {
         let out = work.join(format!("captions-{n}"));
-        whisper_piece(app, id, (&model, chosen.dtw), (&wav_text, language), &out, card, (from, to, length)).await?;
+        whisper_piece(app, (id, "listening"), (&model, Some(chosen.dtw)), (&wav_text, language), &out, card, (from, to, length)).await?;
         let json = std::fs::read_to_string(out.with_extension("json")).map_err(|_| "whisper finished but made no captions.".to_string())?;
+        found = found.or_else(|| heard_language(&json));
         let mut lines = split_turns(without_made_up(from_whisper_json(&json)?, &speech, captions.last().map(|c| c.line.text.as_str())));
         for line in &mut lines {
             fit_to_speech(line, &silences);
         }
-        let who = match speakers.take() {
-            Some(mut found) => {
-                // Seconds of work for a long piece: off the async threads.
-                let (spans, wav) = (lines.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(), wav.clone());
-                let (found, who) = tauri::async_runtime::spawn_blocking(move || {
-                    let who = found.label(&wav, &spans);
-                    (found, who)
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-                speakers = Some(found);
-                who.unwrap_or_else(|e| {
-                    crate::diag::note(format!("captions: speakers failed ({e})"));
-                    Vec::new()
-                })
-            }
-            None => Vec::new(),
-        };
-        let lines: Vec<SpokenLine> = lines.into_iter().enumerate().map(|(i, line)| SpokenLine { line, speaker: who.get(i).copied().filter(|&n| n > 0) }).collect();
+        let lines = with_speakers(&mut speakers, &wav, lines).await?;
         // Each piece's lines go to the editor as soon as it's done: a long video's captions fill in as they're made.
         if n + 1 < all.len() {
             let _ = app.emit("speech-lines", Lines { id, lines: &lines });
         }
         captions.extend(lines);
+    }
+    if let Some(lines) = lyrics.and_then(|l| fit_lyrics(&l, &captions.iter().map(|c| c.line.clone()).collect::<Vec<_>>(), length)) {
+        crate::diag::note("captions: song lyrics fitted to the singing");
+        report(app, id, "sounds", 100.0);
+        return Ok(lines.into_iter().map(|line| SpokenLine { line, speaker: None }).collect());
+    }
+    // Turbo and Base hardly ever write a laugh or a sigh ("(laughs)"; on a 30-minute episode 3 and 1, Small 17): Small
+    // listens again to the sound between their lines (57 s more for that episode on an RTX 3050).
+    if !song && (chosen.id == "turbo" || chosen.id == "base") {
+        report(app, id, "sounds", 0.0);
+        let small = self::model(app, id, &MODELS[1]).await?;
+        let spans: Vec<(f64, f64)> = captions.iter().map(|c| (c.line.start, c.line.end)).collect();
+        let language = found.as_deref().filter(|_| language == "auto").unwrap_or(language);
+        match voice_sounds(app, id, &small, (&wav, language), work, card, &sound_gaps(&spans, &silences, length)).await {
+            Ok(notes) => {
+                crate::diag::note(format!("captions: {} sounds between the lines", notes.len()));
+                captions.extend(with_speakers(&mut speakers, &wav, notes).await?);
+                captions.sort_by(|a, b| a.line.start.total_cmp(&b.line.start));
+            }
+            Err(e) => crate::diag::note(format!("captions: no sounds between the lines ({e})")),
+        }
     }
     // A line at the end of one piece mustn't overlap the first of the next.
     for i in 1..captions.len() {
@@ -388,6 +416,139 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
         before.end = before.end.min(next).max(before.start);
     }
     Ok(captions)
+}
+
+/// Puts the voice alone from `input` (a song) in `wav`, for whisper: on two songs it heard 2–14 points more of the
+/// words right than over the music.
+// shortcut: the whole song is held in memory (44.1 kHz stereo: 10 MB a minute, twice); read it in pieces if hour-long songs come up.
+async fn voice_alone(app: &AppHandle, id: &str, input: &str, wav: &Path, work: &Path) -> Result<(), String> {
+    report(app, id, "voice", 0.0);
+    let model = self::model(app, id, &VOCALS).await?;
+    let raw = work.join("song.raw");
+    let raw_text = raw.to_string_lossy().into_owned();
+    let read = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-i", input, "-vn", "-ac", "2", "-ar", "44100", "-f", "f32le", &raw_text]).await?;
+    if !read.status.success() {
+        return Err("Craftora couldn't read this song's sound.".into());
+    }
+    let mix: Vec<f32> = std::fs::read(&raw).map_err(|e| e.to_string())?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    crate::cutout::ensure_ort_loaded(app)?;
+    let (app2, id2) = (app.clone(), id.to_string());
+    let voice = tauri::async_runtime::spawn_blocking(move || crate::vocals::voice_only(&model, &mix, |p| report(&app2, &id2, "voice", p)))
+        .await
+        .map_err(|e| e.to_string())??;
+    std::fs::write(&raw, voice.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).map_err(|e| e.to_string())?;
+    let wav_text = wav.to_string_lossy().into_owned();
+    let made = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", &raw_text, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", &wav_text]).await?;
+    let _ = std::fs::remove_file(&raw);
+    if !made.status.success() {
+        return Err("Craftora couldn't take the music out of this song.".into());
+    }
+    Ok(())
+}
+
+/// The lines with who says them (`speakers.rs`); none when the speakers can't be told apart.
+async fn with_speakers(speakers: &mut Option<crate::speakers::Speakers>, wav: &Path, lines: Vec<Caption>) -> Result<Vec<SpokenLine>, String> {
+    let who = match speakers.take() {
+        Some(mut found) => {
+            // Seconds of work for a long piece: off the async threads.
+            let (spans, wav) = (lines.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(), wav.to_path_buf());
+            let (found, who) = tauri::async_runtime::spawn_blocking(move || {
+                let who = found.label(&wav, &spans);
+                (found, who)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            *speakers = Some(found);
+            who.unwrap_or_else(|e| {
+                crate::diag::note(format!("captions: speakers failed ({e})"));
+                Vec::new()
+            })
+        }
+        None => Vec::new(),
+    };
+    Ok(lines.into_iter().enumerate().map(|(i, line)| SpokenLine { line, speaker: who.get(i).copied().filter(|&n| n > 0) }).collect())
+}
+
+/// Where a laugh or a sigh may be that the lines don't cover: the sound between them (and before the first and after
+/// the last), without its quiet parts, in stretches of at most 8 s. On a 30-minute episode, 949 s in 218 stretches.
+fn sound_gaps(lines: &[(f64, f64)], silences: &[(f64, f64)], length: f64) -> Vec<(f64, f64)> {
+    const SHORTEST: f64 = 0.6;
+    const LONGEST: f64 = 8.0;
+    let mut sorted = lines.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut gaps = Vec::new();
+    let mut at = 0.0f64;
+    for &(start, end) in sorted.iter().chain([(length, length)].iter()) {
+        // The gap's sound: without the quiet stretches in it.
+        let mut sound = vec![(at, start)];
+        for &(quiet_from, quiet_to) in silences {
+            sound = sound
+                .into_iter()
+                .flat_map(|(a, b)| if quiet_to <= a || quiet_from >= b { vec![(a, b)] } else { vec![(a, quiet_from.max(a)), (quiet_to.min(b), b)] })
+                .filter(|(a, b)| b > a)
+                .collect();
+        }
+        for (a, b) in sound.into_iter().filter(|(a, b)| b - a >= SHORTEST) {
+            let mut from = a;
+            while from < b - 0.2 {
+                gaps.push((from, b.min(from + LONGEST)));
+                from += LONGEST;
+            }
+        }
+        at = at.max(end);
+    }
+    gaps
+}
+
+/// A voice's sounds in `gaps` of the sound, as caption lines: the gaps go into one file, a moment of silence after
+/// each so whisper hears them apart, and only its sound notes are kept (`sound_notes`), timed back into the video. The
+/// same sound coming again within 8 s is one: Small once wrote "(breathing heavily)" 18 times across neighbouring gaps.
+async fn voice_sounds(app: &AppHandle, id: &str, model: &Path, (wav, language): (&Path, &str), work: &Path, card: Option<u32>, gaps: &[(f64, f64)]) -> Result<Vec<Caption>, String> {
+    const APART: f64 = 0.3;
+    if gaps.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Where each gap is in the file whisper hears: (its start there, its start in the video, its end).
+    let mut layout = Vec::new();
+    let mut samples: Vec<u8> = Vec::new();
+    let mut heard = 0.0;
+    for &(from, to) in gaps {
+        let piece = crate::speakers::read_samples(wav, from, to)?;
+        samples.extend(piece.iter().flat_map(|x| ((x * 32768.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes()));
+        samples.extend(std::iter::repeat_n(0u8, (APART * 16_000.0) as usize * 2));
+        layout.push((heard, from, to));
+        heard += piece.len() as f64 / 16_000.0 + APART;
+    }
+    let file = work.join("sounds.wav");
+    std::fs::write(&file, [wav_header(samples.len()), samples].concat()).map_err(|e| e.to_string())?;
+    let out = work.join("sounds");
+    // No word timing: with it (`-dtw`, flash attention off) Small lost 4 of that episode's 6 laughs.
+    whisper_piece(app, (id, "sounds"), (model, None), (&file.to_string_lossy(), language), &out, card, (0.0, heard, heard)).await?;
+    let json = std::fs::read_to_string(out.with_extension("json")).map_err(|e| e.to_string())?;
+    let parsed: WhisperJson = serde_json::from_str(&json).map_err(|_| "whisper's sounds couldn't be read.".to_string())?;
+    let in_video = |t: f64| {
+        let (start, from, to) = layout.iter().rev().find(|(start, ..)| *start <= t).copied().unwrap_or(layout[0]);
+        from + (t - start).clamp(0.0, to - from)
+    };
+    let mut notes: Vec<Caption> = Vec::new();
+    // Each sound's last time heard, kept or not: a loop is one note however long it goes on.
+    let mut heard_last: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    for segment in parsed.transcription {
+        for note in sound_notes(&segment.text, segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0) {
+            let (start, end) = (in_video(note.start), in_video(note.end));
+            let looping = heard_last.insert(note.text.clone(), start).is_some_and(|last| start - last < 8.0);
+            if !looping {
+                notes.push(Caption { start, end: end.max(start + 0.6), text: note.text });
+            }
+        }
+    }
+    Ok(notes)
+}
+
+/// A 16 kHz, 16-bit mono WAV's header for `bytes` of samples.
+fn wav_header(bytes: usize) -> Vec<u8> {
+    let bytes = bytes as u32;
+    [&b"RIFF"[..], &(36 + bytes).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(), &16_000u32.to_le_bytes(), &32_000u32.to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &bytes.to_le_bytes()].concat()
 }
 
 /// whisper marks a second speaker in a line with " - " ("How could you-- - Shut up!") and may start a line with "- ":
@@ -427,8 +588,8 @@ fn pieces(length: f64, silences: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// Runs whisper on `from`–`to` seconds of the sound, writing `out`.json; progress is reported for the whole sound.
 async fn whisper_piece(
     app: &AppHandle,
-    id: &str,
-    (model, dtw): (&Path, &str),
+    (id, stage): (&str, &'static str),
+    (model, dtw): (&Path, Option<&str>),
     (wav, language): (&str, &str),
     out: &Path,
     card: Option<u32>,
@@ -441,7 +602,10 @@ async fn whisper_piece(
     // `-dtw` times each word (`from_whisper_json`; it needs flash attention off), measured 0.1–0.25 s from the
     // speech even under music. No `--vad`: on an anime episode it threw away half the lines, shouted over music.
     let device = card.map(|n| n.to_string());
-    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "-ot", &offset, "-d", &duration, "-nfa", "-dtw", dtw, "-ojf", "-of", &out, "-pp"];
+    let mut args = vec!["-m", &model, "-f", wav, "-l", language, "-t", &threads, "-ot", &offset, "-d", &duration, "-ojf", "-of", &out, "-pp"];
+    if let Some(dtw) = dtw {
+        args.extend(["-nfa", "-dtw", dtw]);
+    }
     match &device {
         // `-mc 0` (no earlier text carried into the next 30 s): on the graphics card whisper otherwise looped and wrote
         // 3 lines for a 12-minute film. On the processor it isn't needed and it lost lines (23 of 76 against 19).
@@ -462,7 +626,7 @@ async fn whisper_piece(
                 for line in String::from_utf8_lossy(&bytes).lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('[')) {
                     // "whisper_print_progress_callback: progress =  45%"
                     if let Some(percent) = line.split("progress =").nth(1).and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
-                        report(app, id, "listening", ((from + (to - from) * percent / 100.0) / length.max(1.0) * 100.0).min(100.0));
+                        report(app, id, stage, ((from + (to - from) * percent / 100.0) / length.max(1.0) * 100.0).min(100.0));
                     } else {
                         line.clone_into(&mut last_line);
                     }
@@ -496,6 +660,12 @@ fn kept_stretch(line: &str) -> Option<(f64, f64)> {
     Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
 }
 
+/// The language whisper heard ("result": {"language": "en"}), the one it was told when it was told one.
+fn heard_language(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value["result"]["language"].as_str().filter(|l| *l != "auto").map(str::to_string)
+}
+
 #[derive(Deserialize)]
 struct WhisperJson {
     transcription: Vec<WhisperSegment>,
@@ -505,6 +675,8 @@ struct WhisperJson {
 struct WhisperSegment {
     /// Milliseconds.
     offsets: WhisperOffsets,
+    #[serde(default)]
+    text: String,
     tokens: Vec<WhisperToken>,
 }
 
@@ -539,6 +711,7 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     let parsed: WhisperJson = serde_json::from_str(json).map_err(|_| "whisper's captions couldn't be read.".to_string())?;
     let mut lines = Vec::new();
     for segment in parsed.transcription {
+        lines.extend(sound_notes(&segment.text, segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0));
         // Its words and punctuation, without special tokens ([_BEG_]) and sound tags. Only words are timed:
         // punctuation is timed seconds late.
         let mut tagged = false;
@@ -598,6 +771,9 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
         if let Some(last) = joined.last_mut()
             && line.start - last.end < PAUSE
             && !ends_sentence(&last.text)
+            // A sound note stays a line of its own.
+            && !last.text.starts_with('(')
+            && !line.text.starts_with('(')
             && (count(&last.text) < COMMA_LINE || count(&line.text) < COMMA_LINE)
             && count(&last.text) + 1 + count(&line.text) <= MOST
         {
@@ -618,6 +794,44 @@ fn ends_sentence(text: &str) -> bool {
 /// A letter of a script written without spaces: Thai, Lao, Myanmar, Khmer, Japanese, Chinese.
 fn unspaced(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
+}
+
+/// A voice's sounds whisper writes between brackets ("[giggles]", "(laughing)", "*Sigh*") as lines of their own, in
+/// round brackets ("(giggles)"); music and other noises ("[gunshot]", "(upbeat music)") aren't. Timed by where they are
+/// in the segment: its sound tags aren't timed by word (on an anime episode Small wrote 17, Turbo hardly any).
+fn sound_notes(text: &str, from: f64, to: f64) -> Vec<Caption> {
+    const VOICE: [&str; 22] = [
+        "laugh", "giggl", "chuckl", "snicker", "cackl", "chortl", "sigh", "gasp", "scream", "shriek", "cry", "cries", "sob", "whimper", "groan",
+        "cough", "sneez", "yawn", "scoff", "sniff", "pant", "breath",
+    ];
+    let letters = text.chars().count().max(1) as f64;
+    let words_outside = !without_sound_tags(text).is_empty();
+    let mut notes = Vec::new();
+    let mut open: Option<(char, usize, String)> = None;
+    for (at, c) in text.chars().enumerate() {
+        match &mut open {
+            Some((close, start, inside)) if c == *close => {
+                let note = inside.trim().to_lowercase();
+                if VOICE.iter().any(|v| note.contains(v)) && !note.contains("music") {
+                    // A tag alone in its segment is timed by the segment; one among words, by where it is in the text.
+                    let (start, end) = if words_outside {
+                        let at = from + (to - from) * *start as f64 / letters;
+                        (at, (at + 1.2).min(to.max(at + 0.3)))
+                    } else {
+                        (from, to.min(from + 2.0).max(from + 0.3))
+                    };
+                    notes.push(Caption { start, end, text: format!("({note})") });
+                }
+                open = None;
+            }
+            Some((_, _, inside)) => inside.push(c),
+            None if c == '[' => open = Some((']', at, String::new())),
+            None if c == '(' => open = Some((')', at, String::new())),
+            None if c == '*' => open = Some(('*', at, String::new())),
+            None => {}
+        }
+    }
+    notes
 }
 
 /// Whether a caption line may start at this piece of whisper's text: a new word (after a space), or any letter of a
@@ -674,7 +888,9 @@ fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&s
         let echo = said.len() >= 3 && last.len() >= 3 && said[said.len() - 3..] == last[last.len() - 3..];
         let heard: f64 = speech.iter().map(|&(a, b)| (b.min(line.end) - a.max(line.start)).max(0.0)).sum();
         let outside = heard < 0.2 * (line.end - line.start);
-        let made_up = outside && (STOCK.contains(&said.join(" ").as_str()) || looping || echo);
+        // A sound note said again straight after ("(gasp)" 9 times, 2 s apart) is one.
+        let again = line.text.starts_with('(') && said == last;
+        let made_up = again || (outside && (STOCK.contains(&said.join(" ").as_str()) || looping || echo));
         last = said;
         if !made_up {
             kept.push(line);
@@ -829,8 +1045,41 @@ struct LrcHit {
     synced: Option<String>,
 }
 
-/// Timed lyrics for a song from lrclib.net, when a hit matches both its name and its length (within 2 s).
-async fn song_lyrics(title: &str, length: f64) -> Option<Vec<Caption>> {
+/// Timed lyrics for a song from lrclib.net, when a hit matches its name: the one nearest the video's length (within
+/// a minute), and whether it's the same length (within 2 s) and so timed right as it is.
+async fn song_lyrics(title: &str, length: f64) -> Option<(Vec<Caption>, bool)> {
+    let client = crate::privacy::client_builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(8)).build().ok()?;
+    for query in song_queries(title) {
+        let Ok(response) = client.get("https://lrclib.net/api/search").query(&[("q", &query)]).send().await else { continue };
+        let hits: Vec<LrcHit> = response.json().await.unwrap_or_default();
+        let best = hits
+            .into_iter()
+            .filter(|hit| !hit.instrumental.unwrap_or(false) && same_song(&query, hit) && hit.synced.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            .filter_map(|hit| Some(((hit.duration? - length).abs(), hit)))
+            .filter(|(off, _)| *off <= 60.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((off, hit)) = best {
+            // Read to the song's own end: `fit_lyrics` moves lines from past the video's end (a cut) into it.
+            let song = hit.duration.unwrap_or(length).max(length);
+            return Some((parse_lrc(hit.synced.as_deref().unwrap_or_default(), song), off <= 2.0));
+        }
+    }
+    None
+}
+
+/// What a video's song is looked up by: for a title like `Show | “Song” by Singer | Music Video` or `Singer ft Other —
+/// Song`, the singer and the song; then the title without what's in brackets ("(Official Video)").
+fn song_queries(title: &str) -> Vec<String> {
+    let mut queries = Vec::new();
+    for (open, close) in [('“', '”'), ('"', '"'), ('「', '」')] {
+        if let Some((_, rest)) = title.split_once(open)
+            && let Some((song, after)) = rest.split_once(close)
+        {
+            let singer = after.trim_start().strip_prefix("by ").and_then(|s| s.split(['|', '(', '[']).next()).unwrap_or_default();
+            queries.push(format!("{} {}", singer.trim(), song.trim()).trim().to_string());
+            break;
+        }
+    }
     let mut kept = String::new();
     let mut close = None;
     for c in title.chars() {
@@ -844,27 +1093,99 @@ async fn song_lyrics(title: &str, length: f64) -> Option<Vec<Caption>> {
         }
     }
     let cleaned = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    let query = if cleaned.is_empty() { title } else { &cleaned };
-    let hits: Vec<LrcHit> = crate::privacy::client_builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(8))
-        .build()
-        .ok()?
-        .get("https://lrclib.net/api/search")
-        .query(&[("q", query)])
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let synced = hits.into_iter().find_map(|hit| {
-        if hit.instrumental.unwrap_or(false) || !hit.duration.is_some_and(|d| (d - length).abs() <= 2.0) || !same_song(query, &hit) {
-            return None;
+    // "Singer ft Other — Song": lrclib found nothing for such a title whole, but did for "Singer Song".
+    for part in cleaned.split('|') {
+        if let Some((singer, song)) = [" — ", " – ", " - "].iter().find_map(|dash| part.split_once(dash)) {
+            let lower = singer.to_ascii_lowercase();
+            let singer = [" ft", " feat"].iter().filter_map(|ft| lower.find(ft)).min().map_or(singer, |at| &singer[..at]);
+            queries.push(format!("{} {}", singer.trim(), song.trim()));
+            break;
         }
-        hit.synced.filter(|s| !s.trim().is_empty())
-    })?;
-    Some(parse_lrc(&synced, length))
+    }
+    queries.push(if cleaned.is_empty() { title.to_string() } else { cleaned });
+    queries.dedup();
+    queries
+}
+
+/// Lyrics timed by the singing. Their words are matched, in order, to the words whisper heard (the most words in the
+/// same order: lines the video cut, or whisper missed, are skipped), and a line with half its words found moves by
+/// their middle move. Whole lines couldn't be told apart: a song's ending repeats one line again and again. A line
+/// whisper didn't hear moves with its neighbours; one that fits between them neither way was cut from the video (a
+/// music video dropped a chorus's end) and goes. None when too few lines are found: another song, or version of it.
+fn fit_lyrics(lyrics: &[Caption], heard: &[Caption], length: f64) -> Option<Vec<Caption>> {
+    // Each word, its line, and about when it's sung: at a steady pace from the line's start (a lyric line lasts until
+    // the next one, pause and all; whisper's ends with its last word).
+    let spread = |lines: &[Caption]| -> Vec<(String, usize, f64)> {
+        let mut all = Vec::new();
+        for (n, line) in lines.iter().enumerate() {
+            let text = plain(&line.text);
+            let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+            for (i, word) in words.iter().enumerate() {
+                all.push(((*word).to_string(), n, line.start + 0.3 * i as f64));
+            }
+        }
+        all
+    };
+    let (sung, said) = (spread(lyrics), spread(heard));
+    // most[i][j]: the most words of sung[i..] found in said[j..], in order.
+    let mut most = vec![vec![0_u32; said.len() + 1]; sung.len() + 1];
+    for i in (0..sung.len()).rev() {
+        for j in (0..said.len()).rev() {
+            most[i][j] = if sung[i].0 == said[j].0 { most[i + 1][j + 1] + 1 } else { most[i + 1][j].max(most[i][j + 1]) };
+        }
+    }
+    let mut moves: Vec<Vec<f64>> = vec![Vec::new(); lyrics.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < sung.len() && j < said.len() {
+        if sung[i].0 == said[j].0 {
+            moves[sung[i].1].push(said[j].2 - sung[i].2);
+            (i, j) = (i + 1, j + 1);
+        } else if most[i + 1][j] >= most[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let counts: Vec<usize> = (0..lyrics.len()).map(|n| sung.iter().filter(|w| w.1 == n).count()).collect();
+    let shift: Vec<Option<f64>> = moves
+        .iter_mut()
+        .zip(&counts)
+        .map(|(m, &count)| {
+            (m.len() >= 2 && m.len() * 2 >= count).then(|| {
+                m.sort_by(f64::total_cmp);
+                m[m.len() / 2]
+            })
+        })
+        .collect();
+    let found = shift.iter().flatten().count();
+    if found < 3 || found * 3 < counts.iter().filter(|&&c| c >= 3).count() {
+        return None;
+    }
+    let mut out: Vec<Caption> = Vec::new();
+    for (i, line) in lyrics.iter().enumerate() {
+        let start = match shift[i] {
+            Some(s) => line.start + s,
+            None => {
+                let before = (0..i).rev().find_map(|k| shift[k].map(|s| (k, s)));
+                let after = (i + 1..lyrics.len()).find_map(|k| shift[k].map(|s| (k, s)));
+                // Between where the found line before ends and the one after starts (half a second either way).
+                let from = before.map_or(0.0, |(k, s)| lyrics[k].end + s) - 0.5;
+                let to = after.map_or(length, |(k, s)| lyrics[k].start + s) + 0.5;
+                let long = line.end - line.start;
+                match [before, after].into_iter().flatten().map(|(_, s)| line.start + s).find(|t| *t >= from && t + long <= to) {
+                    Some(t) => t,
+                    None => continue,
+                }
+            }
+        };
+        out.push(Caption { start, end: start + (line.end - line.start), text: line.text.clone() });
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    for k in 1..out.len() {
+        let next = out[k].start;
+        out[k - 1].end = out[k - 1].end.min(next);
+    }
+    Some(out.into_iter().map(|l| Caption { end: l.end.min(length), ..l }).filter(|l| l.start >= 0.0 && l.end - l.start >= 0.3).collect())
 }
 
 fn plain(s: &str) -> String {
@@ -882,8 +1203,8 @@ fn plain(s: &str) -> String {
 fn same_song(query: &str, hit: &LrcHit) -> bool {
     let q = plain(query);
     let t = hit.track.as_deref().map(plain).unwrap_or_default();
-    let a = hit.artist.as_deref().map(plain).unwrap_or_default();
-    !t.is_empty() && (q == t || (!a.is_empty() && q.contains(&t) && q.contains(&a)))
+    let singers: Vec<String> = hit.artist.as_deref().unwrap_or_default().split(['&', ',', '/', ';', '•']).map(plain).filter(|a| !a.is_empty()).collect();
+    !t.is_empty() && (q == t || (q.contains(&t) && singers.iter().any(|a| q.contains(a.as_str()))))
 }
 
 // shortcut: lines end at the next line (LRC has no end times; the `lyricsfile` field has word times, not read); a video whose intro differs from the released song by up to 2 s gets lyrics that much early/late.
@@ -931,6 +1252,13 @@ fn lrc_time(tag: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_heard() {
+        assert_eq!(heard_language(r#"{"result": {"language": "en"}, "transcription": []}"#).as_deref(), Some("en"));
+        assert_eq!(heard_language(r#"{"result": {"language": "auto"}}"#), None);
+        assert_eq!(heard_language("not json"), None);
+    }
 
     #[test]
     fn lines_fit_their_words() {
@@ -996,6 +1324,37 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
     }
 
     #[test]
+    fn finds_the_sound_between_lines() {
+        // Lines at 2-4 and 10-12 s of 30 s; quiet 20-30 s. Gaps: 0-2, 4-10 (6 s), 12-20 (8 s, cut at 8), none after.
+        let gaps = sound_gaps(&[(10.0, 12.0), (2.0, 4.0)], &[(20.0, 30.0)], 30.0);
+        assert_eq!(gaps, [(0.0, 2.0), (4.0, 10.0), (12.0, 20.0)]);
+        // A gap too short to hold a laugh, and a long one cut in 8 s stretches.
+        assert_eq!(sound_gaps(&[(0.0, 5.0), (5.3, 6.0)], &[], 6.0), []);
+        assert_eq!(sound_gaps(&[(0.0, 1.0)], &[], 18.0), [(1.0, 9.0), (9.0, 17.0), (17.0, 18.0)]);
+        assert_eq!(wav_header(64).len(), 44);
+    }
+
+    #[test]
+    fn keeps_a_voices_sounds_as_lines_of_their_own() {
+        let notes = |text: &str| sound_notes(text, 10.0, 14.0).into_iter().map(|c| (c.start, c.end, c.text)).collect::<Vec<_>>();
+        // Alone in its segment: timed by the segment (2 s at most).
+        assert_eq!(notes(" [giggles]"), [(10.0, 12.0, "(giggles)".to_string())]);
+        assert_eq!(notes(" *Sigh*")[0].2, "(sigh)");
+        assert_eq!(notes(" [GASPING]")[0].2, "(gasping)");
+        // Music and other noises aren't a voice's.
+        assert!(notes(" (upbeat music)").is_empty());
+        assert!(notes(" [MUSIC PLAYING]").is_empty());
+        assert!(notes(" [gunshot]").is_empty());
+        // Among words: where it is in the text.
+        let mid = notes("Stop it (laughing) now");
+        assert_eq!(mid.len(), 1);
+        assert!(mid[0].0 > 11.0 && mid[0].0 < 12.0);
+        // Said again straight after, a sound note is one ("*Gasp*" 9 times, 2 s apart).
+        let gasps = (0..3).map(|i| Caption { start: 20.0 + 2.0 * f64::from(i), end: 21.0 + 2.0 * f64::from(i), text: "(gasp)".into() }).collect();
+        assert_eq!(without_made_up(gasps, &[], None).len(), 1);
+    }
+
+    #[test]
     fn drops_lines_made_up_where_no_one_speaks() {
         let line = |start: f64, text: &str| Caption { start, end: start + 2.0, text: text.into() };
         // Someone speaks at 10–20 s only (the voice detection's stretches).
@@ -1053,8 +1412,10 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             // Cut at a pause after a comma, each part from its own first word; not where it would leave a short line.
             (31.92, 34.8, "I'll come with you, but only this once,"),
             (34.8, 37.18, "did you hear that noise just now?"),
-            // The tag's words don't time the line; one without word times keeps whisper's own.
+            // A voice's sound is a line of its own, timed by where it is in the segment; its words don't time the next.
+            (38.65, 39.8, "(laughs)"),
             (39.8, 40.7, "Okay."),
+            // One without word times keeps whisper's own.
             (41.0, 42.5, "Again."),
             // No spaces: cut between characters, at a pause after a comma and at a sentence's end, timed by its last one.
             (42.8, 45.1, "你好，我们走吧。"),
@@ -1076,11 +1437,11 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
     #[test]
     fn reads_timed_song_lyrics() {
         let lrc = "\
-[ar:Joji]
+[ar:Ana Rivers]
 [00:15.20] (Ooh)
 [00:18.50]
-[00:22.125]She'd take the world off my shoulders
-[00:40.00][01:10.00]Cause sometimes I look in her eyes
+[00:22.125]Paper boats along the river
+[00:40.00][01:10.00]Every lamp is burning low
 [00:43.00]
 ";
         let lines: Vec<(f64, f64, String)> = parse_lrc(lrc, 120.0).into_iter().map(|c| (c.start, c.end, c.text)).collect();
@@ -1089,10 +1450,10 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             [
                 (15.2, 18.5, "(Ooh)".into()),
                 // Over 10 s before the 00:40 line: capped at 10 s.
-                (22.125, 32.125, "She'd take the world off my shoulders".into()),
+                (22.125, 32.125, "Paper boats along the river".into()),
                 // Two time tags: same line at 00:40 (ended by the empty 00:43 line) and at 01:10 (capped at 10 s).
-                (40.0, 43.0, "Cause sometimes I look in her eyes".into()),
-                (70.0, 80.0, "Cause sometimes I look in her eyes".into()),
+                (40.0, 43.0, "Every lamp is burning low".into()),
+                (70.0, 80.0, "Every lamp is burning low".into()),
             ]
         );
         let hit = |track: &str, artist: &str| LrcHit {
@@ -1102,19 +1463,54 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
             instrumental: Some(false),
             synced: None,
         };
-        assert!(same_song("Joji - Glimpse of Us", &hit("Glimpse of Us", "Joji")));
+        assert!(same_song("Ana Rivers - Paper Boats", &hit("Paper Boats", "Ana Rivers")));
         assert!(!same_song("my trip home", &hit("Home", "X")));
-        assert!(same_song("Glimpse of Us", &hit("Glimpse of Us", "Joji")));
+        assert!(same_song("Paper Boats", &hit("Paper Boats", "Ana Rivers")));
+        assert!(same_song("Ana Rivers Song of the Night", &hit("Song of the Night", "Ana Rivers & Ben Hall")));
     }
 
-    /// Against lrclib.net: `cargo test --lib -- --ignored --nocapture finds_a_songs`.
+    #[test]
+    fn looks_a_music_video_up_by_its_song() {
+        assert_eq!(
+            song_queries("Some Show | “Song of the Night” by Ana Rivers | Music Video"),
+            ["Ana Rivers Song of the Night", "Some Show | “Song of the Night” by Ana Rivers | Music Video"]
+        );
+        assert_eq!(song_queries("Ana Rivers - Paper Boats (Official Video)"), ["Ana Rivers Paper Boats", "Ana Rivers - Paper Boats"]);
+        assert_eq!(
+            song_queries("Ana Rivers ft Ben Hall — Night Drive (from the series Some Show)"),
+            ["Ana Rivers Night Drive", "Ana Rivers ft Ben Hall — Night Drive"]
+        );
+    }
+
+    #[test]
+    fn times_lyrics_by_the_singing() {
+        let line = |start: f64, text: &str| Caption { start, end: start + 3.0, text: text.into() };
+        let lyrics = [line(1.0, "Paper boats along the river carry every name"), line(8.5, "Morning comes and finds the windows open wide"), line(16.0, "Somewhere past the bridges someone hums along"), line(24.0, "Every lamp is burning low tonight")];
+        // whisper, 15 s later (an intro), one word wrong and a line it didn't hear.
+        let heard = [line(16.1, "Paper boats along the river carry every game"), line(23.4, "Morning comes and finds the windows open wide"), line(39.2, "Every lamp is burning low tonight")];
+        let fitted = fit_lyrics(&lyrics, &heard, 300.0).expect("fitted");
+        assert_eq!(fitted.iter().map(|l| (l.start * 10.0).round() / 10.0).collect::<Vec<_>>(), [16.1, 23.4, 30.9, 39.2]);
+        // A video that cuts a chorus's end: the lines after the cut move back, the cut ones go.
+        let lyrics = [line(10.0, "Maybe later we will meet downtown"), line(17.0, "Follow me across the hill"), line(20.0, "You are my quiet summer"), line(25.0, "Round and round the lights go"), line(30.0, "Waiting for the snow to fall")];
+        let heard = [line(9.1, "Maybe later we will meet downtown"), line(16.2, "Round and round the light go"), line(21.3, "Waiting for the snow to fall")];
+        let fitted = fit_lyrics(&lyrics, &heard, 60.0).expect("fitted");
+        assert_eq!(fitted.iter().map(|l| (l.text.as_str(), (l.start * 10.0).round() / 10.0)).collect::<Vec<_>>(), [("Maybe later we will meet downtown", 9.1), ("Round and round the lights go", 16.2), ("Waiting for the snow to fall", 21.3)]);
+        // Another song: nothing fits.
+        assert!(fit_lyrics(&lyrics, &[line(5.0, "Something else entirely here"), line(9.0, "And more words")], 300.0).is_none());
+    }
+
+    /// Against lrclib.net, for a song named on the command line (none is kept in the code):
+    /// `SONG_TITLE="Singer - Song" SONG_LENGTH=200 cargo test --lib -- --ignored --nocapture finds_a_songs`.
     #[tokio::test]
     #[ignore]
     async fn finds_a_songs_lyrics() {
-        let lines = song_lyrics("Joji - Glimpse of Us (Official Video)", 234.03).await.expect("found");
+        let title = std::env::var("SONG_TITLE").expect("SONG_TITLE");
+        let length: f64 = std::env::var("SONG_LENGTH").expect("SONG_LENGTH").parse().expect("seconds");
+        let (lines, same_length) = song_lyrics(&title, length).await.expect("found");
+        println!("same length: {same_length}");
         for c in &lines {
             println!("{:.2}	{:.2}	{}", c.start, c.end, c.text);
         }
-        assert!(lines.len() > 20 && lines[0].text.starts_with("She'd take the world"));
+        assert!(lines.len() > 5);
     }
 }

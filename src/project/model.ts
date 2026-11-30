@@ -99,6 +99,8 @@ export interface MediaItem {
     bySentence?: boolean;
     /** Names given to its speakers (`Caption.speaker` 1 is the first); "Speaker 1"… where none is given. */
     speakers?: string[];
+    /** Colours picked for its speakers (#rrggbb, same order); `SPEAKER_COLOURS` where none is picked. */
+    colours?: string[];
   };
 }
 
@@ -423,34 +425,44 @@ export interface CaptionLayout {
   color?: string;
   font?: TextFont;
   edge?: TextEdge;
-  /** Captions made from the sound: each speaker in a colour of their own (on unless turned off), "- " where the
-   * speaker changes, or their name in front. */
-  speakerColours?: boolean;
-  speakerDash?: boolean;
-  speakerNames?: boolean;
+  /** A style preset's edge colour and strength (as a text clip's). */
+  edgeColor?: string;
+  edgeSize?: number;
+  /** Captions made from the sound: each speaker in a colour of their own ("colours", when absent), "- " where the
+   * speaker changes, their name in front, or plain captions ("off"). */
+  speakers?: SpeakerLook;
 }
 
 export const CAPTIONS: CaptionLayout = { x: 0.5, y: 0.9, size: 0.055 };
+
+export type SpeakerLook = "off" | "colours" | "dash" | "names";
 
 /** Colours for speakers after the first (who keeps the captions' own colour), as TV subtitles use them. */
 export const SPEAKER_COLOURS = ["#ffd400", "#5ce1ff", "#7dff8a", "#ff9ad5", "#ffa64d", "#c9a4ff"];
 
 export const speakerName = (names: string[] | undefined, speaker: number) => names?.[speaker - 1]?.trim() || `Speaker ${speaker}`;
 
-/** A caption's colour: its speaker's when "Colour per speaker" is on (the default), else the captions' own. */
-export function speakerColour(layout: CaptionLayout, speaker?: number): string {
+/** A speaker's own colour: the one picked for them, else the captions' colour for the first and the others in turn. */
+export function speakerOwnColour(layout: CaptionLayout, speaker: number, colours?: string[]): string {
   const own = layout.color ?? "#ffffff";
-  if (layout.speakerColours === false || !speaker || speaker === 1) return own;
+  if (colours?.[speaker - 1]) return colours[speaker - 1];
+  if (speaker <= 1) return own;
   const others = SPEAKER_COLOURS.filter((c) => c !== own.toLowerCase());
   return others[(speaker - 2) % others.length];
 }
 
-/** A caption's text with its speaker shown as the captions' look asks: "Capri: …" (Name in front), or "- …" where the
- * speaker changes from the line before (Dash at each turn). */
+/** A caption's colour: its speaker's when the speakers show as colours (the default), else the captions' own. */
+export function speakerColour(layout: CaptionLayout, speaker?: number, colours?: string[]): string {
+  if ((layout.speakers ?? "colours") !== "colours" || !speaker) return layout.color ?? "#ffffff";
+  return speakerOwnColour(layout, speaker, colours);
+}
+
+/** A caption's text with its speaker shown as the captions' look asks: "Capri: …" (names), or "- …" where the
+ * speaker changes from the line before (dash). */
 export function spokenText(text: string, layout: CaptionLayout, names: string[] | undefined, speaker?: number, before?: number): string {
   if (!speaker) return text;
-  if (layout.speakerNames) return `${speakerName(names, speaker)}: ${text}`;
-  if (layout.speakerDash && before && before !== speaker) return `- ${text}`;
+  if (layout.speakers === "names") return `${speakerName(names, speaker)}: ${text}`;
+  if (layout.speakers === "dash" && before && before !== speaker) return `- ${text}`;
   return text;
 }
 

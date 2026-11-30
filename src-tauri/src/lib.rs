@@ -24,6 +24,7 @@ mod speech;
 mod store;
 mod upscale;
 mod virustotal;
+mod vocals;
 
 /// WebView2's memory target: low gives back its caches (for a window nobody sees), normal is for use.
 #[cfg(windows)]
