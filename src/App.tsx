@@ -2596,8 +2596,7 @@ export default function App() {
       },
       split: () => api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: time }),
       duplicate: () => duplicate(clip.id),
-      // shortcut: unmuting goes back to full volume (the level before muting isn't kept); keep it on the clip if people ask.
-      mute: () => patch({ volume: clip.volume > 0 ? 0 : 1 }),
+      mute: () => patch(clip.volume > 0 ? { volume: 0, unmutedVolume: clip.volume } : { volume: clip.unmutedVolume ?? 1, unmutedVolume: undefined }),
       copyEffects: () => {
         const { look, lookAmount, adjust, effect, effectStrength, effectSpeed } = clip;
         copiedEffects.current = { look, lookAmount, adjust, effect, effectStrength, effectSpeed };

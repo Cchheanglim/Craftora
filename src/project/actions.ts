@@ -37,6 +37,7 @@ export type ClipPatch = Partial<
   Pick<
     Clip,
     | "volume"
+    | "unmutedVolume"
     | "voice"
     | "pitch"
     | "mirror"

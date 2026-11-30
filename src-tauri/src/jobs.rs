@@ -553,9 +553,17 @@ fn sources_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Deletes files in `sources` that are over 24 hours old and no longer used by any saved project or export.
+/// Deletes files in `sources` (links downloaded for an export) and `cutouts` (the Image editor's brush strokes and
+/// cut-outs: each stroke saves a picture, kept while undo may need it) that are over 24 hours old and no longer used by
+/// any saved project or export.
 pub(crate) fn clean_sources(app: &AppHandle) {
-    let Ok(dir) = app.path().app_local_data_dir().map(|d| d.join("sources")) else { return };
+    let dirs = [app.path().app_local_data_dir().map(|d| d.join("sources")), app.path().app_data_dir().map(|d| d.join("cutouts"))];
+    for dir in dirs.into_iter().flatten() {
+        clean_unused(app, &dir);
+    }
+}
+
+fn clean_unused(app: &AppHandle, dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let Some(texts) = crate::store::project_texts(app) else { return };
     for entry in entries.flatten() {

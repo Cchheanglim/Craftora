@@ -213,6 +213,8 @@ export interface Clip {
   speed: number;
   /** 0–1. */
   volume: number;
+  /** The volume before "Mute clip", which "Unmute clip" brings back. */
+  unmutedVolume?: number;
   mirror: boolean;
   reverse: boolean;
   /** Pictures: turned clockwise by this many degrees (90, 180 or 270); shapes and Image editor text: any angle about the box centre; upright when absent. */
