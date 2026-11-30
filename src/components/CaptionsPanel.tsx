@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
-import { CAPTIONS, clipEnd, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, TEXT_FONTS, transcript, type Project, type SpeakerLook, type TextFont } from "../project/model";
+import { CAPTIONS, clipEnd, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type Project, type SpeakerLook } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { CaptionLook } from "../types";
-import { loadFont } from "../lib/fonts";
-import { ColorField, Slider, TextStyles } from "./Inspector";
+import { ColorField, FontLibrary, Slider, TextStyles } from "./Inspector";
 import { Icon } from "./Icon";
-import { Select } from "./Select";
 import "./CaptionsPanel.css";
 
 /**
@@ -22,7 +20,6 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
   onOpenCaptions?: () => void;
 }) {
   const [scope, setScope] = useState<"all" | "line">("all");
-  const [font, setFont] = useState<"loading" | "failed" | null>(null);
   const layout = project.captionLayout ?? CAPTIONS;
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const withCaptions = project.media.filter((m) => m.captions?.lines.length);
@@ -70,17 +67,6 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
     else if (trackClip) run({ type: "updateClip", clipId: trackClip.id, patch });
     else if (said?.mediaId) run({ type: "styleCaption", mediaId: said.mediaId, at: said.mediaStart, look: patch });
   };
-  const pickFont = (id: string) => {
-    const next = (id || undefined) as TextFont | undefined;
-    setFont("loading");
-    // Downloaded before it's used: else the captions kept Segoe UI.
-    loadFont(next)
-      .then(() => {
-        setFont(null);
-        change({ font: next });
-      })
-      .catch(() => setFont("failed"));
-  };
   const backToAll = () => {
     if (trackClip) change({ ...ownLook, color: speakerColour(layout, trackClip.speaker, project.media.find((m) => m.id === trackClip.mediaId)?.captions?.colours) });
     else if (said?.mediaId) api.edit({ type: "styleCaption", mediaId: said.mediaId, at: said.mediaStart, look: null });
@@ -126,16 +112,8 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
           )}
           <fieldset className="captions-panel__controls" disabled={!canChange}>
             <TextStyles clip={look} onChange={(patch) => change(patch)} />
-            <div className="insp__field">
-              <label htmlFor="captions-font">Font</label>
-              <Select<string>
-                id="captions-font"
-                value={look.font ?? ""}
-                options={[{ value: "", label: "Segoe UI" }, ...TEXT_FONTS.map((f) => ({ value: f.id as string, label: f.label }))]}
-                onChange={pickFont}
-              />
-              {font && <p className="insp__hint">{font === "loading" ? "Downloading the font…" : "Couldn't download that font. Check the internet connection and try again."}</p>}
-            </div>
+            {/* The Text tab's font library: each font shown in itself; it downloads before it's used. */}
+            <FontLibrary selected={look.font} onChange={(patch) => change({ font: patch.font })} />
             <ColorField color={look.color} onChange={(color, live) => change({ color }, live)} onCheckpoint={api.checkpoint} />
             <fieldset className="insp__field">
               <legend>Edge</legend>

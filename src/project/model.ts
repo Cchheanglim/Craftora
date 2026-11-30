@@ -213,6 +213,8 @@ export interface Clip {
   speed: number;
   /** 0–1. */
   volume: number;
+  /** The volume before "Mute clip", which "Unmute clip" brings back. */
+  unmutedVolume?: number;
   mirror: boolean;
   reverse: boolean;
   /** Pictures: turned clockwise by this many degrees (90, 180 or 270); shapes and Image editor text: any angle about the box centre; upright when absent. */
@@ -489,6 +491,12 @@ export const clipEnd = (c: Clip) => c.start + clipLength(c);
 export function mediaTimeAt(c: Clip, t: number): number {
   const into = (t - c.start) * c.speed;
   return c.reverse ? c.out - into : c.in + into;
+}
+
+/** When on the timeline a clip plays media time `m` (`mediaTimeAt` the other way), kept within the part it plays. */
+export function timelineTimeAt(c: Clip, m: number): number {
+  const into = Math.min(c.out, Math.max(c.in, m));
+  return c.start + (c.reverse ? c.out - into : into - c.in) / c.speed;
 }
 
 /** 0–1: how far faded in/out the clip is at timeline time `t`. */
@@ -797,6 +805,9 @@ export function sameFormat(format: string, before: MediaSource, after: MediaSour
 /** About two lines of captions on screen. */
 export const CAPTION_CHARS = 80;
 
+/** How many words a caption has, split at spaces as whisper's word times are (`Caption.words`). */
+const spokenCount = (text: string) => text.match(/\S+/g)?.length ?? 0;
+
 /**
  * Captions cut into pieces of at most `max` characters, at whole words (Khmer and Thai too, which
  * don't put spaces between words), each piece shown for its share of its line's time. Some sites'
@@ -823,10 +834,16 @@ export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption
     }
     if (current.trim()) pieces.push(current.trim());
     const total = pieces.reduce((n, p) => n + p.length, 0);
+    const sizes = pieces.map(spokenCount);
+    // whisper's word times, when every piece holds whole words of the line: a piece then starts at its first word.
+    const timed = line.words?.length === spokenCount(line.text) && sizes.reduce((n, s) => n + s, 0) === line.words.length ? line.words : undefined;
     let start = line.start;
-    return pieces.map((text) => {
-      const end = start + ((line.end - line.start) * text.length) / total;
-      const piece = { ...line, start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000, text };
+    let said = 0;
+    return pieces.map((text, i) => {
+      const words = timed?.slice(said, said + sizes[i]);
+      said += sizes[i];
+      const end = i === pieces.length - 1 ? line.end : timed ? Math.min(line.end, Math.max(start, timed[said])) : start + ((line.end - line.start) * text.length) / total;
+      const piece = { ...line, start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000, text, words };
       start = end;
       return piece;
     });
@@ -877,27 +894,30 @@ export interface TranscriptLine {
   mediaId?: string;
   /** Who says it (`Caption.speaker`). */
   speaker?: number;
+  /** When each of its words starts, in media seconds (`Caption.words`). */
+  words?: number[];
 }
 
-/** What's said on the timeline, in order, from the captions of every clip that has them. */
+/** What's said on the timeline, in order, from the captions of every clip that has them. A reversed clip says its
+ * lines last first (each still reads forwards, its words said from the last). */
 export function transcript(p: Project): TranscriptLine[] {
   const lines: TranscriptLine[] = [];
   const seen = new Set<string>();
   for (const clip of p.clips) {
     const captions = p.media.find((m) => m.id === clip.mediaId)?.captions?.lines;
-    // shortcut: reversed clips play their words backwards; left out until someone edits one by text.
-    if (!captions?.length || clip.reverse) continue;
+    if (!captions?.length) continue;
     for (const piece of captionLines(captions)) {
       const from = Math.max(piece.start, clip.in);
       const to = Math.min(piece.end, clip.out);
       if (to - from < 0.05) continue;
-      const start = Math.round((clip.start + (from - clip.in) / clip.speed) * 1000) / 1000;
+      const [a, b] = [timelineTimeAt(clip, from), timelineTimeAt(clip, to)].sort((x, y) => x - y);
+      const start = Math.round(a * 1000) / 1000;
       // The same video on a picture track and a sound track says it once.
       const key = `${start}|${piece.text}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const end = Math.round((clip.start + (to - clip.in) / clip.speed) * 1000) / 1000;
-      lines.push({ id: `${clip.id}@${from}`, clipId: clip.id, start, end, mediaStart: piece.start, mediaEnd: piece.end, text: piece.text, mediaId: clip.mediaId, speaker: piece.speaker });
+      const end = Math.round(b * 1000) / 1000;
+      lines.push({ id: `${clip.id}@${from}`, clipId: clip.id, start, end, mediaStart: piece.start, mediaEnd: piece.end, text: piece.text, mediaId: clip.mediaId, speaker: piece.speaker, words: piece.words });
     }
   }
   return lines.sort((a, b) => a.start - b.start);
@@ -913,17 +933,31 @@ export interface TranscriptWord {
 }
 
 /**
- * A line's words, each timed by where it sits in the line.
- * shortcut: captions are timed per line, so word times are estimates; use word-level timing from whisper if cuts land off.
+ * A line's words, timed by whisper's word times (`Caption.words`): each word lasts until the next one starts, the
+ * last until the line ends, and the letters of a word written without spaces (Khmer, Chinese) share its time. Without
+ * them (a website's captions, lyrics, an edit that changed how many words there are), by where each sits in the line.
  */
 export function wordsOf(line: TranscriptLine): TranscriptWord[] {
   const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const length = Math.max(1, line.text.length);
   const span = line.mediaEnd - line.mediaStart;
+  const spoken = [...line.text.matchAll(/\S+/g)];
+  let last = line.mediaStart;
+  const starts = line.words?.length === spoken.length ? line.words.map((t) => (last = Math.min(line.mediaEnd, Math.max(last, t)))) : undefined;
+  /** Media time at letter `i` of the text. */
+  const at = (i: number) => {
+    if (!starts) return line.mediaStart + (span * i) / length;
+    // The word holding letter `i`, or the one after the space it's in.
+    const k = spoken.findIndex((w) => i < w.index + w[0].length);
+    if (k < 0) return line.mediaEnd;
+    const from = spoken[k].index;
+    const next = starts[k + 1] ?? line.mediaEnd;
+    return i <= from ? starts[k] : starts[k] + ((next - starts[k]) * (i - from)) / spoken[k][0].length;
+  };
   return [...segmenter.segment(line.text)].map(({ segment, index, isWordLike }) => ({
     text: segment,
-    start: line.mediaStart + (span * index) / length,
-    end: line.mediaStart + (span * (index + segment.length)) / length,
+    start: at(index),
+    end: at(index + segment.length),
     word: Boolean(isWordLike),
   }));
 }

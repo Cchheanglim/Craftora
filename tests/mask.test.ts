@@ -59,3 +59,29 @@ test("a mask's brightness becomes alpha", () => {
   lumaToAlpha(px);
   expect([px[3], px[7], px[11], px[15]]).toEqual([255, 0, 128, 0]);
 });
+
+test("selection changes are undo steps, in order with the edits", () => {
+  const sel = (n: number) => ({ width: 1, height: 1, data: new Uint8Array([n]) });
+  const [a, b] = [sel(1), sel(2)];
+  const s = run(
+    start(),
+    { type: "select", selection: a, transient: false },
+    { type: "edit", transient: false, edit: { type: "maskOff", clipId: "c1", off: true } },
+    { type: "select", selection: b, transient: false },
+  );
+  expect(s.selection).toBe(b);
+  const once = reducer(s, { type: "undo" });
+  expect(once.selection).toBe(a);
+  expect(layer(once).maskOff).toBe(true);
+  const twice = reducer(once, { type: "undo" });
+  expect(twice.selection).toBe(a);
+  expect(layer(twice).maskOff).toBeFalsy();
+  const thrice = reducer(twice, { type: "undo" });
+  expect(thrice.selection).toBeNull();
+  // Redo walks forward the same way.
+  const back = [{ type: "redo" } as const, { type: "redo" } as const].reduce(reducer, thrice);
+  expect(back.selection).toBe(a);
+  expect(layer(back).maskOff).toBe(true);
+  // Cleared for another picture: not a step.
+  expect(reducer(s, { type: "select", selection: null, transient: true }).past.length).toBe(s.past.length);
+});

@@ -20,6 +20,7 @@ import { Icon } from "./Icon";
 import { Select } from "./Select";
 import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
+import { reversedCopyTime, useReversedCopies } from "../lib/reversePreview";
 import { LiveCanvas, PaintSurface, type LivePaint, type Painting } from "./PaintSurface";
 import { SelectSurface, SelectionOutline, type Selecting } from "./SelectSurface";
 import type { Selection } from "../lib/selection";
@@ -264,7 +265,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
   const toggleFullscreen = () => {
     const next = !fullscreen;
     setFullscreen(next);
-    void setWindowFullscreen(next);
+    void setWindowFullscreen(next, "preview");
   };
 
   useEffect(() => {
@@ -272,7 +273,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFullscreen(false);
-        void setWindowFullscreen(false);
+        void setWindowFullscreen(false, "preview");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -324,10 +325,25 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
   /** The voice the page itself plays (links only: a file from this PC plays its made voice, or its own sound until then). */
   const liveVoice = (c: Clip) => (mediaOf(c)?.source.local ? undefined : c.voice);
   const livePitch = (c: Clip) => (mediaOf(c)?.source.local ? undefined : c.pitch);
+  // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
+  const reversedCopies = useReversedCopies(
+    project.clips.flatMap((c) => {
+      const source = mediaOf(c)?.source;
+      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path: source.url, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch }] : [];
+    }),
+  );
+  /** Its reversed copy, once made and playable: it plays forwards in place of the clip's media, sound and voice included. */
+  const reversedUrl = (c: Clip) => {
+    const url = reversedCopies.get(c.id)?.url;
+    return url && !failed.has(url) ? url : undefined;
+  };
   const active = (c: Clip) => time >= c.start && time < clipEnd(c);
   const mediaTime = (c: Clip) => (active(c) ? mediaTimeAt(c, time) : null);
   /** A clip whose turn comes within a few seconds waits on its first frame (no black flash at a cut). */
   const cueOf = (c: Clip) => (!active(c) && c.start >= time && c.start - time < 5 ? mediaTimeAt(c, c.start) : undefined);
+  /** Where the element playing the clip should be: in its reversed copy (`reversedUrl`), or in its media. */
+  const playTime = (c: Clip) => (!reversedUrl(c) ? mediaTime(c) : active(c) ? reversedCopyTime(c, time) : null);
+  const playCue = (c: Clip) => (reversedUrl(c) && cueOf(c) !== undefined ? 0 : cueOf(c));
   const stageAspect = frame.width / frame.height;
 
   // Each magnetic track's clips in play order, for transitions.
@@ -691,12 +707,13 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
           >
           {pictures.map((clip) => {
             const media = mediaOf(clip);
-            const canPlay = Boolean(media?.source.previewUrl && !failed.has(media.source.previewUrl));
+            const reversed = reversedUrl(clip);
+            const canPlay = Boolean(reversed || (media?.source.previewUrl && !failed.has(media.source.previewUrl)));
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
-            const t = mediaTime(clip);
+            const t = playTime(clip);
             const voiced = voicedUrl(clip);
-            const separateSound = Boolean(media.source.previewAudioUrl || voiced);
+            const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
             const rate = playback.speed * clip.speed;
             return (
@@ -768,18 +785,18 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
                     {canPlay && (
                       <SyncedMedia
                         kind="video"
-                        src={media.source.previewUrl}
+                        src={reversed ?? media.source.previewUrl}
                         time={t}
-                        cue={cueOf(clip)}
+                        cue={playCue(clip)}
                         playing={running}
                         volume={clip.volume * mix(clip).sound * level}
                         muted={muted || trackMuted(clip) || separateSound}
                         rate={rate}
-                        reverse={clip.reverse}
+                        reverse={clip.reverse && !reversed}
                         voice={liveVoice(clip)}
                         pitch={livePitch(clip)}
                         onLoading={onMediaLoading(`${clip.id}:video`)}
-                        onFailed={onMediaFailed(media.source.previewUrl)}
+                        onFailed={onMediaFailed(reversed ?? media.source.previewUrl)}
                         className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}
                         style={style}
                         onLoadedMetadata={onLoadedMetadata}
@@ -821,22 +838,23 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
           {sounds.map((clip) => {
             const media = mediaOf(clip);
             const voiced = voicedUrl(clip);
-            const src = voiced || media?.source.previewAudioUrl || media?.source.previewUrl;
+            const reversed = reversedUrl(clip);
+            const src = reversed || voiced || media?.source.previewAudioUrl || media?.source.previewUrl;
             if (!src || failed.has(src)) return null;
             return (
               <SyncedMedia
                 key={clip.id}
                 kind="audio"
                 src={src}
-                time={mediaTime(clip)}
-                cue={cueOf(clip)}
+                time={playTime(clip)}
+                cue={playCue(clip)}
                 playing={running}
                 volume={clip.volume * mix(clip).sound * level}
                 muted={muted || trackMuted(clip)}
                 rate={playback.speed * clip.speed}
-                reverse={clip.reverse}
-                voice={voiced ? undefined : liveVoice(clip)}
-                pitch={voiced ? undefined : livePitch(clip)}
+                reverse={clip.reverse && !reversed}
+                voice={voiced || reversed ? undefined : liveVoice(clip)}
+                pitch={voiced || reversed ? undefined : livePitch(clip)}
                 onLoading={onMediaLoading(`${clip.id}:audio`)}
                 onFailed={onMediaFailed(src)}
               />

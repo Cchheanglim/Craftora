@@ -316,6 +316,9 @@ export interface Caption {
   speaker?: number;
   /** This line's own look (Captions tab, "This line"), over the captions' look. */
   look?: CaptionLook;
+  /** When each of its words (split at spaces) starts, in media seconds: whisper's own word times (speech.rs). None for
+   * a website's or a file's captions, lyrics and older projects; also ignored once an edit changes how many words it has. */
+  words?: number[];
 }
 
 /** How a caption looks, as a text clip's look. */

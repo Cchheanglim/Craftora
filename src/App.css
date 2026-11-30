@@ -134,7 +134,7 @@
    preview), then hides once the slide ends. */
 .app__panel.is-closed {
   margin-right: calc(-1 * var(--panel-w) - 12px);
-  visibility: hidden;
+  opacity: 0;
   transition: margin-right var(--dur) var(--ease-out), visibility 0s var(--dur);
 }
 
@@ -180,3 +180,30 @@
   font-weight: 500;
 }
 
+
+/* Full screen's way back: a strip along the top edge; its button shows while the pointer or the keyboard is on it. */
+.fullscreen-exit {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 2000;
+  display: flex;
+  justify-content: center;
+}
+
+.fullscreen-exit:hover,
+.fullscreen-exit:focus-within {
+  height: auto;
+  padding: var(--space-2) 0;
+}
+
+.fullscreen-exit .btn {
+  opacity: 0;
+}
+
+.fullscreen-exit:hover .btn,
+.fullscreen-exit:focus-within .btn {
+  opacity: 1;
+}

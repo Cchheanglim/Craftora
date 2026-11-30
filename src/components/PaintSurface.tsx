@@ -160,8 +160,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   // Read by the handlers between renders.
   const now = useRef({ painting, project });
   now.current = { painting, project };
-  // shortcut: every stroke leaves a PNG in AppData/cutouts (undo needs the old ones); sweep files no project uses once
-  // there are many.
+  // Every stroke leaves a PNG in AppData/cutouts (undo needs the old ones); the app sweeps unused ones at start (jobs.rs).
   // Each layer's latest pixels while saved and after (`url` = its file once saved), so the next stroke builds on them.
   const latest = useRef(new Map<string, { canvas: HTMLCanvasElement; url: string | null }>());
   // Each layer's latest mask canvas (`url` = its data URL once set), so consecutive strokes build on it without re-decoding.

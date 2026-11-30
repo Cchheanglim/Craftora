@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, transcript, wordsOf, type Project } from "../project/model";
+import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, timelineTimeAt, transcript, wordsOf, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
@@ -196,7 +196,12 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
   /** A word's media time on the timeline. */
   const timelineAt = (line: number, mediaT: number) => {
     const clip = clipOf(line);
-    return clip ? clip.start + (Math.max(mediaT, clip.in) - clip.in) / clip.speed : lines[line].start;
+    return clip ? timelineTimeAt(clip, mediaT) : lines[line].start;
+  };
+  /** When a word is said on the timeline, from and to: a reversed clip says it end first. */
+  const saidAt = (line: number, word: number) => {
+    const w = words[line][word];
+    return [timelineAt(line, w.start), timelineAt(line, w.end)].sort((a, b) => a - b);
   };
   /** A word still on the timeline: cut ones (outside its clip) are hidden. */
   const kept = (line: number, word: number) => {
@@ -215,10 +220,9 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
     if (picked.has(keyOf(line, word))) return "is-picked";
     if (matched.has(keyOf(line, word))) return "is-match";
     if (line !== current) return undefined;
-    const w = words[line][word];
-    const start = timelineAt(line, w.start);
+    const [start, end] = saidAt(line, word);
     if (time < start) return "is-unsaid";
-    if (w.word && time < timelineAt(line, w.end)) return "is-said";
+    if (words[line][word].word && time < end) return "is-said";
     return undefined;
   };
   // In braces: scrollIntoView returns a promise in WebView2, which React would take for a clean-up.
@@ -429,7 +433,7 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
                         className={wordClass(i, j)}
                         onClick={() => {
                           if (!window.getSelection()?.isCollapsed) return;
-                          seek(timelineAt(i, w.start));
+                          seek(saidAt(i, j)[0]);
                         }}
                       >
                         {w.text}

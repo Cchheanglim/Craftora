@@ -16,6 +16,8 @@ use crate::assistant::ModelInfo;
 
 /// The longest one step may take before the program is stopped (local models can be slow too).
 const STEP_LIMIT: Duration = Duration::from_secs(300);
+/// The longest a program may take to list its models (they ask their service).
+const LIST_LIMIT: Duration = Duration::from_secs(60);
 
 /// Replaces Claude Code's own coding instructions; the real ones are in the prompt.
 const CLAUDE_SYSTEM: &str = "You are the editing assistant inside Craftora, a video editor. Follow the instructions in the message and reply in the JSON format it asks for.";
@@ -119,6 +121,34 @@ impl Program {
         }
     }
 
+    /// The option that picks the model, for programs that take one (Codex's models depend on the account, and it can't
+    /// list them).
+    fn model_option(self) -> Option<&'static str> {
+        match self {
+            Program::Claude | Program::Antigravity => Some("--model"),
+            Program::GeminiCli => Some("-m"),
+            Program::Codex => None,
+        }
+    }
+
+    /// The models it can answer with besides its own setting. Its own is often the biggest and slowest: a smaller one
+    /// answers an editing step much sooner. Claude Code takes an alias for the latest of each kind; Gemini CLI and
+    /// Antigravity list theirs.
+    fn models(self) -> Result<Vec<ModelInfo>, String> {
+        let list: &[&str] = match self {
+            Program::Claude => {
+                return Ok([("haiku", "Haiku, smallest"), ("sonnet", "Sonnet, quick and smart"), ("opus", "Opus, best and slower")]
+                    .map(|(id, label)| ModelInfo { id: id.into(), label: label.into() })
+                    .into());
+            }
+            Program::Codex => return Ok(Vec::new()),
+            Program::GeminiCli => &["--list-models"],
+            Program::Antigravity => &["models"],
+        };
+        let (_, out, _) = start(self, list, "", LIST_LIMIT)?;
+        Ok(listed_models(&out))
+    }
+
     /// The prompt goes in through stdin: too long for a command line.
     fn input(self, prompt: &str) -> String {
         match self {
@@ -186,7 +216,30 @@ fn read_all(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Str
     })
 }
 
-fn run(program: Program, prompt: &str) -> Result<String, String> {
+/// The models in a program's list: Gemini CLI prints "id (Name)" lines, Antigravity "id<TAB>Name". Its "auto" is the
+/// program's own choice, already offered as its own model.
+fn listed_models(out: &str) -> Vec<ModelInfo> {
+    out.lines()
+        .filter_map(|line| match line.split_once('\t') {
+            Some((id, label)) => Some((id.trim(), label.trim())),
+            None => line.strip_suffix(')').and_then(|l| l.split_once(" (")).filter(|_| !line.starts_with(char::is_whitespace)),
+        })
+        .filter(|(id, _)| *id != "auto" && model_name(id))
+        .map(|(id, label)| {
+            let quick = ["flash", "lite", "haiku"].iter().any(|k| id.contains(k));
+            ModelInfo { id: id.into(), label: if quick { format!("{label}, quicker") } else { label.into() } }
+        })
+        .collect()
+}
+
+/// Only a model name's characters: it goes on the program's command line.
+fn model_name(id: &str) -> bool {
+    !id.is_empty() && id.len() < 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+}
+
+/// Runs `program` with `args` and `input` on stdin, stopped after `limit`: whether it ended well, its output and its
+/// errors.
+fn start(program: Program, args: &[&str], input: &str, limit: Duration) -> Result<(bool, String, String), String> {
     let name = program.name();
     let exe = program.find().ok_or_else(|| format!("{name} isn't installed on this PC any more."))?;
     // An empty folder of its own: nothing there to read or change, and no project rules to load.
@@ -194,7 +247,7 @@ fn run(program: Program, prompt: &str) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't start {name}: {e}"))?;
     let mut command = Command::new(&exe);
     command
-        .args(program.args())
+        .args(args)
         .current_dir(&dir)
         // Set when Craftora was started from inside Claude Code; Claude Code then refuses to start.
         .env_remove("CLAUDECODE")
@@ -210,7 +263,7 @@ fn run(program: Program, prompt: &str) -> Result<String, String> {
     let mut child = command.spawn().map_err(|e| format!("Couldn't start {name}: {e}"))?;
     // Ends with Craftora, and whatever it started (npm's launchers start Node), even if Craftora quits meanwhile.
     let _tied = crate::engine::tie(child.id());
-    let input = program.input(prompt);
+    let input = input.to_string();
     let mut stdin = child.stdin.take().expect("piped");
     // Written on its own thread so a full output pipe can't stall it; dropping it closes stdin.
     std::thread::spawn(move || {
@@ -218,20 +271,33 @@ fn run(program: Program, prompt: &str) -> Result<String, String> {
     });
     let out = read_all(child.stdout.take().expect("piped"));
     let err = read_all(child.stderr.take().expect("piped"));
-    let deadline = Instant::now() + STEP_LIMIT;
+    let deadline = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
             _ => {
                 kill_tree(&mut child);
-                return Err(format!("{name} took more than 5 minutes to answer, so it was stopped."));
+                return Err(format!("{name} took more than {} minutes to answer, so it was stopped.", limit.as_secs().div_ceil(60)));
             }
         }
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    Ok((status.success(), out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
+/// One step: `prompt` to `program` (with `model`, or its own), its answer as text.
+fn run(program: Program, prompt: &str, model: Option<&str>) -> Result<String, String> {
+    let name = program.name();
+    let mut args: Vec<&str> = program.args();
+    if let (Some(option), Some(model)) = (program.model_option(), model) {
+        if !model_name(model) {
+            return Err(format!("{name} can't use the model \"{model}\"."));
+        }
+        args.extend([option, model]);
+    }
+    let (success, out, err) = start(program, &args, &program.input(prompt), STEP_LIMIT)?;
     match program.reply(&out) {
-        Some(Ok(answer)) if status.success() || !answer.is_empty() => Ok(answer),
+        Some(Ok(answer)) if success || !answer.is_empty() => Ok(answer),
         Some(Err(why)) => Err(format!("{name}: {why}")),
         _ => {
             let last = err.lines().chain(out.lines()).map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("it stopped without answering");
@@ -240,10 +306,16 @@ fn run(program: Program, prompt: &str) -> Result<String, String> {
     }
 }
 
-/// One step: `prompt` to `program`, its answer as text.
+/// One step: `prompt` to `program` (with `model`, or its own when absent), its answer as text.
 #[tauri::command]
-pub async fn agent_run(program: Program, prompt: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || run(program, &prompt)).await.map_err(|e| e.to_string())?
+pub async fn agent_run(program: Program, prompt: String, model: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || run(program, &prompt, model.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// The models `program` can use besides its own setting, quicker ones marked.
+#[tauri::command]
+pub async fn agent_models(program: Program) -> Result<Vec<ModelInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || program.models()).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -377,5 +449,16 @@ mod tests {
         assert_eq!(Program::Antigravity.reply(agy_failed), Some(Err("empty prompt".into())));
         assert_eq!(Program::Codex.reply("  done \n"), Some(Ok("done".into())));
         assert_eq!(Program::Claude.reply("Error: not json"), None);
+    }
+
+    #[test]
+    fn reads_each_programs_model_list() {
+        let gemini = "Available Gemini Models:\n\nauto (Auto)\n  Description:   Let it decide (a, b)\n\ngemini-9-pro (gemini-9-pro)\n  Context limit: 1 (x)\n\ngemini-9-flash (gemini-9-flash)\n";
+        let models: Vec<_> = listed_models(gemini).into_iter().map(|m| (m.id, m.label)).collect();
+        assert_eq!(models, [("gemini-9-pro".to_string(), "gemini-9-pro".to_string()), ("gemini-9-flash".into(), "gemini-9-flash, quicker".into())]);
+        let agy = "Fetching available models...\nmodel-a-high\tModel A (High)\nmodel-b-flash-low\tModel B Flash (Low)\nbad id\tNope\n";
+        let labels: Vec<_> = listed_models(agy).into_iter().map(|m| m.label).collect();
+        assert_eq!(labels, ["Model A (High)", "Model B Flash (Low), quicker"]);
+        assert!(run(Program::Claude, "hi", Some("x; rm")).is_err());
     }
 }

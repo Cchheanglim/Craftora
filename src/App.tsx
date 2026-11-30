@@ -58,6 +58,7 @@ import {
   handOver,
   quitApp,
   type HandedDownload,
+  setWindowFullscreen,
 } from "./lib/engine";
 import {
   DEFAULT_OUTPUT_DIR,
@@ -454,21 +455,9 @@ export default function App() {
   // The painting tools' settings and the foreground/background colours (for this session).
   const [paintSettings, setPaintSettings] = useState(PAINT_START);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
-  // Image editor selection (marquee, lasso, wand…): what painting, Delete, Fill and new masks act on. Not saved.
-  // shortcut: selection changes aren't undo steps (Reselect brings the last one back); put them in history if asked.
-  const [selection, setSelection] = useState<Selection | null>(null);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
   selectSettingsRef.current = selectSettings;
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
-  const lastSelection = useRef<Selection | null>(null);
-  const changeSelection = (next: Selection | null) => {
-    if (next && isEmpty(next)) next = null;
-    if (selectionRef.current) lastSelection.current = selectionRef.current;
-    selectionRef.current = next;
-    setSelection(next);
-  };
   const [selectNote, setSelectNote] = useState("");
   /** The do-anything box asked to remove this layer's background: its Cut out tab starts it. */
   const [cutRequest, setCutRequest] = useState<string | null>(null);
@@ -560,6 +549,12 @@ export default function App() {
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
   /** The export pop-up (Export, next to Queue). */
   const [exportOpen, setExportOpen] = useState(false);
+  // The whole app full screen (F11), apart from the preview's own.
+  const [fullScreen, setFullScreen] = useState(false);
+  const toggleFullScreen = (on = !fullScreen) => {
+    setFullScreen(on);
+    void setWindowFullscreen(on, "app");
+  };
   /** The Image editor's Layer style window, for the picked layer. */
   const [styleOpen, setStyleOpen] = useState(false);
   /** Select → Modify → Feather / Expand / Contract…: its window is open. */
@@ -597,6 +592,18 @@ export default function App() {
   const [welcoming, setWelcoming] = useState(() => !welcomeHidden());
 
   const api = useProject(() => (inDesktopApp ? emptyProject() : demoProject()));
+  // Image editor selection (marquee, lasso, wand…): what painting, Delete, Fill and new masks act on. Not saved; each
+  // change is an undo step, as in photo editors.
+  const selection = api.selection;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const lastSelection = useRef<Selection | null>(null);
+  const changeSelection = (next: Selection | null) => {
+    if (next && isEmpty(next)) next = null;
+    if (selectionRef.current) lastSelection.current = selectionRef.current;
+    selectionRef.current = next;
+    api.select(next);
+  };
   const { project } = api;
   // The Image editor is the editor's layout for an image project (Layers instead of the timeline, nothing timed).
   const imageMode = inEditor && Boolean(project.image);
@@ -618,7 +625,7 @@ export default function App() {
   // Another picture, or this one resized: the old selection doesn't fit it.
   useEffect(() => {
     lastSelection.current = null;
-    setSelection(null);
+    api.select(null, true);
   }, [projectId, project.image?.width, project.image?.height]);
   const imageView = useImageView(project.image ?? NO_IMAGE);
   const duration = projectDuration(project);
@@ -2589,8 +2596,7 @@ export default function App() {
       },
       split: () => api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: time }),
       duplicate: () => duplicate(clip.id),
-      // shortcut: unmuting goes back to full volume (the level before muting isn't kept); keep it on the clip if people ask.
-      mute: () => patch({ volume: clip.volume > 0 ? 0 : 1 }),
+      mute: () => patch(clip.volume > 0 ? { volume: 0, unmutedVolume: clip.volume } : { volume: clip.unmutedVolume ?? 1, unmutedVolume: undefined }),
       copyEffects: () => {
         const { look, lookAmount, adjust, effect, effectStrength, effectSpeed } = clip;
         copiedEffects.current = { look, lookAmount, adjust, effect, effectStrength, effectSpeed };
@@ -2620,6 +2626,10 @@ export default function App() {
     if (ctrl && key === "enter" && inEditor) return (e.preventDefault(), addToQueue());
     if (ctrl && key === "o" && inDesktopApp) return (e.preventDefault(), void importFiles());
     if (ctrl && key === "b") return (e.preventDefault(), e.altKey ? toggleRight() : toggleLeft());
+    if (key === "f11") return (e.preventDefault(), toggleFullScreen());
+    // Esc leaves full screen unless it's closing something first: a menu, a window, or the preview's full screen.
+    if (key === "escape" && fullScreen && !isTyping(e.target) && !e.defaultPrevented && !document.querySelector("dialog[open], .preview.is-fullscreen"))
+      return (e.preventDefault(), toggleFullScreen(false));
     if (isTyping(e.target) || !inEditor) return;
     // A window is open (Export, Layer style, Feather…): its keys are its own, not the picture's behind it.
     if (document.querySelector("dialog[open]")) return;
@@ -3290,6 +3300,7 @@ export default function App() {
             { id: "z200", label: "200%", run: () => imageView.zoomTo(200) },
             "sep",
             { id: "panels", label: "Show or hide panels", keys: "Tab", run: () => pressKey("Tab") },
+            { id: "fullscreen", label: "Full screen", keys: "F11", checked: fullScreen, run: () => toggleFullScreen() },
           ],
         },
         {
@@ -3591,6 +3602,15 @@ export default function App() {
     <div className={imageMode ? "app app--image" : "app"} style={{ "--side-w": `${sideWidth}px`, "--panel-w": `${roomFor(panelWidth, leftOpen && inEditor ? sideWidth : 0, PANEL_WIDTH)}px` } as CSSProperties}>
       <Ambient active={theme.glass} />
       <Tooltip />
+      {fullScreen && (
+        // No title bar in full screen: the way back shows at the top edge, as in a browser's full screen.
+        <div className="fullscreen-exit">
+          <button type="button" className="btn" onClick={() => toggleFullScreen(false)}>
+            <Icon name="minimize" size={14} />
+            Exit full screen
+          </button>
+        </div>
+      )}
       {imageMode && colourRange && selected && picturePicked && (
         <ColourRangePanel
           clip={selected}

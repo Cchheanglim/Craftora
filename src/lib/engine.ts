@@ -643,9 +643,16 @@ export const saveSnapshot = (bytes: number[], title: string) => invoke<string>("
 /** Saves a voice-over take (the recorder's WebM, sent as raw bytes) as an .m4a in the export folder; its path. */
 export const saveVoice = (take: Uint8Array) => invoke<string>("save_voice", take);
 
-/** Makes the app window fill the screen (desktop app only). */
-export async function setWindowFullscreen(on: boolean): Promise<void> {
+// Who wants the window full screen: the whole app (F11) and the preview each ask on their own, so the preview leaving
+// full screen doesn't take the app out of it.
+const fullscreenFor = new Set<"app" | "preview">();
+
+/** Makes the app window fill the screen (desktop app only) while the app or the preview asks for it. Windows' own full
+ * screen: no title bar or taskbar, and the window's size and place come back after. */
+export async function setWindowFullscreen(on: boolean, by: "app" | "preview"): Promise<void> {
+  if (on) fullscreenFor.add(by);
+  else fullscreenFor.delete(by);
   if (!inDesktopApp) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  await getCurrentWindow().setFullscreen(on);
+  await getCurrentWindow().setFullscreen(fullscreenFor.size > 0);
 }

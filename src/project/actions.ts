@@ -22,6 +22,7 @@ import {
   CAPTIONS,
   speakerColour,
   spokenText,
+  timelineTimeAt,
   type CaptionLayout,
   type Clip,
   type MediaItem,
@@ -37,6 +38,7 @@ export type ClipPatch = Partial<
   Pick<
     Clip,
     | "volume"
+    | "unmutedVolume"
     | "voice"
     | "pitch"
     | "mirror"
@@ -530,8 +532,7 @@ function edit(p: Project, action: EditAction): Project {
     case "addCaptions": {
       const captions = p.media.find((m) => m.id === action.mediaId)?.captions;
       const lines = captionLines(captions?.lines ?? []);
-      // shortcut: reversed clips get no captions; map them backwards if anyone reverses captioned clips.
-      const clips = p.clips.filter((c) => c.mediaId === action.mediaId && !c.reverse);
+      const clips = p.clips.filter((c) => c.mediaId === action.mediaId);
       if (lines.length === 0 || clips.length === 0 || p.tracks.some((t) => t.id === action.trackId)) return p;
       const layout = p.captionLayout ?? CAPTIONS;
       const added: Clip[] = [];
@@ -540,14 +541,16 @@ function edit(p: Project, action: EditAction): Project {
           const from = Math.max(line.start, clip.in);
           const to = Math.min(line.end, clip.out);
           if (to - from < 0.05) return;
+          // A reversed clip shows its lines last first, each still reading forwards.
+          const before = clip.reverse ? lines[i + 1] : lines[i - 1];
           added.push(
             newClip({
               id: `${action.trackId}-${added.length}`,
               trackId: action.trackId,
-              start: round(clip.start + (from - clip.in) / clip.speed),
+              start: round(Math.min(timelineTimeAt(clip, from), timelineTimeAt(clip, to))),
               in: 0,
               out: round((to - from) / clip.speed),
-              text: spokenText(line.text, layout, captions?.speakers, line.speaker, lines[i - 1]?.speaker),
+              text: spokenText(line.text, layout, captions?.speakers, line.speaker, before?.speaker),
               color: line.look?.color ?? speakerColour(layout, line.speaker, captions?.colours),
               speaker: line.speaker,
               font: line.look && "font" in line.look ? line.look.font : layout.font,
