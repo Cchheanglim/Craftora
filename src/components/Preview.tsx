@@ -264,7 +264,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
   const toggleFullscreen = () => {
     const next = !fullscreen;
     setFullscreen(next);
-    void setWindowFullscreen(next);
+    void setWindowFullscreen(next, "preview");
   };
 
   useEffect(() => {
@@ -272,7 +272,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFullscreen(false);
-        void setWindowFullscreen(false);
+        void setWindowFullscreen(false, "preview");
       }
     };
     window.addEventListener("keydown", onKey);

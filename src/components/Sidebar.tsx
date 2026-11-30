@@ -33,6 +33,8 @@ export interface SidebarProps {
   activity: Activity[];
   /** A column at the left of the pages (Home, Projects…) instead of the editor's pop-up menu. */
   rail?: boolean;
+  /** The app's full screen (F11), at the foot with Settings. */
+  fullScreen?: { on: boolean; toggle: () => void };
   /** The project open in the editor (rail only): a card under "Working on" that goes back to it. */
   current?: {
     name: string;
@@ -59,6 +61,7 @@ export function Sidebar({
   activity,
   rail,
   current,
+  fullScreen,
 }: SidebarProps) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -214,7 +217,18 @@ export function Sidebar({
         </section>
       )}
 
-      <ul className="side__nav side__bottom">{item({ id: "settings", label: "Settings", icon: "sliders" })}</ul>
+      <ul className="side__nav side__bottom">
+        {fullScreen && (
+          <li>
+            <button type="button" role={rail ? undefined : "menuitem"} className="side__item" onClick={fullScreen.toggle}>
+              <Icon name={fullScreen.on ? "minimize" : "maximize"} size={15} />
+              <span className="side__text">{fullScreen.on ? "Exit full screen" : "Full screen"}</span>
+              <span className="side__count mono">F11</span>
+            </button>
+          </li>
+        )}
+        {item({ id: "settings", label: "Settings", icon: "sliders" })}
+      </ul>
 
       {engineTrouble && (
         <section className="side__engines" aria-label="Engines">

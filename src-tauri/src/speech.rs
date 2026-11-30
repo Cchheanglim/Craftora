@@ -861,6 +861,7 @@ fn without_sound_tags(text: &str) -> String {
 /// Lines whisper makes up where no one speaks (found on an anime episode and over music): a stock phrase ("Thank you.",
 /// "Transcription by CastingWords"), a word looping ("drip, drip, drip…"), or the line before said again (one line 8
 /// times, 2 s apart). Only outside `speech`, so a real "Thank you." in a scene stays. `before`: the line before these.
+/// Anywhere: a line of 3+ words said again less than 1.5 s after it starts (over a song's voice, one line 9 times in 7 s).
 fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&str>) -> Vec<Caption> {
     const STOCK: [&str; 11] = [
         "thank you",
@@ -879,6 +880,7 @@ fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&s
         text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(String::from).collect()
     };
     let mut last = before.map(words).unwrap_or_default();
+    let mut last_start = f64::NEG_INFINITY;
     let mut kept = Vec::new();
     for line in lines {
         let said = words(&line.text);
@@ -890,8 +892,10 @@ fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&s
         let outside = heard < 0.2 * (line.end - line.start);
         // A sound note said again straight after ("(gasp)" 9 times, 2 s apart) is one.
         let again = line.text.starts_with('(') && said == last;
-        let made_up = again || (outside && (STOCK.contains(&said.join(" ").as_str()) || looping || echo));
+        let stutter = said.len() >= 3 && said == last && line.start - last_start < 1.5;
+        let made_up = again || stutter || (outside && (STOCK.contains(&said.join(" ").as_str()) || looping || echo));
         last = said;
+        last_start = line.start;
         if !made_up {
             kept.push(line);
         }
@@ -1375,6 +1379,12 @@ whisper_vad: Reduced audio from 1600000 to 345440 samples";
         assert_eq!(kept, ["Thank you.", "Talia! Stop! Don't do this!", "Shut up! Shut up! Shut up!", "You know that I don't like you."]);
         // The line before these counts too: a piece's first line saying the last piece's last line again goes.
         assert!(without_made_up(vec![line(80.0, "and children on bicycles.")], &speech, Some("dogs and children on bicycles.")).is_empty());
+        // Where someone sings, the same line again within 1.5 s goes (each again counts from the last); later, it's sung again.
+        let sung = [12.0, 12.8, 13.6, 14.4, 18.0].map(|at| line(at, "I keep on walking down the road"));
+        let kept: Vec<f64> = without_made_up(sung.to_vec(), &speech, None).into_iter().map(|c| c.start).collect();
+        assert_eq!(kept, [12.0, 18.0]);
+        // A short line can really be sung that fast.
+        assert_eq!(without_made_up(vec![line(12.0, "Oh, oh"), line(12.8, "Oh, oh")], &speech, None).len(), 2);
     }
 
     #[test]
