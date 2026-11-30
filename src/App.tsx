@@ -2840,7 +2840,6 @@ export default function App() {
   const mainMenu = (rail: boolean) => (
     <Sidebar
       rail={rail}
-      fullScreen={inDesktopApp ? { on: fullScreen, toggle: () => toggleFullScreen() } : undefined}
       current={(() => {
         const open = project.clips.length || project.media.length ? projects.find((p) => p.id === projectId) : undefined;
         return (
