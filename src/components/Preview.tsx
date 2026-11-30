@@ -10,7 +10,7 @@ import { SHOWN_CAPTIONS, withShownCaptions } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { RGB_SHARE, adjustSteps, blocksStyle, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
+import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -1285,6 +1285,38 @@ const WARMTH_FILTERS = (
           <feTile result="t" />
           <feComposite in="SourceGraphic" in2="t" operator="in" />
           <feMorphology operator="dilate" radius={r} />
+        </filter>
+      );
+    })}
+    {/* Halftone, by dot radius: Pixelate's cells (each one colour), then in each a dot of that colour on white, as wide
+        as the cell is dark. The dot comes from a picture of one cell, see-through fading from its middle to its corners,
+        repeated, kept where it's above the cell's lightness. Not a lighting filter or a blur: those came out stronger on
+        screen than in the saved picture (drawn at the display's scale and rounded); a picture and see-through match. */}
+    {Array.from({ length: HALFTONE_MAX }, (_, i) => {
+      const r = i + 1;
+      const b = 2 * r + 1;
+      const cell = `<svg xmlns="http://www.w3.org/2000/svg" width="${b}" height="${b}"><radialGradient id="g" r="70.71%"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity="0"/></radialGradient><rect width="${b}" height="${b}" fill="url(#g)"/></svg>`;
+      return (
+        <filter key={`halftone-${r}`} id={`halftone-${r}`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+          <feFlood x={r} y={r} width={1} height={1} />
+          <feComposite x={0} y={0} width={b} height={b} />
+          <feTile result="t" />
+          <feComposite in="SourceGraphic" in2="t" operator="in" />
+          <feMorphology operator="dilate" radius={r} result="cells" />
+          <feImage href={`data:image/svg+xml,${encodeURIComponent(cell)}`} x={0} y={0} width={b} height={b} preserveAspectRatio="none" />
+          <feTile result="spot" />
+          <feColorMatrix in="cells" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.2126 0.7152 0.0722 0 0" result="light" />
+          <feComposite in="spot" in2="light" operator="arithmetic" k2={1} k3={-1} />
+          <feComponentTransfer result="dot">
+            <feFuncA type="linear" slope={40} intercept={0} />
+          </feComponentTransfer>
+          <feComposite in="cells" in2="dot" operator="in" result="dots" />
+          <feFlood floodColor="white" result="paper" />
+          <feMerge>
+            <feMergeNode in="paper" />
+            <feMergeNode in="dots" />
+          </feMerge>
+          <feComposite in2="SourceAlpha" operator="in" />
         </filter>
       );
     })}

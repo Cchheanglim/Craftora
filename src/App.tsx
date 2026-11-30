@@ -123,7 +123,7 @@ import {
   type Project,
   withImported,
 } from "./project/model";
-import { layerBox } from "./project/layerBox";
+import { cropInPlace, layerBox } from "./project/layerBox";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
 import { MediaPanel, type Tab as MediaTab } from "./components/MediaPanel";
@@ -4006,7 +4006,9 @@ export default function App() {
           aspect={cropping.aspect}
           crop={croppingClip.crop}
           onDone={(crop) => {
-            updatePhotoClip(croppingClip, () => ({ crop }));
+            // A picture's layer keeps what's left where it was; a video clip refits its crop to the frame.
+            const image = imageMode && project.image;
+            updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? cropInPlace(c, cropping.aspect, image.width, image.height, crop) : { crop }));
             setCropping(null);
           }}
           onCancel={() => setCropping(null)}

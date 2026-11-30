@@ -207,7 +207,7 @@ export const TOOLS = [
         reverse: { type: "boolean" },
         effect: {
           type: "string",
-          enum: ["none", ...PICTURE_EFFECTS.map((e) => e.id)],
+          enum: ["none", ...PICTURE_EFFECTS.filter((e) => e.category !== "still").map((e) => e.id)],
           description:
             "Picture effect (none to remove): blur, mirror, zoom-in, zoom-out, punch, shake, zoom-blur, heartbeat, swing, spin-in, slide-in, bounce, lens-distort, bars, vignette, strobe, rgb-split, grain, pixelate, kaleidoscope, glitch, vhs, light-leak, rainbow, old-film, bokeh, neon, bw-flash, blink, soft-glow, duotone (or fade-in, fade-out, flash).",
         },
@@ -385,7 +385,7 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       if (typeof args.reverse === "boolean") patch.reverse = args.reverse;
       if (typeof args.effect === "string") {
         if (args.effect === "none") Object.assign(patch, { effect: undefined, effectStrength: undefined, effectSpeed: undefined });
-        else if (PICTURE_EFFECTS.some((e) => e.id === args.effect)) {
+        else if (PICTURE_EFFECTS.some((e) => e.id === args.effect && e.category !== "still")) {
           Object.assign(patch, { effect: args.effect as PictureEffectId, effectStrength: undefined, effectSpeed: undefined });
         }
       }

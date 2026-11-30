@@ -167,7 +167,7 @@ export function Inspector({
         <p className="insp__hint">Captions are styled all together: select the captions track's clips in Edit to change them.</p>
       ) : (
         <>
-          <TextStyles clip={clip} onChange={onChange} />
+          <TextStyles clip={clip} onChange={onChange} glow />
           {!still && <TextAnimations clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPreview={onPreview} />}
           <Slider id="insp-text-size" label="Size" min={0.02} max={0.3} step={0.005} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
           <ColorField color={clip.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
@@ -914,7 +914,7 @@ export function RemoveColour({ clip, onChange, onCheckpoint, onPick }: { clip: C
 }
 
 /** Text style presets: the letters' colour and their edge (Preview.css draws them, project.rs the same in the export). */
-const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize"> }[] = [
+const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize" | "glow" | "glowColor"> }[] = [
   { label: "Classic", patch: { color: "#ffffff", edge: undefined, edgeColor: undefined, edgeSize: undefined } },
   { label: "Outline", patch: { color: "#ffffff", edge: "outline", edgeColor: undefined, edgeSize: undefined } },
   { label: "Bold", patch: { color: "#ffd60a", edge: "outline", edgeColor: "#000000", edgeSize: 2 } },
@@ -923,20 +923,23 @@ const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeCo
   { label: "Retro", patch: { color: "#ffd60a", edge: undefined, edgeColor: "#2b59c3", edgeSize: 2 } },
   { label: "Label", patch: { color: "#111111", edge: "box", edgeColor: "#ffd60a", edgeSize: undefined } },
   { label: "Sticker", patch: { color: "#ffffff", edge: "box", edgeColor: "#d81e3a", edgeSize: undefined } },
+  { label: "Neon", patch: { color: "#ffffff", edge: "outline", edgeColor: "#00d8ff", edgeSize: undefined, glow: 0.3, glowColor: "#00d8ff" } },
 ];
 
-/** Text tab: the style presets as tiles, each "Aa" drawn in its style. */
-export function TextStyles({ clip, onChange }: { clip: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize">; onChange: (patch: ClipPatch) => void }) {
-  const same = (p: (typeof TEXT_STYLES)[number]["patch"]) => (clip.color ?? "#ffffff") === p.color && clip.edge === p.edge && clip.edgeColor === p.edgeColor && clip.edgeSize === p.edgeSize;
+/** Text tab: the style presets as tiles, each "Aa" drawn in its style. `glow`: whether the text can glow (captions can't):
+ * then Neon shows, and the other styles turn the glow off. */
+export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize"> & Partial<Pick<Clip, "glow" | "glowColor">>; onChange: (patch: ClipPatch) => void; glow?: boolean }) {
+  const same = (p: (typeof TEXT_STYLES)[number]["patch"]) =>
+    (clip.color ?? "#ffffff") === p.color && clip.edge === p.edge && clip.edgeColor === p.edgeColor && clip.edgeSize === p.edgeSize && (!glow || (clip.glow === p.glow && clip.glowColor === p.glowColor));
   return (
     <fieldset className="insp__group">
       <legend>Style</legend>
       <div className="insp__styles">
-        {TEXT_STYLES.map(({ label, patch }) => (
-          <button key={label} type="button" className="insp__style" aria-pressed={same(patch)} onClick={() => onChange(patch)}>
+        {TEXT_STYLES.filter((s) => glow || !s.patch.glow).map(({ label, patch }) => (
+          <button key={label} type="button" className="insp__style" aria-pressed={same(patch)} onClick={() => onChange(glow ? { glow: undefined, glowColor: undefined, ...patch } : patch)}>
             <span
               className={`insp__style-sample${patch.edge ? ` is-${patch.edge}` : ""}`}
-              style={{ color: patch.color, ...(patch.edgeColor && { "--edge-color": patch.edgeColor }), ...(patch.edgeSize && { "--edge-k": patch.edgeSize }) } as CSSProperties}
+              style={{ color: patch.color, ...(patch.edgeColor && { "--edge-color": patch.edgeColor }), ...(patch.edgeSize && { "--edge-k": patch.edgeSize }), ...(patch.glow && { filter: `drop-shadow(0 0 ${patch.glow}em ${patch.glowColor})` }) } as CSSProperties}
             >
               Aa
             </span>

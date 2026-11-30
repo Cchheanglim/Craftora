@@ -243,7 +243,9 @@ export const PICTURE_EFFECTS = [
   { id: "blink", label: "Blink", category: "style" },
   { id: "soft-glow", label: "Soft glow", category: "style" },
   { id: "duotone", label: "Duotone", category: "style" },
-] as const satisfies readonly { id: string; label: string; category: "camera" | "style" | "old" }[];
+  // Pictures only (the Image editor draws it; the video export has no halftone).
+  { id: "halftone", label: "Halftone", category: "still" },
+] as const satisfies readonly { id: string; label: string; category: "camera" | "style" | "old" | "still" }[];
 export type PictureEffectId = (typeof PICTURE_EFFECTS)[number]["id"];
 
 /** Which effects have Edit's Strength (0–100, 50 as made) and Speed (0.5–3×) sliders. */
@@ -277,6 +279,7 @@ export const EFFECT_SETTINGS: Partial<Record<PictureEffectId, readonly ("strengt
   blink: ["strength", "speed"],
   "soft-glow": ["strength"],
   duotone: ["strength"],
+  halftone: ["strength"],
 };
 
 /** Duotone's colour matrix at strength `s` (0–2): blends the picture into a magenta-and-teal duotone (project.rs `effect_filter`). */
@@ -313,6 +316,11 @@ export const BLUR_SHARE = 0.006;
 
 /** Pixelate's block radius at strength 1 as a share of the frame width (Preview.tsx `WARMTH_FILTERS`, project.rs `effect_filter`). */
 export const PIXEL_SHARE = 0.005;
+
+/** Halftone's dot cell (2r + 1 px) radius `r` at strength 1, as a share of the picture width (Preview.tsx `WARMTH_FILTERS`). */
+export const HALFTONE_SHARE = 0.005;
+/** The biggest halftone radius there's a filter for. */
+export const HALFTONE_MAX = 40;
 
 /** A time effect's change: a new speed, other settings, or both. */
 export type TimeChange = { speed?: number; patch?: ClipPatch };
@@ -553,6 +561,8 @@ export function blocksStyle(
     } else if (b.effect === "pixelate") {
       const r = clamp(Math.round(PIXEL_SHARE * width * s), 0, 24);
       if (r > 0) filters.push(`url(#pixelate-${r})`);
+    } else if (b.effect === "halftone") {
+      filters.push(`url(#halftone-${clamp(Math.round(HALFTONE_SHARE * width * s), 1, HALFTONE_MAX)})`);
     } else if (b.effect === "kaleidoscope") {
       const a = 12 * s * Math.sin(2 * Math.PI * 0.4 * v * u);
       transforms.unshift(`translate(0%, 0%) scale(${round4(1 + 0.2 * s)}) rotate(${round4(a)}deg)`);

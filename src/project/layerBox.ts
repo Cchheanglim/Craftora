@@ -1,4 +1,4 @@
-import type { Clip } from "./model";
+import type { Clip, Crop } from "./model";
 import { shapeBox } from "./shapes";
 
 /** A layer's box on a `W` × `H` image, in pixels. */
@@ -52,6 +52,27 @@ export function placeAt(clip: Placed, picture: number, W: number, H: number, box
   const size = clamp(box.width / fit, 0.01, 1);
   const [width, height] = [size * fit, (size * fit) / aspect];
   return { size, x: share(box.left, W - width, clip.x), y: share(box.top, H - height, clip.y) };
+}
+
+/**
+ * A new `crop` with the size and place that keep what's left of the picture where it was (Image editor, as photo
+ * editors crop). The crop is in the window's terms (mirror already in it), turned with the layer by `rotate` and
+ * `angle` about the box centre. A stretched picture (`aspect`) only takes the crop.
+ */
+export function cropInPlace(clip: Placed & Pick<Clip, "angle">, picture: number, W: number, H: number, crop: Crop): Partial<Clip> {
+  if (clip.aspect || clip.shape) return { crop };
+  const box = layerBox(clip, picture, W, H);
+  const sideways = clip.rotate === 90 || clip.rotate === 270;
+  const [iw, ih] = sideways ? [box.height, box.width] : [box.width, box.height];
+  const old = clip.crop;
+  // Window pixels per share of the picture, and how far the kept part's middle moves in the window.
+  const [kx, ky] = [iw / (1 - old.left - old.right), ih / (1 - old.top - old.bottom)];
+  const [dx, dy] = [((crop.left - crop.right - old.left + old.right) / 2) * kx, ((crop.top - crop.bottom - old.top + old.bottom) / 2) * ky];
+  const turn = (((clip.rotate ?? 0) + (clip.angle ?? 0)) * Math.PI) / 180;
+  const [cx, cy] = [box.left + box.width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn), box.top + box.height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn)];
+  const [w, h] = [(1 - crop.left - crop.right) * kx, (1 - crop.top - crop.bottom) * ky];
+  const [bw, bh] = sideways ? [h, w] : [w, h];
+  return { crop, ...placeAt({ ...clip, crop }, picture, W, H, { left: cx - bw / 2, top: cy - bh / 2, width: bw, height: bh }) };
 }
 
 const MIN_PICTURE = 0.1;

@@ -23,12 +23,12 @@ use crate::local::{normalize, probe, OpenedFiles, ProbeInfo};
 
 /// Video and sound clips: a sanity bound on the timeline sent (a long one is drawn in parts, `PART_INPUTS`).
 const MAX_CLIPS: usize = 5000;
-/// Inputs one FFmpeg run opens at most: each open video holds a decoder with a thread per core, measured at ~150 MB
-/// and ~34 threads for a 1080p H.264 file on 16 threads (60 at once took 6.5 GB). A timeline with more is drawn in
-/// parts, each opening only the clips that show in it, and joined.
+/// Inputs one FFmpeg run opens at most: with many open, each video's decoder gets two threads (`draw`), measured at
+/// ~52 MB per 1080p H.264 file (48 at once: 2.5 GB; with a thread per core it was 7.2 GB). A timeline with more is drawn
+/// in parts, each opening only the clips that show in it, and joined.
 /// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
 /// long 4K timelines run out of memory.
-const PART_INPUTS: usize = 16;
+const PART_INPUTS: usize = 48;
 /// Text clips are only drawn on the picture: a 3-hour video's captions fit.
 const MAX_TEXT_CLIPS: usize = 5000;
 const MAX_TEXT: usize = 500;
@@ -1368,9 +1368,14 @@ fn draw<'a>(
     let mut input_at: HashMap<usize, usize> = HashMap::new();
     let mut smooth_of: HashMap<usize, usize> = HashMap::new();
     let mut next_input = 0usize;
+    // Many open at once: two decoding threads each, not one per core each (48 clips: 23 s instead of 27 s; one is slower).
+    let many = spec.clips.iter().filter(|c| shows(c) && c.media_id.as_deref().is_some_and(|id| sources.contains_key(id))).count() > 4;
     for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| shows(c)) {
         let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
         input_at.insert(i, inputs.len());
+        if many {
+            inputs.extend(["-threads".into(), "2".into()]);
+        }
         inputs.extend(clip_input_args(clip, source, fps));
         input_of.insert(i, (next_input, source));
         next_input += 1;
@@ -2345,7 +2350,7 @@ mod tests {
     #[test]
     #[ignore = "exports with FFmpeg for a minute or more"]
     fn exports_a_long_timeline_in_parts_like_one_pass() {
-        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
+        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(96);
         let dir = std::env::temp_dir().join(format!("craftora-parts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
@@ -2384,7 +2389,7 @@ mod tests {
         eprintln!("parts: {counted}");
         assert!(counted.contains(&format!("video,{total:.6},{}", export_frames(total, 30))) || counted.contains(&format!(",{}", export_frames(total, 30))), "{counted}");
 
-        if n <= 64 {
+        if n <= 96 {
             let clock = std::time::Instant::now();
             let one = draw(&spec, &sources, &none, &dir, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), one.graph.join(";")).unwrap();
