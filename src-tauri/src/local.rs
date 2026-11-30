@@ -56,6 +56,7 @@ struct ProbeStream {
     disposition: Option<Disposition>,
     #[serde(default)]
     side_data_list: Vec<SideData>,
+    color_transfer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +112,16 @@ impl ProbeStream {
     fn is_audio(&self) -> bool {
         self.codec_type.as_deref() == Some("audio")
     }
+    /// HDR, as phones film it: PQ (HDR10) or HLG brightness.
+    fn is_hdr(&self) -> bool {
+        matches!(self.color_transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
+    }
 }
+
+/// FFmpeg filters that turn an HDR picture (PQ or HLG, BT.2020) into ordinary colours (SDR, BT.709): its usual white
+/// (203 nits) stays white and only brighter highlights are eased in. Without them FFmpeg reads the numbers as SDR and
+/// the picture comes out pale (a test pattern: 8 dB from the original, 21 dB with them).
+pub const HDR_TO_SDR: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.8:desat=0,zscale=t=bt709:m=bt709:r=tv";
 
 /// What the export step needs to know about an input file.
 pub struct ProbeInfo {
@@ -122,6 +132,8 @@ pub struct ProbeInfo {
     /// The video is stored on its side and marked to be turned when played (phones do this). FFmpeg turns it on the
     /// processor only, so such a video isn't exported on the graphics card (project.rs `gpu_picture`).
     pub turned: bool,
+    /// An HDR video (`HDR_TO_SDR`): converted on the processor, so not exported on the graphics card either.
+    pub hdr: bool,
 }
 
 pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
@@ -132,6 +144,7 @@ pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
         has_audio: probe.streams.iter().any(|s| s.is_audio()),
         fps: video.and_then(|v| v.avg_frame_rate.as_deref()).and_then(frame_rate),
         turned: video.is_some_and(|v| v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| r.rem_euclid(360.0) != 0.0))),
+        hdr: video.is_some_and(ProbeStream::is_hdr),
     })
 }
 
@@ -173,11 +186,15 @@ impl Proxy {
     }
 }
 
-/// Where the preview copy of `path` lives. The name changes when the file does.
-fn proxy_path(app: &AppHandle, path: &Path, kind: Proxy) -> Result<PathBuf, String> {
+/// Where the preview copy of `path` lives. The name changes when the file does, and for HDR videos (`hdr`), whose
+/// older copies were made pale.
+fn proxy_path(app: &AppHandle, path: &Path, kind: Proxy, hdr: bool) -> Result<PathBuf, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("Couldn't read the file: {e}"))?;
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
+    if hdr {
+        HDR_TO_SDR.hash(&mut hasher);
+    }
     meta.len().hash(&mut hasher);
     meta.modified().ok().hash(&mut hasher);
     let dir = app
@@ -232,18 +249,20 @@ pub async fn make_preview(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
     if kind == Proxy::None {
         return Ok(preview_files(&path, kind, None, has_video));
     }
-    let out = proxy_path(&app, &path, kind)?;
+    let hdr = probe.streams.iter().any(|s| s.is_video() && s.is_hdr());
+    let out = proxy_path(&app, &path, kind, hdr)?;
     if !out.is_file() {
         let tmp = out.with_extension("part");
         let input = path.to_string_lossy();
         let tmp_text = tmp.to_string_lossy();
         let mut args = vec!["-y", "-hide_banner", "-v", "error", "-i", &input];
+        let vf = format!("{}scale=-2:'trunc(min(720,ih)/2)*2'", if hdr { format!("{HDR_TO_SDR},") } else { String::new() });
         match kind {
             Proxy::Audio => args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]),
             // Small, fast to make, and a keyframe every second so scrubbing stays quick.
             _ => args.extend([
                 "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
-                "-vf", "scale=-2:'trunc(min(720,ih)/2)*2'",
+                "-vf", &vf,
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "30",
                 "-c:a", "aac", "-b:a", "160k", "-ac", "2",
             ]),
@@ -429,7 +448,7 @@ pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
     let kind = Proxy::needed(&probe);
     let cached = match kind {
         Proxy::None => None,
-        _ => proxy_path(&app, &path, kind).ok().filter(|p| p.is_file()),
+        _ => proxy_path(&app, &path, kind, probe.streams.iter().any(|s| s.is_video() && s.is_hdr())).ok().filter(|p| p.is_file()),
     };
     if let Some(p) = &cached {
         allow_preview(&app, p)?;
@@ -694,6 +713,7 @@ pub async fn reverse_preview(
     }
     let probe = run_probe(&app, &path).await?;
     let has_video = probe.streams.iter().any(|s| s.is_video());
+    let hdr = probe.streams.iter().any(|s| s.is_video() && s.is_hdr());
     let has_audio = probe.streams.iter().any(|s| s.is_audio());
     let length = probe.format.duration.as_deref().and_then(|d| d.parse::<f64>().ok()).unwrap_or(f64::MAX);
     let (start, end) = (start.max(0.0), end.min(length));
@@ -703,7 +723,7 @@ pub async fn reverse_preview(
     let voice = crate::project::voice_filter(&voice, pitch);
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut hasher = DefaultHasher::new();
-    (&path, modified, format!("{start:.3}-{end:.3}"), &voice).hash(&mut hasher);
+    (&path, modified, format!("{start:.3}-{end:.3}"), &voice, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);
     let name = format!("{:016x}", hasher.finish());
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(REVERSED);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the reversed preview: {e}"))?;
@@ -714,7 +734,7 @@ pub async fn reverse_preview(
         let list = dir.join(format!("{name}.list.txt"));
         // shortcut: un-reversing or trimming the clip meanwhile doesn't stop this (the copy is kept for next time); stop
         // it if long reversed clips turn out to be edited often.
-        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video, has_audio, &voice).await;
+        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video.then_some(hdr), has_audio, &voice).await;
         for file in parts.iter().chain([&list]) {
             let _ = std::fs::remove_file(file);
         }
@@ -736,7 +756,8 @@ async fn make_reversed(
     parts: &[PathBuf],
     list: &Path,
     out: &Path,
-    has_video: bool,
+    // With a picture: whether it's HDR (`HDR_TO_SDR`).
+    video: Option<bool>,
     has_audio: bool,
     voice: &str,
 ) -> Result<(), String> {
@@ -749,10 +770,11 @@ async fn make_reversed(
     for (&(from, to), part) in pieces.iter().zip(parts) {
         let (ss, t, part_text) = (format!("{from:.3}"), format!("{:.3}", to - from), part.to_string_lossy());
         let mut args = vec!["-y", "-hide_banner", "-v", "error", "-ss", &ss, "-t", &t, "-i", &input, "-sn", "-dn"];
-        if has_video {
+        let vf = format!("{}scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse", if video == Some(true) { format!("{HDR_TO_SDR},") } else { String::new() });
+        if video.is_some() {
             args.extend([
                 "-map", "0:v:0",
-                "-vf", "scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse",
+                "-vf", &vf,
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "30",
             ]);
         }
@@ -771,7 +793,7 @@ async fn make_reversed(
     let (list_text, tmp) = (list.to_string_lossy(), out.with_extension("part"));
     let tmp_text = tmp.to_string_lossy();
     let mut args = vec!["-y", "-hide_banner", "-v", "error", "-f", "concat", "-i", &list_text];
-    if has_video {
+    if video.is_some() {
         args.extend(["-c:v", "copy"]);
     }
     let voice = voice.trim_start_matches(',');
