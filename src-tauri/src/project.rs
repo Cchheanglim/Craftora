@@ -19,16 +19,16 @@ use crate::jobs::{
     deliver, download, is_web_link, output_dir, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
     spawn_job, work_dir, Container, Download, DownloadTarget, Jobs, Output,
 };
-use crate::local::{normalize, probe, OpenedFiles, ProbeInfo};
+use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_SDR};
 
 /// Video and sound clips: a sanity bound on the timeline sent (a long one is drawn in parts, `PART_INPUTS`).
 const MAX_CLIPS: usize = 5000;
-/// Inputs one FFmpeg run opens at most: each open video holds a decoder with a thread per core, measured at ~150 MB
-/// and ~34 threads for a 1080p H.264 file on 16 threads (60 at once took 6.5 GB). A timeline with more is drawn in
-/// parts, each opening only the clips that show in it, and joined.
+/// Inputs one FFmpeg run opens at most: with many open, each video's decoder gets two threads (`draw`), measured at
+/// ~52 MB per 1080p H.264 file (48 at once: 2.5 GB; with a thread per core it was 7.2 GB). A timeline with more is drawn
+/// in parts, each opening only the clips that show in it, and joined.
 /// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
 /// long 4K timelines run out of memory.
-const PART_INPUTS: usize = 16;
+const PART_INPUTS: usize = 48;
 /// Text clips are only drawn on the picture: a 3-hour video's captions fit.
 const MAX_TEXT_CLIPS: usize = 5000;
 const MAX_TEXT: usize = 500;
@@ -1094,7 +1094,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                 // end are still coming, so minterpolate has the next frame at the cut.
                 // At the end of the file minterpolate has no next frame and comes up short: the last
                 // frame is held (tpad) so the piece still has all its frames, not black ones.
-                let chain = format!("trim=start_frame={},{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, clip.picture_chain(w, h, fps));
+                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, hdr_first(source), clip.picture_chain(w, h, fps));
                 let args: Vec<String> = vec![
                     "-y".into(),
                     "-hide_banner".into(),
@@ -1368,9 +1368,14 @@ fn draw<'a>(
     let mut input_at: HashMap<usize, usize> = HashMap::new();
     let mut smooth_of: HashMap<usize, usize> = HashMap::new();
     let mut next_input = 0usize;
+    // Many open at once: two decoding threads each, not one per core each (48 clips: 23 s instead of 27 s; one is slower).
+    let many = spec.clips.iter().filter(|c| shows(c) && c.media_id.as_deref().is_some_and(|id| sources.contains_key(id))).count() > 4;
     for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| shows(c)) {
         let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
         input_at.insert(i, inputs.len());
+        if many {
+            inputs.extend(["-threads".into(), "2".into()]);
+        }
         inputs.extend(clip_input_args(clip, source, fps));
         input_of.insert(i, (next_input, source));
         next_input += 1;
@@ -1418,7 +1423,7 @@ fn draw<'a>(
                     }
                     let chain = match smooth_of.get(&i) {
                         Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
-                        None => format!("[{k}:v]{}", clip.picture_chain(w, h, fps)),
+                        None => format!("[{k}:v]{}{}", hdr_first(source), clip.picture_chain(w, h, fps)),
                     };
                     // A filter and an effect dropped on this clip draw on its own picture, timed from its first frame;
                     // a removed colour goes first, from the picture as it comes.
@@ -1638,6 +1643,8 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.image
         // Phone videos marked to be turned: FFmpeg turns them on the processor only (they came out sideways).
         && !source.info.turned
+        // HDR colours are converted on the processor (`hdr_first`).
+        && !source.info.hdr
         && !clip.reverse
         && !clip.smooth
         // A filter or effect inside the clip is drawn on the processor.
@@ -1672,6 +1679,13 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
             y = clip.y,
         ),
     ))
+}
+
+/// An HDR video's colours made ordinary first (`HDR_TO_SDR`), before any colour edit; nothing for others.
+/// shortcut: converts at the source's own size (a 4K HDR clip converts slowly on the processor); scale it down first if
+/// 4K HDR exports turn out too slow.
+fn hdr_first(source: &Source) -> String {
+    if source.info.hdr { format!("{HDR_TO_SDR},") } else { String::new() }
 }
 
 /// Draws text clip `i` over `picture` as the preview does (Preview.css, textMotion.ts): its glow, then its letters.
@@ -2208,7 +2222,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -2246,7 +2260,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -2256,6 +2270,10 @@ mod tests {
         assert!(chain.ends_with(",fps=30[outv]"));
         // Turned phone video, black after it, or text over it: drawn on the processor.
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &phone))]), 10.0).is_none());
+        // HDR: its colours converted first, on the processor.
+        let hdr = Source { info: ProbeInfo { hdr: true, ..source(false).info }, ..source(false) };
+        assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &hdr))]), 10.0).is_none());
+        assert!(super::hdr_first(&hdr).starts_with("zscale=t=linear:npl=203,") && super::hdr_first(&plain).is_empty());
         assert!(gpu_picture(&spec(video), &one, 12.0).is_none());
         let text = r#"{"role":"text","layer":1,"start":0,"in":0,"out":2,"text":"hi"}"#;
         assert!(gpu_picture(&spec(&format!("{video},{text}")), &one, 10.0).is_none());
@@ -2345,7 +2363,7 @@ mod tests {
     #[test]
     #[ignore = "exports with FFmpeg for a minute or more"]
     fn exports_a_long_timeline_in_parts_like_one_pass() {
-        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
+        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(96);
         let dir = std::env::temp_dir().join(format!("craftora-parts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
@@ -2364,7 +2382,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2384,7 +2402,7 @@ mod tests {
         eprintln!("parts: {counted}");
         assert!(counted.contains(&format!("video,{total:.6},{}", export_frames(total, 30))) || counted.contains(&format!(",{}", export_frames(total, 30))), "{counted}");
 
-        if n <= 64 {
+        if n <= 96 {
             let clock = std::time::Instant::now();
             let one = draw(&spec, &sources, &none, &dir, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), one.graph.join(";")).unwrap();

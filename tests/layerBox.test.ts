@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Clip } from "../src/project/model";
 import { NO_CROP } from "../src/project/model";
-import { layerBox, placeAt } from "../src/project/layerBox";
+import { cropInPlace, layerBox, placeAt } from "../src/project/layerBox";
 
 const pic = (more: Partial<Clip> = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, ...more }) as Clip;
 const near = (a: Record<string, number>, b: Record<string, number>) => Object.keys(b).forEach((k) => expect(a[k]).toBeCloseTo(b[k], 6));
@@ -42,4 +42,17 @@ test("a typed size past what the export takes is held at the largest it allows",
   expect(placeAt(pic(), 1, 1080, 1080, { left: 0, top: 0, width: 3000, height: 0 }).size).toBe(1);
   const s = { ...pic({ size: 0.25, aspect: 1 }), shape: "rect" } as Clip;
   expect(placeAt(s, 1, 1000, 500, { left: 0, top: 0, width: 5000, height: 50000 })).toMatchObject({ size: 2, aspect: 5 });
+});
+
+test("cropInPlace keeps what's left where it was, through a quarter turn and an angle", () => {
+  const half = { left: 0.5, top: 0, right: 0, bottom: 0 };
+  const after = (c: Clip) => layerBox({ ...c, ...cropInPlace(c, 1, 1000, 1000, half) } as Clip, 1, 1000, 1000);
+  // A square photo at half size in the middle (250..750): its right half stays at 500..750.
+  near({ ...after(pic({ size: 0.5 })) }, { left: 500, top: 250, width: 250, height: 500 });
+  // Turned 90° clockwise, the window's left is the box's top: the bottom half stays.
+  near({ ...after(pic({ size: 0.5, rotate: 90 })) }, { left: 250, top: 500, width: 500, height: 250 });
+  // Turned 180° by its angle: the left half on screen stays (its box centre moves left).
+  near({ ...after(pic({ size: 0.5, angle: 180 })) }, { left: 250, top: 250, width: 250, height: 500 });
+  // Stretched pictures only take the crop.
+  expect(cropInPlace(pic({ aspect: 2 }), 1, 1000, 1000, half)).toEqual({ crop: half });
 });

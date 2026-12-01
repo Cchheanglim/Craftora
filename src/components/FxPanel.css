@@ -1367,3 +1367,8 @@
   border-color: var(--text-3);
   background: var(--bg-selected);
 }
+
+/* Halftone's own filter (Preview.tsx), at its smallest dots. */
+.fx-tile.is-halftone img {
+  filter: url(#halftone-1);
+}
