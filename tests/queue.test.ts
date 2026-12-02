@@ -86,3 +86,25 @@ test("retrying an export retries its failed video download too", () => {
   expect(video).toMatchObject({ status: "waiting", error: undefined });
   expect(other.status).toBe("failed");
 });
+
+test("an export waiting for several videos shows them all together: how many are ready, their bytes and speed", () => {
+  const dl = (id: string, extra: Partial<Job>) => job(id, { prefetch: { mediaId: id, url: `https://example.com/${id}`, format: "b", title: id, audioOnly: false, forExport: true }, ...extra });
+  const a = dl("a", { status: "downloading", progress: 50, downloadedBytes: 50e6, totalBytes: 100e6, speedBps: 4e6, etaSeconds: 12 });
+  const b = dl("b", { status: "downloading", progress: 25, downloadedBytes: 25e6, totalBytes: 100e6, speedBps: 2e6, etaSeconds: 40 });
+  const c = dl("c", { status: "finished", progress: 100 });
+  const exported = job("export", { render, after: ["a", "b", "c"], sources: 3 });
+  const shown = shownAs(exported, [exported, a, b, c]);
+  expect(shown).toMatchObject({ status: "downloading", sources: 3, sourcesReady: 1, downloadedBytes: 75e6, totalBytes: 200e6, speedBps: 6e6, etaSeconds: 40 });
+  expect(shown.progress).toBeCloseTo((100 + 50 + 25) / 3);
+  // One not started yet: no total bytes, still counted.
+  const waiting = shownAs(exported, [exported, a, dl("b", { status: "waiting", progress: 0 }), c]);
+  expect(waiting).toMatchObject({ status: "downloading", sourcesReady: 1, totalBytes: undefined });
+});
+
+test("the same link added twice shares one download: both render its file", () => {
+  const twice = { ...render, media: [render.media[0], { ...render.media[0], id: "a2" }, render.media[1]] } as RenderSpec;
+  const dl = job("dl-a", { status: "finished", prefetch: { mediaId: "a", url: "https://example.com/a", format: "137+140", title: "a", audioOnly: false, forExport: true } });
+  const [exported] = reducer([job("export", { render: twice, after: ["dl-a", "dl-b"] }), dl], { type: "downloaded", id: "dl-a", mediaId: "a", path: "D:\Downloads\a.mp4" });
+  expect(exported.render!.media.map((m) => m.local)).toEqual([true, true, false]);
+  expect(exported.after).toEqual(["dl-b"]);
+});

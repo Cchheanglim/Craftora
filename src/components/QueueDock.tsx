@@ -346,6 +346,12 @@ const mb = (bytes: number) => formatSize(bytes / 1_000_000);
 function statusText(job: Job): string {
   switch (job.status) {
     case "downloading": {
+      // An export's videos, all downloading together (useQueue `shownAs`).
+      if (job.sources && job.sourcesReady !== undefined) {
+        const of = job.downloadedBytes !== undefined && job.totalBytes ? ` · ${mb(job.downloadedBytes)} of ${mb(job.totalBytes)}` : "";
+        const speed = job.speedBps ? ` · ${mb(job.speedBps)}/s` : "";
+        return `Downloading ${job.sources} videos · ${job.sourcesReady} ready${of}${speed}`;
+      }
       if (job.downloadedBytes !== undefined) {
         const of = job.totalBytes ? ` of ${mb(job.totalBytes)}` : "";
         const speed = job.speedBps ? ` · ${mb(job.speedBps)}/s` : "";
@@ -365,7 +371,7 @@ function statusText(job: Job): string {
       // (Still downloading its video: that part goes on.)
       return !resumable(job) && !job.after?.length && (job.spec || job.render) ? "Paused · starts again when resumed" : "Paused";
     default:
-      return job.after?.length ? "Waiting for its video to download" : "Waiting";
+      return job.after?.length ? `Waiting for its ${(job.sources ?? 1) > 1 ? "videos" : "video"} to download` : "Waiting";
   }
 }
 

@@ -5,6 +5,14 @@ import { loadPausedDownloads, savePausedDownloads } from "../lib/storage";
 
 /** How many jobs may download or encode at the same time, unless Settings says otherwise. */
 export const MAX_RUNNING = 2;
+/**
+ * An export's own video downloads (one per link it uses) running at once: they show as the export's one row, so they
+ * don't wait in line for the slots above one by one.
+ */
+export const EXPORT_SOURCES = 3;
+
+/** A download only an export needs, which that export is waiting for. */
+const exportSource = (j: Job, jobs: Job[]) => Boolean(j.prefetch?.forExport) && jobs.some((e) => e.after?.includes(j.id));
 
 type Action =
   | { type: "add"; job: Job }
@@ -37,13 +45,37 @@ export const folded = (j: Job, jobs: Job[]) =>
   Boolean(j.prefetch?.forExport) &&
   jobs.some((e) => e.after?.includes(j.id) || (j.status === "finished" && e.render?.media.some((m) => m.id === j.prefetch!.mediaId)));
 
-/** An export waiting for its video shows that download as its first step: Downloading, then Encoding. */
+/**
+ * An export waiting for its videos shows those downloads as its first step: Downloading, then Encoding. With several,
+ * all of them together: how many are ready, the bytes and speed of all, the time left of the slowest.
+ */
 export function shownAs(job: Job, jobs: Job[]): Job {
-  const video = jobs.find((j) => job.after?.includes(j.id) && j.status !== "finished" && j.status !== "failed");
-  if (!video || (job.status !== "waiting" && job.status !== "paused")) return job;
-  const { status, phase, progress, downloadedBytes, totalBytes, speedBps, etaSeconds } = video;
-  // Pause all pauses the export too: it shows paused, with the download's progress so far.
-  return { ...job, status: job.status === "paused" ? "paused" : status, phase, progress, downloadedBytes, totalBytes, speedBps, etaSeconds };
+  const videos = jobs.filter((j) => job.after?.includes(j.id) && j.status !== "finished" && j.status !== "failed");
+  if (!videos.length || (job.status !== "waiting" && job.status !== "paused")) return job;
+  const lead = videos.find(isRunning) ?? videos[0];
+  // Pause all pauses the export too: it shows paused, with the downloads' progress so far.
+  const status = job.status === "paused" ? "paused" : lead.status;
+  const total = Math.max(job.sources ?? 1, videos.length);
+  if (total === 1) {
+    const { phase, progress, downloadedBytes, totalBytes, speedBps, etaSeconds } = lead;
+    return { ...job, status, phase, progress, downloadedBytes, totalBytes, speedBps, etaSeconds };
+  }
+  const sum = (value: (v: Job) => number | null | undefined) => videos.reduce((s, v) => s + (value(v) ?? 0), 0);
+  const ready = total - videos.length;
+  // Bytes only once every one knows its size (a waiting one doesn't yet).
+  const sized = videos.every((v) => v.totalBytes);
+  return {
+    ...job,
+    status,
+    phase: lead.phase,
+    progress: (ready * 100 + sum((v) => v.progress)) / total,
+    downloadedBytes: sized ? sum((v) => v.downloadedBytes) : undefined,
+    totalBytes: sized ? sum((v) => v.totalBytes) : undefined,
+    speedBps: sum((v) => v.speedBps) || undefined,
+    etaSeconds: Math.max(0, ...videos.map((v) => v.etaSeconds ?? 0)) || undefined,
+    sources: total,
+    sourcesReady: ready,
+  };
 }
 
 export function reducer(jobs: Job[], action: Action): Job[] {
@@ -70,17 +102,22 @@ export function reducer(jobs: Job[], action: Action): Job[] {
       return jobs.filter((j) => j.id !== action.id);
     case "edit":
       return update(jobs, action.id, action.patch);
-    case "downloaded":
-      // Exports waiting for this download render its file instead of the link.
+    case "downloaded": {
+      // Exports waiting for this download render its file instead of the link; so does the same link added again (in
+      // the same quality), which shares the download.
+      const got = jobs.find((j) => j.id === action.id)?.prefetch;
+      const takes = (m: { id: string; local: boolean; src: string; format: string }) =>
+        m.id === action.mediaId || Boolean(got && !m.local && m.src === got.url && m.format === got.format);
       return jobs.map((j) =>
         j.render && j.after?.includes(action.id)
           ? {
               ...j,
               after: j.after.filter((id) => id !== action.id),
-              render: { ...j.render, media: j.render.media.map((m) => (m.id === action.mediaId ? { ...m, src: action.path, local: true } : m)) },
+              render: { ...j.render, media: j.render.media.map((m) => (takes(m) ? { ...m, src: action.path, local: true } : m)) },
             }
           : j,
       );
+    }
     case "pause":
       return jobs.map((j) => (j.id === action.id && isRunning(j) ? { ...j, status: "paused" } : j));
     case "resume":
@@ -205,11 +242,14 @@ export function useQueue(initial: Job[], real: boolean, maxRunning = MAX_RUNNING
   // Real mode: start waiting jobs, oldest first, while a slot is free.
   useEffect(() => {
     if (!real || !ready) return;
-    // A live recording runs for hours: it doesn't take a download slot.
-    let free = maxRunning - jobs.filter((j) => isRunning(j) && !j.record).length;
+    // A live recording runs for hours: it doesn't take a download slot. An export's own downloads have slots of their own.
+    let free = maxRunning - jobs.filter((j) => isRunning(j) && !j.record && !exportSource(j, jobs)).length;
+    let sourcesFree = EXPORT_SOURCES - jobs.filter((j) => isRunning(j) && exportSource(j, jobs)).length;
     for (const job of [...jobs].reverse()) {
-      if (free <= 0) break;
+      if (free <= 0 && sourcesFree <= 0) break;
       if (job.status !== "waiting" || !(job.spec || job.render || job.prefetch)) continue;
+      const source = exportSource(job, jobs);
+      if ((source ? sourcesFree : free) <= 0) continue;
       if (job.after?.length) {
         // A download it waits for was cancelled or failed: its own error says why.
         const lost = job.after.find((id) => !jobs.some((j) => j.id === id && j.status !== "failed"));
@@ -221,7 +261,8 @@ export function useQueue(initial: Job[], real: boolean, maxRunning = MAX_RUNNING
           });
         continue;
       }
-      free--;
+      if (source) sourcesFree--;
+      else free--;
       dispatch({ type: "started", id: job.id });
       const run = job.prefetch
         ? downloadMedia({ id: job.id, ...job.prefetch })

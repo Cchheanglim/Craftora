@@ -443,6 +443,8 @@ const FREEZE_LENGTH = 3;
 
 /** Finished exports as kept in the history: without what only a running job needs. */
 const forHistory = (j: Job): Job => ({ ...j, spec: undefined, render: undefined, after: undefined, picture: undefined });
+/** What a whole download of a link fetches: picture and sound for a video, else the sound. */
+const wholeFormat = (m: MediaItem) => (m.hasVideo ? m.videoFormat : m.audioFormat);
 
 export default function App() {
   const [view, setView] = useState<View>(inDesktopApp ? "home" : "editor");
@@ -1267,7 +1269,7 @@ export default function App() {
     // Meanwhile, fill the preview's cache from the start, so scrubbing what's done is instant. Not
     // through the page window (bot-checked sites): that would fetch the whole video twice.
     if (!item.source.downloadFirst) for (const id of item.source.previewCacheIds ?? []) void prefetchPreview(id).catch(() => {});
-    const format = item.hasVideo ? item.videoFormat : item.audioFormat;
+    const format = wholeFormat(item);
     const stream = item.source.streams.find((s) => s.id === format);
     const id = crypto.randomUUID();
     queue.add({
@@ -1412,15 +1414,20 @@ export default function App() {
           if (path !== job.outputPath) queue.edit(job.id, { outputPath: path });
           const local = await openLocal(path);
           if (job.prefetch || !job.record?.live) queue.downloaded(job.id, mediaId, path);
-          const item = projectRef.current.media.find((m) => m.id === mediaId);
-          if (!item) return;
-          // Keep the link's length so clip times stay exactly where they were (a recording, or a
-          // link whose length wasn't known, takes the file's).
-          const duration = item.source.live || !item.source.duration ? local.duration : item.source.duration;
-          // The picture kept for the link (or picked by the user) stays.
-          const thumbnail = item.source.thumbnail?.startsWith("data:") ? item.source.thumbnail : local.thumbnail;
-          api.refreshMedia(mediaId, { source: { ...local, duration, thumbnail }, missing: false, ...(rename ? { name: rename } : {}) });
-          prepare(mediaId, local);
+          // The same link added again (same quality) shared this download: it becomes the file too.
+          const got = job.prefetch;
+          const items = projectRef.current.media.filter(
+            (m) => m.id === mediaId || (got && !m.source.local && !m.source.live && m.source.url === got.url && wholeFormat(m) === got.format),
+          );
+          for (const item of items) {
+            // Keep the link's length so clip times stay exactly where they were (a recording, or a
+            // link whose length wasn't known, takes the file's).
+            const duration = item.source.live || !item.source.duration ? local.duration : item.source.duration;
+            // The picture kept for the link (or picked by the user) stays.
+            const thumbnail = item.source.thumbnail?.startsWith("data:") ? item.source.thumbnail : local.thumbnail;
+            api.refreshMedia(item.id, { source: { ...local, duration, thumbnail }, missing: false, ...(rename && item.id === mediaId ? { name: rename } : {}) });
+            prepare(item.id, local);
+          }
         })
         .catch((err) => setError(`The download finished but couldn't be opened: ${errorText(err)}`));
     }
@@ -2431,10 +2438,20 @@ export default function App() {
       plan.kind === "render"
         ? source.media.filter((m) => !m.source.local && !m.source.live && !copies.some((j) => j.record!.mediaId === m.id) && plan.spec.media.some((s) => s.id === m.id))
         : [];
+    // One download per video: one already queued is reused, and the same link added twice (same quality) shares one.
+    const sharing = new Map<string, string>();
     const after = [
       ...copies.map((j) => j.id),
-      ...links.flatMap((m) => queue.jobs.find((j) => j.prefetch?.mediaId === m.id && j.status !== "failed")?.id ?? downloadForEditing(m, true) ?? []),
-    ];
+      ...links.flatMap((m) => {
+        const same = `${m.source.url}\n${wholeFormat(m)}`;
+        const id =
+          queue.jobs.find((j) => j.prefetch && j.status !== "failed" && (j.prefetch.mediaId === m.id || (j.prefetch.url === m.source.url && j.prefetch.format === wholeFormat(m))))?.id ??
+          sharing.get(same) ??
+          downloadForEditing(m, true);
+        if (id) sharing.set(same, id);
+        return id ?? [];
+      }),
+    ].filter((id, i, all) => all.indexOf(id) === i);
     const job: Job = {
       id,
       title: plan.title,
@@ -2463,6 +2480,7 @@ export default function App() {
             })
           : undefined,
       after: after.length ? after : undefined,
+      sources: after.length || undefined,
       thumbnail,
     };
     queue.add(job);
