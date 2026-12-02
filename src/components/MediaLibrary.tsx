@@ -42,12 +42,17 @@ import { HoverPreview } from "./HoverPreview";
 import { SoundWave } from "./SoundWave";
 import { useSoundPreview } from "../lib/soundPreview";
 import { PageSearch, PictureAction, PictureCard } from "./PictureCard";
+import { searchSaid, type SaidHit, type SaidSource } from "../lib/saidSearch";
 import "./Library.css";
 import "./MediaLibrary.css";
 
 interface MediaLibraryProps {
   /** Every file imported into a project, newest first. */
   entries: LibraryEntry[];
+  /** What's said in every file with captions, in all projects (searched with the file names). */
+  said?: SaidSource[];
+  /** Puts the part where a searched line is said on the timeline, at the playhead, and goes there. */
+  onUsePart?: (hit: SaidHit) => void;
   /** Adds the file to the project open in the editor. */
   onAdd: (path: string) => void;
   onSave: (path: string, saved: boolean) => void;
@@ -195,7 +200,15 @@ function dropIndex(others: string[], els: Map<string, HTMLElement>, cx: number, 
   return before ? before.i : row[row.length - 1].i + 1;
 }
 
-export function MediaLibrary({ entries, onAdd, onSave, onThumbnail, onForget, onImportGifs, onDownloadGif, onImportSounds, onDownloadSound }: MediaLibraryProps) {
+/** `text` with each place it says `query` marked (same letters, any case). */
+function marked(text: string, query: string): ReactNode {
+  const needle = query.trim().replace(/\s+/g, " ");
+  if (!needle) return text;
+  const parts = text.split(new RegExp(`(${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+  return parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
+}
+
+export function MediaLibrary({ entries, said = [], onUsePart, onAdd, onSave, onThumbnail, onForget, onImportGifs, onDownloadGif, onImportSounds, onDownloadSound }: MediaLibraryProps) {
   const { ask, dialog } = useConfirm();
   const [organize, setOrganize] = useState<Organize>(() => loadOrganize());
   const updateOrganize = (fn: (prev: Organize) => Organize) => {
@@ -575,6 +588,7 @@ export function MediaLibrary({ entries, onAdd, onSave, onThumbnail, onForget, on
   };
 
   const words = search.trim().toLowerCase();
+  const saidHits = searchSaid(said, search);
   const hidden = useHidden("media");
   const collectionPaths = activeCollection ? new Set(activeCollection.paths) : null;
   /** Whether a file belongs on tab `tabId` (a kind, Saved, or a collection's `c:` tab). */
@@ -1106,7 +1120,7 @@ export function MediaLibrary({ entries, onAdd, onSave, onThumbnail, onForget, on
             </div>
           </div>
           <div className="pc-bar__end">
-            <PageSearch id="media-search" value={search} onChange={setSearch} placeholder="Search by file name" />
+            <PageSearch id="media-search" value={search} onChange={setSearch} placeholder="Search names and what's said" />
             {selectedCount > 0 && (
               <span className="media-library__count">
                 {selectedCount} selected
@@ -1154,6 +1168,24 @@ export function MediaLibrary({ entries, onAdd, onSave, onThumbnail, onForget, on
         {tabNameClash && <p className="media-library__note" role="alert">There's already a collection called “{tabNameClash}”.</p>}
         {coverError && <p className="media-library__note" role="alert">{coverError}</p>}
         {dropNote && <p className="media-library__note" role="alert">{dropNote}</p>}
+        {saidHits.length > 0 && (
+          <section className="media-library__said" aria-label="Said in your files">
+            <h2 className="section-label">
+              Said in your files <span className="media-library__said-count">{saidHits.length}</span>
+            </h2>
+            <ul>
+              {saidHits.map((hit) => (
+                <li key={`${hit.source.url}@${hit.start}`}>
+                  <button type="button" className="media-library__said-row" disabled={!hit.source.local || !onUsePart} onClick={() => onUsePart?.(hit)}>
+                    <span className="media-library__said-name">{hit.source.name}</span>
+                    <span className="media-library__said-time">{formatClock(hit.start)}</span>
+                    <span className="media-library__said-text">{marked(hit.text, search)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {sound.error && <p className="media-library__note" role="alert">{sound.error}</p>}
         {coverFor && (
           <CoverPicker
@@ -1242,7 +1274,7 @@ export function MediaLibrary({ entries, onAdd, onSave, onThumbnail, onForget, on
           <p className="pc-muted">Files you import into a project show up here, so you can find them again.</p>
         ) : activeCollection && !here && !words && matching.length === 0 && levelFolders.length === 0 ? (
           <p className="pc-muted">This collection is empty. Drag files onto its tab or right-click a file to add it.</p>
-        ) : levelFiles.length + levelFolders.length === 0 ? (
+        ) : levelFiles.length + levelFolders.length === 0 && !saidHits.length ? (
           <p className="pc-muted">
             {here
               ? "This folder is empty. Drag files onto a folder card, or onto a name in the path above, to move them."

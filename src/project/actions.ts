@@ -110,7 +110,7 @@ export type EditAction =
    * Without a track: videos and pictures go to the main track, sound to a free track below it. On
    * a magnetic track `at` picks the slot; elsewhere it's the start time (playhead).
    */
-  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s when missing. */ length?: number }
+  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s when missing. */ length?: number; /** Only this part of a video or sound (its own seconds); all of it when missing. */ part?: [number, number] }
   | { type: "addText"; clipId: string; at: number; text?: string }
   /** The project's cover picture (a JPEG data URL), or none. */
   | { type: "setCover"; cover: string | null }
@@ -484,7 +484,8 @@ function edit(p: Project, action: EditAction): Project {
       if (!media) return p;
       const track = p.tracks.find((t) => t.id === action.trackId) ?? (media.hasVideo ? mainTrack(p) : undefined);
       const length = media.source.image ? (media.source.animated ?? action.length ?? DEFAULT_IMAGE_LENGTH) : media.source.duration;
-      const clip = newClip({ id: action.clipId, trackId: track?.id ?? "", mediaId: media.id, start: 0, in: 0, out: length });
+      const [from, to] = action.part && !media.source.image ? [clamp(action.part[0], 0, length), clamp(action.part[1], 0, length)] : [0, length];
+      const clip = newClip({ id: action.clipId, trackId: track?.id ?? "", mediaId: media.id, start: 0, in: from, out: Math.max(to, from + MIN_CLIP) });
       return place(p, track, clip, action.at);
     }
 

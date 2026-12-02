@@ -85,6 +85,7 @@ import { captureFrame, captureThumbnail, coverFrame } from "./lib/thumbnail";
 import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/useQueue";
 import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
+import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
 import { captionsLanguage, captionsModel, preference, setCaptionsModel } from "./lib/preferences";
 import { useGlideScroll } from "./lib/glide";
@@ -540,6 +541,8 @@ export default function App() {
   // A typed file name belongs to the project it was typed in.
   useEffect(() => setSettings((s) => (s.name === undefined ? s : { ...s, name: undefined })), [projectId]);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
+  // Media library: what's said in the files of every saved project and the open one, read when the page opens.
+  const [said, setSaid] = useState<SaidSource[]>([]);
   const projectsLoad = useRef<Promise<ProjectEntry[]>>(null);
   const [history, setHistory] = useState<Job[] | null>(null);
   /** Links fetched before, newest first. */
@@ -1543,6 +1546,31 @@ export default function App() {
     if (failed.length) setError(failed.join("  "));
     setBusy(false);
   };
+
+  /** Media library: the part where a searched line is said (a moment either side) onto the timeline at the playhead. */
+  const placeSaidPart = async (hit: SaidHit) => {
+    setError(null);
+    try {
+      const media = projectRef.current.media.find((m) => m.source.url === hit.source.url) ?? importSource(await openLocal(hit.source.url), false);
+      const clipId = crypto.randomUUID();
+      api.edit({ type: "addClip", clipId, mediaId: media.id, at: playback.time, part: [hit.start - 0.5, hit.end + 0.5] });
+      setSelectedId(clipId);
+      setView("editor");
+    } catch (err) {
+      setError(`Couldn't use that part: ${errorText(err)}`);
+    }
+  };
+  useEffect(() => {
+    if (view !== "media") return;
+    let live = true;
+    void listProjects()
+      .then((list) => Promise.all(list.map((entry) => loadProject(entry.id).then((saved) => saved.project, () => null))))
+      .then((loaded) => live && setSaid(saidSources([projectRef.current, ...loaded.filter((p) => p !== null)])))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [view]);
 
   const importRef = useRef(importFiles);
   importRef.current = importFiles;
@@ -3813,6 +3841,8 @@ export default function App() {
         {view === "media" && (
           <MediaLibrary
             entries={library}
+            said={said}
+            onUsePart={(hit) => void placeSaidPart(hit)}
             onImportGifs={inDesktopApp ? () => void importGifs() : undefined}
             onDownloadGif={inDesktopApp ? downloadGif : undefined}
             onImportSounds={inDesktopApp ? () => void importSoundFx() : undefined}
