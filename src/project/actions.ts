@@ -383,6 +383,9 @@ export function applyEdit(p: Project, action: EditAction): Project {
   return next.image ? asLayers(next) : next;
 }
 
+/** A caption's words shown as they're said (`CaptionLayout.reveal`), over its whole `length`; none for the whole line. */
+const sayingAnim = (reveal: CaptionLayout["reveal"], length: number): Clip["anim"] => (reveal ? { in: { kind: reveal, length } } : undefined);
+
 /** Groups that still have layers (none left: the list goes when empty). */
 function withoutEmptyGroups(p: Project): Project {
   const groups = p.groups?.filter((g) => p.tracks.some((t) => t.group === g.id));
@@ -577,6 +580,9 @@ function edit(p: Project, action: EditAction): Project {
               size: layout.size,
               x: layout.x,
               y: layout.y,
+              // When each word starts (whisper's times), for captions shown as they're said.
+              wordTimes: !clip.reverse && line.words?.length ? line.words.map((w) => round(Math.max(0, w - from) / clip.speed)) : undefined,
+              anim: sayingAnim(layout.reveal, (to - from) / clip.speed),
             }),
           );
         });
@@ -850,9 +856,13 @@ function edit(p: Project, action: EditAction): Project {
       const layout = { ...(p.captionLayout ?? CAPTIONS), ...action.patch };
       const captions = new Set(p.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
       // How speakers show isn't a clip's; a speaker's colour follows the captions' own.
-      const { speakers: _, ...look } = layout;
+      const { speakers: _, reveal, ...look } = layout;
       const colours = (c: Clip) => p.media.find((m) => m.id === c.mediaId)?.captions?.colours;
-      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)) } : c)) };
+      return {
+        ...p,
+        captionLayout: layout,
+        clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)), anim: sayingAnim(reveal, clipLength(c)) } : c)),
+      };
     }
 
     case "styleCaption": {

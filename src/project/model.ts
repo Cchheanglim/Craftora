@@ -313,9 +313,13 @@ export interface Clip {
   name?: string;
   /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */
   anim?: TextAnim;
+  /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
+   * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
+  wordTimes?: number[];
 }
 
-export type TextIn = "fade" | "pop" | "slide-up" | "typewriter";
+/** "words" and "word": captions shown as they're said, the words so far or just the one (`CaptionLayout.reveal`). */
+export type TextIn = "fade" | "pop" | "slide-up" | "typewriter" | "words" | "word";
 export type TextOut = "fade" | "shrink";
 export type TextLoop = "bounce" | "pulse";
 
@@ -445,6 +449,9 @@ export interface CaptionLayout {
   /** Captions made from the sound: each speaker in a colour of their own ("colours", when absent), "- " where the
    * speaker changes, their name in front, or plain captions ("off"). */
   speakers?: SpeakerLook;
+  /** Each line's words as they're said: the words so far ("words") or only the one being said ("word"); the whole line
+   * at once when absent. */
+  reveal?: "words" | "word";
 }
 
 export const CAPTIONS: CaptionLayout = { x: 0.5, y: 0.9, size: 0.055 };

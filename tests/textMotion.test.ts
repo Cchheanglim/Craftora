@@ -52,3 +52,23 @@ test("typewriter types the drawn lines in place, then shows the whole text", () 
   // A long text takes a few letters a step.
   expect(textMotion(text({ in: { kind: "typewriter", length: 1 } }), "x".repeat(500))!.typing!.length).toBe(40);
 });
+
+test("captions as they're said: the words so far, or one at a time, from each word's start", () => {
+  const line = "We flew\nthe kite";
+  const said = { ...text({ in: { kind: "words", length: 4 } }), text: line, wordTimes: [0.2, 1, 1, 3] };
+  const words = textMotion(said, line)!;
+  // Two words starting together are one step; the steps keep line breaks so the words stay put.
+  expect(words.typing).toEqual([
+    { text: "", until: 0.2 },
+    { text: "We", until: 1 },
+    { text: "We flew\nthe", until: 3 },
+  ]);
+  expect([0.1, 0.5, 2, 3.5].map((u) => motionAt(words, u, line).text)).toEqual(["", "We", "We flew\nthe", line]);
+  const one = textMotion({ ...said, anim: { in: { kind: "word", length: 4 } } }, line)!;
+  expect([0.5, 2, 3.5].map((u) => motionAt(one, u, line).text)).toEqual(["We", "the", "kite"]);
+  // Every step ends after the one before, at most 0.01 s past the clip (project.rs `valid`).
+  expect(one.typing!.every((s, i, all) => s.until <= 4.01 && (i === 0 || s.until > all[i - 1].until))).toBe(true);
+  // Times that don't fit the words (a name in front): spread evenly.
+  const even = textMotion({ ...said, wordTimes: [0, 1] }, line)!;
+  expect(even.typing!.map((s) => s.until)).toEqual([0, 1, 2, 3]);
+});

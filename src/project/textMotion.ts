@@ -71,7 +71,7 @@ export function textMotion(clip: Clip, shown: string): TextMotion | undefined {
   const length = clipLength(clip);
   const { in: a, out: b } = animSpans(clip);
   const from = length - b;
-  const inAlpha = enter && { fade: curve(0, a, (p) => p), pop: curve(0, a, (p) => clamp(p / 0.4, 0, 1)), "slide-up": curve(0, a, (p) => clamp(p * 2, 0, 1)), typewriter: undefined }[enter.kind];
+  const inAlpha = enter && { fade: curve(0, a, (p) => p), pop: curve(0, a, (p) => clamp(p / 0.4, 0, 1)), "slide-up": curve(0, a, (p) => clamp(p * 2, 0, 1)), typewriter: undefined, words: undefined, word: undefined }[enter.kind];
   // The export can't shrink the outline with the letters: they fade while small.
   const outAlpha = leave && (leave.kind === "fade" ? curve(from, b, (q) => 1 - q) : curve(from, b, (q) => clamp((1 - q) / 0.4, 0, 1)));
   const motion: TextMotion = {
@@ -95,7 +95,32 @@ export function textMotion(clip: Clip, shown: string): TextMotion | undefined {
       return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(((k + 1) * a) / steps) };
     });
   }
+  if (enter?.kind === "words" || enter?.kind === "word") motion.typing = saidWords(shown, enter.kind, clip.wordTimes, length);
   return motion;
+}
+
+/**
+ * Captions as they're said: before each word starts, the words so far ("words") or the one before ("word"); after the
+ * last starts, the whole line, or that last word alone till the end. `times`: when each word starts (seconds from the
+ * clip's start), evenly spread when they don't fit the words shown (a speaker's name in front, an edited line).
+ */
+function saidWords(shown: string, kind: "words" | "word", times: number[] | undefined, length: number): TextMotion["typing"] {
+  // Words at the even places, the spaces and line breaks between them at the odd ones.
+  const parts = shown.split(/(\s+)/);
+  const at = parts.flatMap((p, i) => (i % 2 === 0 && p ? [i] : []));
+  if (at.length < 2) return undefined;
+  const starts = times?.length === at.length ? times : at.map((_, k) => (k * length) / at.length);
+  const breaks = (text: string) => text.split("\n").length - 1;
+  const steps = at.map((_, k) => {
+    const said = k === 0 ? "" : kind === "word" ? parts[at[k - 1]] : parts.slice(0, at[k - 1] + 1).join("");
+    // The words so far sit where they will in the whole line (later lines kept as empty ones), as the typewriter's.
+    const text = kind === "word" ? said : said + "\n".repeat(breaks(shown) - breaks(said));
+    return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(clamp(starts[k], 0, length)) };
+  });
+  // The export lets the whole text show 0.01 s past the clip at most: past its end, so it never does.
+  if (kind === "word") steps.push({ text: parts[at[at.length - 1]], until: round4(length + 0.01) });
+  // Each step ends after the one before (project.rs checks): of two words starting together, the later step never shows.
+  return steps.filter((step, k) => k === 0 || step.until > steps[k - 1].until);
 }
 
 /** `points`' value at `u` seconds, as project.rs `lerp` draws it; `rest` without points. */
