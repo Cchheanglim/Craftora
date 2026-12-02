@@ -225,6 +225,160 @@ function drawStrip(previewUrl: string, duration: number, hls?: boolean, partly?:
   });
 }
 
+/**
+ * Single frames for the timeline zoomed in past its filmstrip (40 frames at most: one every 42 s of a 28-minute video),
+ * so each cell shows the video at its own time. By `${url}@${time}`: an object URL, or "" while it's being saved or
+ * when it couldn't be read.
+ */
+const cellFrames = new Map<string, string>();
+/** Waiting. `rank` 0 is in view (made first), then further out; `wanted` is asked when its turn comes. */
+const cellAsks = new Map<string, { url: string; time: number; rank: number; wanted: () => boolean; ready: () => void }>();
+/** Counts new asks, so a run plans again when the view moves. */
+let cellAsked = 0;
+let cellPlayer: HTMLVideoElement | undefined;
+let cellBusy = false;
+let cellIdle = 0;
+/**
+ * A frame up to this far ahead is reached by playing on at 16× (a seek decodes from the keyframe before it: ~0.6 s a
+ * frame on a long 1080p file), a further one by seeking.
+ */
+const PLAY_ON = 8;
+
+export function cellFrame(url: string, time: number): string | undefined {
+  return cellFrames.get(`${url}@${time}`);
+}
+
+export function askCellFrame(url: string, time: number, rank: number, wanted: () => boolean, ready: () => void) {
+  const key = `${url}@${time}`;
+  if (cellFrames.has(key)) return;
+  if (!cellAsks.has(key)) cellAsked++;
+  cellAsks.set(key, { url, time, rank, wanted, ready });
+  void runCellFrames();
+}
+
+// One player for all of them, one frame at a time: it runs beside the preview, which mustn't stutter.
+async function runCellFrames() {
+  if (cellBusy) return;
+  for (const [key, ask] of cellAsks) if (!ask.wanted() || cellFrames.has(key)) cellAsks.delete(key);
+  const newest = [...cellAsks.values()].pop();
+  if (!newest) {
+    // Let go of the file a little after the last one (scrolling on soon reuses it).
+    window.clearTimeout(cellIdle);
+    cellIdle = window.setTimeout(() => {
+      cellPlayer?.removeAttribute("src");
+      cellPlayer?.load();
+      cellPlayer = undefined;
+    }, 5000);
+    return;
+  }
+  cellBusy = true;
+  window.clearTimeout(cellIdle);
+  const plan = [...cellAsks.entries()].filter(([, a]) => a.url === newest.url).sort(([, a], [, b]) => a.rank - b.rank || a.time - b.time);
+  const planned = cellAsked;
+  const video = await openCellPlayer(newest.url);
+  for (const [key, ask] of plan) {
+    if (cellAsked !== planned) break;
+    cellAsks.delete(key);
+    if (!ask.wanted() || cellFrames.has(key)) continue;
+    const canvas = video && (await frameAt(video, ask.time));
+    cellFrames.set(key, "");
+    if (!canvas) {
+      if (ask.wanted()) ask.ready();
+      continue;
+    }
+    // Saved while the player goes on to the next.
+    canvas.toBlob(
+      (blob) => {
+        if (blob) cellFrames.set(key, URL.createObjectURL(blob));
+        if (ask.wanted()) ask.ready();
+      },
+      "image/jpeg",
+      0.75,
+    );
+  }
+  video?.pause();
+  // shortcut: about 15 MB of frames kept (small JPEGs), oldest dropped first; a cache per project if that's ever short.
+  if (cellFrames.size > 3000) {
+    for (const [old, objectUrl] of [...cellFrames.entries()].slice(0, 500)) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      cellFrames.delete(old);
+    }
+  }
+  cellBusy = false;
+  void runCellFrames();
+}
+
+function openCellPlayer(url: string): Promise<HTMLVideoElement | undefined> {
+  if (cellPlayer?.dataset.url === url && cellPlayer.readyState >= 1) return Promise.resolve(cellPlayer);
+  cellPlayer?.removeAttribute("src");
+  cellPlayer?.load();
+  const video = document.createElement("video");
+  cellPlayer = video;
+  video.crossOrigin = "anonymous";
+  video.muted = true;
+  video.preload = "auto";
+  video.dataset.url = url;
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => done(false), 10_000);
+    const done = (ok: boolean) => {
+      window.clearTimeout(timer);
+      video.onloadedmetadata = video.onerror = null;
+      // A fresh player for the next ask: this one may stay broken.
+      if (!ok && cellPlayer === video) cellPlayer = undefined;
+      resolve(ok ? video : undefined);
+    };
+    video.onloadedmetadata = () => done(true);
+    video.onerror = () => done(false);
+    video.src = url;
+  });
+}
+
+/** Plays on or seeks to `time`, and draws that frame into a cell-sized canvas; undefined when it can't be read. */
+function frameAt(video: HTMLVideoElement, time: number): Promise<HTMLCanvasElement | undefined> {
+  const target = Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05));
+  return new Promise((resolve) => {
+    let gone = false;
+    const timer = window.setTimeout(() => done(), 10_000);
+    const done = (canvas?: HTMLCanvasElement) => {
+      if (gone) return;
+      gone = true;
+      window.clearTimeout(timer);
+      video.onseeked = video.onerror = null;
+      resolve(canvas);
+    };
+    const grab = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = FRAME_W;
+        canvas.height = FRAME_H;
+        // Cover the cell, keeping the picture's shape.
+        const scale = Math.max(FRAME_W / video.videoWidth, FRAME_H / video.videoHeight);
+        const [w, h] = [video.videoWidth * scale, video.videoHeight * scale];
+        canvas.getContext("2d")!.drawImage(video, (FRAME_W - w) / 2, (FRAME_H - h) / 2, w, h);
+        done(canvas);
+      } catch {
+        done();
+      }
+    };
+    video.onerror = () => done();
+    const ahead = target - video.currentTime;
+    if (ahead >= 0 && ahead <= PLAY_ON && !video.ended) {
+      const watch = (_now: number, frame: VideoFrameCallbackMetadata) => {
+        if (gone) return;
+        if (frame.mediaTime >= target - 0.02 || video.ended) grab();
+        else video.requestVideoFrameCallback(watch);
+      };
+      video.requestVideoFrameCallback(watch);
+      video.playbackRate = 16;
+      void video.play().catch(() => done());
+    } else {
+      video.pause();
+      video.onseeked = grab;
+      video.currentTime = target;
+    }
+  });
+}
+
 /** The frame of a video at `time` (media seconds), full size, as PNG bytes; undefined when it can't be read. */
 export function captureFrame(previewUrl: string, time: number): Promise<Uint8Array | undefined> {
   return new Promise((resolve) => {

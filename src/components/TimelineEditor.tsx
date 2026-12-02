@@ -9,7 +9,7 @@ import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
-import { filmstrip, type Strip } from "../lib/thumbnail";
+import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
 
@@ -335,6 +335,16 @@ export function TimelineEditor({
     observer.observe(el);
     measure();
     return () => observer.disconnect();
+  }, []);
+  // How far the lanes are scrolled, in 256 px steps (each draws the clips again): long video clips draw only the frames
+  // near the view.
+  const [scrollX, setScrollX] = useState(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => setScrollX(Math.floor(el.scrollLeft / 256) * 256);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
   }, []);
 
   // Zoomed all the way out, the whole edit fits however long it is (a 2-hour video too).
@@ -773,6 +783,211 @@ export function TimelineEditor({
     return meets(prev, c) ? transitionLength(prev, c) : 0;
   };
 
+  // The clips only change with these, not with the playhead: while it plays they aren't drawn again every frame (536
+  // clips took a quarter of each frame). Presses go through `live`, so they see the latest props and time.
+  const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time });
+  live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time };
+  const lanes = useMemo(
+    () =>
+          project.tracks.map((track) => (
+            <div
+              key={track.id}
+              ref={(el) => {
+                if (el) laneRefs.current.set(track.id, el);
+                else laneRefs.current.delete(track.id);
+              }}
+              className={["tl__lane", track.id === main?.id && "is-main", track.locked && "is-locked", track.hidden && "is-hidden"].filter(Boolean).join(" ")}
+              style={{ height: ROW_PX[rowSize(track, overMain(track))] }}
+              onPointerUp={(e) => live.current.onMediaDrop(track)(e)}
+            >
+              {project.clips
+                .filter((c) => where(c).trackId === track.id)
+                // Later clips on top, so a transition's overlap shows on the incoming clip.
+                .sort((a, b) => where(a).start - where(b).start)
+                .map((clip) => {
+                  const media = project.media.find((m) => m.id === clip.mediaId);
+                  const label = isBlock(clip) ? blockLabel(clip) : clip.shape ? shapeLabel(clip.shape) : (clip.text ?? media?.name ?? "Clip");
+                  // With its transition selected, only the transition shows as selected (App keeps the clip as selectedId).
+                  const isSelected = clip.id === selectedId && selectedTransition !== clip.id;
+                  const isGhost = clip.id === ghost?.clipId;
+                  const { start } = where(clip);
+                  const length = clipLength(clip);
+                  // Videos and pictures show their frames along the clip.
+                  const picture = media?.hasVideo ? (media.source.image ? media.source.previewUrl : media.source.thumbnail) : undefined;
+                  const strip = media?.hasVideo ? (strips[media.source.previewUrl] ?? (picture ? { url: picture, frames: 1 } : undefined)) : undefined;
+                  // Video clips: a name bar, the frames, then a band for the sound wave.
+                  const rowPx = ROW_PX[rowSize(track, overMain(track))];
+                  const waveBand = media?.hasAudio && !media.source.image ? Math.max(6, Math.round(rowPx * WAVE_SHARE[track.wave ?? "m"])) : 0;
+                  const classes = [
+                    "tl__clip",
+                    media && "is-media",
+                    `is-${isBlock(clip) ? "effect" : !media ? "text" : media.hasVideo ? "video" : "audio"}`,
+                    isSelected && "is-selected",
+                    isGhost && "is-dragging",
+                    fadeDrag?.clipId === clip.id && "is-fading",
+                    trimTip?.clipId === clip.id && "is-fading",
+                    media?.missing && "is-missing",
+                    strip && "has-frames",
+                  ].filter(Boolean);
+                  return (
+                    <div
+                      key={clip.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
+                      aria-label={`${label}, ${formatClock(clip.start)} to ${formatClock(clipEnd(clip))}`}
+                      className={classes.join(" ")}
+                      style={{ left: start * pps, width: Math.max(4, length * pps) }}
+                      onPointerDown={(e) => (aiMode ? live.current.beginPick(clip) : live.current.beginDrag(clip, "move"))(e)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        live.current.onSelect(clip.id);
+                        // Inside it, not on its very edge, where Split has nothing to cut: there, where it was clicked.
+                        const { time } = live.current;
+                        const onClip = time > clip.start + MIN_CLIP && time < clipEnd(clip) - MIN_CLIP;
+                        setClipMenu({ clipId: clip.id, x: e.clientX, y: e.clientY, time: onClip ? time : live.current.timeAt(e.clientX) });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          live.current.onSelect(clip.id);
+                        }
+                      }}
+                    >
+                      {strip && media && (
+                        <ClipFrames
+                        clip={clip}
+                        strip={strip}
+                        pps={pps}
+                        cellHeight={rowPx - 10 - LABEL_PX - waveBand}
+                        duration={media.source.image ? 0 : media.source.duration}
+                        url={media.source.image || media.source.live || media.source.previewProxy || media.source.previewHls ? undefined : media.source.previewUrl}
+                        from={scrollX - viewWidth - start * pps}
+                        to={scrollX + 2 * viewWidth - start * pps}
+                      />
+                      )}
+                      {clip.fadeIn > 0 && <span className="tl__fade is-in" style={{ width: clip.fadeIn * pps }} aria-hidden="true" />}
+                      {clip.fadeOut > 0 && <span className="tl__fade is-out" style={{ width: clip.fadeOut * pps }} aria-hidden="true" />}
+                      {/* A text's animations: where the in and the out play, and a loop along the whole clip. */}
+                      {clip.anim?.in && <span className="tl__anim is-in" style={{ width: animSpans(clip).in * pps }} aria-hidden="true" />}
+                      {clip.anim?.out && <span className="tl__anim is-out" style={{ width: animSpans(clip).out * pps }} aria-hidden="true" />}
+                      {clip.anim?.loop && <span className="tl__anim is-loop" aria-hidden="true" />}
+                      {overlap(clip) > 0 && clip.transition && (
+                        <span
+                          className={selectedTransition === clip.id ? "tl__trans is-selected" : "tl__trans"}
+                          style={{ width: Math.max(14, overlap(clip) * pps) }}
+                          title="Click to set it up; drag left or right to change its length"
+                          onPointerDown={(e) => live.current.beginTransition(clip)(e)}
+                          aria-hidden="true"
+                        >
+                          <Icon name="transition" size={12} />
+                          {(selectedTransition === clip.id || (fadeDrag?.clipId === clip.id && fadeDrag.edge === "trans")) && (
+                            <span className="tl__fade-tip mono">
+                              {TRANSITION_KINDS.find((t) => t.kind === clip.transition?.kind)?.label} {fadeLength(clip.transition.duration)}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {media?.hasAudio && !media.source.image && (
+                        // Clicked (not dragged), it opens the Sound panel (onPointerUp); a fade shows as the wave itself getting smaller.
+                        <div className="tl__wave-band" style={media.hasVideo ? { height: `${waveBand}px` } : undefined} title="Click for volume and sound fades">
+                          <ClipWave clip={clip} media={media} bars={Math.min(1500, Math.max(8, Math.round((length * pps) / 4)))} muted={trackSilent(track)} />
+                        </div>
+                      )}
+                      {media?.source.chapters
+                        ?.filter((ch) => ch.start > clip.in + 0.2 && ch.start < clip.out - 0.2)
+                        .map((ch) => {
+                          const frac = (clip.reverse ? clip.out - ch.start : ch.start - clip.in) / Math.max(0.1, clip.out - clip.in);
+                          return <span key={ch.start} className="tl__chapter" style={{ left: `${frac * 100}%` }} title={ch.title} />;
+                        })}
+                      <span className="tl__trim is-start" title="Drag to trim start" onPointerDown={(e) => live.current.beginDrag(clip, "start")(e)} aria-hidden="true" />
+                      {/* "#t=" marks a video's address (shown as a frame elsewhere), which an <img> can't draw. */}
+                      {!strip && (media?.source.thumbnail || (media?.source.image && media.source.previewUrl)) && !media.source.thumbnail?.includes("#t=") && (
+                        <img
+                          className="tl__thumb"
+                          src={media.source.thumbnail || media.source.previewUrl}
+                          alt=""
+                          draggable={false}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="tl__label">
+                        <span className="tl__name truncate">
+                          {isBlock(clip) && <Icon name={clip.effect ? "sparkle" : clip.look ? "blend" : "sliders"} size={12} />}
+                          {/* A filter and an effect inside the clip (dropped on it): small badges in its name bar, so the
+                              clip itself stays free to click; each opens its settings. */}
+                          {clip.mediaId &&
+                            ([
+                              ["filters", "blend", LOOKS.find((l) => l.id === clip.look)?.label],
+                              ["effects", "sparkle", PICTURE_EFFECTS.find((f) => f.id === clip.effect)?.label],
+                            ] as const).map(
+                              ([tab, icon, name]) =>
+                                name && (
+                                  <button
+                                    key={tab}
+                                    type="button"
+                                    className="tl__badge"
+                                    title={`${tab === "filters" ? "Filter" : "Effect"}: ${name} (click for its settings)`}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={() => live.current.onOpenFx?.(clip.id, tab)}
+                                  >
+                                    <Icon name={icon} size={12} />
+                                  </button>
+                                ),
+                            )}
+                          {media?.hasAudio && !media.source.image && clip.volume <= 0 && (
+                            <button
+                              type="button"
+                              className="tl__badge"
+                              title="Sound off: click for volume"
+                              aria-label="Sound off: open the sound settings"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={() => live.current.onOpenSound?.(clip.id)}
+                            >
+                              <Icon name="volumeOff" size={12} />
+                            </button>
+                          )}
+                          {media?.missing && "Missing · "}
+                          {label}
+                        </span>
+                        {(media || isBlock(clip)) && <span className="tl__length mono">{media ? formatTimecode(length) : fadeLength(length)}</span>}
+                      </span>
+                      {(clip.speed !== 1 || clip.reverse) && (
+                        <span className="tl__tag mono">
+                          {clip.reverse ? "◀ " : ""}
+                          {clip.speed !== 1 ? `${clip.speed}×` : ""}
+                          {clip.smooth && clip.speed < 1 ? " smooth" : ""}
+                        </span>
+                      )}
+                      {trimTip?.clipId === clip.id && <span className={`tl__fade-tip mono tl__trim-tip is-${trimTip.edge}`}>{fadeLength(length)}</span>}
+                      <span className="tl__trim is-end" title="Drag to change duration" onPointerDown={(e) => live.current.beginDrag(clip, "end")(e)} aria-hidden="true" />
+                    </div>
+                  );
+                })}
+              {recording && recording.trackId === track.id && <RecordingClip recording={recording} pps={pps} />}
+              {aiMode && aiPick && (() => {
+                const c = project.clips.find((cl) => cl.id === aiPick.clipId);
+                if (!c || where(c).trackId !== track.id) return null;
+                return (
+                  <div
+                    ref={pickRef}
+                    className="tl__ai-pick"
+                    style={{
+                      left: aiPick.start * pps,
+                      width: Math.max(0, (aiPick.end - aiPick.start) * pps),
+                      top: 2,
+                      bottom: 2,
+                    }}
+                    aria-hidden="true"
+                  />
+                );
+              })()}
+            </div>
+          )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording, scrollX, viewWidth],
+  );
+
   return (
     <section ref={sectionRef} className={scrubbing ? "tl is-scrubbing" : "tl"} aria-label="Timeline">
       <div className="tl__toolbar" role="toolbar" aria-label="Timeline tools">
@@ -1090,191 +1305,7 @@ export function TimelineEditor({
                   )
                 );
               })()}
-            {project.tracks.map((track) => (
-              <div
-                key={track.id}
-                ref={(el) => {
-                  if (el) laneRefs.current.set(track.id, el);
-                  else laneRefs.current.delete(track.id);
-                }}
-                className={["tl__lane", track.id === main?.id && "is-main", track.locked && "is-locked", track.hidden && "is-hidden"].filter(Boolean).join(" ")}
-                style={{ height: ROW_PX[rowSize(track, overMain(track))] }}
-                onPointerUp={onMediaDrop(track)}
-              >
-                {project.clips
-                  .filter((c) => where(c).trackId === track.id)
-                  // Later clips on top, so a transition's overlap shows on the incoming clip.
-                  .sort((a, b) => where(a).start - where(b).start)
-                  .map((clip) => {
-                    const media = project.media.find((m) => m.id === clip.mediaId);
-                    const label = isBlock(clip) ? blockLabel(clip) : clip.shape ? shapeLabel(clip.shape) : (clip.text ?? media?.name ?? "Clip");
-                    // With its transition selected, only the transition shows as selected (App keeps the clip as selectedId).
-                    const isSelected = clip.id === selectedId && selectedTransition !== clip.id;
-                    const isGhost = clip.id === ghost?.clipId;
-                    const { start } = where(clip);
-                    const length = clipLength(clip);
-                    // Videos and pictures show their frames along the clip.
-                    const picture = media?.hasVideo ? (media.source.image ? media.source.previewUrl : media.source.thumbnail) : undefined;
-                    const strip = media?.hasVideo ? (strips[media.source.previewUrl] ?? (picture ? { url: picture, frames: 1 } : undefined)) : undefined;
-                    // Video clips: a name bar, the frames, then a band for the sound wave.
-                    const rowPx = ROW_PX[rowSize(track, overMain(track))];
-                    const waveBand = media?.hasAudio && !media.source.image ? Math.max(6, Math.round(rowPx * WAVE_SHARE[track.wave ?? "m"])) : 0;
-                    const classes = [
-                      "tl__clip",
-                      media && "is-media",
-                      `is-${isBlock(clip) ? "effect" : !media ? "text" : media.hasVideo ? "video" : "audio"}`,
-                      isSelected && "is-selected",
-                      isGhost && "is-dragging",
-                      fadeDrag?.clipId === clip.id && "is-fading",
-                      trimTip?.clipId === clip.id && "is-fading",
-                      media?.missing && "is-missing",
-                      strip && "has-frames",
-                    ].filter(Boolean);
-                    return (
-                      <div
-                        key={clip.id}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={isSelected}
-                        aria-label={`${label}, ${formatClock(clip.start)} to ${formatClock(clipEnd(clip))}`}
-                        className={classes.join(" ")}
-                        style={{ left: start * pps, width: Math.max(4, length * pps) }}
-                        onPointerDown={aiMode ? beginPick(clip) : beginDrag(clip, "move")}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onSelect(clip.id);
-                          // Inside it, not on its very edge, where Split has nothing to cut: there, where it was clicked.
-                          const onClip = playback.time > clip.start + MIN_CLIP && playback.time < clipEnd(clip) - MIN_CLIP;
-                          setClipMenu({ clipId: clip.id, x: e.clientX, y: e.clientY, time: onClip ? playback.time : timeAt(e.clientX) });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onSelect(clip.id);
-                          }
-                        }}
-                      >
-                        {strip && media && (
-                          <ClipFrames clip={clip} strip={strip} pps={pps} cellHeight={rowPx - 10 - LABEL_PX - waveBand} duration={media.source.image ? 0 : media.source.duration} />
-                        )}
-                        {clip.fadeIn > 0 && <span className="tl__fade is-in" style={{ width: clip.fadeIn * pps }} aria-hidden="true" />}
-                        {clip.fadeOut > 0 && <span className="tl__fade is-out" style={{ width: clip.fadeOut * pps }} aria-hidden="true" />}
-                        {/* A text's animations: where the in and the out play, and a loop along the whole clip. */}
-                        {clip.anim?.in && <span className="tl__anim is-in" style={{ width: animSpans(clip).in * pps }} aria-hidden="true" />}
-                        {clip.anim?.out && <span className="tl__anim is-out" style={{ width: animSpans(clip).out * pps }} aria-hidden="true" />}
-                        {clip.anim?.loop && <span className="tl__anim is-loop" aria-hidden="true" />}
-                        {overlap(clip) > 0 && clip.transition && (
-                          <span
-                            className={selectedTransition === clip.id ? "tl__trans is-selected" : "tl__trans"}
-                            style={{ width: Math.max(14, overlap(clip) * pps) }}
-                            title="Click to set it up; drag left or right to change its length"
-                            onPointerDown={beginTransition(clip)}
-                            aria-hidden="true"
-                          >
-                            <Icon name="transition" size={12} />
-                            {(selectedTransition === clip.id || (fadeDrag?.clipId === clip.id && fadeDrag.edge === "trans")) && (
-                              <span className="tl__fade-tip mono">
-                                {TRANSITION_KINDS.find((t) => t.kind === clip.transition?.kind)?.label} {fadeLength(clip.transition.duration)}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                        {media?.hasAudio && !media.source.image && (
-                          // Clicked (not dragged), it opens the Sound panel (onPointerUp); a fade shows as the wave itself getting smaller.
-                          <div className="tl__wave-band" style={media.hasVideo ? { height: `${waveBand}px` } : undefined} title="Click for volume and sound fades">
-                            <ClipWave clip={clip} media={media} bars={Math.min(1500, Math.max(8, Math.round((length * pps) / 4)))} muted={trackSilent(track)} />
-                          </div>
-                        )}
-                        {media?.source.chapters
-                          ?.filter((ch) => ch.start > clip.in + 0.2 && ch.start < clip.out - 0.2)
-                          .map((ch) => {
-                            const frac = (clip.reverse ? clip.out - ch.start : ch.start - clip.in) / Math.max(0.1, clip.out - clip.in);
-                            return <span key={ch.start} className="tl__chapter" style={{ left: `${frac * 100}%` }} title={ch.title} />;
-                          })}
-                        <span className="tl__trim is-start" title="Drag to trim start" onPointerDown={beginDrag(clip, "start")} aria-hidden="true" />
-                        {/* "#t=" marks a video's address (shown as a frame elsewhere), which an <img> can't draw. */}
-                        {!strip && (media?.source.thumbnail || (media?.source.image && media.source.previewUrl)) && !media.source.thumbnail?.includes("#t=") && (
-                          <img
-                            className="tl__thumb"
-                            src={media.source.thumbnail || media.source.previewUrl}
-                            alt=""
-                            draggable={false}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="tl__label">
-                          <span className="tl__name truncate">
-                            {isBlock(clip) && <Icon name={clip.effect ? "sparkle" : clip.look ? "blend" : "sliders"} size={12} />}
-                            {/* A filter and an effect inside the clip (dropped on it): small badges in its name bar, so the
-                                clip itself stays free to click; each opens its settings. */}
-                            {clip.mediaId &&
-                              ([
-                                ["filters", "blend", LOOKS.find((l) => l.id === clip.look)?.label],
-                                ["effects", "sparkle", PICTURE_EFFECTS.find((f) => f.id === clip.effect)?.label],
-                              ] as const).map(
-                                ([tab, icon, name]) =>
-                                  name && (
-                                    <button
-                                      key={tab}
-                                      type="button"
-                                      className="tl__badge"
-                                      title={`${tab === "filters" ? "Filter" : "Effect"}: ${name} (click for its settings)`}
-                                      onPointerDown={(e) => e.stopPropagation()}
-                                      onClick={() => onOpenFx?.(clip.id, tab)}
-                                    >
-                                      <Icon name={icon} size={12} />
-                                    </button>
-                                  ),
-                              )}
-                            {media?.hasAudio && !media.source.image && clip.volume <= 0 && (
-                              <button
-                                type="button"
-                                className="tl__badge"
-                                title="Sound off: click for volume"
-                                aria-label="Sound off: open the sound settings"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={() => onOpenSound?.(clip.id)}
-                              >
-                                <Icon name="volumeOff" size={12} />
-                              </button>
-                            )}
-                            {media?.missing && "Missing · "}
-                            {label}
-                          </span>
-                          {(media || isBlock(clip)) && <span className="tl__length mono">{media ? formatTimecode(length) : fadeLength(length)}</span>}
-                        </span>
-                        {(clip.speed !== 1 || clip.reverse) && (
-                          <span className="tl__tag mono">
-                            {clip.reverse ? "◀ " : ""}
-                            {clip.speed !== 1 ? `${clip.speed}×` : ""}
-                            {clip.smooth && clip.speed < 1 ? " smooth" : ""}
-                          </span>
-                        )}
-                        {trimTip?.clipId === clip.id && <span className={`tl__fade-tip mono tl__trim-tip is-${trimTip.edge}`}>{fadeLength(length)}</span>}
-                        <span className="tl__trim is-end" title="Drag to change duration" onPointerDown={beginDrag(clip, "end")} aria-hidden="true" />
-                      </div>
-                    );
-                  })}
-                {recording && recording.trackId === track.id && <RecordingClip recording={recording} pps={pps} />}
-                {aiMode && aiPick && (() => {
-                  const c = project.clips.find((cl) => cl.id === aiPick.clipId);
-                  if (!c || where(c).trackId !== track.id) return null;
-                  return (
-                    <div
-                      ref={pickRef}
-                      className="tl__ai-pick"
-                      style={{
-                        left: aiPick.start * pps,
-                        width: Math.max(0, (aiPick.end - aiPick.start) * pps),
-                        top: 2,
-                        bottom: 2,
-                      }}
-                      aria-hidden="true"
-                    />
-                  );
-                })()}
-              </div>
-            ))}
+            {lanes}
             {/* Not a real track yet: no laneRefs entry, takes no drops. */}
             {recording?.trackId === null && (
               <div className="tl__lane is-recording" style={{ height: ROW_PX.m }}>
@@ -1423,27 +1454,59 @@ function RecordingClip({ recording, pps }: { recording: NonNullable<TimelineEdit
   );
 }
 
+/** Media seconds a zoomed-in cell's own frame is rounded to, so scrolling back and zooming reuse frames already made. */
+const CELL_STEPS = [0.125, 0.25, 0.5, 1, 2, 5, 10, 15, 30];
+
 /**
- * A video clip's frames along it: as many as fit at their own shape, each the frame
- * of the moment it sits over (so trimmed, slowed or reversed clips show the right ones). The strip
- * is set once, as a CSS variable, not copied into every frame. `duration` 0: a still picture.
+ * A video clip's frames along it: as many as fit at their own shape, each the frame of the moment it sits over (so
+ * trimmed, slowed or reversed clips show the right ones), drawn only from `from` to `to` (px into the clip: the view and
+ * a view either side). Zoomed out they come from the filmstrip, set once as a CSS variable; zoomed in past it, each cell
+ * gets the frame at its own time (`url`: the video it's read from, none for streams), showing the filmstrip's until it's
+ * made. `duration` 0: a still picture.
  */
-const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number }) {
+const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, from, to }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; from: number; to: number }) {
+  const [, setMade] = useState(0);
+  const inView = useRef(new Set<string>());
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
   const cell = (Math.max(12, cellHeight) * 16) / 9;
-  const count = Math.min(200, Math.max(1, Math.ceil((clipLength(clip) * pps) / cell)));
-  // At most 200 frames: on a long clip zoomed in, each is wider (cropped top and bottom, not stretched) so they reach its end.
-  const w = Math.max(cell, (clipLength(clip) * pps) / count);
-  const frameAt = (j: number) => {
-    if (strip.frames === 1 || duration <= 0) return 0;
-    const t = Math.min(clip.start + ((j + 0.5) * w) / pps, clipEnd(clip));
-    return Math.min(strip.frames - 1, Math.max(0, Math.floor((mediaTimeAt(clip, t) / duration) * strip.frames)));
-  };
-  const size = w > cell ? `${strip.frames * w}px ${(w * 9) / 16}px` : `${strip.frames * cell}px 100%`;
+  const count = Math.max(1, Math.ceil((clipLength(clip) * pps) / cell));
+  const first = Math.max(0, Math.floor(from / cell));
+  const last = Math.min(count - 1, Math.ceil(to / cell));
+  const mediaAt = (j: number) => mediaTimeAt(clip, Math.min(clip.start + ((j + 0.5) * cell) / pps, clipEnd(clip)));
+  const stripFrame = (j: number) => (strip.frames === 1 || duration <= 0 ? 0 : Math.min(strip.frames - 1, Math.max(0, Math.floor((mediaAt(j) / duration) * strip.frames))));
+  // Own frames once a cell covers less than the filmstrip's frames apart.
+  const span = (cell / pps) * clip.speed;
+  const step = url && duration > 0 && span < (duration / strip.frames) * 0.75 ? ([...CELL_STEPS].reverse().find((s) => s <= span) ?? CELL_STEPS[0]) : 0;
+  const ownTime = (j: number) => Math.min(Math.max(0, duration - 0.05), Math.round(mediaAt(j) / step) * step);
+  const cells = Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k);
+  useEffect(() => {
+    if (!step || !url) return void (inView.current = new Set());
+    const missing = cells.filter((j) => cellFrame(url, ownTime(j)) === undefined);
+    inView.current = new Set(missing.map((j) => String(ownTime(j))));
+    // The view is the middle third of from–to: its frames first, then those after it, then those before.
+    const third = (to - from) / 3;
+    const rank = (j: number) => (j * cell < from + third ? 2 : j * cell > to - third ? 1 : 0);
+    for (const j of missing) {
+      const t = ownTime(j);
+      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1));
+    }
+  });
+  const size = `${strip.frames * cell}px 100%`;
   return (
     <span className="tl__frames" style={{ "--strip": `url("${strip.url}")` } as CSSProperties} aria-hidden="true">
-      {Array.from({ length: count }, (_, j) => (
-        <span key={j} style={{ width: w, backgroundSize: size, backgroundPosition: `${-frameAt(j) * w}px center` }} />
-      ))}
+      {cells.map((j, k) => {
+        const own = step && url ? cellFrame(url, ownTime(j)) : undefined;
+        const place = k === 0 ? { marginLeft: first * cell } : undefined;
+        return own ? (
+          <span key={j} style={{ ...place, width: cell, backgroundImage: `url("${own}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+        ) : (
+          <span key={j} style={{ ...place, width: cell, backgroundSize: size, backgroundPosition: `${-stripFrame(j) * cell}px center` }} />
+        );
+      })}
     </span>
   );
 });

@@ -352,10 +352,12 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const stageAspect = frame.width / frame.height;
 
   // Each magnetic track's clips in play order, for transitions.
-  const orders = new Map(project.tracks.map((t) => [t.id, trackOrder(project, t.id)]));
+  const orders = useMemo(() => new Map(project.tracks.map((t) => [t.id, trackOrder(project, t.id)])), [project]);
+  // Each clip's place on its track, once per edit (indexOf in every sort step was slow on 500+ clips while playing).
+  const places = useMemo(() => new Map([...orders.values()].flatMap((order) => order.map((c, i) => [c, i] as const))), [orders]);
   // Bottom track first; on a track, later clips over earlier ones (an incoming transition
   // covers the outgoing clip). The same order as the export.
-  const layer = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + (orders.get(c.trackId)?.indexOf(c) ?? 0);
+  const layer = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + (places.get(c) ?? 0);
   const byLayer = (a: Clip, b: Clip) => layer(a) - layer(b);
   const pictures = project.clips.filter((c) => showsPicture(project, c)).sort(byLayer);
   /** Fades and transitions together: how visible and how loud a clip is now. */
@@ -407,9 +409,14 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const editable = (c?: Clip) => Boolean(c && (!c.mediaId || showsPicture(project, c)));
 
   // The combined radio wave across the timeline, shown right under the video.
-  const waveKey = project.clips
-    .map((c) => `${c.id}:${c.trackId}:${c.mediaId ?? ""}:${c.start}:${c.in}:${c.out}:${c.speed}:${c.reverse ? 1 : 0}:${c.volume}:${c.fadeIn}:${c.fadeOut}:${c.soundFadeIn ?? 0}:${c.soundFadeOut ?? 0}`)
-    .join("|");
+  // Built once per edit, not every playback frame.
+  const waveKey = useMemo(
+    () =>
+      project.clips
+        .map((c) => `${c.id}:${c.trackId}:${c.mediaId ?? ""}:${c.start}:${c.in}:${c.out}:${c.speed}:${c.reverse ? 1 : 0}:${c.volume}:${c.fadeIn}:${c.fadeOut}:${c.soundFadeIn ?? 0}:${c.soundFadeOut ?? 0}`)
+        .join("|"),
+    [project.clips],
+  );
   const timelineWave = useMemo(() => {
     if (duration <= 0) return [];
     const audible = project.clips.filter((c) => {
