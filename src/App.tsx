@@ -1411,6 +1411,31 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [recordingIds, api]);
 
+  /** A link's media takes `local`, its downloaded file: it plays and exports from it, still that link's (`withOrigin`). */
+  const takeFile = (item: MediaItem, local: MediaSource, name?: string) => {
+    // Keep the link's length so clip times stay exactly where they were (a recording, or a
+    // link whose length wasn't known, takes the file's).
+    const duration = item.source.live || !item.source.duration ? local.duration : item.source.duration;
+    // The picture kept for the link (or picked by the user) stays.
+    const thumbnail = item.source.thumbnail?.startsWith("data:") ? item.source.thumbnail : local.thumbnail;
+    api.refreshMedia(item.id, { source: { ...withOrigin(local, item.source), duration, thumbnail }, missing: false, ...(name ? { name } : {}) });
+    prepare(item.id, local);
+  };
+  /**
+   * The same link (same quality) downloaded earlier this session: `item` takes that file instead of downloading it
+   * again. Its path, or nothing when there's none or it was moved or deleted since.
+   */
+  const reuseDownload = async (item: MediaItem): Promise<string | undefined> => {
+    const done = queue.jobs.find((j) => j.status === "finished" && j.outputPath && j.prefetch?.url === item.source.url && j.prefetch.format === wholeFormat(item));
+    if (!done?.outputPath) return undefined;
+    try {
+      takeFile(item, await openLocal(done.outputPath));
+      return done.outputPath;
+    } catch {
+      return undefined;
+    }
+  };
+
   // A finished "download for editing" takes over its link: the media becomes the local file.
   // A finished live recording does the same with the whole recorded MP4.
   const swapped = useRef(new Set<string>());
@@ -1442,16 +1467,7 @@ export default function App() {
           const items = projectRef.current.media.filter(
             (m) => m.id === mediaId || (got && !m.source.local && !m.source.live && m.source.url === got.url && wholeFormat(m) === got.format),
           );
-          for (const item of items) {
-            // Keep the link's length so clip times stay exactly where they were (a recording, or a
-            // link whose length wasn't known, takes the file's).
-            const duration = item.source.live || !item.source.duration ? local.duration : item.source.duration;
-            // The picture kept for the link (or picked by the user) stays.
-            const thumbnail = item.source.thumbnail?.startsWith("data:") ? item.source.thumbnail : local.thumbnail;
-            // Still a link's video, now on this PC: its link and the website's captions stay.
-            api.refreshMedia(item.id, { source: { ...withOrigin(local, item.source), duration, thumbnail }, missing: false, ...(rename && item.id === mediaId ? { name: rename } : {}) });
-            prepare(item.id, local);
-          }
+          for (const item of items) takeFile(item, local, item.id === mediaId ? rename : undefined);
         })
         .catch((err) => setError(`The download finished but couldn't be opened: ${errorText(err)}`));
     }
@@ -2479,9 +2495,16 @@ export default function App() {
     // (By link only while it's still to finish: a finished one has already handed its file to the media it was for.)
     const sharing = new Map<string, string>();
     const sameLink = (j: Job, m: MediaItem) => j.status !== "finished" && j.prefetch?.url === m.source.url && j.prefetch.format === wholeFormat(m);
+    // Downloaded earlier this session (finished): that file, no second download.
+    const reused = new Map<string, string>();
+    for (const m of links) {
+      const queued = queue.jobs.some((j) => j.prefetch && j.status !== "failed" && j.status !== "finished" && (j.prefetch.mediaId === m.id || sameLink(j, m)));
+      const path = queued ? undefined : await reuseDownload(m);
+      if (path) reused.set(m.id, path);
+    }
     const after = [
       ...copies.map((j) => j.id),
-      ...links.flatMap((m) => {
+      ...links.filter((m) => !reused.has(m.id)).flatMap((m) => {
         const same = `${m.source.url}\n${wholeFormat(m)}`;
         const id =
           queue.jobs.find((j) => j.prefetch && j.status !== "failed" && (j.prefetch.mediaId === m.id || sameLink(j, m)))?.id ??
@@ -2503,7 +2526,10 @@ export default function App() {
       fileName: plan.fileName,
       command: plan.command,
       spec: inDesktopApp && plan.kind === "simple" ? { ...plan.spec, id } : undefined,
-      render: inDesktopApp && plan.kind === "render" ? { ...plan.spec, id } : undefined,
+      render:
+        inDesktopApp && plan.kind === "render"
+          ? { ...plan.spec, id, media: plan.spec.media.map((m) => (reused.has(m.id) ? { ...m, src: reused.get(m.id)!, local: true } : m)) }
+          : undefined,
       // The Image editor draws its picture as the preview shows it (lib/compose.ts) once the job starts, so AI sharpen
       // waits for a free slot like any export; Rust only saves it.
       picture:

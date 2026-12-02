@@ -8,6 +8,7 @@ import type { Updates } from "../lib/updates";
 import type { Colour, Theme } from "../lib/theme";
 import { captionsModel, preference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
 import { Select } from "./Select";
+import { useConfirm } from "./ConfirmDialog";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
 import "./Settings.css";
 
@@ -219,6 +220,7 @@ function CaptionsModelRow() {
   const [models, setModels] = useState<SpeechModels | null>(null);
   const [chosen, setChosen] = useState(captionsModel);
   const [message, setMessage] = useState<string | null>(null);
+  const { ask, dialog } = useConfirm();
   const load = () => void speechModels(preference("captionsOnGpu")).then(setModels, () => {});
   useEffect(load, []);
   if (!models) return null;
@@ -226,6 +228,15 @@ function CaptionsModelRow() {
   const others = models.models.filter((m) => m.installed && m.id !== value);
   const megabytes = (bytes: number) => Math.round(bytes / 1e6);
   const deleteOthers = async () => {
+    // Hundreds of MB to download again if one is wanted after all.
+    const ok = await ask({
+      title: "Delete the other speech models?",
+      message: `${others.map((m) => SPEECH_MODEL_INFO[m.id].name).join(" and ")} (${megabytes(others.reduce((sum, m) => sum + m.bytes, 0))} MB) leave this PC. ${SPEECH_MODEL_INFO[value].name} stays.`,
+      confirmLabel: "Delete",
+      danger: true,
+      note: "Picking one again later downloads it again.",
+    });
+    if (!ok) return;
     setMessage(null);
     try {
       for (const m of others) await deleteSpeechModel(m.id);
@@ -256,6 +267,7 @@ function CaptionsModelRow() {
         )}
         {message && <p className="set-row__hint">{message}</p>}
       </div>
+      {dialog}
     </Row>
   );
 }
