@@ -36,6 +36,8 @@ export type ExportPlan =
   | {
       kind: "render";
       spec: Omit<RenderSpec, "id">;
+      /** An HDR video is used and the file can stay HDR (MP4 or MKV): the Export panel offers it. */
+      canHdr: boolean;
       sizeMb: number;
       fileName: string;
       summary: string;
@@ -251,6 +253,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const pixels = (frame.width * frame.height) / (1920 * 1080);
   const gif = isVideo && container === "gif" ? { width: Math.min(settings.gifWidth ?? 720, frame.width), fps: settings.gifFps ?? 15 } : null;
   // Rough: a GIF takes about 0.35 bytes a pixel each frame.
+  const canHdr = isVideo && !gif && used.some((m) => m.source.hdr);
   const gifMb = gif ? (gif.width * Math.round((gif.width * frame.height) / frame.width) * gif.fps * duration * 0.35) / 1e6 : 0;
   const sizeMb = still ? pixels * (container === "png" ? 3 : 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
 
@@ -315,7 +318,9 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       cover: isVideo && !gif ? project.cover : undefined,
       gifWidth: gif ? settings.gifWidth ?? 720 : undefined,
       gifFps: gif?.fps,
+      hdr: canHdr && settings.hdr ? true : undefined,
     },
+    canHdr,
     sizeMb,
     fileName,
     title,
@@ -323,7 +328,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     quality: gif
       ? `${gif.width} px wide · ${gif.fps} fps · loops forever`
       : isVideo
-        ? `${frame.width} × ${frame.height} · ${FPS} fps`
+        ? `${frame.width} × ${frame.height} · ${FPS} fps${canHdr && settings.hdr ? " · HDR" : ""}`
         : [container.toUpperCase(), still && settings.imageEnhance && "Enhanced colours", still && settings.imageAi && "AI sharpen"].filter(Boolean).join(" · "),
     command,
   };
