@@ -19,7 +19,7 @@ use crate::jobs::{
     deliver, download, is_web_link, output_dir, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
     spawn_job, work_dir, Container, Download, DownloadTarget, Jobs, Output,
 };
-use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_SDR};
+use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_PQ, HDR_TO_SDR, SDR_TO_PQ};
 
 /// Video and sound clips: a sanity bound on the timeline sent (a long one is drawn in parts, `PART_INPUTS`).
 const MAX_CLIPS: usize = 5000;
@@ -64,7 +64,18 @@ pub struct RenderSpec {
     gif_width: Option<u32>,
     #[serde(default)]
     gif_fps: Option<u32>,
+    /// Keep HDR videos HDR (`hdr_out`): everything drawn as 10-bit PQ, BT.2020 and saved as HDR10 HEVC.
+    #[serde(default)]
+    hdr: bool,
 }
+
+/// An HDR export: asked for, and a video file that can hold one.
+fn hdr_out(spec: &RenderSpec) -> bool {
+    spec.hdr && spec.output == Output::Video && matches!(spec.container, Container::Mp4 | Container::Mkv)
+}
+
+/// Marks a picture as PQ, BT.2020: drawtext then turns its colours into numbers that way, and the file is marked so.
+const PQ_TAGS: &str = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv";
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -970,6 +981,7 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
         let mkv = work.join("video.mkv");
         let mut mkv_spec = spec.clone();
         mkv_spec.container = Container::Mkv;
+        mkv_spec.hdr = false;
         match render_in(app, &mkv_spec, &work, &mkv, None).await {
             Ok(()) => {
                 let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -1094,7 +1106,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                 // end are still coming, so minterpolate has the next frame at the cut.
                 // At the end of the file minterpolate has no next frame and comes up short: the last
                 // frame is held (tpad) so the piece still has all its frames, not black ones.
-                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, hdr_first(source), clip.picture_chain(w, h, fps));
+                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, hdr_first(source, hdr_out(spec)), clip.picture_chain(w, h, fps));
                 let args: Vec<String> = vec![
                     "-y".into(),
                     "-hide_banner".into(),
@@ -1117,7 +1129,8 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                     "-crf".into(),
                     "12".into(),
                     "-pix_fmt".into(),
-                    "yuv420p".into(),
+                    // Already PQ for an HDR export: 10 bits keep it from banding.
+                    if hdr_out(spec) && source.info.hdr { "yuv420p10le" } else { "yuv420p" }.into(),
                     "-r".into(),
                     fps.to_string(),
                     "-frames:v".into(),
@@ -1197,7 +1210,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
     let graph_file = work.join("graph.txt");
     std::fs::write(&graph_file, graph.join(";")).map_err(|e| format!("Couldn't prepare the export: {e}"))?;
     // The same export with its picture drawn on the graphics card too, when it can be (`gpu_picture`).
-    let gpu = if encoder == Encoder::Nvenc && smoothed.is_empty() { gpu_picture(spec, &input_of, total) } else { None };
+    let gpu = if encoder == Encoder::Nvenc && smoothed.is_empty() && !hdr_out(spec) { gpu_picture(spec, &input_of, total) } else { None };
     let gpu_file = work.join("graph-gpu.txt");
     if let Some((_, chain)) = &gpu {
         let lines: Vec<&str> = std::iter::once(chain.as_str()).chain(graph[sound_from..].iter().map(String::as_str)).collect();
@@ -1225,7 +1238,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
             }
         } else if is_video {
             args.extend(["-map".into(), "[outv]".into()]);
-            let mut codec = encoder.args(spec.quality);
+            let mut codec = video_codec(spec, encoder);
             // Already that format on the graphics card; asking for it again would add a step on the processor, which fails.
             if on_gpu && let Some(at) = codec.iter().position(|a| a == "-pix_fmt") {
                 codec.drain(at..at + 2);
@@ -1265,6 +1278,11 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         }
     }
     result
+}
+
+/// The picture codec: HDR10 HEVC for an HDR export, else the encoder's usual one.
+fn video_codec(spec: &RenderSpec, encoder: Encoder) -> Vec<String> {
+    if hdr_out(spec) { encoder.hdr_args(spec.quality) } else { encoder.args(spec.quality) }
 }
 
 /// The sound codec for a container's sound.
@@ -1406,8 +1424,10 @@ fn draw<'a>(
             None => format!("0x{}", &spec.background[1..]),
         };
         // An image keeps every pixel's colour (4:2:0 video colour blurs coloured edges, e.g. red text on blue).
-        let (pixels, mix) = if still { ("yuv444p", ":format=yuv444") } else { ("yuv420p", "") };
-        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}[base]", secs(total)));
+        let hdr = hdr_out(spec);
+        let (pixels, mix) = if still { ("yuv444p", ":format=yuv444") } else if hdr { ("yuv420p10le", ":format=yuv420p10") } else { ("yuv420p", "") };
+        let tags = if hdr { format!(",{PQ_TAGS}") } else { String::new() };
+        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{tags}[base]", secs(total)));
         let mut picture = String::from("base");
         let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio && shows(c)).collect();
         // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
@@ -1423,8 +1443,18 @@ fn draw<'a>(
                     }
                     let chain = match smooth_of.get(&i) {
                         Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
-                        None => format!("[{k}:v]{}{}", hdr_first(source), clip.picture_chain(w, h, fps)),
+                        None => format!("[{k}:v]{}{}", hdr_first(source, hdr), clip.picture_chain(w, h, fps)),
                     };
+                    // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
+                    let (raise, layer) = match hdr {
+                        true if !source.info.hdr => (format!(",{SDR_TO_PQ}"), "yuva420p10le"),
+                        true => (String::new(), "yuva420p10le"),
+                        false => (String::new(), "yuva420p"),
+                    };
+                    let mut reveal = clip.reveal_in(i, fps);
+                    if hdr {
+                        reveal = reveal.replace(",format=yuva420p[", ",format=yuva420p10le[");
+                    }
                     // A filter and an effect dropped on this clip draw on its own picture, timed from its first frame;
                     // a removed colour goes first, from the picture as it comes.
                     let own: String = clip
@@ -1436,9 +1466,8 @@ fn draw<'a>(
                         .collect();
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     graph.push(format!(
-                        "{chain},fps={fps}{own},format=yuva420p{}{}{},setpts=PTS+{start}/TB[v{i}]",
+                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{},setpts=PTS+{start}/TB[v{i}]",
                         clip.transition_moves(fps),
-                        clip.reveal_in(i, fps),
                         clip.picture_fades()
                     ));
                     graph.push(format!(
@@ -1455,13 +1484,14 @@ fn draw<'a>(
                     // One frame repeated for the clip's time, faded like a picture, then moved to where the clip starts.
                     let frames = (clip.length() * f64::from(fps)).ceil() as u64;
                     graph.push(format!(
-                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{},setpts=PTS+{start}/TB[s{i}]",
-                        clip.picture_fades()
+                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{},setpts=PTS+{start}/TB[s{i}]",
+                        clip.picture_fades(),
+                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
                     ));
                     graph.push(format!("[{picture}][s{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
                     picture = format!("p{i}");
                 }
-                Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix)?,
+                Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix, hdr)?,
                 Role::Effect => {
                     // For the block's time only.
                     let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
@@ -1481,7 +1511,8 @@ fn draw<'a>(
         }
         // A part starts at its first frame; the picture runs from 0 before it, as effects count frames from there.
         let part = window.map_or(String::new(), |(first, last)| format!(",trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS"));
-        graph.push(format!("[{picture}]format=yuv420p{part}[outv]"));
+        let out = if hdr { "yuv420p10le" } else { "yuv420p" };
+        graph.push(format!("[{picture}]format={out}{tags}{part}[outv]"));
     }
     let sound_from = graph.len();
 
@@ -1581,7 +1612,7 @@ fn part_args(spec: &RenderSpec, drawing: Drawing, work: &Path, j: usize, encoder
     args.extend(["-/filter_complex".into(), graph_file.to_string_lossy().into_owned()]);
     if spec.output != Output::Audio {
         args.extend(["-map".into(), "[outv]".into()]);
-        args.extend(encoder.args(spec.quality));
+        args.extend(video_codec(spec, encoder));
         args.extend(["-r".into(), spec.fps.to_string(), format!("part-{j}.mp4")]);
     }
     let sound = drawing.sound.is_some();
@@ -1681,17 +1712,26 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
     ))
 }
 
-/// An HDR video's colours made ordinary first (`HDR_TO_SDR`), before any colour edit; nothing for others.
+/// An HDR video's colours made ordinary first (`HDR_TO_SDR`), or PQ for an HDR export (`HDR_TO_PQ`), before any colour
+/// edit; nothing for others.
 /// shortcut: converts at the source's own size (a 4K HDR clip converts slowly on the processor); scale it down first if
 /// 4K HDR exports turn out too slow.
-fn hdr_first(source: &Source) -> String {
-    if source.info.hdr { format!("{HDR_TO_SDR},") } else { String::new() }
+fn hdr_first(source: &Source, hdr: bool) -> String {
+    match (source.info.hdr, hdr) {
+        (false, _) => String::new(),
+        // An HDR export keeps its brightness, as PQ.
+        (true, true) => format!("{HDR_TO_PQ},"),
+        (true, false) => format!("{HDR_TO_SDR},"),
+    }
 }
 
 /// Draws text clip `i` over `picture` as the preview does (Preview.css, textMotion.ts): its glow, then its letters.
 /// The new picture's label.
-fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str, hdr: bool) -> Result<String, String> {
     let (start, end) = (secs(clip.start), secs(clip.end()));
+    // drawtext takes a colour, not a filter: an HDR export's colours are worked out here (`pq_colour`).
+    let paint = |hex: &str| if hdr { pq_colour(hex) } else { format!("0x{hex}") };
     let mut picture = picture.to_string();
     let size = ((h as f64) * clip.size).round().max(8.0) as u32;
     let color = clip.color.trim_start_matches('#');
@@ -1707,7 +1747,7 @@ fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, 
     // style preset colours the edge (`validate` checked it) and makes it stronger. `glow`: the glow's
     // mask, white letters and outline only (the preview's glow is round the letters, not the box).
     let k = clip.edge_size.unwrap_or(1.0);
-    let tint = clip.edge_color.as_deref().map(|c| format!("0x{}", c.trim_start_matches('#')));
+    let tint = clip.edge_color.as_deref().map(|c| paint(c.trim_start_matches('#')));
     let edge = |glow: bool| match (clip.edge.as_str(), &tint) {
         ("outline", _) => format!("borderw={}:bordercolor={}", (f64::from(size) * 0.05 * k).round().max(1.0), if glow { "white" } else { tint.as_deref().unwrap_or("black") }),
         // shortcut: the glow leaves out the Shadow edge, which the preview's glow also spreads from (a faint
@@ -1786,13 +1826,26 @@ fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, 
             format!("boxblur={}:3", radius.round().max(1.0))
         };
         graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{start}/TB,{},{blur}[gm{i}]", draws(place("white", &edge(true)))));
-        graph.push(format!("color=0x{glow_color}:{sheet},format=rgba,setpts=PTS+{start}/TB[gc{i}]"));
+        graph.push(format!("color={}:{sheet},format=rgba,setpts=PTS+{start}/TB[gc{i}]", paint(glow_color)));
         graph.push(format!("[gc{i}][gm{i}]alphamerge[g{i}]"));
         graph.push(format!("[{picture}][g{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[q{i}]"));
         picture = format!("q{i}");
     }
-    graph.push(format!("[{picture}]{}[p{i}]", draws(place(&format!("0x{color}"), &edge(false)))));
+    graph.push(format!("[{picture}]{}[p{i}]", draws(place(&paint(color), &edge(false)))));
     Ok(format!("p{i}"))
+}
+
+/// `rrggbb` as `SDR_TO_PQ` turns it (BT.709 at gamma 2.4, white at 203 nits, BT.2020, PQ), as drawtext's `0xrrggbb`.
+fn pq_colour(hex: &str) -> String {
+    const TO_2020: [[f64; 3]; 3] = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.0880, 0.8956]];
+    let linear: Vec<f64> = (0..3).map(|k| f64::from(hex.get(2 * k..2 * k + 2).and_then(|c| u8::from_str_radix(c, 16).ok()).unwrap_or(0)) / 255.0).map(|v| v.powf(2.4)).collect();
+    let pq = |nits: f64| {
+        let (m1, m2, c1, c2, c3) = (0.159_301_757_812_5, 78.843_75, 0.835_937_5, 18.851_562_5, 18.6875);
+        let y = (nits / 10000.0).max(0.0).powf(m1);
+        ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)
+    };
+    let rgb: String = TO_2020.iter().map(|row| format!("{:02x}", (pq(203.0 * row.iter().zip(&linear).map(|(m, l)| m * l).sum::<f64>()) * 255.0).round() as u8)).collect();
+    format!("0x{rgb}")
 }
 
 /// The chosen font (`font`, model.ts `TEXT_FONTS`), or a bold Windows font, that has the text's
@@ -2273,7 +2326,9 @@ mod tests {
         // HDR: its colours converted first, on the processor.
         let hdr = Source { info: ProbeInfo { hdr: true, ..source(false).info }, ..source(false) };
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &hdr))]), 10.0).is_none());
-        assert!(super::hdr_first(&hdr).starts_with("zscale=t=linear:npl=203,") && super::hdr_first(&plain).is_empty());
+        assert!(super::hdr_first(&hdr, false).starts_with("zscale=t=linear:npl=203,") && super::hdr_first(&plain, false).is_empty());
+        // An HDR export keeps it HDR, as PQ; ordinary videos are raised later, after their own edits.
+        assert!(super::hdr_first(&hdr, true).contains("t=smpte2084") && super::hdr_first(&plain, true).is_empty());
         assert!(gpu_picture(&spec(video), &one, 12.0).is_none());
         let text = r#"{"role":"text","layer":1,"start":0,"in":0,"out":2,"text":"hi"}"#;
         assert!(gpu_picture(&spec(&format!("{video},{text}")), &one, 10.0).is_none());
@@ -2428,6 +2483,65 @@ mod tests {
     }
 
     #[test]
+    fn works_out_text_colours_as_ffmpeg_raises_pictures_to_hdr() {
+        // FFmpeg's own answers (SDR_TO_PQ's zscale steps on a plain colour, 16-bit): white 37992, red 34838 21383 14381.
+        assert_eq!(pq_colour("ffffff"), "0x949494");
+        assert_eq!(pq_colour("ff0000"), "0x885338");
+        assert_eq!(pq_colour("000000"), "0x000000");
+    }
+
+    /// An HDR export keeps an HDR video HDR: HDR10 HEVC, marked PQ and BT.2020, and with an ordinary video, a wipe,
+    /// see-through and a glowing text on it, it looks like the ordinary export once turned back (`HDR_TO_SDR`).
+    /// `cargo test --lib hdr_videos -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for about half a minute"]
+    fn exports_hdr_videos_as_hdr10() {
+        let dir = std::env::temp_dir().join(format!("craftora-hdr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=4 -vf format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=arib-std-b67:m=bt2020nc:r=tv:npl=203,format=yuv420p10le -c:v libx265 -x265-params log-level=error -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc hlg.mp4"), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=4 -c:v libx264 -pix_fmt yuv420p sdr.mp4"), &dir);
+        let clips = [
+            r#"{"role":"video","layer":0,"mediaId":"h","start":0,"in":0,"out":3}"#,
+            r#"{"role":"video","layer":1,"mediaId":"s","start":1.5,"in":0,"out":2,"opacity":0.8,"transitionIn":0.5,"transitionInKind":"wipe-up"}"#,
+            r##"{"role":"text","layer":5,"start":0,"in":0,"out":3.5,"text":"Hello","color":"#ff2d78","edge":"outline","glow":0.3,"glowColor":"#00e5ff"}"##,
+        ];
+        let spec = |hdr: bool| -> RenderSpec {
+            serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x","hdr":{hdr}}}"#,
+                clips.join(",")
+            ))
+            .unwrap()
+        };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr } };
+        let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
+        for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
+            let spec = spec(hdr);
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+            let mut pass: Vec<String> = args("-y -v error");
+            pass.extend(drawing.inputs);
+            pass.extend(args("-/filter_complex graph.txt -map [outv]"));
+            pass.extend(video_codec(&spec, Encoder::Software));
+            pass.extend(args(&format!("-r 30 -t 3.5 {file}")));
+            run_bundled("ffmpeg", &pass, &dir);
+        }
+        let tags = run_bundled("ffprobe", &args("-v error -show_entries stream=codec_name,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space -of csv=p=0 hdr.mp4"), &dir);
+        assert_eq!(tags.trim(), "hevc,Main 10,hvc1,yuv420p10le,bt2020nc,smpte2084,bt2020");
+        let compare = format!("-i plain.mp4 -i hdr.mp4 -lavfi [1:v]{HDR_TO_SDR},format=yuv420p[h];[0:v][h]psnr=stats_file=psnr.txt -f null -");
+        run_bundled("ffmpeg", &args(&compare), &dir);
+        let db: Vec<f64> = std::fs::read_to_string(dir.join("psnr.txt"))
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split("psnr_avg:").nth(1)?.split_whitespace().next()?.parse().ok())
+            .collect();
+        let low = db.iter().copied().fold(f64::INFINITY, f64::min);
+        eprintln!("HDR turned back against the ordinary export: {} frames, lowest {low:.1} dB", db.len());
+        assert!(db.len() == 105 && low > 28.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn takes_only_a_jpeg_as_the_cover() {
         assert_eq!(cover_bytes("data:image/jpeg;base64,/9j/4AAQ").unwrap()[..3], [0xFF, 0xD8, 0xFF]);
         assert!(cover_bytes("data:image/png;base64,iVBORw0KGgo=").is_none());
@@ -2461,7 +2575,7 @@ mod tests {
         let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r##"{{"role":"text","layer":1,"start":1,"in":0,"out":2,"color":"#ffffff","size":0.1,{json}}}"##)).unwrap();
         let mut graph = Vec::new();
         let neon = clip(r##""text":"Hi\nthere","x":0.5,"y":0.5,"edge":"outline","glow":0.1,"glowColor":"#ff2d78""##);
-        assert_eq!(super::draw_text(&mut graph, 3, &neon, "p2", &work, (1280, 720, 30), "").unwrap(), "p3");
+        assert_eq!(super::draw_text(&mut graph, 3, &neon, "p2", &work, (1280, 720, 30), "", false).unwrap(), "p3");
         std::fs::write(work.join("graph.txt"), format!("color=0x203040:s=1280x720:r=30:d=4[p2];{}", graph.join(";"))).unwrap();
         // A sheet in the glow's colour for the clip's 2 s from 1 s, seen through the letters blurred by 0.1 × 72 px.
         assert!(graph[0].starts_with("color=black:s=1280x720:r=30:d=2.000,format=gray,setpts=PTS+1.000/TB,drawtext="));
@@ -2475,7 +2589,7 @@ mod tests {
         }
         // One line, no glow: just the letters, as before.
         graph.clear();
-        super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "").unwrap();
+        super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "", false).unwrap();
         assert_eq!(graph.len(), 1);
         assert!(!graph[0].contains("line_spacing") && graph[0].contains("shadowcolor=black@0.6:shadowx=2:shadowy=2"));
     }

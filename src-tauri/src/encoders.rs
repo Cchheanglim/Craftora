@@ -64,6 +64,23 @@ impl Encoder {
         };
         args.iter().map(|s| s.to_string()).collect()
     }
+
+    /// `args` for an HDR export: 10-bit HEVC marked as HDR10 (PQ, BT.2020), so players and phones show it as HDR.
+    /// `hvc1` lets Apple's players open the MP4. The AMD line is untested (no AMD card here); if it fails the export
+    /// falls back to the processor.
+    pub fn hdr_args(self, quality: Quality) -> Vec<String> {
+        let codec: &[&str] = match (self, quality) {
+            (Encoder::Nvenc, _) => &["-c:v", "hevc_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "main10", "-pix_fmt", "p010le"],
+            (Encoder::QuickSync, _) => &["-c:v", "hevc_qsv", "-preset", "faster", "-global_quality", "23", "-profile:v", "main10", "-pix_fmt", "p010le"],
+            (Encoder::Amf, _) => &["-c:v", "hevc_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24", "-profile:v", "main10", "-pix_fmt", "p010le"],
+            (Encoder::Software, Quality::Fast) => &["-c:v", "libx265", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p10le"],
+            (Encoder::Software, Quality::Best) => &["-c:v", "libx265", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p10le"],
+        };
+        let tags: &[&str] = &["-x265-params", "hdr10=1:repeat-headers=1:log-level=error", "-tag:v", "hvc1", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"];
+        // `-x265-params` only means something to libx265.
+        let tags = if self == Encoder::Software { tags } else { &tags[2..] };
+        codec.iter().chain(tags).map(|s| s.to_string()).collect()
+    }
 }
 
 static HARDWARE: OnceLock<Option<Encoder>> = OnceLock::new();

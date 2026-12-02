@@ -123,6 +123,16 @@ impl ProbeStream {
 /// the picture comes out pale (a test pattern: 8 dB from the original, 21 dB with them).
 pub const HDR_TO_SDR: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.8:desat=0,zscale=t=bt709:m=bt709:r=tv";
 
+/// For an HDR export: an HDR picture (PQ or HLG) as 10-bit PQ, BT.2020.
+/// shortcut: a PQ video goes through this too (a round trip that changes nothing but takes time); skip it for PQ if 4K
+/// HDR exports turn out too slow.
+pub const HDR_TO_PQ: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=t=smpte2084:m=2020_ncl:r=tv:npl=203,format=yuv420p10le";
+
+/// For an HDR export: an ordinary picture (read as BT.709, as players read our SDR exports) raised to PQ, BT.2020, its
+/// white at 203 nits as HDR videos' usual white, its see-through kept. zscale loses the see-through of the lower part when
+/// it writes 4:2:0 with alpha itself, so it writes 4:4:4.
+pub const SDR_TO_PQ: &str = "format=yuva420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,zscale=t=linear:npl=203,format=gbrapf32le,zscale=p=2020:t=smpte2084:m=2020_ncl:r=tv:npl=203,format=yuva444p10le";
+
 /// What the export step needs to know about an input file.
 pub struct ProbeInfo {
     pub has_video: bool,
@@ -394,6 +404,7 @@ pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
             streams: vec![Stream { id: "local:image".into(), kind: "video", label, detail: codec_name(image.codec_name.as_deref()), size_mb }],
             live: false,
             download_first: false,
+            hdr: false,
             url: path_text,
         });
     }
@@ -478,6 +489,7 @@ pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
         streams,
         live: false,
         download_first: false,
+        hdr: video.is_some_and(ProbeStream::is_hdr),
         url: path_text,
     })
 }

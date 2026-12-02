@@ -178,6 +178,9 @@ pub struct MediaSource {
     /// a browser) and the page window in, not FFmpeg. The preview can still play meanwhile.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) download_first: bool,
+    /// Files on this PC: an HDR video (PQ or HLG), which the export can keep HDR (project.rs `hdr`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) hdr: bool,
 }
 
 pub(crate) fn codec_name(codec: Option<&str>) -> String {
@@ -723,6 +726,7 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
             streams: vec![Stream { id: "live".into(), kind: "video", label: "Live".into(), detail: "Recording".into(), size_mb: 0.0 }],
             live: true,
             download_first: false,
+            hdr: false,
         });
     }
     // The page the site's servers want: the one a found video came from, or the Referer yt-dlp says
@@ -884,6 +888,7 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
         streams,
         live: false,
         download_first: bot_checked,
+        hdr: false,
     })
 }
 
