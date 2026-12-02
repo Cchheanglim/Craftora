@@ -59,11 +59,11 @@ test("captions as they're said: the words so far, or one at a time, from each wo
   const words = textMotion(said, line)!;
   // Two words starting together are one step; the steps keep line breaks so the words stay put.
   expect(words.typing).toEqual([
-    { text: "", until: 0.2 },
-    { text: "We", until: 1 },
+    { text: "\n ", until: 0.2 },
+    { text: "We\n ", until: 1 },
     { text: "We flew\nthe", until: 3 },
   ]);
-  expect([0.1, 0.5, 2, 3.5].map((u) => motionAt(words, u, line).text)).toEqual(["", "We", "We flew\nthe", line]);
+  expect([0.1, 0.5, 2, 3.5].map((u) => motionAt(words, u, line).text)).toEqual(["\n ", "We\n ", "We flew\nthe", line]);
   const one = textMotion({ ...said, anim: { in: { kind: "word", length: 4 } } }, line)!;
   expect([0.5, 2, 3.5].map((u) => motionAt(one, u, line).text)).toEqual(["We", "the", "kite"]);
   // Every step ends after the one before, at most 0.01 s past the clip (project.rs `valid`).

@@ -985,7 +985,11 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
               onPointerDown={beginGesture(clip, "move")}
               onClick={(e) => e.stopPropagation()}
             >
-              {textLines(clip.text ?? "", clip.size, frame, clip.font)}
+              {/* Its words as they're said, when the captions show them so (actions.ts `sayingAnim`). */}
+              {(() => {
+                const lines = textLines(clip.text ?? "", clip.size, frame, clip.font);
+                return motionAt(textMotion(clip, lines), time - clip.start, lines).text;
+              })()}
               {selectedId === SHOWN_CAPTIONS && handles(clip)}
             </div>
           ))}

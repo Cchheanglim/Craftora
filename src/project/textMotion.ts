@@ -118,7 +118,8 @@ function saidWords(shown: string, kind: "words" | "word", times: number[] | unde
     return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(clamp(starts[k], 0, length)) };
   });
   // The export lets the whole text show 0.01 s past the clip at most: past its end, so it never does.
-  if (kind === "word") steps.push({ text: parts[at[at.length - 1]], until: round4(length + 0.01) });
+  // Rounded down: up could pass that 0.01 s, and the export would refuse the text.
+  if (kind === "word") steps.push({ text: parts[at[at.length - 1]], until: Math.floor((length + 0.01) * 10_000) / 10_000 });
   // Each step ends after the one before (project.rs checks): of two words starting together, the later step never shows.
   return steps.filter((step, k) => k === 0 || step.until > steps[k - 1].until);
 }
