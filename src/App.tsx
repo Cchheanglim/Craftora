@@ -2053,7 +2053,9 @@ export default function App() {
   };
   const remove = () => {
     if (!selectedId) return;
-    api.edit({ type: "deleteClip", clipId: selectedId });
+    // Several layers picked (Layers panel): all of them, one undo step.
+    if (layerPicks.length) api.commit(layerPicks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
+    else api.edit({ type: "deleteClip", clipId: selectedId });
     setSelectedId(null);
   };
   /** Image editor: an empty (see-through) layer the picture's size, picked; its clip id. One undo step. */
@@ -3047,6 +3049,7 @@ export default function App() {
       selection={imageMode ? selection : null}
       duration={duration}
       selectedId={selectedId}
+      picks={layerPicks}
       onSelect={setSelectedId}
       onSnapshot={takeSnapshot}
       onDropShape={(item, x, y) => {

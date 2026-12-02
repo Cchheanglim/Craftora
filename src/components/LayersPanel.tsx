@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { applyEdit } from "../project/actions";
 import { BLEND_MODES, layersOf, type BlendMode, type Clip, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import { SHAPES, colourName, shapeLabel } from "../project/shapes";
@@ -596,10 +597,9 @@ export function LayersPanel({
             disabled={!selectedClip}
             onClick={() => {
               if (!selectedClip) return;
-              api.edit({
-                type: "deleteClip",
-                clipId: selectedClip.id,
-              });
+              // Several picked: all of them, one undo step.
+              if (picks.length) api.commit(picks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
+              else api.edit({ type: "deleteClip", clipId: selectedClip.id });
               onSelect(null);
             }}
           >

@@ -268,8 +268,8 @@
 }
 
 /* A group: its folder row, then its layers set in under it; folded away while it's closed. */
-.layers-panel__row.is-grouped {
-  padding-left: 22px;
+.layers-panel__row.is-grouped .layers-panel__thumbs {
+  margin-left: 16px;
 }
 
 .layers-panel__row[hidden] {
