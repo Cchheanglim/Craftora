@@ -862,7 +862,8 @@ export function TimelineEditor({
                         pps={pps}
                         cellHeight={rowPx - 10 - LABEL_PX - waveBand}
                         duration={media.source.image ? 0 : media.source.duration}
-                        url={media.source.image || media.source.live || media.source.previewProxy || media.source.previewHls ? undefined : media.source.previewUrl}
+                        url={media.source.image || media.source.live || media.source.previewProxy ? undefined : media.source.previewUrl}
+                        hls={media.source.previewHls}
                         left={start * pps}
                       />
                       )}
@@ -1465,13 +1466,13 @@ const CELL_STEPS = [0.125, 0.25, 0.5, 1, 2, 5, 10, 15, 30];
  * A video clip's frames along it: as many as fit at their own shape, each the frame of the moment it sits over (so
  * trimmed, slowed or reversed clips show the right ones), drawn only from `from` to `to` (px into the clip: the view and
  * a view either side). Zoomed out they come from the filmstrip, set once as a CSS variable; zoomed in past it, each cell
- * gets the frame at its own time (`url`: the video it's read from, none for streams), showing the filmstrip's until it's
+ * gets the frame at its own time (`url`: the video it's read from, `hls` when a stream playlist), showing the filmstrip's until it's
  * made. `duration` 0: a still picture.
  */
 /** The lanes' scroll (in 256 px steps) and width: only the frames (`ClipFrames`) redraw as they scroll, not every clip. */
 const TimelineView = createContext({ x: 0, width: 0 });
 
-const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, left }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; left: number }) {
+const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, hls, left }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; hls?: boolean; left: number }) {
   const view = useContext(TimelineView);
   const [from, to] = [view.x - view.width - left, view.x + 2 * view.width - left];
   const [, setMade] = useState(0);
@@ -1501,7 +1502,7 @@ const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, dura
     const rank = (j: number) => (j * cell < from + third ? 2 : j * cell > to - third ? 1 : 0);
     for (const j of missing) {
       const t = ownTime(j);
-      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1));
+      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1), hls);
     }
   });
   const size = `${strip.frames * cell}px 100%`;

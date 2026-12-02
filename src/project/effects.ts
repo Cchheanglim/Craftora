@@ -35,8 +35,37 @@ export const LOOKS = [
   { id: "moody", label: "Moody", steps: [["brightness", 0.8], ["contrast", 1.2], ["saturate", 0.8]] },
   { id: "alien", label: "Alien colours", steps: [["hue-rotate", 180]] },
   { id: "invert", label: "Invert", steps: [["invert", 1]] },
-] as const satisfies readonly { id: string; label: string; steps: readonly LookStep[] }[];
+  // The Image editor's Effects presets (`PRESET_TABS`): steps the preview, the saved picture and the export all draw.
+  { id: "natural", label: "Natural", preset: true, steps: [["saturate", 1.15], ["contrast", 1.05], ["shadows", 0.15]] },
+  { id: "clear", label: "Clear", preset: true, steps: [["shadows", 0.25], ["highlights", -0.15], ["sharpen", 0.25]] },
+  { id: "soft", label: "Soft", preset: true, steps: [["contrast", 0.88], ["brightness", 1.06], ["saturate", 0.9]] },
+  { id: "warm-light", label: "Warm light", preset: true, steps: [["warmth", 0.5], ["brightness", 1.05]] },
+  { id: "cool", label: "Cool", preset: true, steps: [["warmth", -0.5], ["saturate", 0.95]] },
+  { id: "rich", label: "Rich", preset: true, steps: [["saturate", 1.45], ["contrast", 1.12], ["shadows", 0.1]] },
+  { id: "matte", label: "Matte", preset: true, steps: [["contrast", 0.8], ["shadows", 0.3], ["saturate", 0.85]] },
+  { id: "sunny", label: "Sunny", preset: true, steps: [["exposure", 0.15], ["warmth", 0.35], ["saturate", 1.2]] },
+  { id: "hdr", label: "HDR", preset: true, steps: [["shadows", 0.5], ["highlights", -0.4], ["contrast", 1.15], ["saturate", 1.25], ["sharpen", 0.45]] },
+  { id: "hdr-strong", label: "HDR strong", preset: true, steps: [["shadows", 0.8], ["highlights", -0.6], ["contrast", 1.3], ["saturate", 1.4], ["sharpen", 0.7]] },
+  { id: "sharp", label: "Sharpen", preset: true, steps: [["sharpen", 0.8]] },
+  { id: "film", label: "Film", preset: true, steps: [["contrast", 0.9], ["shadows", 0.2], ["warmth", 0.25], ["saturate", 0.85]] },
+  { id: "film-cool", label: "Film cool", preset: true, steps: [["contrast", 0.92], ["shadows", 0.2], ["warmth", -0.3], ["saturate", 0.8]] },
+  { id: "film-faded", label: "Faded film", preset: true, steps: [["contrast", 0.72], ["shadows", 0.35], ["brightness", 1.05], ["saturate", 0.7], ["sepia", 0.15]] },
+  { id: "dramatic", label: "Dramatic", preset: true, steps: [["contrast", 1.4], ["highlights", -0.3], ["saturate", 0.9], ["sharpen", 0.3]] },
+  { id: "poster", label: "Poster", preset: true, steps: [["posterize", 0.6], ["saturate", 1.3]] },
+  { id: "bw-high", label: "B&W high contrast", preset: true, steps: [["grayscale", 1], ["contrast", 1.6]] },
+  { id: "bw-low", label: "B&W low contrast", preset: true, steps: [["grayscale", 1], ["contrast", 0.75], ["brightness", 1.08]] },
+  { id: "bw-hdr", label: "B&W HDR", preset: true, steps: [["grayscale", 1], ["shadows", 0.6], ["highlights", -0.5], ["contrast", 1.2], ["sharpen", 0.5]] },
+  { id: "silver", label: "Silver", preset: true, steps: [["grayscale", 1], ["brightness", 1.1], ["contrast", 0.9], ["sharpen", 0.2]] },
+] as const satisfies readonly { id: string; label: string; preset?: boolean; steps: readonly LookStep[] }[];
 export type LookId = (typeof LOOKS)[number]["id"];
+
+/** The Image editor's Effects tab: one-click looks in three tabs (Fx also has the still picture effects). */
+export const PRESET_TABS = [
+  { id: "simple", label: "Simple", looks: ["natural", "clear", "soft", "warm-light", "cool", "rich", "matte", "sunny"] },
+  { id: "fx", label: "Fx", looks: ["hdr", "hdr-strong", "sharp", "film", "film-cool", "film-faded", "dramatic", "poster"] },
+  { id: "bw", label: "B&W", looks: ["bw", "bw-high", "bw-low", "bw-hdr", "silver", "noir", "sepia"] },
+] as const satisfies readonly { id: string; label: string; looks: readonly LookId[] }[];
+export type PresetTab = (typeof PRESET_TABS)[number]["id"];
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round4 = (v: number) => Math.round(v * 10_000) / 10_000;

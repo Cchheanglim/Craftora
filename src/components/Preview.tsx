@@ -10,7 +10,7 @@ import { SHOWN_CAPTIONS, withShownCaptions } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
+import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -1243,8 +1243,9 @@ const styled = (clip: Clip) => (hasStyle(clip.style) ? `url(#style-${clip.id})` 
 const ownFill = (clip: Clip) => (hasStyle(clip.style) ? 1 : (clip.fillOpacity ?? 1));
 
 function AdjustFilters({ clips }: { clips: Clip[] }) {
-  const adjustKey = clips.map((c) => (c.adjust ? JSON.stringify(c.adjust) : "")).join("|");
-  const markup = useMemo(() => stepDefs(clips.flatMap((c) => adjustSteps(c.adjust))), [adjustKey]);
+  // A filter's own steps too (the Image editor's presets: HDR's shadows and sharpen, Poster's posterize).
+  const adjustKey = clips.map((c) => `${c.look ?? ""}:${c.lookAmount ?? 1}:${c.adjust ? JSON.stringify(c.adjust) : ""}`).join("|");
+  const markup = useMemo(() => stepDefs(clips.flatMap((c) => [...lookSteps(c.look, c.lookAmount), ...adjustSteps(c.adjust)])), [adjustKey]);
   if (!markup) return null;
   return <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
 }

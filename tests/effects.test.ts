@@ -357,3 +357,20 @@ test("Enhance adds its steps before the Adjust sliders", () => {
   expect(adjustSteps({ enhance: 1, brightness: 20 })).toEqual([...ENHANCE, ["brightness", 1.1]]);
   expect(adjustSteps({ enhance: 0 })).toEqual([]);
 });
+
+test("every filter and Image editor preset stays within what the export draws (project.rs look_filter)", async () => {
+  const { LOOKS, PRESET_TABS } = await import("../src/project/effects");
+  const range: Record<string, [number, number]> = {
+    grayscale: [0, 1], sepia: [0, 1], invert: [0, 1], posterize: [0, 1], sharpen: [0, 1],
+    saturate: [0, 2], brightness: [0, 2], contrast: [0, 3], "hue-rotate": [-180, 180],
+    warmth: [-1, 1], exposure: [-1, 1], highlights: [-1, 1], shadows: [-1, 1],
+  };
+  for (const look of LOOKS)
+    for (const amount of [1, 0.5, 0])
+      for (const [op, v] of lookSteps(look.id, amount)) {
+        const [lo, hi] = range[op];
+        expect(v >= lo && v <= hi, `${look.id} ${op} ${v}`).toBe(true);
+      }
+  // Every preset tile names a look that exists.
+  for (const tab of PRESET_TABS) for (const id of tab.looks) expect(LOOKS.some((l) => l.id === id)).toBe(true);
+});
