@@ -601,7 +601,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     if (!box || stage.width <= 0) return;
     e.preventDefault();
     const step = ((e.shiftKey ? 10 : 1) * stage.width) / frame.width;
-    const along = (now: number, free: number, d: number) => (free <= 0 ? now : Math.min(1, Math.max(0, now + (d * step) / free)));
+    // As a drag (`placeFree`): past the picture's edges too, and a layer bigger than the picture moves the other way round.
+    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + (d * step) / free);
     if (!e.repeat) api.checkpoint();
     api.editLive({ type: "updateClip", clipId: clip.id, patch: { x: along(clip.x, stage.width - box.width, dir[0]), y: along(clip.y, stage.height - box.height, dir[1]) } });
   };

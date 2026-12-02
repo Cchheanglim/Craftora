@@ -110,7 +110,8 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   if (waiting) return { kind: "empty", reason: `Export unlocks when “${waiting.name}” finishes downloading (see the Queue).` };
 
   const single = singleUntouched(project);
-  if (single && cutModeApplies(project, settings)) {
+  // A file on this PC is cut by copying (keyframes only): Precise renders it instead, frame-accurate.
+  if (single && cutModeApplies(project, settings) && !(single.media.source.local && settings.cutMode === "precise")) {
     const { clip, media } = single;
     const src = media.source;
     const length = clipLength(clip);
@@ -292,7 +293,13 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const command = [
     ...downloads,
     `ffmpeg ${media.map((m) => `-ss … -t … -i "${m.local ? m.src : "<downloaded>"}"`).join(" ")} -filter_complex "${graph.join(", ")}…"${
-      isVideo ? (settings.quality === "fast" ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}` : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`) : ""
+      isVideo
+        ? canHdr && settings.hdr
+          ? ` -c:v <graphics card or libx265, 10-bit HDR10> -r ${FPS}`
+          : settings.quality === "fast"
+            ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}`
+            : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`
+        : ""
     } "${gif ? "video.mkv" : fileName}"`,
     gif ? `ffmpeg -i "video.mkv" -vf "fps=${gif.fps},scale=${gif.width}:-2:flags=lanczos,palettegen…,paletteuse…" -loop 0 -an "${fileName}"` : "",
   ]

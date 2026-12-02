@@ -43,3 +43,14 @@ test("HDR is offered only with an HDR video and kept only when chosen, in MP4 or
   if (plain.kind !== "render") throw new Error(plain.kind);
   expect([plain.canHdr, plain.spec.hdr]).toEqual([false, undefined]);
 });
+
+test("Precise on one untouched file from this PC renders it (a copy starts on a keyframe)", () => {
+  const media = mediaFromSource(source(true));
+  const one = applyEdit(applyEdit(emptyProject(), { type: "importMedia", item: media }), { type: "addClip", clipId: "c1", mediaId: media.id, at: 0 });
+  const base: ExportSettings = { output: "video", videoContainer: "mp4", audioContainer: "mp3", cutMode: "fast", frameId: "1080p", quality: "fast" };
+  expect(planExport(one, base).kind).toBe("simple");
+  const precise = planExport(one, { ...base, cutMode: "precise", hdr: true });
+  if (precise.kind !== "render") throw new Error(precise.kind);
+  expect(precise.spec.hdr).toBe(true);
+  expect(precise.command).toContain("HDR10");
+});
