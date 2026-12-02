@@ -103,6 +103,21 @@ function build(ctx: AudioContext, voice: VoiceId | undefined, pitch: number, inp
     gain(after);
   };
 
+  // FFmpeg's aecho: the sound × `dry` plus each repeat [seconds, level], all × `wet`.
+  const echoes = (repeats: number[][], dry: number, wet: number) => {
+    const mix = new GainNode(ctx, { gain: wet });
+    const direct = new GainNode(ctx, { gain: dry });
+    at.connect(direct).connect(mix);
+    for (const [time, level] of repeats) {
+      const delay = new DelayNode(ctx, { delayTime: time, maxDelayTime: 1 });
+      const decay = new GainNode(ctx, { gain: level });
+      at.connect(delay).connect(decay).connect(mix);
+      made.push(delay, decay);
+    }
+    made.push(direct, mix);
+    at = mix;
+  };
+
   const shift = totalShift(voice, pitch);
   if (Math.abs(shift) > 0.01) {
     const node = then(new AudioWorkletNode(ctx, "craftora-pitch", { outputChannelCount: [2] }));
@@ -114,39 +129,30 @@ function build(ctx: AudioContext, voice: VoiceId | undefined, pitch: number, inp
       clip(2, 1);
       break;
     case "robot": {
-      // A ring modulator: the sound times a 50 Hz wave (aeval `val(ch)*sin(2*PI*50*t)`).
+      // The quick version of FFmpeg's (an FFT buzz, project.rs `voice_filter`): the sound times a 50 Hz wave, then the
+      // same short metal ring (aecho 10 ms).
       const ring = then(new GainNode(ctx, { gain: 0 }));
       const wave = new OscillatorNode(ctx, { frequency: 50 });
       wave.connect(ring.gain);
       wave.start();
       made.push(wave);
+      echoes([[0.01, 0.5]], 0.8, 0.6);
       break;
     }
     case "alien": {
-      // FFmpeg's vibrato (6 Hz): a short delay whose length wobbles.
+      // FFmpeg's vibrato (7 Hz, depth 0.8): a short delay whose length wobbles.
       const delay = then(new DelayNode(ctx, { delayTime: 0.004, maxDelayTime: 0.02 }));
-      const wobble = new OscillatorNode(ctx, { frequency: 6 });
-      const depth = new GainNode(ctx, { gain: 0.002 });
+      const wobble = new OscillatorNode(ctx, { frequency: 7 });
+      const depth = new GainNode(ctx, { gain: 0.0032 });
       wobble.connect(depth).connect(delay.delayTime);
       wobble.start();
       made.push(wobble, depth);
       break;
     }
-    case "echo": {
-      // aecho=0.8:0.8:250|500:0.45|0.3: the sound plus two repeats, all × 0.8.
-      const mix = new GainNode(ctx, { gain: 0.8 });
-      const dry = new GainNode(ctx, { gain: 0.8 });
-      at.connect(dry).connect(mix);
-      for (const [time, level] of [[0.25, 0.45], [0.5, 0.3]]) {
-        const delay = new DelayNode(ctx, { delayTime: time, maxDelayTime: 1 });
-        const decay = new GainNode(ctx, { gain: level });
-        at.connect(delay).connect(decay).connect(mix);
-        made.push(delay, decay);
-      }
-      made.push(dry, mix);
-      at = mix;
+    case "echo":
+      // A cave (aecho=0.8:0.7:60|110|170|260|380:0.5|0.4|0.32|0.25|0.18).
+      echoes([[0.06, 0.5], [0.11, 0.4], [0.17, 0.32], [0.26, 0.25], [0.38, 0.18]], 0.8, 0.7);
       break;
-    }
     case "radio":
       filter("highpass", 400);
       filter("lowpass", 3200);

@@ -326,9 +326,10 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   );
   /** Its voice made into a file, or nothing (no voice, still being made, or a link: those play it live). */
   const voicedUrl = (c: Clip) => voiceTracks.get(c.id)?.url;
-  /** The voice the page itself plays (links only: a file from this PC plays its made voice, or its own sound until then). */
-  const liveVoice = (c: Clip) => (mediaOf(c)?.source.local ? undefined : c.voice);
-  const livePitch = (c: Clip) => (mediaOf(c)?.source.local ? undefined : c.pitch);
+  /** The voice the page itself plays: a link's always; a file from this PC's until its made voice is ready (heard at once,
+   * then FFmpeg's, as the export sounds). Its own media server allows Web Audio (`crossOrigin`). */
+  const liveVoice = (c: Clip) => (voicedUrl(c) ? undefined : c.voice);
+  const livePitch = (c: Clip) => (voicedUrl(c) ? undefined : c.pitch);
   // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
@@ -815,8 +816,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                         muted={muted || trackMuted(clip) || separateSound}
                         rate={rate}
                         reverse={clip.reverse && !reversed}
-                        voice={liveVoice(clip)}
-                        pitch={livePitch(clip)}
+                        // A reversed copy has its voice made in already.
+                        voice={reversed ? undefined : liveVoice(clip)}
+                        pitch={reversed ? undefined : livePitch(clip)}
                         onLoading={onMediaLoading(`${clip.id}:video`)}
                         onFailed={onMediaFailed(reversed ?? media.source.previewUrl)}
                         className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}

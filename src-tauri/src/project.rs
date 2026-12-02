@@ -723,10 +723,12 @@ pub(crate) fn voice_filter(voice: &str, pitch: f64) -> String {
         "chipmunk" => (7.0, ""),
         "deep" => (-5.0, ""),
         "monster" => (-9.0, ",lowpass=f=2200,volume=2,asoftclip=type=tanh"),
-        // A ring modulator: the sound times a 50 Hz wave.
-        "robot" => (0.0, ",aeval=val(ch)*sin(2*PI*50*t):c=same"),
-        "alien" => (4.0, ",vibrato=f=6:d=0.5"),
-        "echo" => (0.0, ",aecho=0.8:0.8:250|500:0.45|0.3"),
+        // Every frequency's phase set to 0 (an even buzz at the window's rate, the voice's words kept), then a short
+        // metal ring.
+        "robot" => (0.0, ",afftfilt=real='hypot(re,im)':imag='0':win_size=512:overlap=0.75,aecho=0.8:0.6:10:0.5"),
+        "alien" => (4.0, ",vibrato=f=7:d=0.8"),
+        // A cave: walls close by and far, each answer fainter.
+        "echo" => (0.0, ",aecho=0.8:0.7:60|110|170|260|380:0.5|0.4|0.32|0.25|0.18"),
         "radio" => (0.0, ",highpass=f=400,lowpass=f=3200,volume=2,asoftclip=type=tanh,volume=0.7"),
         "megaphone" => (0.0, ",highpass=f=700,lowpass=f=3500,volume=8,asoftclip=type=tanh,volume=0.5"),
         _ => (0.0, ""),
@@ -2663,7 +2665,7 @@ mod tests {
         // A voice goes after the speed and before the volume; the Pitch slider adds to the voice's own shift.
         let chipmunk = clip(r#""voice":"chipmunk","pitch":5,"speed":2"#).sound_edits();
         assert!(chipmunk.starts_with(",atempo=2.0000,rubberband=pitch=2.00000,volume="), "{chipmunk}");
-        assert_eq!(clip(r#""voice":"robot""#).sound_edits().matches("aeval").count(), 1);
+        assert_eq!(clip(r#""voice":"robot""#).sound_edits().matches("afftfilt").count(), 1);
         assert!(!clip(r#""voice":"nonsense","pitch":0"#).sound_edits().contains("rubberband"));
         assert!(clip(r#""pitch":99"#).sound_edits().contains("rubberband=pitch=2.00000"));
         // A crossfade moves, zooms and wipes nothing.

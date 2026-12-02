@@ -300,7 +300,7 @@ export function Inspector({
               Couldn't make this voice: {voiceTrack.error}
             </p>
           ) : (
-            !voiceTrack && <p className="insp__hint">Getting the voice ready…</p>
+            !voiceTrack && <p className="insp__hint">Playing a quick version while the exact voice is made…</p>
           )
         ) : null}
       </>
