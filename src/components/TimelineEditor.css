@@ -885,8 +885,12 @@
   pointer-events: none;
 }
 
-.tl.is-scrubbing,
-.tl.is-scrubbing * {
+/* While the playhead is dragged: the cursor from one layer over the window. Set on every element of the timeline
+   (`.tl.is-scrubbing *`), it restyled all of them as a drag began and ended (~8000 on a 536-clip edit: 60-150 ms each). */
+.tl__scrub-cursor {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
   cursor: ew-resize;
 }
 

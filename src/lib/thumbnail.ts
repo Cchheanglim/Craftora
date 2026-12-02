@@ -251,9 +251,20 @@ export function cellFrame(url: string, time: number): string | undefined {
 export function askCellFrame(url: string, time: number, rank: number, wanted: () => boolean, ready: () => void) {
   const key = `${url}@${time}`;
   if (cellFrames.has(key)) return;
-  if (!cellAsks.has(key)) cellAsked++;
+  const fresh = !cellAsks.has(key);
+  if (fresh) cellAsked++;
   cellAsks.set(key, { url, time, rank, wanted, ready });
-  void runCellFrames();
+  if (fresh) runSoon();
+}
+
+let cellSoon = 0;
+/**
+ * Made once the asks stop for a moment: zooming or scrolling asks for new cells every frame, and making them meanwhile
+ * (each saved as a JPEG on the page's thread) made the zoom stutter.
+ */
+function runSoon() {
+  window.clearTimeout(cellSoon);
+  cellSoon = window.setTimeout(() => void runCellFrames(), 150);
 }
 
 // One player for all of them, one frame at a time: it runs beside the preview, which mustn't stutter.
@@ -305,7 +316,9 @@ async function runCellFrames() {
     }
   }
   cellBusy = false;
-  void runCellFrames();
+  // Stopped for new asks (the view moved): once it settles; else straight on with what's left.
+  if (cellAsked !== planned) runSoon();
+  else void runCellFrames();
 }
 
 function openCellPlayer(url: string): Promise<HTMLVideoElement | undefined> {

@@ -989,7 +989,9 @@ export function TimelineEditor({
   );
 
   return (
-    <section ref={sectionRef} className={scrubbing ? "tl is-scrubbing" : "tl"} aria-label="Timeline">
+    <section ref={sectionRef} className="tl" aria-label="Timeline">
+      {/* Over the whole window (a portal: the glass theme's blur would hold a fixed layer inside the timeline). */}
+      {scrubbing && createPortal(<div className="tl__scrub-cursor" aria-hidden="true" />, document.body)}
       <div className="tl__toolbar" role="toolbar" aria-label="Timeline tools">
         <button type="button" className="btn btn--icon" aria-label="Undo" title="Undo (Ctrl+Z)" onClick={api.undo} disabled={!api.canUndo}>
           <Icon name="undo" />
