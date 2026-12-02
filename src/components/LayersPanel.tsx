@@ -39,6 +39,10 @@ interface DragState {
   isDragging: boolean;
   gap: number;
   rowBounds: { top: number; bottom: number }[];
+  /** A group's folder row, by the index of its first layer (it sits just above it). */
+  heads: Record<number, { top: number; bottom: number }>;
+  /** The group the dropped layer goes into (null: none); undefined: as the move decides (`moveTrack`). */
+  join?: string | null;
 }
 
 interface DragInfo {
@@ -75,6 +79,8 @@ export function LayersPanel({
   api,
   selectedId,
   onSelect,
+  picks = [],
+  onPick,
   maskEdit,
   onMaskEdit,
   maskView,
@@ -85,6 +91,10 @@ export function LayersPanel({
   api: ProjectApi;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Every layer picked (Ctrl or Shift click, or a group's); empty when one is. */
+  picks?: string[];
+  /** Picks several layers, `main` the one the panels show. */
+  onPick?: (ids: string[], main?: string) => void;
   maskEdit?: string | null;
   onMaskEdit?: (id: string | null) => void;
   maskView?: string | null;
@@ -93,6 +103,24 @@ export function LayersPanel({
   menu?: (MenuItem | "sep")[];
 }) {
   const layers = layersOf(project);
+  const groups = new Map((project.groups ?? []).map((g) => [g.id, g]));
+  const groupLayers = (id: string) => layers.filter((l) => l.track.group === id);
+  const headRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  /** A click on a layer: Ctrl adds or takes it out, Shift picks every layer from the picked one to it. */
+  const pickRow = (id: string, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+    const now = picks.length ? picks : selectedId ? [selectedId] : [];
+    if (onPick && (e.ctrlKey || e.metaKey)) {
+      const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+      return onPick(next, next.includes(id) ? id : next[0]);
+    }
+    const ids = layers.map((l) => l.clip.id);
+    if (onPick && e.shiftKey && selectedId && ids.includes(selectedId)) {
+      const [a, b] = [ids.indexOf(selectedId), ids.indexOf(id)].sort((x, y) => x - y);
+      return onPick(layers.slice(a, b + 1).filter((l) => !l.track.locked).map((l) => l.clip.id), id);
+    }
+    onSelect(id);
+  };
   const selectedClip = selectedId ? project.clips.find((c) => c.id === selectedId) ?? null : null;
   const selectedTrack = selectedClip ? project.tracks.find((t) => t.id === selectedClip.trackId) ?? null : null;
 
@@ -249,11 +277,9 @@ export function LayersPanel({
   const saveName = (clipId: string, val: string) => {
     if (editingCancelledRef.current) return;
     editingCancelledRef.current = true;
-    api.edit({
-      type: "updateClip",
-      clipId,
-      patch: { name: val.trim() || undefined },
-    });
+    // A group's folder row is edited as `group:<id>`.
+    if (clipId.startsWith("group:")) api.edit({ type: "updateGroup", groupId: clipId.slice(6), patch: { name: val.trim() || "Group" } });
+    else api.edit({ type: "updateClip", clipId, patch: { name: val.trim() || undefined } });
     setEditingId(null);
   };
 
@@ -311,14 +337,22 @@ export function LayersPanel({
       }
     }
     cur.gap = gap;
+    // Onto a group's layer: into the group; just above its first layer, above or below its folder row.
+    const group = layers[gap]?.track.group;
+    const head = cur.heads[gap];
+    cur.join = !group ? undefined : head && pointerY < (head.top + head.bottom) / 2 ? null : group;
 
     const deltaY = cur.currentY - cur.startY + (scrollTop - cur.startScrollTop);
     const indicatorTop =
       bounds.length === 0
         ? 0
-        : gap === 0
-          ? bounds[0].top
-          : bounds[Math.min(gap - 1, bounds.length - 1)].bottom - 1;
+        : head
+          ? cur.join === null
+            ? head.top
+            : bounds[gap].top - 1
+          : gap === 0
+            ? bounds[0].top
+            : bounds[Math.min(gap - 1, bounds.length - 1)].bottom - 1;
 
     setDragInfo({
       index: cur.index,
@@ -387,6 +421,12 @@ export function LayersPanel({
         bottom: r.bottom - listRect.top + startScrollTop,
       };
     });
+    const heads = Object.fromEntries(
+      Object.entries(headRefs.current).flatMap(([at, el]) => {
+        const r = el?.getBoundingClientRect();
+        return r && listRect ? [[at, { top: r.top - listRect.top + startScrollTop, bottom: r.bottom - listRect.top + startScrollTop }]] : [];
+      }),
+    );
     dragRef.current = {
       index,
       pointerId: e.pointerId,
@@ -396,6 +436,7 @@ export function LayersPanel({
       isDragging: false,
       gap: index,
       rowBounds,
+      heads,
     };
   };
 
@@ -420,7 +461,7 @@ export function LayersPanel({
     } catch {}
 
     const wasDragging = cur.isDragging;
-    const gap = cur.gap;
+    const { gap, join } = cur;
     dragRef.current = null;
     setDragInfo(null);
 
@@ -430,17 +471,16 @@ export function LayersPanel({
         justDraggedRef.current = false;
       }, 80);
 
-      // A drop on its own spot (gap === index or gap === index + 1) changes nothing.
-      if (gap !== index && gap !== index + 1) {
-        const targetK = gap < index ? gap : gap - 1;
+      // A drop on its own spot (gap === index or gap === index + 1) changes nothing, unless it goes in or out of a group.
+      const own = layers[index].track;
+      const moves = gap !== index && gap !== index + 1;
+      const regroups = join !== undefined && join !== (own.group ?? null);
+      if (moves || regroups) {
+        const targetK = !moves ? index : gap < index ? gap : gap - 1;
         if (layers[targetK]) {
           const to = project.tracks.findIndex((t) => t.id === layers[targetK].track.id);
           if (to !== -1) {
-            api.edit({
-              type: "moveTrack",
-              trackId: layers[index].track.id,
-              to,
-            });
+            api.edit({ type: "moveTrack", trackId: own.id, to, ...(join !== undefined && { group: join }) });
           }
         }
       }
@@ -735,7 +775,108 @@ export function LayersPanel({
           <p className="layers-panel__empty">Add a picture, text or shape with the tools on the left.</p>
         ) : (
           layers.map(({ track, clip }, index) => {
-            const isSelected = clip.id === selectedId;
+            const isSelected = clip.id === selectedId || picks.includes(clip.id);
+            const group = track.group ? groups.get(track.group) : undefined;
+            const members = group ? groupLayers(group.id) : [];
+            const allHidden = members.every((m) => m.track.hidden);
+            const allLocked = members.every((m) => m.track.locked);
+            const allPicked = members.every((m) => picks.includes(m.clip.id) || (members.length === 1 && m.clip.id === selectedId));
+            // A group's folder row, above its first layer.
+            const head = group && layers[index - 1]?.track.group !== group.id && (
+              <div
+                ref={(el) => {
+                  headRefs.current[index] = el;
+                }}
+                className={`layers-panel__row layers-panel__group${allPicked ? " is-selected" : ""}${allHidden ? " is-hidden" : ""}${allLocked ? " is-locked" : ""}`}
+                role="button"
+                tabIndex={0}
+                aria-expanded={!group.closed}
+                onClick={() => {
+                  if (editingId) return;
+                  const free = members.filter((m) => !m.track.locked).map((m) => m.clip.id);
+                  if (!free.length) return;
+                  if (onPick) onPick(free, free[0]);
+                  else onSelect(free[0]);
+                }}
+                onKeyDown={(e) => {
+                  if (editingId || e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.currentTarget.click();
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  className="layers-panel__icon-btn"
+                  aria-label={allHidden ? "Show group" : "Hide group"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    api.edit({ type: "updateTracks", trackIds: members.map((m) => m.track.id), patch: { hidden: !allHidden } });
+                  }}
+                >
+                  <Icon name={allHidden ? "eyeOff" : "eye"} size={14} />
+                </button>
+                <span className="layers-panel__group-icon">
+                  <button
+                    type="button"
+                    className="layers-panel__fold"
+                    aria-label={group.closed ? "Open group" : "Close group"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      api.edit({ type: "updateGroup", groupId: group.id, patch: { closed: !group.closed || undefined } });
+                    }}
+                  >
+                    <Icon name={group.closed ? "chevronRight" : "chevronDown"} size={12} />
+                  </button>
+                  <Icon name="folder" size={16} />
+                </span>
+                {editingId === `group:${group.id}` ? (
+                  <input
+                    ref={editInputRef}
+                    type="text"
+                    className="layers-panel__name-input"
+                    value={editingName}
+                    onChange={(e) => setEditingName(e.target.value)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        saveName(`group:${group.id}`, editingName);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelName();
+                      }
+                    }}
+                    onBlur={() => saveName(`group:${group.id}`, editingName)}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                ) : (
+                  <span
+                    className="layers-panel__name"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      editingCancelledRef.current = false;
+                      setEditingId(`group:${group.id}`);
+                      setEditingName(group.name);
+                    }}
+                  >
+                    {group.name}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={`layers-panel__lock-btn${allLocked ? " is-locked" : ""}`}
+                  aria-label={allLocked ? "Unlock group" : "Lock group"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    api.edit({ type: "updateTracks", trackIds: members.map((m) => m.track.id), patch: { locked: !allLocked } });
+                  }}
+                >
+                  <Icon name={allLocked ? "lock" : "unlock"} size={14} />
+                </button>
+              </div>
+            );
             const isDragging = dragInfo?.index === index;
             const media = clip.mediaId ? project.media.find((m) => m.id === clip.mediaId) : undefined;
             const src = media?.source?.thumbnail || media?.source?.previewUrl;
@@ -745,12 +886,14 @@ export function LayersPanel({
               : undefined;
 
             return (
+              <Fragment key={clip.id}>
+              {head}
               <div
-                key={clip.id}
                 ref={(el) => {
                   rowRefs.current[index] = el;
                 }}
-                className={`layers-panel__row${isSelected ? " is-selected" : ""}${
+                hidden={group?.closed}
+                className={`layers-panel__row${isSelected ? " is-selected" : ""}${group ? " is-grouped" : ""}${
                   track.hidden ? " is-hidden" : ""
                 }${track.locked ? " is-locked" : ""}${isDragging ? " is-dragging" : ""}`}
                 role="button"
@@ -761,11 +904,9 @@ export function LayersPanel({
                 onPointerMove={(e) => handlePointerMove(index, e)}
                 onPointerUp={(e) => handlePointerUp(index, e)}
                 onPointerCancel={(e) => handlePointerCancel(index, e)}
-                onClick={() => {
+                onClick={(e) => {
                   if (justDraggedRef.current || editingId) return;
-                  if (!track.locked) {
-                    onSelect(clip.id);
-                  }
+                  if (!track.locked) pickRow(clip.id, e);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -806,7 +947,7 @@ export function LayersPanel({
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSelect(clip.id);
+                      pickRow(clip.id, e);
                       onMaskEdit?.(null);
                     }}
                   >
@@ -912,6 +1053,7 @@ export function LayersPanel({
                   <Icon name={track.locked ? "lock" : "unlock"} size={14} />
                 </button>
               </div>
+              </Fragment>
             );
           })
         )}

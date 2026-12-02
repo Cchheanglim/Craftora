@@ -25,6 +25,7 @@ import {
   timelineTimeAt,
   type CaptionLayout,
   type Clip,
+  type LayerGroup,
   type MediaItem,
   type Project,
   type Track,
@@ -154,7 +155,15 @@ export type EditAction =
   /** Removes a track and every clip on it. */
   | { type: "removeTrack"; trackId: string }
   /** Image editor: a layer up or down (a track to its new place, counted from the top). */
-  | { type: "moveTrack"; trackId: string; to: number }
+  /** `group`: the layer group it joins there (null: none); when absent, the one around where it lands, or its own while
+   * it stays at that group's edge. */
+  | { type: "moveTrack"; trackId: string; to: number; group?: string | null }
+  /** Image editor: these layers into a new group, side by side where the top one was. */
+  | { type: "groupLayers"; trackIds: string[]; groupId: string; name: string }
+  | { type: "ungroup"; groupId: string }
+  | { type: "updateGroup"; groupId: string; patch: Partial<Omit<LayerGroup, "id">> }
+  /** Several tracks at once, one undo step (a group's eye and lock). */
+  | { type: "updateTracks"; trackIds: string[]; patch: Partial<Pick<Track, "locked" | "hidden">> }
   /** Image editor: the picture's size (pixels) or background colour (#rrggbb). */
   | { type: "setImage"; patch: Partial<NonNullable<Project["image"]>> }
   /** Magnet on: the track's clips close up and stay back to back. */
@@ -374,6 +383,12 @@ export function applyEdit(p: Project, action: EditAction): Project {
   return next.image ? asLayers(next) : next;
 }
 
+/** Groups that still have layers (none left: the list goes when empty). */
+function withoutEmptyGroups(p: Project): Project {
+  const groups = p.groups?.filter((g) => p.tracks.some((t) => t.group === g.id));
+  return { ...p, groups: groups?.length ? groups : undefined };
+}
+
 /**
  * An image's rule (Image editor): every picture, text or shape is a layer, i.e. alone on its track, from the start. A
  * second clip on a track gets a track of its own just above it.
@@ -386,7 +401,8 @@ export function asLayers(p: Project): Project {
     const [first, ...extra] = p.clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
     for (const c of extra.reverse()) {
       const id = `track-${crypto.randomUUID().slice(0, 8)}`;
-      tracks.push({ id, name: "Layer" });
+      // A copy stays in its layer's group, just above it.
+      tracks.push({ id, name: "Layer", group: track.group });
       clips.push({ ...c, trackId: id, start: 0 });
     }
     tracks.push(track);
@@ -776,9 +792,35 @@ function edit(p: Project, action: EditAction): Project {
       const track = p.tracks.find((t) => t.id === action.trackId);
       if (!track) return p;
       const tracks = p.tracks.filter((t) => t !== track);
-      tracks.splice(clamp(Math.round(action.to), 0, tracks.length), 0, track);
-      return { ...p, tracks };
+      const to = clamp(Math.round(action.to), 0, tracks.length);
+      // Between two layers of one group: in it (its layers stay together); at its own group's edge: still in it.
+      const [above, below] = [tracks[to - 1]?.group, tracks[to]?.group];
+      const group = action.group !== undefined ? action.group : above && above === below ? above : track.group && (above === track.group || below === track.group) ? track.group : null;
+      tracks.splice(to, 0, { ...track, group: group ?? undefined });
+      return withoutEmptyGroups({ ...p, tracks });
     }
+
+    case "groupLayers": {
+      const members = p.tracks.filter((t) => action.trackIds.includes(t.id));
+      if (members.length === 0) return p;
+      const at = p.tracks.indexOf(members[0]);
+      const rest = p.tracks.filter((t) => !members.includes(t));
+      // Where the top one was: after the others that were above it.
+      let before = p.tracks.slice(0, at).filter((t) => !members.includes(t)).length;
+      // Not inside another group (groups don't nest): just below it.
+      while (rest[before - 1]?.group && rest[before - 1].group === rest[before]?.group) before++;
+      rest.splice(before, 0, ...members.map((t) => ({ ...t, group: action.groupId })));
+      return withoutEmptyGroups({ ...p, tracks: rest, groups: [...(p.groups ?? []), { id: action.groupId, name: action.name }] });
+    }
+
+    case "ungroup":
+      return withoutEmptyGroups({ ...p, tracks: p.tracks.map((t) => (t.group === action.groupId ? { ...t, group: undefined } : t)) });
+
+    case "updateGroup":
+      return { ...p, groups: p.groups?.map((g) => (g.id === action.groupId ? { ...g, ...action.patch } : g)) };
+
+    case "updateTracks":
+      return { ...p, tracks: p.tracks.map((t) => (action.trackIds.includes(t.id) ? { ...t, ...action.patch } : t)) };
 
     case "removeTrack":
       if (!p.tracks.some((t) => t.id === action.trackId)) return p;

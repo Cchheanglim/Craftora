@@ -267,6 +267,44 @@
   color: var(--text);
 }
 
+/* A group: its folder row, then its layers set in under it; folded away while it's closed. */
+.layers-panel__row.is-grouped {
+  padding-left: 22px;
+}
+
+.layers-panel__row[hidden] {
+  display: none;
+}
+
+.layers-panel__group-icon {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 40px;
+  height: 26px;
+  flex-shrink: 0;
+  color: var(--text-2);
+}
+
+.layers-panel__fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.layers-panel__fold:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .layers-panel__eye-placeholder {
   width: 24px;
   height: 24px;

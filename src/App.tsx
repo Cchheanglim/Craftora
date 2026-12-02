@@ -474,6 +474,15 @@ export default function App() {
   // A message belongs to the page it came from: leaving the page clears it (an editor error stayed on Home forever).
   useEffect(() => setError(null), [view]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Image editor: every layer picked with Ctrl or Shift in Layers, or a group's (the picked one among them); empty for one.
+  const [layerPicks, setLayerPicks] = useState<string[]>([]);
+  useEffect(() => {
+    if (layerPicks.length && !(selectedId && layerPicks.includes(selectedId))) setLayerPicks([]);
+  }, [selectedId, layerPicks]);
+  const pickLayers = (ids: string[], main = ids[0]) => {
+    setSelectedId(main ?? null);
+    setLayerPicks(ids.length > 1 ? ids : []);
+  };
   /** Image editor: the layer id whose mask is being edited (null = editing the layer's pixels). */
   const [maskEdit, setMaskEdit] = useState<string | null>(null);
   /** Image editor: the layer id whose mask is shown alone on the stage. */
@@ -2640,6 +2649,7 @@ export default function App() {
     if (ctrl && key === "d") return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
     if (ctrl && imageMode && key === "j") return (e.preventDefault(), duplicate());
+    if (ctrl && imageMode && key === "g") return (e.preventDefault(), e.shiftKey ? ungroupLayers() : groupLayers());
     if (ctrl && imageMode && (key === "]" || key === "[") && selected) {
       e.preventDefault();
       // Past the next layer up or down (empty tracks between layers don't count), as the Layers panel's drag does.
@@ -3106,6 +3116,18 @@ export default function App() {
     if (next) api.edit({ type: "moveTrack", trackId: clip.trackId, to: project.tracks.indexOf(next.track) });
   };
   const picked = selected ? layerName(selected, project) : "";
+  const pickedGroup = selected ? project.tracks.find((t) => t.id === selected.trackId)?.group : undefined;
+  /** Ctrl G: the picked layers into a new group ("Group 1", "Group 2"…), all still picked. */
+  const groupLayers = () => {
+    const ids = layerPicks.length ? layerPicks : selectedId ? [selectedId] : [];
+    const trackIds = project.clips.filter((c) => ids.includes(c.id)).map((c) => c.trackId);
+    if (!trackIds.length) return;
+    const names = new Set(project.groups?.map((g) => g.name));
+    let n = 1;
+    while (names.has(`Group ${n}`)) n++;
+    api.edit({ type: "groupLayers", trackIds, groupId: crypto.randomUUID(), name: `Group ${n}` });
+  };
+  const ungroupLayers = () => pickedGroup && api.edit({ type: "ungroup", groupId: pickedGroup });
   const pictureCommands = (clip: Clip): Command[] => [
     { id: "cut", label: "Remove background", detail: "keeps the subject, clears the rest", icon: "scissors", group: picked, disabled: !cutOutOf(clip), run: () => (setCutRequest(clip.id), pickTab("background")) },
     { id: "colour", label: "Remove a colour", detail: "green or blue screen", icon: "eyedropper", group: picked, run: () => (imageMode ? setColourRange(true) : pickTab("background")) },
@@ -3150,6 +3172,8 @@ export default function App() {
                       : []),
                     { id: "maskdelete", label: "Delete layer mask", icon: "trash", group: picked, run: () => api.edit({ type: "setMask", clipId: selected.id, mask: null }) } satisfies Command,
                   ]),
+              { id: "group", label: "Group layers", keys: "Ctrl G", icon: "folder", group: picked, run: groupLayers },
+              { id: "ungroup", label: "Ungroup layers", keys: "Ctrl Shift G", icon: "folder", group: picked, disabled: !pickedGroup, run: ungroupLayers },
               { id: "up", label: "Move layer up", keys: "Ctrl ]", icon: "chevronUp", group: picked, run: () => moveLayer(-1) },
               { id: "down", label: "Move layer down", keys: "Ctrl [", icon: "chevronDown", group: picked, run: () => moveLayer(1) },
               { id: "delete", label: "Delete layer", keys: "Delete", icon: "trash", group: picked, run: remove },
@@ -3226,6 +3250,8 @@ export default function App() {
             menuItem("addphoto", "New photo layer…"),
             "sep",
             menuItem("dup", "Duplicate layer"),
+            menuItem("group", "Group layers"),
+            menuItem("ungroup", "Ungroup layers"),
             { id: "viacopy", label: "New layer via copy", keys: "Ctrl+J", disabled: !selection || !selected, run: () => runSelectionEdit("copy") },
             { id: "viacut", label: "New layer via cut", keys: "Ctrl+Shift+J", disabled: !selection || !selected, run: () => runSelectionEdit("cut") },
             menuItem("layerstyle", "Layer style…"),
@@ -3857,12 +3883,16 @@ export default function App() {
                 api={api}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
+                picks={layerPicks}
+                onPick={pickLayers}
                 maskEdit={maskEdit}
                 onMaskEdit={setMaskEdit}
                 maskView={maskView}
                 onMaskView={setMaskView}
                 menu={[
                   menuItem("dup", "Duplicate layer"),
+                  menuItem("group", "Group layers"),
+                  menuItem("ungroup", "Ungroup layers"),
                   menuItem("layerstyle", "Layer style…"),
                   menuItem("up", "Bring forward"),
                   menuItem("down", "Send backward"),
