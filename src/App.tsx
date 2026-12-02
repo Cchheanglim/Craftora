@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import type { ExportSettings, Job, MediaSource } from "./types";
+import type { Caption, ExportSettings, Job, MediaSource } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
   engineStatus,
@@ -123,6 +123,7 @@ import {
   type MediaItem,
   type Project,
   withImported,
+  withOrigin,
 } from "./project/model";
 import { cropInPlace, layerBox } from "./project/layerBox";
 import { Toolbar } from "./components/Toolbar";
@@ -671,6 +672,8 @@ export default function App() {
     });
   }, []);
   useEffect(() => changeLibrary((entries) => withImported(entries, project.media, LIBRARY_LIMIT)), [project.media, changeLibrary]);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
   const updates = useUpdates();
 
   useEffect(() => {
@@ -883,7 +886,9 @@ export default function App() {
         const kind = source.streams.some((s) => s.kind === "video") ? "a video" : "a sound";
         throw new Error(`“${source.title}” is ${kind}: the Image editor only takes pictures. Open or start a video project to use it.`);
       }
-      const item = mediaFromSource(source);
+      // A link's download added again (Media library, Downloads) keeps where it came from; its captions are read again below.
+      const link = source.local && !source.link ? libraryRef.current.find((e) => e.path === source.url)?.link : undefined;
+      const item = mediaFromSource(link ? { ...source, link } : source);
       // The quality picked when fetching.
       if (format && item.hasVideo) item.videoFormat = format;
       else if (format) item.audioFormat = format;
@@ -936,7 +941,7 @@ export default function App() {
             const current = projectRef.current.media.find((x) => x.id === m.id);
             if (!current) return;
             const next = {
-              ...fresh,
+              ...withOrigin(fresh, current.source),
               duration: current.source.duration,
               thumbnail: current.source.thumbnail || fresh.thumbnail,
               peaks: current.source.peaks,
@@ -1007,9 +1012,27 @@ export default function App() {
       const track = m.source.captions;
       if (!track || m.captions || captionsTried.current.has(m.id)) continue;
       captionsTried.current.add(m.id);
-      loadCaptions(track.url, m.source.url)
+      loadCaptions(track.url, m.source.link ?? m.source.url)
         .then((lines) => {
           if (lines.length) api.refreshMedia(m.id, { captions: { label: track.label, lines } });
+        })
+        .catch(() => {});
+    }
+  }, [project.media, api]);
+
+  // A link's download added again (Media library, Downloads) knows only its link: the website's captions are read from
+  // it once more. Offline, it just stays without them (Captions from the website reads the link again when picked).
+  const originsRead = useRef(new Set<string>());
+  useEffect(() => {
+    if (!inDesktopApp) return;
+    for (const m of project.media) {
+      const { link } = m.source;
+      if (!m.source.local || !link || m.source.captionTracks || originsRead.current.has(m.id)) continue;
+      originsRead.current.add(m.id);
+      fetchMedia(link)
+        .then((fresh) => {
+          const now = projectRef.current.media.find((x) => x.id === m.id)?.source;
+          if (now) api.refreshMedia(m.id, { source: { ...now, captions: fresh.captions, captionTracks: fresh.captionTracks ?? [], uploader: now.uploader || fresh.uploader } });
         })
         .catch(() => {});
     }
@@ -1425,7 +1448,8 @@ export default function App() {
             const duration = item.source.live || !item.source.duration ? local.duration : item.source.duration;
             // The picture kept for the link (or picked by the user) stays.
             const thumbnail = item.source.thumbnail?.startsWith("data:") ? item.source.thumbnail : local.thumbnail;
-            api.refreshMedia(item.id, { source: { ...local, duration, thumbnail }, missing: false, ...(rename && item.id === mediaId ? { name: rename } : {}) });
+            // Still a link's video, now on this PC: its link and the website's captions stay.
+            api.refreshMedia(item.id, { source: { ...withOrigin(local, item.source), duration, thumbnail }, missing: false, ...(rename && item.id === mediaId ? { name: rename } : {}) });
             prepare(item.id, local);
           }
         })
@@ -1622,7 +1646,7 @@ export default function App() {
           // As it is now: the export quality may have been changed while the link was read.
           const current = projectRef.current.media.find((m) => m.id === item.id) ?? item;
           const videoFormat = sameFormat(current.videoFormat, current.source, fresh);
-          api.refreshMedia(item.id, { source: { ...fresh, duration: source.duration, thumbnail, ...wave }, missing: false, videoFormat });
+          api.refreshMedia(item.id, { source: { ...withOrigin(fresh, source), duration: source.duration, thumbnail, ...wave }, missing: false, videoFormat });
           prepare(item.id, fresh);
         })
         .catch(() => {
@@ -1650,7 +1674,7 @@ export default function App() {
     if (!path) return;
     try {
       const fresh = await openLocal(path);
-      api.refreshMedia(item.id, { source: { ...fresh, duration: item.source.duration }, missing: false });
+      api.refreshMedia(item.id, { source: { ...withOrigin(fresh, item.source), duration: item.source.duration }, missing: false });
       prepare(item.id, fresh);
     } catch (err) {
       setError(`Couldn't open that file: ${errorText(err)}`);
@@ -2033,12 +2057,25 @@ export default function App() {
       return;
     }
     try {
-      const lines = await loadCaptions(track.url, target.source.url);
+      const { link } = target.source;
+      let url = track.url;
+      let lines: Caption[];
+      try {
+        lines = await loadCaptions(url, link ?? target.source.url);
+      } catch (err) {
+        // A downloaded link's caption addresses can have run out since: the link is read again for new ones, once.
+        const fresh = link ? await fetchMedia(link) : undefined;
+        const again = fresh?.captionTracks?.find((t) => t.label === track.label);
+        if (!fresh || !again) throw err;
+        api.refreshMedia(target.id, { source: { ...target.source, captions: fresh.captions, captionTracks: fresh.captionTracks } });
+        url = again.url;
+        lines = await loadCaptions(url, link!);
+      }
       if (!lines.length) {
         setError(`“${track.label}” has no lines in it. Try another track.`);
         return;
       }
-      api.refreshMedia(target.id, { captions: { label: track.label, lines, url: track.url } });
+      api.refreshMedia(target.id, { captions: { label: track.label, lines, url } });
     } catch (err) {
       setError(errorText(err));
     }
@@ -2439,13 +2476,15 @@ export default function App() {
         ? source.media.filter((m) => !m.source.local && !m.source.live && !copies.some((j) => j.record!.mediaId === m.id) && plan.spec.media.some((s) => s.id === m.id))
         : [];
     // One download per video: one already queued is reused, and the same link added twice (same quality) shares one.
+    // (By link only while it's still to finish: a finished one has already handed its file to the media it was for.)
     const sharing = new Map<string, string>();
+    const sameLink = (j: Job, m: MediaItem) => j.status !== "finished" && j.prefetch?.url === m.source.url && j.prefetch.format === wholeFormat(m);
     const after = [
       ...copies.map((j) => j.id),
       ...links.flatMap((m) => {
         const same = `${m.source.url}\n${wholeFormat(m)}`;
         const id =
-          queue.jobs.find((j) => j.prefetch && j.status !== "failed" && (j.prefetch.mediaId === m.id || (j.prefetch.url === m.source.url && j.prefetch.format === wholeFormat(m))))?.id ??
+          queue.jobs.find((j) => j.prefetch && j.status !== "failed" && (j.prefetch.mediaId === m.id || sameLink(j, m)))?.id ??
           sharing.get(same) ??
           downloadForEditing(m, true);
         if (id) sharing.set(same, id);

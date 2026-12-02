@@ -131,6 +131,8 @@ export interface LibraryEntry {
   sfx?: boolean;
   /** A small JPEG data URL, when one was made. */
   thumbnail?: string;
+  /** Downloaded from this link: added again (here or from Downloads), the file keeps it (`MediaSource.link`). */
+  link?: string;
   addedAt: number;
   /** Starred: shown under "Saved", and never dropped to make room. */
   saved?: boolean;

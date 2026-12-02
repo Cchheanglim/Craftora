@@ -694,3 +694,21 @@ test("a voice-over take goes on a free sound track below the main one, else on a
   p = applyEdit(p, { type: "addClip", clipId: "take", mediaId: music.id, at: 10 });
   expect(p.clips.find((c) => c.id === "take")!.trackId).toBe(below);
 });
+
+test("a link's download keeps where it came from: the link, who posted it and the website's captions", async () => {
+  const { withOrigin, withImported } = await import("../src/project/model");
+  const tracks = [{ url: "https://example.com/subs.en.vtt", label: "English", language: "English" }] as MediaSource["captionTracks"];
+  const link: MediaSource = { ...source("video"), url: "https://example.com/watch?v=1", local: false, uploader: "Some channel", captions: { url: "https://example.com/subs.en.vtt", label: "English" }, captionTracks: tracks };
+  const file: MediaSource = { ...source("video"), url: String.raw`C:\Downloads\video.mp4` };
+  const downloaded = withOrigin(file, link);
+  expect(downloaded).toMatchObject({ url: String.raw`C:\Downloads\video.mp4`, local: true, link: "https://example.com/watch?v=1", uploader: "Some channel", captionTracks: tracks });
+  // Opened again after a restart (or pointed to after a move): still that link's.
+  expect(withOrigin({ ...file }, downloaded).link).toBe("https://example.com/watch?v=1");
+  // A file from this PC stays one, and a link fetched again stays a link.
+  expect(withOrigin(file, source("video")).link).toBeUndefined();
+  expect(withOrigin(link, link)).toBe(link);
+  // The Media library remembers the link, so the file added again from it (or from Downloads) keeps it.
+  const entries = withImported([], [mediaFromSource(downloaded)], 5, 1);
+  expect(entries[0]).toMatchObject({ path: String.raw`C:\Downloads\video.mp4`, link: "https://example.com/watch?v=1" });
+  expect(withImported([{ ...entries[0], link: undefined }], [mediaFromSource(downloaded)], 5, 2)[0].link).toBe("https://example.com/watch?v=1");
+});
