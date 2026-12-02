@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { ADJUSTMENTS, EFFECT_SETTINGS, adjustMin, LOOKS, PICTURE_EFFECTS, TIME_EFFECTS, blockLabel, lookFilter, type FxItem } from "../project/effects";
+import { ADJUSTMENTS, EFFECT_SETTINGS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES } from "../project/shapes";
 import { Icon } from "./Icon";
@@ -94,6 +94,10 @@ export function FxPanel({
   still?: boolean;
 }) {
   const [frame, setFrame] = useState<string>();
+  /** The Image editor's Effects tab: which presets show (Simple, Fx, B&W). */
+  const [presetTab, setPresetTab] = useState<PresetTab>("simple");
+  // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.
+  const presetDefs = useMemo(() => stepDefs(PRESET_TABS.flatMap((t) => t.looks.flatMap((id) => lookSteps(id)))), []);
   const [queries, setQueries] = useState<Record<FxTab, string>>({
     filters: "",
     effects: "",
@@ -105,7 +109,9 @@ export function FxPanel({
   const setQuery = (value: string) => setQueries((prev) => ({ ...prev, [tab]: value }));
   const matches = (label: string, id: string) => !query || label.toLowerCase().includes(query) || id.toLowerCase().includes(query);
   const showAdjust = !still && matches("Adjust layer", "layer");
-  const looks = LOOKS.filter((look) => matches(look.label, look.id));
+  // Filters: the presets are only in the Image editor's Effects tab.
+  const looks = LOOKS.filter((look) => !("preset" in look) && matches(look.label, look.id));
+  const presets = (PRESET_TABS.find((t) => t.id === presetTab)?.looks ?? []).map((id) => LOOKS.find((l) => l.id === id)!).filter((look) => matches(look.label, look.id));
   const stillEffects = PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id) && matches(e.label, e.id));
   const cameraEffects = PICTURE_EFFECTS.filter((e) => e.category === "camera" && matches(e.label, e.id));
   const styleEffects = PICTURE_EFFECTS.filter((e) => e.category === "style" && matches(e.label, e.id));
@@ -123,7 +129,8 @@ export function FxPanel({
 
   // Grab one small frame when Filters is opened and when the playhead settles; never while playing.
   useEffect(() => {
-    if (tab !== "filters") {
+    // The presets in the Image editor's Effects tab show the photo too.
+    if (tab !== "filters" && !(still && tab === "effects")) {
       shownRef.current = false;
       return;
     }
@@ -399,11 +406,31 @@ export function FxPanel({
         </>
       )}
       {tab === "effects" && still && (
-        // A picture is one moment: only the effects that don't move.
         <>
+          <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />
+          <div className="segmented fx-panel__presets" role="group" aria-label="Kind of effect">
+            {PRESET_TABS.map((t) => (
+              <button key={t.id} type="button" aria-pressed={t.id === presetTab} onClick={() => setPresetTab(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
           {searchBox}
-          {stillEffects.length ? (
-            <div className="fx__grid">{stillEffects.map((effect) => tile({ kind: "effect", id: effect.id }, effect.label))}</div>
+          {presetTab === "simple" || presets.length || (presetTab === "fx" && stillEffects.length) ? (
+            <div className="fx__grid">
+              {/* Takes the picked layer's look off. */}
+              {presetTab === "simple" && !query && (
+                <button type="button" className="fx-tile is-filter" aria-pressed={!block?.look} onClick={() => block?.look && onBlockChange?.({ look: undefined, lookAmount: undefined })}>
+                  <span className="fx-tile__stage">
+                    <img src={frame || "/craftora.svg"} className={frame ? "is-frame" : undefined} alt="" draggable={false} />
+                  </span>
+                  <span className="fx-tile__name">None</span>
+                </button>
+              )}
+              {presets.map((look) => tile({ kind: "filter", id: look.id }, look.label, lookFilter(look.id)))}
+              {/* A picture is one moment: only the effects that don't move. */}
+              {presetTab === "fx" && stillEffects.map((effect) => tile({ kind: "effect", id: effect.id }, effect.label))}
+            </div>
           ) : (
             <p className="fx-panel__hint">No effects match</p>
           )}

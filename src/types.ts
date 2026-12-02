@@ -21,6 +21,11 @@ export interface StreamOption {
 export interface MediaSource {
   /** The link, or the absolute path for files on this PC. */
   url: string;
+  /**
+   * A file on this PC downloaded from a link (or recorded from one): that link. Where it came from, kept apart from where
+   * it is (`url`), so the website's captions still work (model.ts `withOrigin`).
+   */
+  link?: string;
   title: string;
   uploader: string;
   /** Length in seconds. */

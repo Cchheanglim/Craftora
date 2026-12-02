@@ -8,7 +8,9 @@
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line);
   position: relative;
-  z-index: 2;
+  /* Over everything in the page (up to 20: timeline, layers), so its menus aren't crossed by a media card's length or
+     buttons (2, later in the page, drew over the menu); under pop-ups and right-click menus (40 and up). */
+  z-index: 30;
 }
 
 .toolbar__brand {

@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
@@ -339,6 +339,7 @@ export function TimelineEditor({
   // How far the lanes are scrolled, in 256 px steps (each draws the clips again): long video clips draw only the frames
   // near the view.
   const [scrollX, setScrollX] = useState(0);
+  const view = useMemo(() => ({ x: scrollX, width: viewWidth }), [scrollX, viewWidth]);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -861,9 +862,9 @@ export function TimelineEditor({
                         pps={pps}
                         cellHeight={rowPx - 10 - LABEL_PX - waveBand}
                         duration={media.source.image ? 0 : media.source.duration}
-                        url={media.source.image || media.source.live || media.source.previewProxy || media.source.previewHls ? undefined : media.source.previewUrl}
-                        from={scrollX - viewWidth - start * pps}
-                        to={scrollX + 2 * viewWidth - start * pps}
+                        url={media.source.image || media.source.live || media.source.previewProxy ? undefined : media.source.previewUrl}
+                        hls={media.source.previewHls}
+                        left={start * pps}
                       />
                       )}
                       {clip.fadeIn > 0 && <span className="tl__fade is-in" style={{ width: clip.fadeIn * pps }} aria-hidden="true" />}
@@ -985,11 +986,13 @@ export function TimelineEditor({
             </div>
           )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording, scrollX, viewWidth],
+    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording],
   );
 
   return (
-    <section ref={sectionRef} className={scrubbing ? "tl is-scrubbing" : "tl"} aria-label="Timeline">
+    <section ref={sectionRef} className="tl" aria-label="Timeline">
+      {/* Over the whole window (a portal: the glass theme's blur would hold a fixed layer inside the timeline). */}
+      {scrubbing && createPortal(<div className="tl__scrub-cursor" aria-hidden="true" />, document.body)}
       <div className="tl__toolbar" role="toolbar" aria-label="Timeline tools">
         <button type="button" className="btn btn--icon" aria-label="Undo" title="Undo (Ctrl+Z)" onClick={api.undo} disabled={!api.canUndo}>
           <Icon name="undo" />
@@ -1294,6 +1297,7 @@ export function TimelineEditor({
             </div>
 
             <div className="tl__lanes">
+            <TimelineView.Provider value={view}>
             {ghost?.newTrack &&
               (() => {
                 const dragged = project.clips.find((c) => c.id === ghost.clipId);
@@ -1306,6 +1310,7 @@ export function TimelineEditor({
                 );
               })()}
             {lanes}
+            </TimelineView.Provider>
             {/* Not a real track yet: no laneRefs entry, takes no drops. */}
             {recording?.trackId === null && (
               <div className="tl__lane is-recording" style={{ height: ROW_PX.m }}>
@@ -1461,10 +1466,15 @@ const CELL_STEPS = [0.125, 0.25, 0.5, 1, 2, 5, 10, 15, 30];
  * A video clip's frames along it: as many as fit at their own shape, each the frame of the moment it sits over (so
  * trimmed, slowed or reversed clips show the right ones), drawn only from `from` to `to` (px into the clip: the view and
  * a view either side). Zoomed out they come from the filmstrip, set once as a CSS variable; zoomed in past it, each cell
- * gets the frame at its own time (`url`: the video it's read from, none for streams), showing the filmstrip's until it's
+ * gets the frame at its own time (`url`: the video it's read from, `hls` when a stream playlist), showing the filmstrip's until it's
  * made. `duration` 0: a still picture.
  */
-const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, from, to }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; from: number; to: number }) {
+/** The lanes' scroll (in 256 px steps) and width: only the frames (`ClipFrames`) redraw as they scroll, not every clip. */
+const TimelineView = createContext({ x: 0, width: 0 });
+
+const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, hls, left }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; hls?: boolean; left: number }) {
+  const view = useContext(TimelineView);
+  const [from, to] = [view.x - view.width - left, view.x + 2 * view.width - left];
   const [, setMade] = useState(0);
   const inView = useRef(new Set<string>());
   const alive = useRef(true);
@@ -1492,7 +1502,7 @@ const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, dura
     const rank = (j: number) => (j * cell < from + third ? 2 : j * cell > to - third ? 1 : 0);
     for (const j of missing) {
       const t = ownTime(j);
-      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1));
+      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1), hls);
     }
   });
   const size = `${strip.frames * cell}px 100%`;

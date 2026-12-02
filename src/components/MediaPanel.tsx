@@ -104,7 +104,9 @@ export function MediaPanel({
           : captioning[item.id]
             ? captioning[item.id]
             : item.source.local
-              ? "this PC"
+              ? item.source.link
+                ? "link, downloaded"
+                : "this PC"
               : "link";
     return item.source.live ? `recording live · ${state}` : state;
   };

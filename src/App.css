@@ -164,7 +164,8 @@
 .app__drop {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  /* Over the top bar too (Toolbar.css: 30). */
+  z-index: 35;
   display: grid;
   place-items: center;
   background: rgb(18 18 19 / 0.82);

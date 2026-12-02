@@ -2421,11 +2421,27 @@ mod tests {
     #[test]
     #[ignore = "exports with FFmpeg for a minute or more"]
     fn exports_a_long_timeline_in_parts_like_one_pass() {
-        let n: usize = std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(96);
-        let dir = std::env::temp_dir().join(format!("craftora-parts-{}", std::process::id()));
+        parts_like_one_pass(std::env::var("CRAFTORA_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(96), false);
+    }
+
+    /// The same in HDR (60 clips: 2 parts): the joined parts keep HDR10's tags (`hvc1`, PQ, BT.2020).
+    /// `cargo test --lib hdr_in_parts -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for a minute or more"]
+    fn exports_hdr_in_parts_like_one_pass() {
+        parts_like_one_pass(60, true);
+    }
+
+    fn parts_like_one_pass(n: usize, hdr: bool) {
+        let dir = std::env::temp_dir().join(format!("craftora-parts-{}-{hdr}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
-        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=20 -f lavfi -i sine=f=440:d=20 -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest clip.mp4"), &dir);
+        if hdr {
+            // An HLG video, as a phone films it (exports_hdr_videos_as_hdr10's recipe).
+            run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=20 -f lavfi -i sine=f=440:d=20 -vf format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=arib-std-b67:m=bt2020nc:r=tv:npl=203,format=yuv420p10le -c:v libx265 -preset ultrafast -x265-params log-level=error -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -c:a aac -shortest clip.mp4"), &dir);
+        } else {
+            run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=20 -f lavfi -i sine=f=440:d=20 -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest clip.mp4"), &dir);
+        }
         // Half-second clips from all over the file, a crossfade into every 4th, and a caption over every 3 clips.
         let mut clips: Vec<String> = (0..n)
             .map(|i| {
@@ -2436,11 +2452,11 @@ mod tests {
             .collect();
         clips.extend((0..n / 3).map(|i| format!(r##"{{"role":"text","layer":5,"start":{},"in":0,"out":1.5,"text":"Line {i}","color":"#ffffff"}}"##, i as f64 * 1.5)));
         let spec: RenderSpec = serde_json::from_str(&format!(
-            r#"{{"id":"t","media":[],"clips":[{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#,
+            r#"{{"id":"t","media":[],"clips":[{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x","hdr":{hdr}}}"#,
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2459,6 +2475,11 @@ mod tests {
         let counted = count("parts.mp4");
         eprintln!("parts: {counted}");
         assert!(counted.contains(&format!("video,{total:.6},{}", export_frames(total, 30))) || counted.contains(&format!(",{}", export_frames(total, 30))), "{counted}");
+        if hdr {
+            let tags = run_bundled("ffprobe", &args("-v error -select_streams v:0 -show_entries stream=codec_name,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space -of csv=p=0 parts.mp4"), &dir);
+            eprintln!("joined HDR parts: {}", tags.trim());
+            assert_eq!(tags.trim(), "hevc,Main 10,hvc1,yuv420p10le,bt2020nc,smpte2084,bt2020");
+        }
 
         if n <= 96 {
             let clock = std::time::Instant::now();
@@ -2467,7 +2488,7 @@ mod tests {
             let mut pass: Vec<String> = args("-y -v error");
             pass.extend(one.inputs);
             pass.extend(args("-/filter_complex graph.txt -map [outv]"));
-            pass.extend(Encoder::Software.args(super::Quality::Fast));
+            pass.extend(if hdr { video_codec(&spec, Encoder::Software) } else { Encoder::Software.args(super::Quality::Fast) });
             pass.extend(args(&format!("-r 30 -map [{}] -c:a aac -b:a 192k -t {} one.mp4", one.sound.unwrap(), secs(total))));
             run_bundled("ffmpeg", &pass, &dir);
             eprintln!("one pass: {:.1} s; {}", clock.elapsed().as_secs_f64(), count("one.mp4"));

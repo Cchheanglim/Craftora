@@ -232,10 +232,12 @@ function drawStrip(previewUrl: string, duration: number, hls?: boolean, partly?:
  */
 const cellFrames = new Map<string, string>();
 /** Waiting. `rank` 0 is in view (made first), then further out; `wanted` is asked when its turn comes. */
-const cellAsks = new Map<string, { url: string; time: number; rank: number; wanted: () => boolean; ready: () => void }>();
+const cellAsks = new Map<string, { url: string; time: number; rank: number; hls: boolean; wanted: () => boolean; ready: () => void }>();
 /** Counts new asks, so a run plans again when the view moves. */
 let cellAsked = 0;
 let cellPlayer: HTMLVideoElement | undefined;
+/** Stops hls.js when the player is a stream playlist's. */
+let cellStop: (() => void) | undefined;
 let cellBusy = false;
 let cellIdle = 0;
 /**
@@ -248,12 +250,24 @@ export function cellFrame(url: string, time: number): string | undefined {
   return cellFrames.get(`${url}@${time}`);
 }
 
-export function askCellFrame(url: string, time: number, rank: number, wanted: () => boolean, ready: () => void) {
+/** `hls`: `url` is a stream playlist (played through hls.js, like its filmstrip). */
+export function askCellFrame(url: string, time: number, rank: number, wanted: () => boolean, ready: () => void, hls = false) {
   const key = `${url}@${time}`;
   if (cellFrames.has(key)) return;
-  if (!cellAsks.has(key)) cellAsked++;
-  cellAsks.set(key, { url, time, rank, wanted, ready });
-  void runCellFrames();
+  const fresh = !cellAsks.has(key);
+  if (fresh) cellAsked++;
+  cellAsks.set(key, { url, time, rank, hls, wanted, ready });
+  if (fresh) runSoon();
+}
+
+let cellSoon = 0;
+/**
+ * Made once the asks stop for a moment: zooming or scrolling asks for new cells every frame, and making them meanwhile
+ * (each saved as a JPEG on the page's thread) made the zoom stutter.
+ */
+function runSoon() {
+  window.clearTimeout(cellSoon);
+  cellSoon = window.setTimeout(() => void runCellFrames(), 150);
 }
 
 // One player for all of them, one frame at a time: it runs beside the preview, which mustn't stutter.
@@ -264,23 +278,20 @@ async function runCellFrames() {
   if (!newest) {
     // Let go of the file a little after the last one (scrolling on soon reuses it).
     window.clearTimeout(cellIdle);
-    cellIdle = window.setTimeout(() => {
-      cellPlayer?.removeAttribute("src");
-      cellPlayer?.load();
-      cellPlayer = undefined;
-    }, 5000);
+    cellIdle = window.setTimeout(releaseCellPlayer, 5000);
     return;
   }
   cellBusy = true;
   window.clearTimeout(cellIdle);
   const plan = [...cellAsks.entries()].filter(([, a]) => a.url === newest.url).sort(([, a], [, b]) => a.rank - b.rank || a.time - b.time);
   const planned = cellAsked;
-  const video = await openCellPlayer(newest.url);
+  const video = await openCellPlayer(newest.url, newest.hls, plan[0]?.[1].time ?? 0);
   for (const [key, ask] of plan) {
     if (cellAsked !== planned) break;
     cellAsks.delete(key);
     if (!ask.wanted() || cellFrames.has(key)) continue;
-    const canvas = video && (await frameAt(video, ask.time));
+    // A stream only seeks: playing on at 16x outruns the parts it has loaded.
+    const canvas = video && (await frameAt(video, ask.time, ask.hls ? 0 : PLAY_ON));
     cellFrames.set(key, "");
     if (!canvas) {
       if (ask.wanted()) ask.ready();
@@ -305,13 +316,23 @@ async function runCellFrames() {
     }
   }
   cellBusy = false;
-  void runCellFrames();
+  // Stopped for new asks (the view moved): once it settles; else straight on with what's left.
+  if (cellAsked !== planned) runSoon();
+  else void runCellFrames();
 }
 
-function openCellPlayer(url: string): Promise<HTMLVideoElement | undefined> {
-  if (cellPlayer?.dataset.url === url && cellPlayer.readyState >= 1) return Promise.resolve(cellPlayer);
+function releaseCellPlayer() {
+  cellStop?.();
+  cellStop = undefined;
   cellPlayer?.removeAttribute("src");
   cellPlayer?.load();
+  cellPlayer = undefined;
+}
+
+/** `start`: where a stream starts loading (its first frame asked for). */
+function openCellPlayer(url: string, hls: boolean, start: number): Promise<HTMLVideoElement | undefined> {
+  if (cellPlayer?.dataset.url === url && cellPlayer.readyState >= 1) return Promise.resolve(cellPlayer);
+  releaseCellPlayer();
   const video = document.createElement("video");
   cellPlayer = video;
   video.crossOrigin = "anonymous";
@@ -329,12 +350,14 @@ function openCellPlayer(url: string): Promise<HTMLVideoElement | undefined> {
     };
     video.onloadedmetadata = () => done(true);
     video.onerror = () => done(false);
-    video.src = url;
+    // A stream loads each part over the network: 8 s past each seek, so the next cells are there already.
+    if (hls) cellStop = playStream(video, url, FRAME_W, start, () => done(false), 8);
+    else video.src = url;
   });
 }
 
 /** Plays on or seeks to `time`, and draws that frame into a cell-sized canvas; undefined when it can't be read. */
-function frameAt(video: HTMLVideoElement, time: number): Promise<HTMLCanvasElement | undefined> {
+function frameAt(video: HTMLVideoElement, time: number, playOn: number): Promise<HTMLCanvasElement | undefined> {
   const target = Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05));
   return new Promise((resolve) => {
     let gone = false;
@@ -362,7 +385,7 @@ function frameAt(video: HTMLVideoElement, time: number): Promise<HTMLCanvasEleme
     };
     video.onerror = () => done();
     const ahead = target - video.currentTime;
-    if (ahead >= 0 && ahead <= PLAY_ON && !video.ended) {
+    if (ahead >= 0 && ahead <= playOn && !video.ended) {
       const watch = (_now: number, frame: VideoFrameCallbackMetadata) => {
         if (gone) return;
         if (frame.mediaTime >= target - 0.02 || video.ended) grab();

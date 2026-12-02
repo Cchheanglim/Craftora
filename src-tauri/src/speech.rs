@@ -128,14 +128,43 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
     let url = format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file);
     let part = dir.join(format!("{}.part", model.file));
     let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
-    let (mut done, mut shown, mut hash) = (0u64, -1.0, Sha256::new());
-    // A dropped connection carries on from where it stopped (measured: one dropped during a 574 MB model).
-    for tries in 1.. {
-        let mut request = client.get(&url);
+    let mut shown = -1.0;
+    let (done, hash) = fetch_resuming(&client, &url, &mut file, model.bytes, Duration::from_secs(2), |done| {
+        let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
+        // The voice detector is too small to show.
+        if percent != shown && model.id != VAD.id {
+            shown = percent;
+            report(app, id, "model", percent);
+        }
+    })
+    .await?;
+    drop(file);
+    if done != model.bytes || hash != model.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err("The speech model didn't download properly. Try again.".into());
+    }
+    std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+    Ok(path)
+}
+
+/// Saves `url` (`bytes` long) into `file`: a connection that drops, or can't be made, carries on from where it stopped
+/// after `wait` (then twice that), 3 tries in all, so a moment without internet doesn't end it (measured: one dropped
+/// during a 574 MB model). `progress` gets the bytes saved so far. The bytes saved and their SHA-256.
+async fn fetch_resuming(client: &reqwest::Client, url: &str, file: &mut std::fs::File, bytes: u64, wait: Duration, mut progress: impl FnMut(u64)) -> Result<(u64, String), String> {
+    let (mut done, mut hash) = (0u64, Sha256::new());
+    for tries in 1..=3u32 {
+        if tries > 1 {
+            tokio::time::sleep(wait * (tries - 1)).await;
+        }
+        let mut request = client.get(url);
         if done > 0 {
             request = request.header(reqwest::header::RANGE, format!("bytes={done}-"));
         }
-        let mut response = request.send().await.map_err(|e| format!("Couldn't download the speech model: {e}"))?;
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            Err(_) if tries < 3 => continue,
+            Err(e) => return Err(format!("Couldn't download the speech model: {e}")),
+        };
         if !response.status().is_success() || (done > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT) {
             return Err(format!("Couldn't download the speech model: its server answered {}.", response.status()));
         }
@@ -147,32 +176,18 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
                 Err(e) => return Err(format!("The speech model stopped downloading: {e}")),
             };
             done += chunk.len() as u64;
-            if done > model.bytes {
+            if done > bytes {
                 break;
             }
             file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
             hash.update(&chunk);
-            let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
-            // The voice detector is too small to show.
-            if percent != shown && model.id != VAD.id {
-                shown = percent;
-                report(app, id, "model", percent);
-            }
+            progress(done);
         }
-        if done >= model.bytes {
-            break;
-        }
-        if tries == 3 {
-            return Err("The speech model stopped downloading. Try again.".into());
+        if done >= bytes {
+            return Ok((done, format!("{:x}", hash.finalize())));
         }
     }
-    drop(file);
-    if done != model.bytes || format!("{:x}", hash.finalize()) != model.sha256 {
-        let _ = std::fs::remove_file(&part);
-        return Err("The speech model didn't download properly. Try again.".into());
-    }
-    std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
-    Ok(path)
+    Err("The speech model stopped downloading. Try again.".into())
 }
 
 /// Makes captions from what's said in a video: `source` is a file opened in Craftora (`local`) or
@@ -1376,6 +1391,54 @@ fn lrc_time(tag: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model download that drops halfway, then can't connect once (the internet still down), carries on from where it
+    /// stopped and saves the whole file.
+    #[tokio::test]
+    async fn a_dropped_model_download_carries_on() {
+        use std::io::Read;
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
+        let served = body.clone();
+        let server = std::thread::spawn(move || {
+            let mut ranges = Vec::new();
+            for (n, stream) in listener.incoming().take(3).enumerate() {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 4096];
+                let len = stream.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..len]).to_lowercase();
+                let range = request.lines().find_map(|l| l.strip_prefix("range: bytes=")).map(|r| r.trim().trim_end_matches('-').parse::<usize>().unwrap());
+                ranges.push(range);
+                match n {
+                    // Half of it, then the connection drops.
+                    0 => {
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", served.len()).unwrap();
+                        stream.write_all(&served[..served.len() / 2]).unwrap();
+                    }
+                    // Still no internet: closed before any answer.
+                    1 => {}
+                    // Back: the rest.
+                    _ => {
+                        let from = range.unwrap();
+                        write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\n\r\n", served.len() - from, served.len() - 1, served.len()).unwrap();
+                        stream.write_all(&served[from..]).unwrap();
+                    }
+                }
+            }
+            ranges
+        });
+        let path = std::env::temp_dir().join(format!("craftora-resume-{}.bin", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        let (done, hash) = fetch_resuming(&reqwest::Client::new(), &url, &mut file, body.len() as u64, Duration::from_millis(10), |_| {}).await.unwrap();
+        drop(file);
+        let saved = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(done, body.len() as u64);
+        assert!(saved == body, "the saved file isn't the whole download");
+        assert_eq!(hash, format!("{:x}", Sha256::digest(&body)));
+        assert_eq!(server.join().unwrap(), [None, Some(body.len() / 2), Some(body.len() / 2)]);
+    }
 
     #[test]
     fn language_heard() {

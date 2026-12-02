@@ -1089,6 +1089,16 @@ export function silencesFromPeaks(media: MediaItem, start: number, end: number):
 
 
 /** Craftora's own working files (cut-outs and paint strokes in AppData), never shown in the Media library. */
+/**
+ * `fresh`, a file on this PC standing in for `old` (a link's download, or the file opened again): it keeps where `old`
+ * came from, the link, who posted it, its chapters and the website's captions. Only where the media is changes.
+ */
+export function withOrigin(fresh: MediaSource, old: MediaSource): MediaSource {
+  const link = old.local ? old.link : old.url;
+  if (!fresh.local || !link) return fresh;
+  return { ...fresh, link, uploader: old.uploader || fresh.uploader, chapters: fresh.chapters ?? old.chapters, captions: old.captions, captionTracks: old.captionTracks };
+}
+
 export const isWorkingFile = (path: string) => /com\.cchheanglim\.craftora[\\/]cutouts[\\/]/i.test(path);
 
 /**
@@ -1103,14 +1113,16 @@ export function withImported(entries: LibraryEntry[], media: MediaItem[], limit:
     if (!m.source.local || m.source.live || m.missing || isWorkingFile(path)) continue;
     const thumbnail = m.source.thumbnail?.startsWith("data:") ? m.source.thumbnail : undefined;
     const animated = m.source.animated;
+    const { link } = m.source;
     const at = next.findIndex((e) => e.path === path);
     if (at >= 0) {
       if (thumbnail && next[at].thumbnail !== thumbnail) [next[at], changed] = [{ ...next[at], thumbnail }, true];
       if (animated && !next[at].animated) [next[at], changed] = [{ ...next[at], animated }, true];
+      if (link && !next[at].link) [next[at], changed] = [{ ...next[at], link }, true];
       continue;
     }
     const kind = m.source.image ? "image" : m.hasVideo ? "video" : "audio";
-    next.unshift({ path, name: path.split(/[\\/]/).pop() ?? m.name, kind, duration: m.source.image ? 0 : m.source.duration, animated, thumbnail, addedAt: now });
+    next.unshift({ path, name: path.split(/[\\/]/).pop() ?? m.name, kind, duration: m.source.image ? 0 : m.source.duration, animated, thumbnail, link, addedAt: now });
     changed = true;
   }
   for (let i = next.length - 1; next.length > limit && i >= 0; i--) if (!next[i].saved) next.splice(i, 1);
