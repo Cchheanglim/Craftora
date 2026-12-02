@@ -9,7 +9,7 @@ import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
-import { filmstrip, type Strip } from "../lib/thumbnail";
+import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
 
@@ -335,6 +335,16 @@ export function TimelineEditor({
     observer.observe(el);
     measure();
     return () => observer.disconnect();
+  }, []);
+  // How far the lanes are scrolled, in 256 px steps (each draws the clips again): long video clips draw only the frames
+  // near the view.
+  const [scrollX, setScrollX] = useState(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => setScrollX(Math.floor(el.scrollLeft / 256) * 256);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
   }, []);
 
   // Zoomed all the way out, the whole edit fits however long it is (a 2-hour video too).
@@ -845,7 +855,16 @@ export function TimelineEditor({
                       }}
                     >
                       {strip && media && (
-                        <ClipFrames clip={clip} strip={strip} pps={pps} cellHeight={rowPx - 10 - LABEL_PX - waveBand} duration={media.source.image ? 0 : media.source.duration} />
+                        <ClipFrames
+                        clip={clip}
+                        strip={strip}
+                        pps={pps}
+                        cellHeight={rowPx - 10 - LABEL_PX - waveBand}
+                        duration={media.source.image ? 0 : media.source.duration}
+                        url={media.source.image || media.source.live || media.source.previewProxy || media.source.previewHls ? undefined : media.source.previewUrl}
+                        from={scrollX - viewWidth - start * pps}
+                        to={scrollX + 2 * viewWidth - start * pps}
+                      />
                       )}
                       {clip.fadeIn > 0 && <span className="tl__fade is-in" style={{ width: clip.fadeIn * pps }} aria-hidden="true" />}
                       {clip.fadeOut > 0 && <span className="tl__fade is-out" style={{ width: clip.fadeOut * pps }} aria-hidden="true" />}
@@ -966,7 +985,7 @@ export function TimelineEditor({
             </div>
           )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording],
+    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording, scrollX, viewWidth],
   );
 
   return (
@@ -1435,27 +1454,59 @@ function RecordingClip({ recording, pps }: { recording: NonNullable<TimelineEdit
   );
 }
 
+/** Media seconds a zoomed-in cell's own frame is rounded to, so scrolling back and zooming reuse frames already made. */
+const CELL_STEPS = [0.125, 0.25, 0.5, 1, 2, 5, 10, 15, 30];
+
 /**
- * A video clip's frames along it: as many as fit at their own shape, each the frame
- * of the moment it sits over (so trimmed, slowed or reversed clips show the right ones). The strip
- * is set once, as a CSS variable, not copied into every frame. `duration` 0: a still picture.
+ * A video clip's frames along it: as many as fit at their own shape, each the frame of the moment it sits over (so
+ * trimmed, slowed or reversed clips show the right ones), drawn only from `from` to `to` (px into the clip: the view and
+ * a view either side). Zoomed out they come from the filmstrip, set once as a CSS variable; zoomed in past it, each cell
+ * gets the frame at its own time (`url`: the video it's read from, none for streams), showing the filmstrip's until it's
+ * made. `duration` 0: a still picture.
  */
-const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number }) {
+const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, duration, url, from, to }: { clip: Clip; strip: Strip; pps: number; cellHeight: number; duration: number; url?: string; from: number; to: number }) {
+  const [, setMade] = useState(0);
+  const inView = useRef(new Set<string>());
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
   const cell = (Math.max(12, cellHeight) * 16) / 9;
-  const count = Math.min(200, Math.max(1, Math.ceil((clipLength(clip) * pps) / cell)));
-  // At most 200 frames: on a long clip zoomed in, each is wider (cropped top and bottom, not stretched) so they reach its end.
-  const w = Math.max(cell, (clipLength(clip) * pps) / count);
-  const frameAt = (j: number) => {
-    if (strip.frames === 1 || duration <= 0) return 0;
-    const t = Math.min(clip.start + ((j + 0.5) * w) / pps, clipEnd(clip));
-    return Math.min(strip.frames - 1, Math.max(0, Math.floor((mediaTimeAt(clip, t) / duration) * strip.frames)));
-  };
-  const size = w > cell ? `${strip.frames * w}px ${(w * 9) / 16}px` : `${strip.frames * cell}px 100%`;
+  const count = Math.max(1, Math.ceil((clipLength(clip) * pps) / cell));
+  const first = Math.max(0, Math.floor(from / cell));
+  const last = Math.min(count - 1, Math.ceil(to / cell));
+  const mediaAt = (j: number) => mediaTimeAt(clip, Math.min(clip.start + ((j + 0.5) * cell) / pps, clipEnd(clip)));
+  const stripFrame = (j: number) => (strip.frames === 1 || duration <= 0 ? 0 : Math.min(strip.frames - 1, Math.max(0, Math.floor((mediaAt(j) / duration) * strip.frames))));
+  // Own frames once a cell covers less than the filmstrip's frames apart.
+  const span = (cell / pps) * clip.speed;
+  const step = url && duration > 0 && span < (duration / strip.frames) * 0.75 ? ([...CELL_STEPS].reverse().find((s) => s <= span) ?? CELL_STEPS[0]) : 0;
+  const ownTime = (j: number) => Math.min(Math.max(0, duration - 0.05), Math.round(mediaAt(j) / step) * step);
+  const cells = Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k);
+  useEffect(() => {
+    if (!step || !url) return void (inView.current = new Set());
+    const missing = cells.filter((j) => cellFrame(url, ownTime(j)) === undefined);
+    inView.current = new Set(missing.map((j) => String(ownTime(j))));
+    // The view is the middle third of from–to: its frames first, then those after it, then those before.
+    const third = (to - from) / 3;
+    const rank = (j: number) => (j * cell < from + third ? 2 : j * cell > to - third ? 1 : 0);
+    for (const j of missing) {
+      const t = ownTime(j);
+      askCellFrame(url, t, rank(j), () => alive.current && inView.current.has(String(t)), () => alive.current && setMade((n) => n + 1));
+    }
+  });
+  const size = `${strip.frames * cell}px 100%`;
   return (
     <span className="tl__frames" style={{ "--strip": `url("${strip.url}")` } as CSSProperties} aria-hidden="true">
-      {Array.from({ length: count }, (_, j) => (
-        <span key={j} style={{ width: w, backgroundSize: size, backgroundPosition: `${-frameAt(j) * w}px center` }} />
-      ))}
+      {cells.map((j, k) => {
+        const own = step && url ? cellFrame(url, ownTime(j)) : undefined;
+        const place = k === 0 ? { marginLeft: first * cell } : undefined;
+        return own ? (
+          <span key={j} style={{ ...place, width: cell, backgroundImage: `url("${own}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+        ) : (
+          <span key={j} style={{ ...place, width: cell, backgroundSize: size, backgroundPosition: `${-stripFrame(j) * cell}px center` }} />
+        );
+      })}
     </span>
   );
 });
