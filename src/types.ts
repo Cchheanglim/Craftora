@@ -44,6 +44,8 @@ export interface MediaSource {
   image?: boolean;
   /** Animated GIF: its loop length in seconds; repeats from its first frame for as long as its clip lasts. */
   animated?: number;
+  /** Files on this PC: an HDR video (PQ or HLG), which the export can keep HDR. */
+  hdr?: boolean;
   /** A small picture: the site's picture for a link, or a JPEG data URL of a file's first frame. */
   thumbnail?: string;
   /** Links: the site's other pictures for the video, best first, tried when `thumbnail` won't load. */
@@ -109,6 +111,8 @@ export interface ExportSettings {
   frameId: string;
   /** Timeline renders: "fast" uses the graphics card when there is one; "best" is slower and smaller. */
   quality: RenderQuality;
+  /** Timeline renders with an HDR video, MP4 or MKV: keep it HDR (10-bit HEVC) instead of normal colours. */
+  hdr?: boolean;
   /** The file name the user typed, without extension; empty or absent for the automatic one. */
   name?: string;
 }
@@ -154,6 +158,8 @@ export interface RenderSpec {
   imageQuality?: number;
   gifWidth?: number;
   gifFps?: number;
+  /** Keep HDR videos HDR: 10-bit PQ HEVC (project.rs `hdr_out`). */
+  hdr?: boolean;
 }
 
 export type TransitionKind =

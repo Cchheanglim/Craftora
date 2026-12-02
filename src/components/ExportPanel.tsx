@@ -266,6 +266,25 @@ export function ExportPanel({
           </fieldset>
         )}
 
+        {plan.kind === "render" && plan.canHdr && (
+          <fieldset>
+            <legend className="section-label">Colours</legend>
+            <div className="segmented" role="group" aria-label="Colours" aria-describedby="hdr-detail">
+              <button type="button" aria-pressed={!settings.hdr} onClick={() => onChange({ hdr: false })}>
+                Standard
+              </button>
+              <button type="button" aria-pressed={Boolean(settings.hdr)} onClick={() => onChange({ hdr: true })}>
+                HDR
+              </button>
+            </div>
+            <p id="hdr-detail" className="export__trade">
+              {settings.hdr
+                ? "Keeps your HDR video as bright as it was filmed (10-bit HEVC). Shows as HDR on phones, YouTube and HDR screens; some older PCs can't play it."
+                : "Plays everywhere. HDR video is brought down to normal colours, as the preview shows it."}
+            </p>
+          </fieldset>
+        )}
+
         {!still && (
         <fieldset>
           <legend className="section-label">Cut mode</legend>

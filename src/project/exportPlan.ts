@@ -36,6 +36,8 @@ export type ExportPlan =
   | {
       kind: "render";
       spec: Omit<RenderSpec, "id">;
+      /** An HDR video is used and the file can stay HDR (MP4 or MKV): the Export panel offers it. */
+      canHdr: boolean;
       sizeMb: number;
       fileName: string;
       summary: string;
@@ -108,7 +110,8 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   if (waiting) return { kind: "empty", reason: `Export unlocks when “${waiting.name}” finishes downloading (see the Queue).` };
 
   const single = singleUntouched(project);
-  if (single && cutModeApplies(project, settings)) {
+  // A file on this PC is cut by copying (keyframes only): Precise renders it instead, frame-accurate.
+  if (single && cutModeApplies(project, settings) && !(single.media.source.local && settings.cutMode === "precise")) {
     const { clip, media } = single;
     const src = media.source;
     const length = clipLength(clip);
@@ -251,6 +254,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const pixels = (frame.width * frame.height) / (1920 * 1080);
   const gif = isVideo && container === "gif" ? { width: Math.min(settings.gifWidth ?? 720, frame.width), fps: settings.gifFps ?? 15 } : null;
   // Rough: a GIF takes about 0.35 bytes a pixel each frame.
+  const canHdr = isVideo && !gif && used.some((m) => m.source.hdr);
   const gifMb = gif ? (gif.width * Math.round((gif.width * frame.height) / frame.width) * gif.fps * duration * 0.35) / 1e6 : 0;
   const sizeMb = still ? pixels * (container === "png" ? 3 : 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
 
@@ -289,7 +293,13 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const command = [
     ...downloads,
     `ffmpeg ${media.map((m) => `-ss … -t … -i "${m.local ? m.src : "<downloaded>"}"`).join(" ")} -filter_complex "${graph.join(", ")}…"${
-      isVideo ? (settings.quality === "fast" ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}` : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`) : ""
+      isVideo
+        ? canHdr && settings.hdr
+          ? ` -c:v <graphics card or libx265, 10-bit HDR10> -r ${FPS}`
+          : settings.quality === "fast"
+            ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}`
+            : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`
+        : ""
     } "${gif ? "video.mkv" : fileName}"`,
     gif ? `ffmpeg -i "video.mkv" -vf "fps=${gif.fps},scale=${gif.width}:-2:flags=lanczos,palettegen…,paletteuse…" -loop 0 -an "${fileName}"` : "",
   ]
@@ -315,7 +325,9 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       cover: isVideo && !gif ? project.cover : undefined,
       gifWidth: gif ? settings.gifWidth ?? 720 : undefined,
       gifFps: gif?.fps,
+      hdr: canHdr && settings.hdr ? true : undefined,
     },
+    canHdr,
     sizeMb,
     fileName,
     title,
@@ -323,7 +335,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     quality: gif
       ? `${gif.width} px wide · ${gif.fps} fps · loops forever`
       : isVideo
-        ? `${frame.width} × ${frame.height} · ${FPS} fps`
+        ? `${frame.width} × ${frame.height} · ${FPS} fps${canHdr && settings.hdr ? " · HDR" : ""}`
         : [container.toUpperCase(), still && settings.imageEnhance && "Enhanced colours", still && settings.imageAi && "AI sharpen"].filter(Boolean).join(" · "),
     command,
   };

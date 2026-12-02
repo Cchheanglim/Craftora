@@ -29,6 +29,16 @@ export interface Track {
   height?: TrackSize;
   /** How tall sound waves are drawn on its clips; the usual height when absent. */
   wave?: TrackSize;
+  /** Image editor: the layer group (`Project.groups`) this layer is in; its members sit next to each other. */
+  group?: string;
+}
+
+/** Image editor: a folder of layers in the Layers panel, shown, hidden, locked and moved together. */
+export interface LayerGroup {
+  id: string;
+  name: string;
+  /** Folded in the Layers panel. */
+  closed?: boolean;
 }
 
 export type TrackSize = "s" | "m" | "l";
@@ -417,6 +427,8 @@ export interface Project {
   image?: { width: number; height: number; background: string };
   /** The name the user gave it (right-click a project → Rename); its first file's name when absent. */
   name?: string;
+  /** Image editor: layer groups (`Track.group`). */
+  groups?: LayerGroup[];
 }
 
 /** `x`/`y` as for text clips; `size`: letter height as a fraction of the frame. The look is as for text clips. */

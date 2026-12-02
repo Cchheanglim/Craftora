@@ -18,7 +18,8 @@ test("every picture effect has a unique id, a label, and a picker card entry", (
     expect(effect.id.trim().length).toBeGreaterThan(0);
     expect(effect.label.trim().length).toBeGreaterThan(0);
     expect(css).toContain(`.fx-tile.is-${effect.id}`);
-    expect(effectDescription).toContain(effect.id);
+    // Image-editor-only effects (Halftone) have no video export, so the assistant isn't offered them.
+    if (effect.category !== "still") expect(effectDescription).toContain(effect.id);
   }
 });
 

@@ -46,6 +46,8 @@ interface PreviewProps {
   frame: Frame;
   duration: number;
   selectedId: string | null;
+  /** Image editor: every picked layer (Layers panel); they move together. Empty for one. */
+  picks?: string[];
   onSelect: (id: string | null) => void;
   /** Saves a PNG snapshot of the current preview frame and imports it into Media. */
   onSnapshot?: (bytes: Uint8Array) => Promise<void>;
@@ -160,6 +162,8 @@ interface Gesture {
   /** Where it was (shares of the free space), kept when it can't move along an axis. */
   x: number;
   y: number;
+  /** Image editor: the other picked layers, moved as far (where they were and their free space, px). */
+  others: { id: string; x: number; y: number; freeX: number; freeY: number }[];
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -196,7 +200,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: `${font.css}, "Segoe UI", sans-serif`, fontWeight: font.id === "impact" ? 400 : undefined } : edge;
 }
 
-export function Preview({ project, api, playback, frame, duration, selectedId, onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {
+export function Preview({ project, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {
   const [mutedByHand, setMuted] = useState(false);
   const muted = mutedByHand || Boolean(silent);
   // Up / Down (App.tsx) set the preview's volume in tenths, shown for a moment.
@@ -481,11 +485,14 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     const change = (patch: { x: number; y: number; size?: number; aspect?: number }) =>
       api.editLive(g.captions ? { type: "layoutCaptions", patch } : { type: "updateClip", clipId: g.clipId, patch });
     if (g.mode === "move") {
-      change(
-        still
-          ? { x: placeFree(left0 + dx, stage.width - box.width, g.x), y: placeFree(top0 + dy, stage.height - box.height, g.y) }
-          : { x: placeAlong(left0 + dx, stage.width - box.width), y: placeAlong(top0 + dy, stage.height - box.height) },
-      );
+      const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
+      const to = still ? { x: placeFree(left0 + dx, freeX, g.x), y: placeFree(top0 + dy, freeY, g.y) } : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
+      change(to);
+      // The other picked layers go as far as it went (snapped), keeping their places to it.
+      const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
+      for (const o of g.others) {
+        api.editLive({ type: "updateClip", clipId: o.id, patch: { x: Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, y: Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY } });
+      }
       return;
     }
     const free = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
@@ -546,7 +553,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     // A rotated shape's DOM bounding rect is its wider axis-aligned envelope; keep the unrotated box for drag maths.
     // A turned text or photo: its own box, about the same middle (its layout size, scaled as the stage is shown).
     const k = stage.width / Math.max(1, stageRef.current.offsetWidth);
-    const box =
+    const boxOf = (clip: Clip, el: HTMLElement, elBox: DOMRect) =>
       isShape(clip) && clip.rotate && stage.width > 0 && stage.height > 0
         ? (() => {
             const b = shapeBox(clip, stage.width, stage.height);
@@ -555,6 +562,17 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
         : !isShape(clip) && (clip.mediaId ? clip.angle : clip.rotate)
           ? new DOMRect(elBox.left + (elBox.width - el.offsetWidth * k) / 2, elBox.top + (elBox.height - el.offsetHeight * k) / 2, el.offsetWidth * k, el.offsetHeight * k)
           : elBox;
+    const box = boxOf(clip, el, elBox);
+    const others =
+      still && mode === "move" && picks.includes(clip.id)
+        ? picks.flatMap((id) => {
+            const other = project.clips.find((c) => c.id === id);
+            const otherEl = stageRef.current!.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
+            if (id === clip.id || !other || !otherEl) return [];
+            const b = boxOf(other, otherEl, otherEl.getBoundingClientRect());
+            return [{ id, x: other.x, y: other.y, freeX: stage.width - b.width, freeY: stage.height - b.height }];
+          })
+        : [];
     gestureRef.current = {
       clipId: clip.id,
       mode,
@@ -570,6 +588,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
       moved: false,
       x: clip.x,
       y: clip.y,
+      others,
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
     const up = () => {
@@ -595,15 +614,18 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
     const el = e.target as HTMLElement;
     if (!still || !dir || !clip || !stageRef.current || e.defaultPrevented || project.tracks.find((t) => t.id === clip.trackId)?.locked || e.ctrlKey || e.altKey || e.metaKey || el.closest("input, textarea, select, [contenteditable]")) return;
     const stage = stageRef.current.getBoundingClientRect();
-    const box = isShape(clip)
-      ? shapeBox(clip, stage.width, stage.height)
-      : stageRef.current.querySelector(`[data-clip="${CSS.escape(clip.id)}"]`)?.getBoundingClientRect();
-    if (!box || stage.width <= 0) return;
+    const boxOf = (c: Clip) => (isShape(c) ? shapeBox(c, stage.width, stage.height) : stageRef.current?.querySelector(`[data-clip="${CSS.escape(c.id)}"]`)?.getBoundingClientRect());
+    if (!boxOf(clip) || stage.width <= 0) return;
     e.preventDefault();
     const step = ((e.shiftKey ? 10 : 1) * stage.width) / frame.width;
-    const along = (now: number, free: number, d: number) => (free <= 0 ? now : Math.min(1, Math.max(0, now + (d * step) / free)));
+    // As a drag (`placeFree`): past the picture's edges too, and a layer bigger than the picture moves the other way round.
+    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + (d * step) / free);
     if (!e.repeat) api.checkpoint();
-    api.editLive({ type: "updateClip", clipId: clip.id, patch: { x: along(clip.x, stage.width - box.width, dir[0]), y: along(clip.y, stage.height - box.height, dir[1]) } });
+    // Every picked layer (Layers panel) together.
+    for (const c of picks.includes(clip.id) ? project.clips.filter((c) => picks.includes(c.id)) : [clip]) {
+      const box = boxOf(c);
+      if (box) api.editLive({ type: "updateClip", clipId: c.id, patch: { x: along(c.x, stage.width - box.width, dir[0]), y: along(c.y, stage.height - box.height, dir[1]) } });
+    }
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => nudge.current(e);
@@ -734,7 +756,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
                 reveal={t === null ? "" : mix(clip).reveal}
                 scaleX={t === null ? 1 : (mix(clip).scaleX ?? 1)}
                 transFilter={t === null ? "" : (mix(clip).filter ?? "")}
-                selected={isSelected}
+                selected={isSelected || (t !== null && picks.includes(clip.id))}
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
@@ -886,7 +908,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
                   transFilter={m.filter}
                   transTransform={transTransform}
                   reveal={m.reveal}
-                  selected={isSelected}
+                  selected={isSelected || picks.includes(clip.id)}
                   still={Boolean(still)}
                   viewingMask={viewingMask}
                   onPointerDown={beginGesture(clip, "move")}
@@ -904,7 +926,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, o
             return (
               <div
                 key={clip.id}
-                className={textClass(clip, isSelected)}
+                className={textClass(clip, isSelected || picks.includes(clip.id))}
                 data-clip={clip.id}
                 style={{
                   left: `${clip.x * 100}%`,
