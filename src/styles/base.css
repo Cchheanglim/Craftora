@@ -96,6 +96,47 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+/* Every slider: a thin line and a round white knob, like the timeline's zoom, never Windows' own filled bar. `:where`
+   keeps it the weakest rule, so a slider with a track of its own (the colour wheel's brightness) keeps it. */
+:where(input[type="range"]) {
+  appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+:where(input[type="range"])::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+:where(input[type="range"])::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+}
+
+:where(input[type="range"]):focus-visible {
+  outline: none;
+}
+
+:where(input[type="range"]):focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+:where(input[type="range"]):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 /* Scrollbars: a slim bar with no arrow buttons. Not `scrollbar-width`/`scrollbar-color`: once set, Edge ignores
    these ::-webkit-scrollbar rules and draws Windows' own bar with arrows. */
 ::-webkit-scrollbar {

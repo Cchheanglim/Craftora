@@ -110,7 +110,7 @@ export type EditAction =
    * Without a track: videos and pictures go to the main track, sound to a free track below it. On
    * a magnetic track `at` picks the slot; elsewhere it's the start time (playhead).
    */
-  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s when missing. */ length?: number }
+  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s when missing. */ length?: number; /** Only this part of a video or sound (its own seconds); all of it when missing. */ part?: [number, number] }
   | { type: "addText"; clipId: string; at: number; text?: string }
   /** The project's cover picture (a JPEG data URL), or none. */
   | { type: "setCover"; cover: string | null }
@@ -383,6 +383,9 @@ export function applyEdit(p: Project, action: EditAction): Project {
   return next.image ? asLayers(next) : next;
 }
 
+/** A caption's words shown as they're said (`CaptionLayout.reveal`), over its whole `length`; none for the whole line. */
+const sayingAnim = (reveal: CaptionLayout["reveal"], length: number): Clip["anim"] => (reveal ? { in: { kind: reveal, length } } : undefined);
+
 /** Groups that still have layers (none left: the list goes when empty). */
 function withoutEmptyGroups(p: Project): Project {
   const groups = p.groups?.filter((g) => p.tracks.some((t) => t.group === g.id));
@@ -484,7 +487,8 @@ function edit(p: Project, action: EditAction): Project {
       if (!media) return p;
       const track = p.tracks.find((t) => t.id === action.trackId) ?? (media.hasVideo ? mainTrack(p) : undefined);
       const length = media.source.image ? (media.source.animated ?? action.length ?? DEFAULT_IMAGE_LENGTH) : media.source.duration;
-      const clip = newClip({ id: action.clipId, trackId: track?.id ?? "", mediaId: media.id, start: 0, in: 0, out: length });
+      const [from, to] = action.part && !media.source.image ? [clamp(action.part[0], 0, length), clamp(action.part[1], 0, length)] : [0, length];
+      const clip = newClip({ id: action.clipId, trackId: track?.id ?? "", mediaId: media.id, start: 0, in: from, out: Math.max(to, from + MIN_CLIP) });
       return place(p, track, clip, action.at);
     }
 
@@ -576,6 +580,9 @@ function edit(p: Project, action: EditAction): Project {
               size: layout.size,
               x: layout.x,
               y: layout.y,
+              // When each word starts (whisper's times), for captions shown as they're said.
+              wordTimes: !clip.reverse && line.words?.length ? line.words.map((w) => round(Math.max(0, w - from) / clip.speed)) : undefined,
+              anim: sayingAnim(layout.reveal, (to - from) / clip.speed),
             }),
           );
         });
@@ -849,9 +856,13 @@ function edit(p: Project, action: EditAction): Project {
       const layout = { ...(p.captionLayout ?? CAPTIONS), ...action.patch };
       const captions = new Set(p.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
       // How speakers show isn't a clip's; a speaker's colour follows the captions' own.
-      const { speakers: _, ...look } = layout;
+      const { speakers: _, reveal, ...look } = layout;
       const colours = (c: Clip) => p.media.find((m) => m.id === c.mediaId)?.captions?.colours;
-      return { ...p, captionLayout: layout, clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)) } : c)) };
+      return {
+        ...p,
+        captionLayout: layout,
+        clips: p.clips.map((c) => (captions.has(c.trackId) && !c.shape ? { ...c, ...look, color: speakerColour(layout, c.speaker, colours(c)), anim: sayingAnim(reveal, clipLength(c)) } : c)),
+      };
     }
 
     case "styleCaption": {

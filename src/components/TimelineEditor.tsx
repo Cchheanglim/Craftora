@@ -1,9 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
 import { animSpans } from "../project/textMotion";
-import { MIN_CLIP, SPEEDS, TRANSITION_KINDS, clipEnd, clipLength, clipPeaks, isBlock, mainTrack, showsPicture, mediaTimeAt, previousOnTrack, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
+import { MIN_CLIP, SPEEDS, TRANSITION_KINDS, clipEnd, clipLength, clipPeaks, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
 import { LOOKS, PICTURE_EFFECTS, blockLabel, type FxItem } from "../project/effects";
 import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
@@ -173,6 +173,18 @@ export function TimelineEditor({
   onAiEdit,
 }: TimelineEditorProps) {
   const sectionRef = useRef<HTMLElement>(null);
+  // Each clip's clip before it on its track (model.ts `previousOnTrack`, for every clip at once): worked out when the
+  // clips change, not on every frame (a 536-clip project spent most of each playback frame finding them).
+  const before = useMemo(() => {
+    const map = new Map<string, Clip>();
+    const byTrack = new Map<string, Clip[]>();
+    for (const c of project.clips) {
+      if (!byTrack.has(c.trackId)) byTrack.set(c.trackId, []);
+      byTrack.get(c.trackId)!.push(c);
+    }
+    for (const clips of byTrack.values()) clips.sort((a, b) => a.start - b.start).forEach((c, i) => i > 0 && map.set(c.id, clips[i - 1]));
+    return map;
+  }, [project.clips]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const laneRefs = useRef(new Map<string, HTMLDivElement>());
@@ -757,8 +769,8 @@ export function TimelineEditor({
   /** Seconds a clip overlaps the one before it (its transition). */
   const overlap = (c: Clip) => {
     if (ghost) return 0;
-    const prev = previousOnTrack(project, c);
-    return prev ? transitionLength(prev, c) : 0;
+    const prev = before.get(c.id);
+    return meets(prev, c) ? transitionLength(prev, c) : 0;
   };
 
   return (

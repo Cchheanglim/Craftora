@@ -12,18 +12,22 @@ export function Ambient({ active }: { active: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!active) return;
-    const timer = window.setInterval(() => {
+    const timer = window.setInterval(async () => {
       const video = [...document.querySelectorAll<HTMLVideoElement>(".preview__stage video")].find(
         (v) => v.readyState >= 2 && v.videoWidth > 0,
       );
       if (!video || !ref.current) return;
       try {
+        // Shrunk by the browser, away from the page: drawing the 1080p frame here blocked it ~23 ms each time.
+        const small = await createImageBitmap(video, { resizeWidth: 12, resizeHeight: 6, resizeQuality: "low" });
         // A new canvas each time: one picture the page may not read would block every later one.
         const canvas = document.createElement("canvas");
         canvas.width = 12;
         canvas.height = 6;
         const context = canvas.getContext("2d", { willReadFrequently: true })!;
-        context.drawImage(video, 0, 0, 12, 6);
+        context.drawImage(small, 0, 0);
+        small.close();
+        if (!ref.current) return;
         const { data } = context.getImageData(0, 0, 12, 6);
         // Middle third → the big glow at the top, right → right, left → bottom left.
         ([4, 8, 0] as const).forEach((from, glow) => {

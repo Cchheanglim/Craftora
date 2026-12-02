@@ -4,6 +4,83 @@
   gap: 20px;
 }
 
+/* A search's lines said in the files (captions): name, when, the line with the words marked. */
+.media-library__said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.media-library__said h2 {
+  margin: 0;
+}
+
+.media-library__said-count {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-library__said ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.media-library__said-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 64px 1fr;
+  gap: 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.media-library__said li:last-child .media-library__said-row {
+  border-bottom: none;
+}
+
+.media-library__said-row:hover:not(:disabled) {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.media-library__said-row:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.media-library__said-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.media-library__said-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.media-library__said-text mark {
+  background: var(--accent-wash);
+  color: var(--text);
+}
+
 .pc-page.is-dragging-org {
   user-select: none;
   cursor: grabbing;

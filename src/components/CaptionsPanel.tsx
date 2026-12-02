@@ -129,6 +129,18 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
           {!oneLine && (
             <Slider id="captions-size" label="Size" min={0.02} max={0.15} step={0.005} value={layout.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={api.checkpoint} onChange={(size) => api.editLive({ type: "layoutCaptions", patch: { size } })} />
           )}
+          {!oneLine && (
+            <fieldset className="insp__field">
+              <legend>Words</legend>
+              <div className="segmented" role="group" aria-label="How the words show">
+                {([[undefined, "Whole line"], ["words", "As they're said"], ["word", "One at a time"]] as const).map(([reveal, label]) => (
+                  <button key={label} type="button" aria-pressed={layout.reveal === reveal} onClick={() => api.edit({ type: "layoutCaptions", patch: { reveal } })}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <p className="insp__meta">Drag the captions on the preview to move them.</p>
         </section>
 
