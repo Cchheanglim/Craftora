@@ -674,11 +674,13 @@ export function Inspector({
           </fieldset>
           )}
 
+          {/* A video's sound is in the Sound tab (like the popular editor's Audio); a sound file's is here, its main settings. */}
           {!isText &&
             !isShape &&
             !still &&
             !isImage &&
             !isBlock &&
+            !isPicture &&
             (hasSound ? (
               <>
                 <Slider

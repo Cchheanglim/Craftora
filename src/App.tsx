@@ -3636,11 +3636,6 @@ export default function App() {
           media={project.media.find((m) => m.id === selected.mediaId)}
           onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
-          onBack={() => pickTab(panelBack.current)}
-          onClose={() => {
-            pickTab(panelBack.current);
-            toggleRight();
-          }}
         />
       ) : rightTab === "voice" ? (
         <VoicePanel

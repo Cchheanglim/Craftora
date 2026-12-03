@@ -69,15 +69,20 @@
   fill: var(--text-3);
 }
 
+/* Like the sliders' knobs (base.css): the text colour, edged off the line by the panel's. */
 .speed-curve__graph circle {
   fill: var(--text);
-  stroke: var(--accent);
-  stroke-width: 2;
+  stroke: var(--bg-panel);
+  stroke-width: 1.5;
   cursor: grab;
+}
+
+.speed-curve__graph circle:active {
+  cursor: grabbing;
 }
 
 .speed-curve__graph circle:focus-visible {
   outline: none;
-  stroke: var(--text);
-  stroke-width: 3;
+  stroke: var(--accent);
+  stroke-width: 2.5;
 }

@@ -14,7 +14,8 @@
   Searching looks through all of them. Videos also get the Image editor's looks: HDR, Film, Faded film, B&W HDR and more.
 - **Right panel in groups**: a row on top picks Video (Edit, Adjust, Enhance, Background, Speed), Sound (Sound, Voice),
   Text (Text, Transcript, Captions) or AI (Assistant), and only that group's tabs show, in one row. Sound is a tab now
-  too: a clip's volume, fades and Lower while someone talks.
+  too: a clip's volume, fades, Reduce noise and Lower while someone talks. A lowered clip's sound wave on the
+  timeline dips where it goes quieter.
 - **Speed curves**: in the Speed tab, Curve speeds a clip up and slows it down smoothly along a curve. Pick a
   ready-made one (Montage, Hero, Bullet, Jump cut, Flash in, Flash out) or Custom, then drag its points (up is
   faster, 0.1× to 10×); double-click to add or take away a point. The sound follows the speed and voices keep their
@@ -22,7 +23,7 @@
 - **Stabilize**: tick it in a video's Edit panel to take the shake out of hand-held footage (Light, Medium or Strong;
   stronger zooms in a little more to hide the edges). Craftora steadies the whole file once, in about the time the
   video takes to play, showing how far it has got; then the preview plays the steady video and the export uses the
-  same one. Works on files on this PC (download a link first).
+  same one. Works on files on this PC: on a link, Download it starts the download and it's steadied once it's in.
 
 **Faster**
 
