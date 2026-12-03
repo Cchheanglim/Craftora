@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isBlock, isShape, isText, showsPicture, clipEnd, fadeAt, soundFadeAt, mediaTimeAt, peakBetween, peaksFor, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, mediaTimeAt, peakBetween, peaksFor, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -360,12 +360,15 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const layer = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + (places.get(c) ?? 0);
   const byLayer = (a: Clip, b: Clip) => layer(a) - layer(b);
   const pictures = project.clips.filter((c) => showsPicture(project, c)).sort(byLayer);
-  /** Fades and transitions together: how visible and how loud a clip is now. */
+  // Lower while someone talks: each lowered clip's points, once per edit.
+  const ducks = useMemo(() => new Map(project.clips.filter((c) => c.duck).map((c) => [c.id, duckKeys(project, c)])), [project]);
+  /** Fades, transitions and Lower while someone talks together: how visible and how loud a clip is now. */
   const mix = (c: Clip) => {
     const fade = fadeAt(c, time);
     const order = orders.get(c.trackId);
     const t = order ? transitionMix(order, c, time) : { picture: 1, sound: 1, white: 0, shift: 0, lift: 0, zoom: 1, turn: 0, reveal: "" };
-    return { ...t, picture: fade * t.picture, sound: fade * soundFadeAt(c, time) * t.sound };
+    const duck = duckGain(ducks.get(c.id) ?? [], time - c.start);
+    return { ...t, picture: fade * t.picture, sound: fade * soundFadeAt(c, time) * t.sound * duck };
   };
   const viewingMaskClip = still && maskView ? project.clips.find((c) => c.id === maskView && Boolean(c.mask)) : undefined;
   // Sound files (pictures play their own sound).

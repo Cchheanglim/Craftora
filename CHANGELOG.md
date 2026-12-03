@@ -2,6 +2,14 @@
 
 ## Next version
 
+**New**
+
+- **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
+  stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.
+- **Lower while someone talks**: tick it on the music (or any clip with sound) and it goes quieter by itself wherever
+  the other clips' sound is loud, like someone talking, and comes back up in the pauses. "Lower by" sets how much
+  (75% at first). The preview and the export lower it at the same moments.
+
 **Faster**
 
 - **Fetching links is quicker**: Craftora checks a video's preview picture and its sound at the same time instead of

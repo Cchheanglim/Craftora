@@ -7,7 +7,7 @@ import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { adjustSteps, effectSpeed, effectStrength, keyLine, lookSteps } from "./effects";
 import { textMotion } from "./textMotion";
-import { MAX_IMAGE_SIDE, isBlock, clipLength, isCropped, meets, projectDuration, showsPicture, trackOrder, trackSilent, textLines, transitionLength, type Clip, type MediaItem, type Project } from "./model";
+import { MAX_IMAGE_SIDE, duckKeys, isBlock, clipLength, isCropped, meets, projectDuration, showsPicture, trackOrder, trackSilent, textLines, transitionLength, type Clip, type MediaItem, type Project } from "./model";
 
 export const FRAMES: Frame[] = [
   { id: "1080p", label: "16:9 · 1920 × 1080", width: 1920, height: 1080 },
@@ -210,6 +210,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       voice: c.voice ?? "",
       pitch: c.pitch ?? 0,
       denoise: Boolean(c.denoise),
+      duck: duckKeys(project, c),
       crop: [c.crop.left, c.crop.top, c.crop.right, c.crop.bottom],
       transitionIn: i > 0 && meets(order[i - 1], c) ? transitionLength(order[i - 1], c) : 0,
       transitionInKind: c.transition?.kind ?? "crossfade",

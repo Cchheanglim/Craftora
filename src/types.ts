@@ -237,6 +237,8 @@ export interface RenderClip {
   pitch: number;
   /** Reduce noise (project.rs `denoise_filter`). */
   denoise: boolean;
+  /** Lower while someone talks: model.ts `duckKeys` points ([seconds into the clip, gain]); none when off. */
+  duck: [number, number][];
   /** Fractions cut off each side: left, top, right, bottom. */
   crop: [number, number, number, number];
   /** Seconds this clip overlaps the clip before it on its track (0 = straight cut), and how. */

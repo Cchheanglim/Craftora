@@ -6,6 +6,7 @@ import {
   POSITIONS,
   SPEEDS,
   TEXT_FONTS,
+  DUCK_DEFAULT,
   clipEnd,
   clipLength,
   isBlock as blockClip,
@@ -637,6 +638,7 @@ export function Inspector({
                   ) : (
                     !voiceTrack && <p className="insp__hint">Cleaning the sound for the preview…</p>
                   ))}
+                <DuckOption id="insp-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />
                 <fieldset className="insp__group">
                   <legend>Sound fade</legend>
                   <Slider
@@ -748,6 +750,21 @@ export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: {
       </div>
       {wheel && <ColorWheel color={current} onChange={onChange} onCheckpoint={onCheckpoint} />}
     </fieldset>
+  );
+}
+
+/** Lower while someone talks (model.ts `duckKeys`): the tick box, and how much while it's on. In Edit and Sound. */
+export function DuckOption({ id, clip, onChange, onCheckpoint }: { id: string; clip: Clip; onChange: (patch: ClipPatch, live?: boolean) => void; onCheckpoint: () => void }) {
+  return (
+    <>
+      <label className="option">
+        <input type="checkbox" checked={Boolean(clip.duck)} onChange={(e) => onChange({ duck: e.target.checked ? DUCK_DEFAULT : undefined })} />
+        <span>Lower while someone talks</span>
+      </label>
+      {Boolean(clip.duck) && (
+        <Slider id={id} label="Lower by" min={0.1} max={1} step={0.05} value={clip.duck ?? DUCK_DEFAULT} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(duck) => onChange({ duck }, true)} />
+      )}
+    </>
   );
 }
 

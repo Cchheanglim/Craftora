@@ -140,6 +140,9 @@ test("a picture that fills the frame is rendered, not copied as it is", async ()
   const keyed = applyEdit(enhanced, { type: "updateClip", clipId: "c", patch: { adjust: {}, chroma: { color: "#00b140", strength: 50, softness: 20 } } });
   const keyedPlan = planExport(keyed, settings);
   expect(keyedPlan.kind === "render" && keyedPlan.spec.clips[0].key?.length).toBe(5);
+  // Reduce noise changes the sound: rendered, and the export gets it.
+  const cleaned = planExport(applyEdit(p, { type: "updateClip", clipId: "c", patch: { fill: false, denoise: true } }), settings);
+  expect(cleaned.kind === "render" && cleaned.spec.clips[0].denoise).toBe(true);
 });
 
 test("duplicating a clip places the copy right after it on magnetic and free tracks", () => {

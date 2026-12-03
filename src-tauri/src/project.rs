@@ -258,6 +258,9 @@ struct ClipSpec {
     /// Reduce noise: hum, fan and room noise taken out of the sound (`denoise_filter`).
     #[serde(default)]
     denoise: bool,
+    /// Lower while someone talks (`duck_sound`): model.ts `duckKeys` points, [seconds into the clip, gain].
+    #[serde(default)]
+    duck: Vec<(f64, f64)>,
     /// Fractions of the picture cut off: left, top, right, bottom.
     #[serde(default)]
     crop: [f64; 4],
@@ -694,7 +697,21 @@ impl ClipSpec {
             chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
         }
         chain.push_str(&self.transition_sound());
+        chain.push_str(&self.duck_sound());
         chain
+    }
+
+    /// Lower while someone talks, as the preview plays it (model.ts `duckGain`): straight lines between the points,
+    /// written as the first gain plus each line's change, over the clip's own time. Nothing without points.
+    fn duck_sound(&self) -> String {
+        let Some(&(_, first)) = self.duck.first() else { return String::new() };
+        let lines: String = self
+            .duck
+            .windows(2)
+            .filter(|w| w[1].1 != w[0].1)
+            .map(|w| format!("{:+.3}*clip((t{:+.3})/{:.3},0,1)", w[1].1 - w[0].1, -w[0].0, w[1].0 - w[0].0))
+            .collect();
+        format!(",volume='{first:.3}{lines}':eval=frame")
     }
 
     /// drawtext's opacity over time for faded text, or nothing.
@@ -855,6 +872,9 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || l + r > 0.9501
             || t + b > 0.9501
             || !(0.0..=2.0).contains(&clip.volume)
+            || clip.duck.len() > MAX_DUCK_POINTS
+            || !clip.duck.iter().all(|&(t, gain)| t.is_finite() && (0.0..=1.0).contains(&gain))
+            || !clip.duck.windows(2).all(|w| w[1].0 > w[0].0)
             || !(0.01..=1.0).contains(&clip.size)
             || !(0.0..=1.0).contains(&clip.x)
             || !(0.0..=1.0).contains(&clip.y)
@@ -1944,6 +1964,8 @@ fn cover_bytes(data_url: &str) -> Option<Vec<u8>> {
 
 /// More than any look in effects.ts has, plus every Adjust slider and Enhance's steps.
 const MAX_LOOK_STEPS: usize = 24;
+/// Lower while someone talks: 4 points per talk stretch; an hour of short stretches stays under this.
+const MAX_DUCK_POINTS: usize = 20_000;
 
 /// Blur's strength: its standard deviation as a share of the frame width (effects.ts `BLUR_SHARE`).
 /// RGB split at strength 1: red and blue moved this share of the width (effects.ts `RGB_SHARE`).
@@ -2461,6 +2483,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Lower while someone talks as FFmpeg runs it: a steady tone at full, lowered and halfway-back gain where the
+    /// points say (model.ts `duckGain`). `cargo test --lib lowers_the_sound -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn lowers_the_sound_while_someone_talks() {
+        let dir = std::env::temp_dir().join(format!("craftora-duck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip: ClipSpec = serde_json::from_str(r#"{"role":"audio","start":0,"in":0,"out":3,"duck":[[0.75,1],[1,0.25],[2,0.25],[2.6,1]]}"#).unwrap();
+        let graph = format!("[0:a]asetpts=PTS-STARTPTS{}[a]", clip.sound_edits());
+        let args = ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=48000", "-filter_complex", &graph, "-map", "[a]", "-f", "f32le", "out.raw"];
+        run_bundled("ffmpeg", &args.map(String::from), &dir);
+        let s: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let rms = |from: f64, to: f64| (s[(from * 48000.0) as usize..(to * 48000.0) as usize].iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / ((to - from) * 48000.0)).sqrt();
+        let full = rms(0.1, 0.6);
+        let gains = [rms(1.2, 1.8) / full, rms(2.28, 2.32) / full, rms(2.7, 2.95) / full];
+        println!("gains {gains:?}");
+        assert!((gains[0] - 0.25).abs() < 0.01 && (gains[1] - 0.625).abs() < 0.05 && (gains[2] - 1.0).abs() < 0.01, "{gains:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A timeline too long for one run, exported in parts, matches the one-pass export: as many frames and the same
     /// picture. `cargo test --lib long_timeline -- --ignored --nocapture`; `CRAFTORA_CLIPS=600` for a long one (parts
     /// only: one pass can't open that many).
@@ -2739,6 +2781,10 @@ mod tests {
         let cleaned = clip(r#""denoise":true,"voice":"deep""#).sound_edits();
         assert!(cleaned.starts_with(",apad=pad_dur=0.025,afftdn=nr=20:nf=-30:tn=1,atrim=start=0.025,asetpts=PTS-STARTPTS,rubberband"), "{cleaned}");
         assert!(!clip(r#""voice":"deep""#).sound_edits().contains("afftdn"));
+        // Lower while someone talks: one volume filter, a line per change (flat stretches add nothing), last.
+        let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits();
+        assert!(ducked.ends_with(",volume='1.000-0.750*clip((t+0.250)/0.250,0,1)+0.750*clip((t-1.500)/0.600,0,1)':eval=frame"), "{ducked}");
+        assert!(!clip(r#""duck":[]"#).sound_edits().contains("clip("));
         // A crossfade moves, zooms and wipes nothing.
         let fade = clip(r#""transitionIn":1,"transitionOut":1"#);
         assert_eq!(fade.slide('W') + &fade.slide('H') + &fade.transition_moves(30) + &fade.reveal_in(4, 30), "");
