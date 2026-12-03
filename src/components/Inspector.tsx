@@ -33,6 +33,7 @@ import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { LayerPlace } from "./LayerPlace";
 import { VOICES, useVoiceTracks } from "../lib/voiceFx";
+import { useSteadyCopies } from "../lib/steady";
 import "./Inspector.css";
 
 export const TEXT_COLORS = [
@@ -148,6 +149,8 @@ export function Inspector({
       ? [{ id: clip.id, path: media.source.url, voice: clip.voice, pitch: clip.pitch, denoise: clip.denoise }]
       : [],
   ).get(clip.id);
+  // Says how far the steadied copy has got, or why it couldn't be made (lib/steady.ts).
+  const steadyCopy = useSteadyCopies(isPicture && !isImage && media?.source.local && clip.steady ? [{ id: clip.id, path: media.source.url, level: clip.steady }] : []).get(clip.id);
   const streams = media && !media.source.local ? media.source.streams.filter((s) => s.kind === (isPicture ? "video" : "audio")) : [];
   const length = clipLength(clip);
   const maxSoundFade = Math.floor(length * 10) / 10;
@@ -595,6 +598,36 @@ export function Inspector({
                 <span>Fill the frame</span>
               </label>
             </div>
+          )}
+
+          {isPicture && !isImage && !still && (
+            <>
+              <label className="option">
+                <input type="checkbox" checked={Boolean(clip.steady)} onChange={(e) => onChange({ steady: e.target.checked ? 2 : undefined })} />
+                <span>Stabilize</span>
+              </label>
+              {Boolean(clip.steady) && (
+                <>
+                  <div className="segmented" role="group" aria-label="How steady">
+                    {["Light", "Medium", "Strong"].map((label, i) => (
+                      <button key={label} type="button" aria-pressed={clip.steady === i + 1} onClick={() => onChange({ steady: i + 1 })}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {!media?.source.local ? (
+                    <p className="insp__hint">Download the video first: only a file on this PC can be steadied.</p>
+                  ) : steadyCopy?.error ? (
+                    <p className="insp__warn">
+                      <Icon name="alert" size={13} />
+                      Couldn't steady it: {steadyCopy.error}
+                    </p>
+                  ) : (
+                    !steadyCopy?.url && <p className="insp__hint">Steadying the video… {Math.round(steadyCopy?.percent ?? 0)}%</p>
+                  )}
+                </>
+              )}
+            </>
           )}
 
           {!isBlock && !still && (

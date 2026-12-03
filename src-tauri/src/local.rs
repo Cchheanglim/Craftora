@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_shell::process::CommandEvent;
 
 use crate::engine::{run_to_end, FFMPEG};
 use crate::media::{codec_name, MediaSource, Stream};
@@ -678,12 +679,13 @@ pub async fn voice_track(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
 
 const VOICE_TRACKS: &str = "voices";
 const REVERSED: &str = "reversed";
+const STEADY: &str = "steady";
 
-/// Voice and reversed previews not used for a week (each is made again when needed). Called at start-up.
+/// Voice, reversed and steadied copies not used for a week (each is made again when needed). Called at start-up.
 pub(crate) fn clean_voice_tracks(app: &AppHandle) {
     let Ok(cache) = app.path().app_cache_dir() else { return };
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    for dir in [VOICE_TRACKS, REVERSED] {
+    for dir in [VOICE_TRACKS, REVERSED, STEADY] {
         let Ok(entries) = std::fs::read_dir(cache.join(dir)) else { continue };
         for entry in entries.flatten() {
             let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
@@ -692,6 +694,148 @@ pub(crate) fn clean_voice_tracks(app: &AppHandle) {
             }
         }
     }
+}
+
+/// Stabilize's levels (model.ts `Clip.steady`): how many frames either side the camera's path is smoothed over
+/// (vidstab `smoothing`). Stronger takes out more shake and zooms in more to hide the moved edges.
+fn steady_smoothing(level: u8) -> u32 {
+    match level {
+        1 => 10,
+        3 => 40,
+        _ => 20,
+    }
+}
+
+/// Stabilize's first pass: finds the shake into the file `result`.
+fn steady_find(result: &str) -> String {
+    format!("vidstabdetect=shakiness=6:accuracy=15:result={result}")
+}
+
+/// Stabilize's second pass: each frame moved back along the smoothed path (`smoothing`), zoomed in just enough to hide
+/// the edges and sharpened a little after the move; an HDR picture in ordinary colours first.
+fn steady_move(trf: &str, smoothing: u32, hdr: bool) -> String {
+    let tone = if hdr { format!("{HDR_TO_SDR},") } else { String::new() };
+    format!("{tone}vidstabtransform=input={trf}:smoothing={smoothing}:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4,format=yuv420p")
+}
+
+/// Steadied copies being made, so the preview and an export asking at once make each just once.
+static STEADYING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+struct Steadying(PathBuf);
+impl Drop for Steadying {
+    fn drop(&mut self) {
+        STEADYING.lock().unwrap().retain(|p| p != &self.0);
+    }
+}
+
+/// Stabilize: `path` with its camera shake taken out by FFmpeg's vidstab in two passes (find the shake, then move each
+/// frame back and zoom in just enough to hide the edges), made once into Craftora's cache. The preview plays it and the
+/// export draws from it in place of the file, so both show the same picture. `progress` gets 0–100; under an export's
+/// `job` it stops when the export is cancelled. shortcut: an HDR video's copy is in ordinary colours, so an HDR export
+/// draws a steadied clip as SDR raised to PQ; keep it 10-bit if steadied HDR exports matter.
+pub(crate) async fn steadied(app: &AppHandle, job: Option<&str>, path: &Path, level: u8, mut progress: impl FnMut(f64)) -> Result<PathBuf, String> {
+    let probe = run_probe(app, path).await?;
+    let Some(video) = probe.streams.iter().find(|s| s.is_video()) else { return Err("There's no picture to steady.".into()) };
+    let hdr = video.is_hdr();
+    let length = probe.format.duration.as_deref().and_then(|d| d.parse::<f64>().ok()).unwrap_or(0.0).max(0.1);
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let mut hasher = DefaultHasher::new();
+    (path, modified, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);
+    // The shake found is the same for every level; each level is a copy of its own.
+    let shake = format!("{:016x}", hasher.finish());
+    let smoothing = steady_smoothing(level);
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(STEADY);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't steady the video: {e}"))?;
+    let out = dir.join(format!("{shake}-{smoothing}.mp4"));
+    let _making = loop {
+        {
+            let mut making = STEADYING.lock().unwrap();
+            if !making.contains(&out) {
+                making.push(out.clone());
+                break Steadying(out.clone());
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    };
+    if out.is_file() {
+        return Ok(out);
+    }
+    let input = path.to_string_lossy().into_owned();
+    // FFmpeg runs in the cache folder: the shake file's plain name needs no escaping in the filters.
+    let trf = format!("{shake}.trf");
+    if !dir.join(&trf).is_file() {
+        let part = format!("{shake}.part.trf");
+        let find = steady_find(&part);
+        let args = ["-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-i", &input, "-an", "-vf", &find, "-f", "null", "-"];
+        ffmpeg_seen(app, job, &dir, &args, |s| progress((s / length * 50.0).clamp(0.0, 50.0))).await?;
+        std::fs::rename(dir.join(&part), dir.join(&trf)).map_err(|e| format!("Couldn't steady the video: {e}"))?;
+    }
+    let part = format!("{shake}-{smoothing}.part.mp4");
+    let steady = steady_move(&trf, smoothing, hdr);
+    #[rustfmt::skip]
+    let args = [
+        "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-i", &input, "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", &steady, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &part,
+    ];
+    let made = ffmpeg_seen(app, job, &dir, &args, |s| progress((50.0 + s / length * 50.0).clamp(50.0, 100.0))).await;
+    if let Err(e) = made {
+        let _ = std::fs::remove_file(dir.join(&part));
+        return Err(e);
+    }
+    std::fs::rename(dir.join(&part), &out).map_err(|e| format!("Couldn't steady the video: {e}"))?;
+    Ok(out)
+}
+
+/// FFmpeg with `-progress pipe:1` in `dir`, telling `seen` the seconds written so far; under an export's `job` it stops
+/// when that job is cancelled.
+async fn ffmpeg_seen(app: &AppHandle, job: Option<&str>, dir: &Path, args: &[&str], mut seen: impl FnMut(f64)) -> Result<(), String> {
+    let jobs = app.state::<crate::jobs::Jobs>();
+    let (mut rx, child) = crate::engine::command(app, FFMPEG)?.args(args).current_dir(dir).spawn().map_err(|e| format!("Couldn't start FFmpeg: {e}"))?;
+    let pid = child.pid();
+    let _tied = crate::engine::tie(pid);
+    if let Some(id) = job {
+        if let Some(child) = jobs.attach(id, child) {
+            let _ = child.kill();
+            return Err("Cancelled".into());
+        }
+    }
+    let (mut error, mut code) = (String::new(), None);
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stdout(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                text.lines().filter_map(|l| l.trim().strip_prefix("out_time_us=")?.parse::<f64>().ok()).for_each(|us| seen(us / 1e6));
+            }
+            CommandEvent::Stderr(bytes) => error = String::from_utf8_lossy(&bytes).trim().lines().last().unwrap_or_default().to_string(),
+            CommandEvent::Terminated(payload) => code = payload.code,
+            _ => {}
+        }
+    }
+    if let Some(id) = job {
+        jobs.detach(id, pid);
+    }
+    match code {
+        Some(0) => Ok(()),
+        _ if job.is_some_and(|id| jobs.is_cancelled(id)) => Err("Cancelled".into()),
+        _ => Err(format!("Couldn't steady the video: {}", if error.is_empty() { "FFmpeg stopped." } else { &error })),
+    }
+}
+
+/// The preview's Stabilize (lib/steady.ts): the opened file's steadied copy (`steadied`), with `steady-progress` events
+/// as it's made.
+#[tauri::command]
+pub async fn steady_video(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, level: u8) -> Result<String, String> {
+    let file = normalize(Path::new(&path))?;
+    if !opened.contains(&file) {
+        return Err("Open the file first.".into());
+    }
+    let out = steadied(&app, None, &file, level, |percent| {
+        let _ = app.emit("steady-progress", serde_json::json!({ "path": path, "level": level, "percent": percent }));
+    })
+    .await?;
+    let out = normalize(&out)?;
+    allow_preview(&app, &out)?;
+    opened.allow(out.clone());
+    Ok(out.to_string_lossy().into_owned())
 }
 
 /// Seconds turned around at a time: FFmpeg's `reverse` holds every frame it turns around in memory (3 s of 720p at
