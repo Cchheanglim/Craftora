@@ -21,6 +21,7 @@ import { Select } from "./Select";
 import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
 import { reversedCopyTime, useReversedCopies } from "../lib/reversePreview";
+import { useSteadyCopies } from "../lib/steady";
 import { LiveCanvas, PaintSurface, type LivePaint, type Painting } from "./PaintSurface";
 import { SelectSurface, SelectionOutline, type Selecting } from "./SelectSurface";
 import type { Selection } from "../lib/selection";
@@ -330,11 +331,23 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
    * then FFmpeg's, as the export sounds). Its own media server allows Web Audio (`crossOrigin`). */
   const liveVoice = (c: Clip) => (voicedUrl(c) ? undefined : c.voice);
   const livePitch = (c: Clip) => (voicedUrl(c) ? undefined : c.pitch);
+  // Stabilize: a video file on this PC plays its steadied copy once made (lib/steady.ts), the one the export uses.
+  const steadyCopies = useSteadyCopies(
+    project.clips.flatMap((c) => {
+      const m = mediaOf(c);
+      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady }] : [];
+    }),
+  );
+  const steadyUrl = (c: Clip) => {
+    const url = steadyCopies.get(c.id)?.url;
+    return url && !failed.has(url) ? url : undefined;
+  };
   // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path: source.url, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
+      const path = steadyCopies.get(c.id)?.path ?? source?.url ?? "";
+      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
   /** Its reversed copy, once made and playable: it plays forwards in place of the clip's media, sound and voice included. */
@@ -741,6 +754,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
           {pictures.map((clip) => {
             const media = mediaOf(clip);
             const reversed = reversedUrl(clip);
+            // The picture plays from: its reversed copy, its steadied copy (sound still its own), or the file.
+            const pictureUrl = reversed ?? steadyUrl(clip) ?? media?.source.previewUrl;
             const canPlay = Boolean(reversed || (media?.source.previewUrl && !failed.has(media.source.previewUrl)));
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
@@ -818,7 +833,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                     {canPlay && (
                       <SyncedMedia
                         kind="video"
-                        src={reversed ?? media.source.previewUrl}
+                        src={pictureUrl!}
                         time={t}
                         cue={playCue(clip)}
                         playing={running}
@@ -830,7 +845,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                         voice={reversed ? undefined : liveVoice(clip)}
                         pitch={reversed ? undefined : livePitch(clip)}
                         onLoading={onMediaLoading(`${clip.id}:video`)}
-                        onFailed={onMediaFailed(reversed ?? media.source.previewUrl)}
+                        onFailed={onMediaFailed(pictureUrl!)}
                         className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}
                         style={style}
                         onLoadedMetadata={onLoadedMetadata}

@@ -148,7 +148,8 @@ export interface RenderSpec {
   id: string;
   /** Video files: the cover picture (a JPEG data URL), built in as the file's cover. */
   cover?: string;
-  media: { id: string; local: boolean; image: boolean; animated?: number; src: string; format: string }[];
+  /** `steady`: Stabilize's level; the export uses the file's steadied copy (local.rs `steadied`). */
+  media: { id: string; local: boolean; image: boolean; animated?: number; src: string; format: string; steady?: number }[];
   clips: RenderClip[];
   width: number;
   height: number;
@@ -311,7 +312,7 @@ export interface Job {
   /** A live link being recorded into this media item; Stop keeps the recording. */
   record?: { mediaId: string; live: boolean; url: string; title: string; format?: string };
   /** "processing" while yt-dlp merges or converts after downloading. */
-  phase?: "downloading" | "processing" | "cutting" | "smoothing" | "encoding" | "recording" | "sharpening";
+  phase?: "downloading" | "processing" | "cutting" | "smoothing" | "steadying" | "encoding" | "recording" | "sharpening";
   downloadedBytes?: number;
   totalBytes?: number;
   speedBps?: number;
