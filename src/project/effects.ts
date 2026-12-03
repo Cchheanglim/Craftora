@@ -67,6 +67,21 @@ export const PRESET_TABS = [
 ] as const satisfies readonly { id: string; label: string; looks: readonly LookId[] }[];
 export type PresetTab = (typeof PRESET_TABS)[number]["id"];
 
+/** The Filters tab's own tabs, every filter in one (the Image editor's Filters leave out its Effects presets). */
+export const FILTER_TABS = [
+  { id: "simple", label: "Simple", looks: ["natural", "clear", "soft", "warm-light", "cool", "rich", "matte", "sunny", "warm", "vivid", "pop", "bright", "dreamy"] },
+  { id: "fx", label: "Fx", looks: ["hdr", "hdr-strong", "sharp", "film", "film-cool", "film-faded", "vintage", "faded", "dramatic", "moody", "punchy", "poster", "alien", "invert"] },
+  { id: "bw", label: "B&W", looks: ["bw", "bw-high", "bw-low", "bw-hdr", "silver", "noir", "sepia"] },
+] as const satisfies readonly { id: string; label: string; looks: readonly LookId[] }[];
+
+/** The video editor's Effects tab: its own tabs, by `PICTURE_EFFECTS` category (Speed = `TIME_EFFECTS`). */
+export const EFFECT_TABS = [
+  { id: "camera", label: "Camera" },
+  { id: "style", label: "Style" },
+  { id: "retro", label: "Retro" },
+  { id: "speed", label: "Speed" },
+] as const;
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round4 = (v: number) => Math.round(v * 10_000) / 10_000;
 const ease = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
@@ -257,15 +272,15 @@ export const PICTURE_EFFECTS = [
   { id: "bars", label: "Cinema bars", category: "style" },
   { id: "vignette", label: "Vignette", category: "style" },
   { id: "strobe", label: "Strobe", category: "style" },
-  { id: "rgb-split", label: "RGB split", category: "style" },
-  { id: "grain", label: "Film grain", category: "style" },
+  { id: "rgb-split", label: "RGB split", category: "retro" },
+  { id: "grain", label: "Film grain", category: "retro" },
   { id: "pixelate", label: "Pixelate", category: "style" },
   { id: "kaleidoscope", label: "Kaleidoscope", category: "style" },
-  { id: "glitch", label: "Glitch", category: "style" },
-  { id: "vhs", label: "VHS", category: "style" },
-  { id: "light-leak", label: "Light leak", category: "style" },
+  { id: "glitch", label: "Glitch", category: "retro" },
+  { id: "vhs", label: "VHS", category: "retro" },
+  { id: "light-leak", label: "Light leak", category: "retro" },
   { id: "rainbow", label: "Rainbow", category: "style" },
-  { id: "old-film", label: "Old film", category: "style" },
+  { id: "old-film", label: "Old film", category: "retro" },
   { id: "bokeh", label: "Bokeh glow", category: "style" },
   { id: "neon", label: "Neon edges", category: "style" },
   { id: "bw-flash", label: "Black & white flash", category: "style" },
@@ -274,7 +289,7 @@ export const PICTURE_EFFECTS = [
   { id: "duotone", label: "Duotone", category: "style" },
   // Pictures only (the Image editor draws it; the video export has no halftone).
   { id: "halftone", label: "Halftone", category: "still" },
-] as const satisfies readonly { id: string; label: string; category: "camera" | "style" | "old" | "still" }[];
+] as const satisfies readonly { id: string; label: string; category: "camera" | "style" | "retro" | "old" | "still" }[];
 export type PictureEffectId = (typeof PICTURE_EFFECTS)[number]["id"];
 
 /** Which effects have Edit's Strength (0–100, 50 as made) and Speed (0.5–3×) sliders. */

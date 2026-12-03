@@ -207,6 +207,14 @@ export const TRANSITION_KINDS: { kind: Transition["kind"]; label: string }[] = [
   { kind: "spin", label: "Spin" },
 ];
 
+/** The Transitions tab's own tabs, every kind in one (Fade also has the clip fades in and out). */
+export const TRANSITION_TABS: { id: string; label: string; kinds: Transition["kind"][] }[] = [
+  { id: "fade", label: "Fade", kinds: ["crossfade", "dip", "flash", "fade-white", "dissolve", "blur"] },
+  { id: "slide", label: "Slide", kinds: ["slide", "slide-right", "slide-up", "slide-down", "cover-left", "cover-right", "reveal-left", "reveal-right", "smooth-left", "smooth-right"] },
+  { id: "wipe", label: "Wipe", kinds: ["wipe", "wipe-left", "wipe-up", "wipe-down", "wipe-diag", "circle", "circle-close", "radial", "wind"] },
+  { id: "zoom", label: "Zoom", kinds: ["zoom", "zoom-in-blur", "spin", "squeeze"] },
+];
+
 export const isCropped = (c: Crop) => c.left > 0 || c.top > 0 || c.right > 0 || c.bottom > 0;
 
 export interface Clip {

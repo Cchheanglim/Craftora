@@ -80,6 +80,14 @@ export type ShapeId = (typeof SHAPE_LIST)[number]["id"];
 /** Every shape; typed loosely so `line` reads as optional on each (only the line shapes set it). */
 export const SHAPES: readonly { id: ShapeId; label: string; path: string; line?: boolean }[] = SHAPE_LIST;
 
+/** The Shapes tab's own tabs, every shape in one. */
+export const SHAPE_TABS: { id: string; label: string; shapes: ShapeId[] }[] = [
+  { id: "basic", label: "Basic", shapes: ["rect", "rounded-rect", "circle", "ring", "semicircle", "triangle", "right-triangle", "diamond", "pentagon", "hexagon", "octagon", "parallelogram", "trapezoid"] },
+  { id: "symbols", label: "Symbols", shapes: ["star", "sparkle", "heart", "crescent", "lightning", "drop", "cloud", "plus", "cross", "check"] },
+  { id: "arrows", label: "Arrows", shapes: ["arrow", "double-arrow", "chevron", "line", "arrow-line"] },
+  { id: "bubbles", label: "Bubbles", shapes: ["speech", "square-speech", "thought"] },
+];
+
 export const shapeLabel = (id?: string) => SHAPES.find((s) => s.id === id)?.label ?? "Shape";
 
 /** A colour's everyday name ("red", "grey"…), so ten "Rectangle" layers can be told apart. "" for no colour. */
