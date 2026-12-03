@@ -261,6 +261,10 @@ struct ClipSpec {
     /// Reduce noise: hum, fan and room noise taken out of the sound (`denoise_filter`).
     #[serde(default)]
     denoise: bool,
+    /// Speed curve (model.ts `Clip.curve`): [share of the clip's part of the file 0–1, speed] points with straight lines
+    /// between, in the order it plays; a steady `speed` when empty.
+    #[serde(default)]
+    curve: Vec<(f64, f64)>,
     /// Lower while someone talks (`duck_sound`): model.ts `duckKeys` points, [seconds into the clip, gain].
     #[serde(default)]
     duck: Vec<(f64, f64)>,
@@ -388,10 +392,71 @@ struct Ramp {
     length: f64,
 }
 
+/// Seconds a speed curve's piece takes to play the file from `a` to `x` (up to `b`), its speed going in a straight line
+/// from `s0` at `a` to `s1` at `b`: the sum of 1 / speed, a logarithm (model.ts `curveSeconds`).
+fn curve_seconds(a: f64, b: f64, s0: f64, s1: f64, x: f64) -> f64 {
+    let k = (s1 - s0) / (b - a);
+    if k.abs() < 1e-9 {
+        (x - a) / s0
+    } else {
+        ((s0 + k * (x - a)) / s0).ln() / k
+    }
+}
+
 impl ClipSpec {
     /// Seconds on the timeline (after the speed change).
     fn length(&self) -> f64 {
-        (self.out - self.in_point) / self.speed
+        if self.curve.is_empty() {
+            (self.out - self.in_point) / self.speed
+        } else {
+            self.curve_pieces().map(|(a, b, s0, s1)| curve_seconds(a, b, s0, s1, b)).sum()
+        }
+    }
+    /// The speed curve's straight pieces in seconds of the file played: (from, to, speed at from, speed at to).
+    fn curve_pieces(&self) -> impl Iterator<Item = (f64, f64, f64, f64)> + '_ {
+        let d = self.out - self.in_point;
+        self.curve.windows(2).map(move |w| (w[0].0 * d, w[1].0 * d, w[0].1, w[1].1))
+    }
+    /// The picture's speed change: steady, or the curve's (each frame at `curve_seconds` of its time in the file, T).
+    fn retime(&self) -> String {
+        if self.curve.is_empty() {
+            return if self.speed == 1.0 { String::new() } else { format!(",setpts=PTS/{:.4}", self.speed) };
+        }
+        let pieces: Vec<String> = self
+            .curve_pieces()
+            .map(|(a, b, s0, s1)| {
+                let x = format!("(clip(T,{a:.4},{b:.4})-{a:.4})");
+                let k = (s1 - s0) / (b - a);
+                if k.abs() < 1e-9 {
+                    format!("{x}/{s0:.4}")
+                } else {
+                    format!("log(1+{:.6}*{x})/{k:.6}", k / s0)
+                }
+            })
+            .collect();
+        format!(",setpts='({})/TB'", pieces.join("+"))
+    }
+    /// The sound's speed change, keeping its pitch: steady (`atempo`), or the curve's: rubberband told a new tempo every
+    /// 0.1 s of the file, each step's length the exact `curve_seconds` so the sound stays with the picture (atempo lost
+    /// ~1 ms at each new tempo: 0.1 s in 4 s). `i` names this clip's rubberband apart from other clips'.
+    fn tempo(&self, i: usize) -> String {
+        if self.curve.is_empty() {
+            return if self.speed == 1.0 { String::new() } else { atempo(self.speed) };
+        }
+        const STEP: f64 = 0.1;
+        let pieces: Vec<_> = self.curve_pieces().collect();
+        let seconds = |m: f64| -> f64 {
+            pieces.iter().map(|&(a, b, s0, s1)| if m <= a { 0.0 } else { curve_seconds(a, b, s0, s1, m.min(b)) }).sum()
+        };
+        let d = self.out - self.in_point;
+        let tempos: Vec<f64> = (0..(d / STEP).ceil().max(1.0) as usize)
+            .map(|n| {
+                let (from, to) = (n as f64 * STEP, ((n + 1) as f64 * STEP).min(d));
+                (to - from) / (seconds(to) - seconds(from)).max(1e-6)
+            })
+            .collect();
+        let commands: Vec<String> = tempos.iter().enumerate().map(|(n, t)| format!("{:.3} rubberband@c{i} tempo {t:.5}", n as f64 * STEP)).collect();
+        format!(",asendcmd=c='{}',rubberband@c{i}=tempo={:.5}", commands.join(";"), tempos[0])
     }
     fn end(&self) -> f64 {
         self.start + self.length()
@@ -490,16 +555,14 @@ impl ClipSpec {
             270 => ",transpose=cclock",
             _ => "",
         });
-        if self.speed != 1.0 {
-            chain.push_str(&format!(",setpts=PTS/{:.4}", self.speed));
-        }
+        chain.push_str(&self.retime());
         chain
     }
 
     /// Smooth slow-mo: in-between frames up to the export's frame rate, made from the motion
     /// between frames (slow: a few frames a second), instead of each frame shown longer.
     fn smooth_frames(&self, fps: u32) -> String {
-        if self.smooth && self.speed < 1.0 {
+        if self.smooth && self.speed < 1.0 && self.curve.is_empty() {
             format!(",minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
         } else {
             String::new()
@@ -685,15 +748,13 @@ impl ClipSpec {
         format!(",split[h{i}a][h{i}b];[h{i}a]trim=end_frame={n},{reveal},format=yuva420p[h{i}h];[h{i}b]trim=start_frame={n},setpts=PTS-STARTPTS[h{i}r];[h{i}h][h{i}r]concat=n=2:v=1:a=0")
     }
 
-    /// Sound filters after the cut: reverse, speed, volume, fades. Each starts with a comma.
-    fn sound_edits(&self) -> String {
+    /// Sound filters after the cut: reverse, speed, volume, fades. Each starts with a comma; `i` is the clip's place (`tempo`).
+    fn sound_edits(&self, i: usize) -> String {
         let mut chain = String::new();
         if self.reverse {
             chain.push_str(",areverse");
         }
-        if self.speed != 1.0 {
-            chain.push_str(&atempo(self.speed));
-        }
+        chain.push_str(&self.tempo(i));
         chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
         chain.push_str(&format!(",volume={:.2}", self.volume));
         for r in self.ramps(true) {
@@ -875,6 +936,12 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || l + r > 0.9501
             || t + b > 0.9501
             || !(0.0..=2.0).contains(&clip.volume)
+            || clip.curve.len() == 1
+            || clip.curve.len() > MAX_CURVE_POINTS
+            || !clip.curve.iter().all(|&(u, s)| (0.0..=1.0).contains(&u) && (0.1..=10.0).contains(&s))
+            || clip.curve.first().is_some_and(|&(u, _)| u != 0.0)
+            || clip.curve.last().is_some_and(|&(u, _)| u != 1.0)
+            || !clip.curve.windows(2).all(|w| w[1].0 > w[0].0)
             || clip.duck.len() > MAX_DUCK_POINTS
             || !clip.duck.iter().all(|&(t, gain)| t.is_finite() && (0.0..=1.0).contains(&gain))
             || !clip.duck.windows(2).all(|w| w[1].0 > w[0].0)
@@ -1131,7 +1198,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
     if is_video {
         let threads = std::thread::available_parallelism().map(usize::from).unwrap_or(4);
         for (i, clip) in spec.clips.iter().enumerate() {
-            if clip.role != Role::Video || !clip.smooth || clip.speed >= 1.0 {
+            if clip.role != Role::Video || !clip.smooth || clip.speed >= 1.0 || !clip.curve.is_empty() {
                 continue;
             }
             let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
@@ -1576,7 +1643,7 @@ fn draw<'a>(
         let delay = (clip.start * 1000.0).round() as u64;
         graph.push(format!(
             "[{k}:a]asetpts=PTS-STARTPTS{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
-            clip.sound_edits()
+            clip.sound_edits(i)
         ));
         sounds.push(format!("[s{i}]"));
     }
@@ -1728,6 +1795,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.info.hdr
         && !clip.reverse
         && !clip.smooth
+        && clip.curve.is_empty()
         // A filter or effect inside the clip is drawn on the processor.
         && clip.look.is_empty()
         && clip.effect.is_empty()
@@ -1975,6 +2043,8 @@ fn cover_bytes(data_url: &str) -> Option<Vec<u8>> {
 const MAX_LOOK_STEPS: usize = 24;
 /// Lower while someone talks: 4 points per talk stretch; an hour of short stretches stays under this.
 const MAX_DUCK_POINTS: usize = 20_000;
+/// A speed curve's points: the ready-made ones have up to 5; one drawn by hand a few more.
+const MAX_CURVE_POINTS: usize = 16;
 
 /// Blur's strength: its standard deviation as a share of the frame width (effects.ts `BLUR_SHARE`).
 /// RGB split at strength 1: red and blue moved this share of the width (effects.ts `RGB_SHARE`).
@@ -2492,6 +2562,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A speed curve as FFmpeg runs it: the picture and the sound both last exactly the curve's length (model.ts
+    /// `clipLength`), the sound keeping its pitch. `cargo test --lib follows_a_speed_curve -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn follows_a_speed_curve() {
+        let dir = std::env::temp_dir().join(format!("craftora-curve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 4 s of the file: steady 1x for the first half, then up to 2x; then Bullet's fast-slow-fast.
+        for curve in ["[[0,1],[0.5,1],[1,2]]", "[[0,3],[0.42,0.2],[0.58,0.2],[1,3]]"] {
+            let clip: ClipSpec = serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":4,"curve":{curve}}}"#)).unwrap();
+            let graph = format!("[0:v]setpts=PTS-STARTPTS{},fps=30[v];[1:a]asetpts=PTS-STARTPTS{}[a]", clip.retime(), clip.tempo(0));
+            #[rustfmt::skip]
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4:sample_rate=48000",
+                "-filter_complex", &graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "pcm_s16le", "out.mkv"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            let probe = |stream: &str| -> f64 {
+                let args = ["-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", "out.mkv"];
+                let text = run_bundled("ffprobe", &args.map(String::from), &dir);
+                text.lines().filter_map(|l| { let mut f = l.split(','); Some(f.next()?.parse::<f64>().ok()? + f.next()?.parse::<f64>().unwrap_or(0.0)) }).fold(0.0, f64::max)
+            };
+            let (picture, sound) = (probe("v:0"), probe("a:0"));
+            println!("{curve}: length {:.3} s, picture {picture:.3} s, sound {sound:.3} s", clip.length());
+            assert!((picture - clip.length()).abs() < 0.05 && (sound - clip.length()).abs() < 0.05, "{curve}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Lower while someone talks as FFmpeg runs it: a steady tone at full, lowered and halfway-back gain where the
     /// points say (model.ts `duckGain`). `cargo test --lib lowers_the_sound -- --ignored --nocapture`.
     #[test]
@@ -2500,7 +2597,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("craftora-duck-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"audio","start":0,"in":0,"out":3,"duck":[[0.75,1],[1,0.25],[2,0.25],[2.6,1]]}"#).unwrap();
-        let graph = format!("[0:a]asetpts=PTS-STARTPTS{}[a]", clip.sound_edits());
+        let graph = format!("[0:a]asetpts=PTS-STARTPTS{}[a]", clip.sound_edits(0));
         let args = ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=48000", "-filter_complex", &graph, "-map", "[a]", "-f", "f32le", "out.raw"];
         run_bundled("ffmpeg", &args.map(String::from), &dir);
         let s: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
@@ -2736,9 +2833,9 @@ mod tests {
         assert_eq!(slide_in.slide('W'), "+W*(1-(0.5-0.5*cos(PI*clip((t-2.000)/1.000,0,1))))");
         assert_eq!(slide_in.slide('H'), "");
         assert_eq!(slide_in.picture_fades(), "");
-        assert_eq!(slide_in.sound_edits(), ",volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame");
+        assert_eq!(slide_in.sound_edits(0), ",volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame");
         // Out, at 30%: falls from 2 s of the 3 s clip and dips to 30% in the middle (the preview's `transitionGain`).
-        let quiet_out = clip(r#""transitionOut":1,"transitionOutKind":"dip","transitionOutVolume":0.3"#).sound_edits();
+        let quiet_out = clip(r#""transitionOut":1,"transitionOutKind":"dip","transitionOutVolume":0.3"#).sound_edits(0);
         assert!(quiet_out.ends_with(",volume='cos(PI/2*clip((t-2.000)/1.000,0,1))*(1-0.700*sin(PI*clip((t-2.000)/1.000,0,1)))':eval=frame"), "{quiet_out}");
         assert!(!quiet_out.contains("afade"), "{quiet_out}");
         let slide_out = clip(r#""transitionOut":1,"transitionOutKind":"slide""#);
@@ -2778,22 +2875,30 @@ mod tests {
         // A sound fade changes the sound only.
         let quiet = clip(r#""soundFadeIn":0.5,"soundFadeOut":2"#);
         assert_eq!(quiet.picture_fades(), "");
-        let sound = quiet.sound_edits();
+        let sound = quiet.sound_edits(0);
         assert!(sound.contains(",afade=t=in:st=0.000:d=0.500") && sound.contains(",afade=t=out:st=1.000:d=2.000"), "{sound}");
         // A voice goes after the speed and before the volume; the Pitch slider adds to the voice's own shift.
-        let chipmunk = clip(r#""voice":"chipmunk","pitch":5,"speed":2"#).sound_edits();
+        let chipmunk = clip(r#""voice":"chipmunk","pitch":5,"speed":2"#).sound_edits(0);
         assert!(chipmunk.starts_with(",atempo=2.0000,rubberband=pitch=2.00000,volume="), "{chipmunk}");
-        assert_eq!(clip(r#""voice":"robot""#).sound_edits().matches("afftfilt").count(), 1);
-        assert!(!clip(r#""voice":"nonsense","pitch":0"#).sound_edits().contains("rubberband"));
-        assert!(clip(r#""pitch":99"#).sound_edits().contains("rubberband=pitch=2.00000"));
+        assert_eq!(clip(r#""voice":"robot""#).sound_edits(0).matches("afftfilt").count(), 1);
+        assert!(!clip(r#""voice":"nonsense","pitch":0"#).sound_edits(0).contains("rubberband"));
+        assert!(clip(r#""pitch":99"#).sound_edits(0).contains("rubberband=pitch=2.00000"));
         // Reduce noise comes first, before the voice; without the model (tests) FFmpeg's FFT denoiser, in sync too.
-        let cleaned = clip(r#""denoise":true,"voice":"deep""#).sound_edits();
+        let cleaned = clip(r#""denoise":true,"voice":"deep""#).sound_edits(0);
         assert!(cleaned.starts_with(",apad=pad_dur=0.025,afftdn=nr=20:nf=-30:tn=1,atrim=start=0.025,asetpts=PTS-STARTPTS,rubberband"), "{cleaned}");
-        assert!(!clip(r#""voice":"deep""#).sound_edits().contains("afftdn"));
+        assert!(!clip(r#""voice":"deep""#).sound_edits(0).contains("afftdn"));
+        // A speed curve: the picture's time is the curve's logarithm per piece; the sound's tempo is set every 0.1 s.
+        let curved = clip(r#""curve":[[0,1],[0.5,1],[1,2]]"#);
+        // (3 s of the file: 1.5 s at 1x, then 1x up to 2x.)
+        assert_eq!(curved.retime(), ",setpts='((clip(T,0.0000,1.5000)-0.0000)/1.0000+log(1+0.666667*(clip(T,1.5000,3.0000)-1.5000))/0.666667)/TB'");
+        assert!((curved.length() - 1.5 * (1.0 + 2f64.ln())).abs() < 1e-9);
+        let tempo = curved.sound_edits(3);
+        assert!(tempo.starts_with(",asendcmd=c='0.000 rubberband@c3 tempo 1.00000;0.100 rubberband@c3 tempo") && tempo.contains("',rubberband@c3=tempo=1.00000"), "{tempo}");
+        assert_eq!(tempo.matches(';').count(), 29);
         // Lower while someone talks: one volume filter, a line per change (flat stretches add nothing), last.
-        let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits();
+        let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits(0);
         assert!(ducked.ends_with(",volume='1.000-0.750*clip((t+0.250)/0.250,0,1)+0.750*clip((t-1.500)/0.600,0,1)':eval=frame"), "{ducked}");
-        assert!(!clip(r#""duck":[]"#).sound_edits().contains("clip("));
+        assert!(!clip(r#""duck":[]"#).sound_edits(0).contains("clip("));
         // A crossfade moves, zooms and wipes nothing.
         let fade = clip(r#""transitionIn":1,"transitionOut":1"#);
         assert_eq!(fade.slide('W') + &fade.slide('H') + &fade.transition_moves(30) + &fade.reveal_in(4, 30), "");

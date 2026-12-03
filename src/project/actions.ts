@@ -14,6 +14,7 @@ import {
   mainTrack,
   showsPicture,
   averageSpeed,
+  CURVE_SPEEDS,
   clipEnd,
   clipLength,
   curvePart,
@@ -787,7 +788,16 @@ function edit(p: Project, action: EditAction): Project {
       if (patch.fillOpacity !== undefined) patch.fillOpacity = clamp(patch.fillOpacity, 0, 1);
       if (patch.outline !== undefined) patch.outline = Math.max(0, patch.outline);
       if (patch.aspect !== undefined) patch.aspect = clamp(patch.aspect, 0.05, 5);
-      return { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? fitFades({ ...c, ...patch }) : c)) };
+      if (patch.curve) {
+        // A speed curve runs from the clip's start (0) to its end (1), each point after the one before, 0.1–10×.
+        const sorted = [...patch.curve].sort((a, b) => a[0] - b[0]).slice(0, 16);
+        const points = sorted.map(([u, s], i): [number, number] => [i === 0 ? 0 : i === sorted.length - 1 ? 1 : clamp(u, 0, 1), clamp(s, ...CURVE_SPEEDS)]);
+        const rising = points.filter(([u], i) => i === 0 || u > points[i - 1][0]);
+        patch.curve = rising.length >= 2 ? rising : undefined;
+      }
+      const updated = { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? fitFades({ ...c, ...patch }) : c)) };
+      // A new curve changes the clip's length: the clips after it move up or along.
+      return "curve" in patch ? settle(updated) : updated;
     }
 
     case "setSpeed": {

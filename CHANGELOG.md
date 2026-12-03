@@ -15,6 +15,10 @@
 - **Right panel in groups**: a row on top picks Video (Edit, Adjust, Enhance, Background, Speed), Sound (Sound, Voice),
   Text (Text, Transcript, Captions) or AI (Assistant), and only that group's tabs show, in one row. Sound is a tab now
   too: a clip's volume, fades and Lower while someone talks.
+- **Speed curves**: in the Speed tab, Curve speeds a clip up and slows it down smoothly along a curve. Pick a
+  ready-made one (Montage, Hero, Bullet, Jump cut, Flash in, Flash out) or Custom, then drag its points (up is
+  faster, 0.1× to 10×); double-click to add or take away a point. The sound follows the speed and voices keep their
+  pitch, the preview plays it as the export does, and splitting a curved clip keeps each part's stretch of the curve.
 - **Stabilize**: tick it in a video's Edit panel to take the shake out of hand-held footage (Light, Medium or Strong;
   stronger zooms in a little more to hide the edges). Craftora steadies the whole file once, in about the time the
   video takes to play, showing how far it has got; then the preview plays the steady video and the export uses the
