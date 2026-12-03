@@ -641,12 +641,12 @@ pub async fn audio_peaks(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
 /// (project.rs `voice_filter`), once, into Craftora's cache. The preview plays it in place of the clip's own sound,
 /// which keeps it in step and sounding like the export (a live pitch shift in the page lagged and warbled).
 #[tauri::command]
-pub async fn voice_track(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, voice: String, pitch: f64) -> Result<String, String> {
+pub async fn voice_track(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, voice: String, pitch: f64, denoise: Option<bool>) -> Result<String, String> {
     let path = normalize(Path::new(&path))?;
     if !opened.contains(&path) {
         return Err("Open the file first.".into());
     }
-    let filter = crate::project::voice_filter(&voice, pitch);
+    let filter = crate::project::voice_filter(&voice, pitch, denoise.unwrap_or(false));
     let filter = filter.trim_start_matches(',');
     if filter.is_empty() {
         return Err("No voice to make.".into());
@@ -719,6 +719,7 @@ pub async fn reverse_preview(
     end: f64,
     voice: String,
     pitch: f64,
+    denoise: Option<bool>,
 ) -> Result<String, String> {
     let path = normalize(Path::new(&path))?;
     if !opened.contains(&path) {
@@ -733,7 +734,7 @@ pub async fn reverse_preview(
     if !(end - start > 0.04) || !(has_video || has_audio) {
         return Err("Nothing to reverse.".into());
     }
-    let voice = crate::project::voice_filter(&voice, pitch);
+    let voice = crate::project::voice_filter(&voice, pitch, denoise.unwrap_or(false));
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut hasher = DefaultHasher::new();
     (&path, modified, format!("{start:.3}-{end:.3}"), &voice, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);

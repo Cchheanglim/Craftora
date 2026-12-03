@@ -86,6 +86,13 @@ Super-Resolution with Pure Synthetic Data", [xinntao/Real-ESRGAN](https://github
 licence, Copyright (c) 2021, Xintao Wang. The ONNX conversion is published by
 [Qualcomm AI Hub](https://github.com/quic/ai-hub-models) (release v0.67.0).
 
+## RNNoise model (BSD-3-Clause)
+
+Reduce noise (a clip's sound) runs FFmpeg's `arnndn` filter with RNNoise's original model, which ships with Craftora
+as `models/rnnoise.rnnn` (`std.rnnn` from [richardpl/arnndn-models](https://github.com/richardpl/arnndn-models)).
+RNNoise is by Jean-Marc Valin ([xiph/rnnoise](https://github.com/xiph/rnnoise)), BSD-3-Clause licence, Copyright (c)
+2017 Mozilla, Copyright (c) 2005-2017 Xiph.Org Foundation, Copyright (c) 2007-2017 Jean-Marc Valin.
+
 ## Libraries built into Craftora
 
 The app is built with [Tauri](https://tauri.app) (MIT or Apache-2.0), [React](https://react.dev)

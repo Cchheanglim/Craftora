@@ -23,11 +23,12 @@ interface Wanted {
   end: number;
   voice?: VoiceId;
   pitch?: number;
+  denoise?: boolean;
 }
 const copies = new Map<string, ReversedCopy>();
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
-const copyKey = (w: Wanted) => [w.path, w.start.toFixed(3), w.end.toFixed(3), w.voice ?? "", w.pitch ?? 0].join("\n");
+const copyKey = (w: Wanted) => [w.path, w.start.toFixed(3), w.end.toFixed(3), w.voice ?? "", w.pitch ?? 0, Boolean(w.denoise)].join("\n");
 
 function ask(w: Wanted) {
   const key = copyKey(w);
@@ -37,7 +38,7 @@ function ask(w: Wanted) {
     copies.set(key, copy);
     listeners.forEach((l) => l());
   };
-  invoke<string>("reverse_preview", { path: w.path, start: w.start, end: w.end, voice: w.voice ?? "", pitch: w.pitch ?? 0 })
+  invoke<string>("reverse_preview", { path: w.path, start: w.start, end: w.end, voice: w.voice ?? "", pitch: w.pitch ?? 0, denoise: Boolean(w.denoise) })
     .then(playableFile)
     .then(
       (url) => done({ url }),

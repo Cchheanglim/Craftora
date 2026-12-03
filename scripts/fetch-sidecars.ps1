@@ -6,7 +6,7 @@
   Fetches official release builds, verifies their SHA-256 checksums, and places them in
   src-tauri/bin/ as folders bundled as resources: FFmpeg and FFprobe with the libraries they
   share as bin/ffmpeg, yt-dlp's unpacked build as bin/yt-dlp, Deno, whisper.cpp, the BiRefNet
-  background-removal and Real-ESRGAN AI sharpen models in bin/models, and ONNX Runtime + DirectML in bin/onnxruntime. The
+  background-removal, Real-ESRGAN AI sharpen and RNNoise (Reduce noise) models in bin/models, and ONNX Runtime + DirectML in bin/onnxruntime. The
   binaries are gitignored; run this once per machine:
 
     powershell -ExecutionPolicy Bypass -File scripts/fetch-sidecars.ps1
@@ -249,6 +249,20 @@ if ($Force -or ($esrganFiles | Where-Object { -not (Test-Path (Join-Path $models
   Remove-Item -Recurse -Force $esrganTmp -ErrorAction SilentlyContinue
 } else {
   Write-Host "Real-ESRGAN model already present (use -Force to replace)"
+}
+
+# --- Reduce noise (RNNoise's original model for FFmpeg's arnndn) ---------------
+$rnnFile = Join-Path $modelsDir "rnnoise.rnnn"
+$rnnSha256 = "6b8943dc4a9b6b24425873992a44f29c0577503276456af46a8854774faeb294"
+if ($Force -or -not (Test-Path $rnnFile)) {
+  Write-Host "RNNoise model (Reduce noise)"
+  $rnnTmp = Join-Path $tmp "rnnoise.rnnn"
+  Get-File "https://raw.githubusercontent.com/richardpl/arnndn-models/c670d8220c9db2667f0879541f9dd80bc5abfbdc/std.rnnn" $rnnTmp
+  Assert-Sha256 $rnnTmp $rnnSha256 "std.rnnn"
+  New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
+  Move-Item $rnnTmp $rnnFile -Force
+} else {
+  Write-Host "RNNoise model already present (use -Force to replace)"
 }
 
 $ortVersion = "1.24.4"

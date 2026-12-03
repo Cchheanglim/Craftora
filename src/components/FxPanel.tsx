@@ -108,22 +108,28 @@ export function FxPanel({
   const query = rawQuery.trim().toLowerCase();
   const setQuery = (value: string) => setQueries((prev) => ({ ...prev, [tab]: value }));
   const matches = (label: string, id: string) => !query || label.toLowerCase().includes(query) || id.toLowerCase().includes(query);
-  const showAdjust = !still && matches("Adjust layer", "layer");
-  // Filters: the presets are only in the Image editor's Effects tab.
-  const looks = LOOKS.filter((look) => !("preset" in look) && matches(look.label, look.id));
+  /** Each tool tab's own tabs (Simple, Fx, B&W…): the tiles of the one picked, or of all of them while searching. */
+  const [subs, setSubs] = useState<Record<FxTab, string>>({ filters: "simple", effects: "camera", transitions: "fade", shapes: "basic" });
+  const sub = subs[tab];
+  const subTabs: readonly { id: string; label: string }[] = { filters: FILTER_TABS, effects: EFFECT_TABS, transitions: TRANSITION_TABS, shapes: SHAPE_TABS }[tab];
+  const showing = (inSub: boolean, label: string, id: string) => (query ? matches(label, id) : inSub);
+  const showAdjust = !still && showing(sub === "simple", "Adjust layer", "layer");
+  // Filters: the Image editor's presets are in its Effects tab instead.
+  const looks = (query ? FILTER_TABS.flatMap((t) => t.looks) : (FILTER_TABS.find((t) => t.id === sub)?.looks ?? []))
+    .map((id) => LOOKS.find((l) => l.id === id)!)
+    .filter((look) => !(still && "preset" in look) && matches(look.label, look.id));
   const presets = (PRESET_TABS.find((t) => t.id === presetTab)?.looks ?? []).map((id) => LOOKS.find((l) => l.id === id)!).filter((look) => matches(look.label, look.id));
   const stillEffects = PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id) && matches(e.label, e.id));
-  const cameraEffects = PICTURE_EFFECTS.filter((e) => e.category === "camera" && matches(e.label, e.id));
-  const styleEffects = PICTURE_EFFECTS.filter((e) => e.category === "style" && matches(e.label, e.id));
-  const timeEffects = TIME_EFFECTS.filter((e) => matches(e.label, e.id));
-  const betweenTransitions = TRANSITION_KINDS.filter((t) => matches(t.label, t.kind));
+  const videoEffects = PICTURE_EFFECTS.filter((e) => e.category !== "old" && e.category !== "still" && showing(e.category === sub, e.label, e.id));
+  const timeEffects = TIME_EFFECTS.filter((e) => showing(sub === "speed", e.label, e.id));
+  const betweenTransitions = TRANSITION_KINDS.filter((t) => showing(Boolean(TRANSITION_TABS.find((s) => s.id === sub)?.kinds.includes(t.kind)), t.label, t.kind));
   const fades = (
     [
       { id: "in", label: "Fade in" },
       { id: "out", label: "Fade out" },
     ] as const
-  ).filter((f) => matches(f.label, f.id));
-  const shapes = SHAPES.filter((s) => matches(s.label, s.id));
+  ).filter((f) => showing(sub === "fade", f.label, f.id));
+  const shapes = SHAPES.filter((s) => showing(Boolean(SHAPE_TABS.find((t) => t.id === sub)?.shapes.includes(s.id)), s.label, s.id));
   const shownRef = useRef(false);
   const capturedKey = useRef("");
 

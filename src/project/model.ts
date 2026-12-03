@@ -207,6 +207,14 @@ export const TRANSITION_KINDS: { kind: Transition["kind"]; label: string }[] = [
   { kind: "spin", label: "Spin" },
 ];
 
+/** The Transitions tab's own tabs, every kind in one (Fade also has the clip fades in and out). */
+export const TRANSITION_TABS: { id: string; label: string; kinds: Transition["kind"][] }[] = [
+  { id: "fade", label: "Fade", kinds: ["crossfade", "dip", "flash", "fade-white", "dissolve", "blur"] },
+  { id: "slide", label: "Slide", kinds: ["slide", "slide-right", "slide-up", "slide-down", "cover-left", "cover-right", "reveal-left", "reveal-right", "smooth-left", "smooth-right"] },
+  { id: "wipe", label: "Wipe", kinds: ["wipe", "wipe-left", "wipe-up", "wipe-down", "wipe-diag", "circle", "circle-close", "radial", "wind"] },
+  { id: "zoom", label: "Zoom", kinds: ["zoom", "zoom-in-blur", "spin", "squeeze"] },
+];
+
 export const isCropped = (c: Crop) => c.left > 0 || c.top > 0 || c.right > 0 || c.bottom > 0;
 
 export interface Clip {
@@ -277,6 +285,10 @@ export interface Clip {
   voice?: VoiceId;
   /** Extra semitones up or down (−12…12) on top of the voice; 0 when absent. */
   pitch?: number;
+  /** Reduce noise: hum, fan and room noise taken out of the sound (project.rs `denoise_filter`). */
+  denoise?: boolean;
+  /** Lower while someone talks (`duckKeys`): how much quieter, 0–1 (off when absent). */
+  duck?: number;
   crop: Crop;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;
@@ -538,6 +550,70 @@ export function soundFadeAt(c: Clip, t: number): number {
   if (fadeIn > 0) f = Math.min(f, into / fadeIn);
   if (fadeOut > 0) f = Math.min(f, left / fadeOut);
   return Math.min(1, Math.max(0, f));
+}
+
+/** Lower while someone talks: what the tick box starts at, and the seconds it takes to go down before talk, stay
+ * down after it and come back up. */
+export const DUCK_DEFAULT = 0.75;
+const DUCK_DOWN = 0.25;
+const DUCK_HOLD = 0.3;
+const DUCK_UP = 0.6;
+/** Another clip this loud (sound wave 0–100, × its volume) counts as someone talking. */
+const TALK_LEVEL = 20;
+
+/**
+ * Lower while someone talks (`Clip.duck`): the clip's gain as [seconds into the clip, gain] points with straight lines
+ * between (1 before the first and after the last). Talking = any other sound that isn't lowered itself is loud on its
+ * sound wave; stretches less than a second apart join, so the sound doesn't bob between words. The preview
+ * (`duckGain`) and the export (project.rs `duck_sound`) both follow these points. Empty when off or nothing talks.
+ */
+export function duckKeys(p: Project, c: Clip): [number, number][] {
+  if (!c.duck) return [];
+  const step = 0.1; // the sound waves' bars
+  const n = Math.ceil(clipLength(c) / step);
+  const loud = new Uint8Array(n);
+  for (const o of p.clips) {
+    const m = p.media.find((x) => x.id === o.mediaId);
+    const full = peaksFor(m);
+    if (o.id === c.id || o.duck || !m || !full.length || o.volume <= 0 || trackSilent(p.tracks.find((t) => t.id === o.trackId))) continue;
+    // The wave's own length: a file's sound can end before its picture (10 bars a second, not spread over the video).
+    const total = m.source.peaksRate ? full.length / m.source.peaksRate : Math.max(0.1, m.source.duration);
+    for (let k = Math.max(0, Math.floor((o.start - c.start) / step)); k < Math.min(n, Math.ceil((clipEnd(o) - c.start) / step)); k++) {
+      const a = Math.max(c.start + k * step, o.start);
+      const b = Math.min(c.start + (k + 1) * step, clipEnd(o));
+      if (loud[k] || b <= a) continue;
+      const mid = (a + b) / 2;
+      if (peakBetween(full, total, mediaTimeAt(o, a), mediaTimeAt(o, b)) * o.volume * fadeAt(o, mid) * soundFadeAt(o, mid) >= TALK_LEVEL) loud[k] = 1;
+    }
+  }
+  const spans: [number, number][] = [];
+  for (let k = 0; k < n; k++) {
+    if (!loud[k]) continue;
+    const last = spans[spans.length - 1];
+    if (last && k * step - last[1] < DUCK_DOWN + DUCK_HOLD + DUCK_UP + 0.1) last[1] = (k + 1) * step;
+    else spans.push([k * step, (k + 1) * step]);
+  }
+  const low = 1 - Math.min(1, Math.max(0, c.duck));
+  // A lone knock or clap (under 0.3 s) isn't talk.
+  return spans
+    .filter(([a, b]) => b - a >= 0.3 - 1e-9)
+    .flatMap(([a, b]): [number, number][] => [
+      [a - DUCK_DOWN, 1],
+      [a, low],
+      [b + DUCK_HOLD, low],
+      [b + DUCK_HOLD + DUCK_UP, 1],
+    ]);
+}
+
+/** The gain `duckKeys` points give at `t` seconds into the clip. */
+export function duckGain(keys: [number, number][], t: number): number {
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, g1] = keys[i];
+    if (t >= t1) continue;
+    const [t0, g0] = keys[i - 1];
+    return t <= t0 ? g0 : g0 + ((g1 - g0) * (t - t0)) / (t1 - t0);
+  }
+  return keys.length ? keys[keys.length - 1][1] : 1;
 }
 
 /** A track's clips in play order. */

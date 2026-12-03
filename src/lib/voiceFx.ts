@@ -1,6 +1,6 @@
 /**
  * Voice changer (the clip's Voice tab): the voices, and how the preview plays them. A file on this PC: FFmpeg makes its
- * whole sound through the voice once (local.rs `voice_track`, the export's own filters, project.rs `voice_filter`) and
+ * whole sound through the voice (and Reduce noise, which only this way is heard in the preview) once (local.rs `voice_track`, the export's own filters, project.rs `voice_filter`) and
  * the preview plays that in place of the clip's sound (`useVoiceTracks`), so it's in step and sounds like the export.
  * A link that's only streamed: the sound goes through the same filters live in the page (`setVoice`), with a simpler
  * pitch shift (`PITCH_WORKLET`).
@@ -223,19 +223,17 @@ export interface VoiceTrack {
 const tracks = new Map<string, VoiceTrack>();
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
-const trackKey = (path: string, voice: VoiceId | undefined, pitch: number) => `${path}
-${voice ?? ""}
-${pitch}`;
+const trackKey = (path: string, voice: VoiceId | undefined, pitch: number, denoise: boolean) => [path, voice ?? "", pitch, denoise].join("\n");
 
-function ask(path: string, voice: VoiceId | undefined, pitch: number) {
-  const key = trackKey(path, voice, pitch);
+function ask(path: string, voice: VoiceId | undefined, pitch: number, denoise: boolean) {
+  const key = trackKey(path, voice, pitch, denoise);
   if (asked.has(key)) return;
   asked.add(key);
   const done = (track: VoiceTrack) => {
     tracks.set(key, track);
     listeners.forEach((l) => l());
   };
-  invoke<string>("voice_track", { path, voice: voice ?? "", pitch })
+  invoke<string>("voice_track", { path, voice: voice ?? "", pitch, denoise })
     .then(playableFile)
     .then(
       (url) => done({ url }),
@@ -251,7 +249,7 @@ function ask(path: string, voice: VoiceId | undefined, pitch: number) {
  * Each clip's voice, made on this PC (`items`: clips with a voice on a file from this PC). A new voice or pitch is asked
  * for once the choice has rested a moment, so dragging the Pitch slider doesn't make one for every step.
  */
-export function useVoiceTracks(items: { id: string; path: string; voice?: VoiceId; pitch?: number }[]): Map<string, VoiceTrack | undefined> {
+export function useVoiceTracks(items: { id: string; path: string; voice?: VoiceId; pitch?: number; denoise?: boolean }[]): Map<string, VoiceTrack | undefined> {
   const [, changed] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     listeners.add(changed);
@@ -259,11 +257,11 @@ export function useVoiceTracks(items: { id: string; path: string; voice?: VoiceI
       listeners.delete(changed);
     };
   }, []);
-  const wanted = items.map((i) => trackKey(i.path, i.voice, i.pitch ?? 0));
+  const wanted = items.map((i) => trackKey(i.path, i.voice, i.pitch ?? 0, Boolean(i.denoise)));
   const signature = wanted.join("	");
   useEffect(() => {
     if (!items.length) return;
-    const timer = window.setTimeout(() => items.forEach((i) => ask(i.path, i.voice, i.pitch ?? 0)), 300);
+    const timer = window.setTimeout(() => items.forEach((i) => ask(i.path, i.voice, i.pitch ?? 0, Boolean(i.denoise))), 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
