@@ -1,8 +1,19 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { TOOLS } from "../src/assistant/tools";
-import { PICTURE_EFFECTS } from "../src/project/effects";
-import { TRANSITION_KINDS } from "../src/project/model";
+import { EFFECT_TABS, FILTER_TABS, LOOKS, PICTURE_EFFECTS } from "../src/project/effects";
+import { TRANSITION_KINDS, TRANSITION_TABS } from "../src/project/model";
+import { SHAPES, SHAPE_TABS } from "../src/project/shapes";
+
+test("every filter, effect, transition and shape is in exactly one of its tool tab's own tabs", () => {
+  const once = (all: string[], placed: string[]) => expect([...placed].sort()).toEqual([...all].sort());
+  once(LOOKS.map((l) => l.id), FILTER_TABS.flatMap((t) => [...t.looks]));
+  once(TRANSITION_KINDS.map((t) => t.kind), TRANSITION_TABS.flatMap((t) => t.kinds));
+  once(SHAPES.map((s) => s.id), SHAPE_TABS.flatMap((t) => t.shapes));
+  // The video editor's effects show by category (the old ones and the Image editor's still ones aren't offered there).
+  const shown = PICTURE_EFFECTS.filter((e) => e.category !== "old" && e.category !== "still");
+  expect(shown.every((e) => EFFECT_TABS.some((t) => t.id === e.category))).toBe(true);
+});
 
 const css = readFileSync(new URL("../src/components/FxPanel.css", import.meta.url), "utf8");
 

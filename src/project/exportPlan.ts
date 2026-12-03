@@ -77,6 +77,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !clip.voice &&
     !clip.pitch &&
     !clip.denoise &&
+    !clip.steady &&
     !isCropped(clip.crop) &&
     // A filter, effect, Adjust (Enhance too) or removed colour inside it has to be drawn.
     !clip.look &&
@@ -175,6 +176,11 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   // An Adjust layer with every slider at 0 changes nothing (and the export refuses a block with nothing to draw).
   const idle = (c: Clip) => isBlock(c) && !c.look && !c.effect && adjustSteps(c.adjust).length === 0;
+  // Stabilize: the clip draws from its file's steadied copy, a media entry of its own (project.rs makes or reuses it).
+  const steadyOf = (c: Clip) => {
+    const m = project.media.find((x) => x.id === c.mediaId);
+    return c.steady && m?.source.local && m.hasVideo && !m.source.image ? `${m.id}~steady${c.steady}` : undefined;
+  };
   const clips: RenderClip[] = project.clips.filter((c) => (!hidden.has(c.trackId) || c.mediaId) && !idle(c)).map((c) => {
     const trackIndex = project.tracks.findIndex((t) => t.id === c.trackId);
     const track = project.tracks[trackIndex];
@@ -186,7 +192,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       role,
       // Lower tracks first; on a track, later clips over earlier ones (for transitions).
       layer: (project.tracks.length - trackIndex) * 10_000 + Math.max(0, i),
-      mediaId: c.mediaId,
+      mediaId: steadyOf(c) ?? c.mediaId,
       start: c.start,
       in: c.in,
       out: c.out,
@@ -237,7 +243,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing }),
     };
   });
-  const media = used.map((m) => {
+  const plain = used.map((m) => {
     // Sound-only use of a link downloads just the audio stream.
     const pictureNeeded = m.hasVideo && project.clips.some((c) => c.mediaId === m.id && !hidden.has(c.trackId));
     return {
@@ -249,6 +255,11 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       format: m.source.local ? "" : pictureNeeded ? m.videoFormat : m.audioFormat,
     };
   });
+  const steadied = [...new Set(project.clips.map(steadyOf).filter((id) => id !== undefined))].map((id) => {
+    const [mediaId, level] = id.split("~steady");
+    return { ...plain.find((m) => m.id === mediaId)!, id, steady: Number(level) };
+  });
+  const media = [...plain, ...steadied];
 
   const title = used[0]?.name ?? "Project";
   // A blank picture is an image of its own, not an edit of something.
@@ -279,6 +290,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     .filter((m) => !m.local)
     .map((m) => `yt-dlp -f "${m.format}" --download-sections "*…" --force-keyframes-at-cuts "${m.src}"`);
   const graph = [
+    steadied.length > 0 && "vidstabtransform",
     project.clips.some((c) => c.mirror) && "hflip",
     project.clips.some(isBlock) && "filters and effects",
     project.clips.some((c) => c.reverse) && "reverse",

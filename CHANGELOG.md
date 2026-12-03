@@ -9,6 +9,9 @@
 - **Lower while someone talks**: tick it on the music (or any clip with sound) and it goes quieter by itself wherever
   the other clips' sound is loud, like someone talking, and comes back up in the pauses. "Lower by" sets how much
   (75% at first). The preview and the export lower it at the same moments.
+- **Tools in tabs**: Filters (Simple, Fx, B&W), Effects (Camera, Style, Retro, Speed), Transitions (Fade, Slide, Wipe,
+  Zoom) and Shapes (Basic, Symbols, Arrows, Bubbles) each have their own tabs, like the Image editor's Effects.
+  Searching looks through all of them. Videos also get the Image editor's looks: HDR, Film, Faded film, B&W HDR and more.
 
 **Faster**
 

@@ -289,6 +289,8 @@ export interface Clip {
   denoise?: boolean;
   /** Lower while someone talks (`duckKeys`): how much quieter, 0–1 (off when absent). */
   duck?: number;
+  /** Stabilize (a video file on this PC): 1 light, 2 medium, 3 strong (lib/steady.ts, local.rs `steadied`); off when absent. */
+  steady?: number;
   crop: Crop;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;

@@ -160,6 +160,7 @@ pub fn run() {
             local::audio_peaks,
             local::voice_track,
             local::reverse_preview,
+            local::steady_video,
             local::link_peaks,
             local::detect_silences,
             jobs::start_job,

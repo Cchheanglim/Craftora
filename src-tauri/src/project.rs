@@ -93,6 +93,9 @@ struct MediaSpec {
     /// Animated GIF: its loop length in seconds.
     #[serde(default)]
     animated: Option<f64>,
+    /// Stabilize's level (1–3): the clips using this entry draw from the file's steadied copy (local.rs `steadied`).
+    #[serde(default)]
+    steady: u8,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]
@@ -1101,7 +1104,13 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         if used.is_empty() {
             continue;
         }
-        let (path, offset) = if media.local {
+        let (path, offset) = if media.local && media.steady > 0 {
+            // Made now if the preview hasn't made it yet.
+            let report = |percent| {
+                let _ = app.emit("job-event", progress_event(&spec.id, "steadying", Some(percent)));
+            };
+            (crate::local::steadied(app, Some(&spec.id), Path::new(&media.src), media.steady, report).await?, 0.0)
+        } else if media.local {
             (PathBuf::from(&media.src), 0.0)
         } else {
             let from = used.iter().map(|c| c.in_point).fold(f64::INFINITY, f64::min);

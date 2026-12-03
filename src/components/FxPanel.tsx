@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { ADJUSTMENTS, EFFECT_SETTINGS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
-import { TRANSITION_KINDS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
-import { SHAPES } from "../project/shapes";
+import { ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
+import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
+import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { Icon } from "./Icon";
 import { Slider } from "./Inspector";
 import { PanelHead } from "./SoundPanel";
@@ -394,10 +394,32 @@ export function FxPanel({
     />
   );
 
+  // Picking one of them leaves the search, which shows all of them (none marked meanwhile).
+  const subBar = (
+    <div className="segmented fx-panel__presets" role="group" aria-label={`Kind of ${tab === "shapes" ? "shape" : tab.slice(0, -1)}`}>
+      {subTabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          aria-pressed={!query && t.id === sub}
+          onClick={() => {
+            setSubs((prev) => ({ ...prev, [tab]: t.id }));
+            setQuery("");
+          }}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="fx-panel" aria-label={tab === "filters" ? "Filters" : tab === "effects" ? "Effects" : tab === "transitions" ? "Transitions" : "Shapes"}>
       {tab === "filters" && (
         <>
+          {/* The presets' tone, sharpen and posterize steps, for their tiles. */}
+          {!still && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />}
+          {subBar}
           {!still && <p className="fx-panel__hint">Drag a filter onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that colours every picture under it (not text). Click it on the timeline for its settings.</p>}
           {searchBox}
           {showAdjust || looks.length ? (
@@ -444,47 +466,32 @@ export function FxPanel({
       )}
       {tab === "effects" && !still && (
         <>
-          <p className="fx-panel__hint">Drag an effect onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that you can stretch over several clips. Click it on the timeline for its settings.</p>
+          {subBar}
+          {sub === "speed" && !query ? (
+            <p className="fx-panel__hint">
+              Drop one on a clip: it plays slower, faster or backwards. Split the clip first to change just a part. Smooth slow-mo makes in-between frames
+              in the export, so it takes longer to export.
+            </p>
+          ) : (
+            <p className="fx-panel__hint">Drag an effect onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that you can stretch over several clips. Click it on the timeline for its settings.</p>
+          )}
           {searchBox}
-          {cameraEffects.length > 0 && (
-            <>
-              <h3 className="section-label">Camera</h3>
-              <div className="fx__grid">
-                {cameraEffects.map((effect) => tile({ kind: "effect", id: effect.id }, effect.label))}
-              </div>
-            </>
+          {videoEffects.length || timeEffects.length ? (
+            <div className="fx__grid">
+              {videoEffects.map((effect) => tile({ kind: "effect", id: effect.id }, effect.label))}
+              {timeEffects.map((effect) => tile({ kind: "time", id: effect.id }, effect.label))}
+            </div>
+          ) : (
+            <p className="fx-panel__hint">No effects match</p>
           )}
-          {styleEffects.length > 0 && (
-            <>
-              <h3 className="section-label">Style</h3>
-              <div className="fx__grid">
-                {styleEffects.map((effect) => tile({ kind: "effect", id: effect.id }, effect.label))}
-              </div>
-            </>
-          )}
-          {timeEffects.length > 0 && (
-            <>
-              <h3 className="section-label">Speed and direction</h3>
-              <p className="fx-panel__hint">
-                Drop one on a clip: it plays slower, faster or backwards. Split the clip first to change just a part. Smooth slow-mo makes in-between
-                frames in the export, so it takes longer to export.
-              </p>
-              <div className="fx__grid">{timeEffects.map((effect) => tile({ kind: "time", id: effect.id }, effect.label))}</div>
-            </>
-          )}
-          {!cameraEffects.length && !styleEffects.length && !timeEffects.length && <p className="fx-panel__hint">No effects match</p>}
         </>
       )}
       {tab === "transitions" && (
         <>
+          {subBar}
+          <p className="fx-panel__hint">Drag one onto a clip or a cut, or click one to add it at the playhead. Click a transition on the timeline for its settings.</p>
           {searchBox}
-          {betweenTransitions.length > 0 && (
-            <>
-              <h3 className="section-label">Between clips</h3>
-              <p className="fx-panel__hint">Drag one onto a clip or a cut, or click one to add it at the playhead. Click a transition on the timeline for its settings.</p>
-              <div className="fx__grid">{betweenTransitions.map((t) => tile({ kind: "transition", id: t.kind }, t.label))}</div>
-            </>
-          )}
+          {betweenTransitions.length > 0 && <div className="fx__grid">{betweenTransitions.map((t) => tile({ kind: "transition", id: t.kind }, t.label))}</div>}
           {fades.length > 0 && (
             <>
               <h3 className="section-label">In & out</h3>
@@ -497,6 +504,7 @@ export function FxPanel({
       )}
       {tab === "shapes" && (
         <>
+          {subBar}
           {!still && (
             <p className="fx-panel__hint">
               Drag a shape onto the timeline; select it to change its colour, outline, see-through and angle; drag it in the preview to move or resize it.
