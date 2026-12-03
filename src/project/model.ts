@@ -291,6 +291,11 @@ export interface Clip {
   duck?: number;
   /** Stabilize (a video file on this PC): 1 light, 2 medium, 3 strong (lib/steady.ts, local.rs `steadied`); off when absent. */
   steady?: number;
+  /**
+   * Speed curve: [share of the clip's part of the file (0–1, in the order it plays), speed] points with straight lines
+   * between, first at 0 and last at 1 (`SPEED_CURVES`, `curveSeconds`); `speed` doesn't count while it's set.
+   */
+  curve?: [number, number][];
   crop: Crop;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;
@@ -516,20 +521,98 @@ export const DEFAULT_TEXT_LENGTH = 3;
 export const DEFAULT_IMAGE_LENGTH = 5;
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
+/** Ready-made speed curves (`Clip.curve`): [share of the clip, speed]. */
+export const SPEED_CURVES: { id: string; label: string; curve: [number, number][] }[] = [
+  { id: "montage", label: "Montage", curve: [[0, 1], [0.25, 2.5], [0.5, 0.6], [0.75, 2.5], [1, 1]] },
+  { id: "hero", label: "Hero", curve: [[0, 1.5], [0.35, 1.5], [0.5, 0.3], [0.65, 1.5], [1, 1.5]] },
+  { id: "bullet", label: "Bullet", curve: [[0, 3], [0.42, 0.2], [0.58, 0.2], [1, 3]] },
+  { id: "jump", label: "Jump cut", curve: [[0, 1], [0.4, 1], [0.5, 5], [0.6, 1], [1, 1]] },
+  { id: "flash-in", label: "Flash in", curve: [[0, 5], [0.3, 1], [1, 1]] },
+  { id: "flash-out", label: "Flash out", curve: [[0, 1], [0.7, 1], [1, 5]] },
+  { id: "custom", label: "Custom", curve: [[0, 1], [0.25, 1], [0.5, 1], [0.75, 1], [1, 1]] },
+];
+/** The slowest and fastest a speed curve goes. */
+export const CURVE_SPEEDS = [0.1, 10] as const;
+
+/** A speed curve's straight pieces in seconds of the file played: [from, to, speed at from, speed at to]. */
+function curvePieces(c: Clip, curve: [number, number][]) {
+  const d = c.out - c.in;
+  return curve.slice(1).map(([u, s], i): [number, number, number, number] => [curve[i][0] * d, u * d, curve[i][1], s]);
+}
+
+/**
+ * Seconds a speed curve's piece takes to play the file from `a` to `x` (up to `b`), its speed going in a straight line
+ * from `s0` at `a` to `s1` at `b`: the sum of 1 / speed, a logarithm (project.rs `curve_seconds`, the export's setpts).
+ */
+function curveSeconds(a: number, b: number, s0: number, s1: number, x: number): number {
+  const k = (s1 - s0) / (b - a);
+  return Math.abs(k) < 1e-9 ? (x - a) / s0 : Math.log((s0 + k * (x - a)) / s0) / k;
+}
+
 /** How long the clip lasts on the timeline. */
-export const clipLength = (c: Clip) => (c.out - c.in) / c.speed;
+export const clipLength = (c: Clip) => (c.curve ? curvePieces(c, c.curve).reduce((sum, [a, b, s0, s1]) => sum + curveSeconds(a, b, s0, s1, b), 0) : (c.out - c.in) / c.speed);
 export const clipEnd = (c: Clip) => c.start + clipLength(c);
+/** Seconds of its media a clip plays a second, on average: its speed, or its curve's. */
+export const averageSpeed = (c: Clip) => (c.curve ? (c.out - c.in) / clipLength(c) : c.speed);
+
+/** Seconds of its file a clip has played (in the order it plays) `seconds` into it: `curveSeconds` the other way. */
+export function playedAt(c: Clip, seconds: number): number {
+  if (!c.curve) return seconds * c.speed;
+  let left = seconds;
+  const pieces = curvePieces(c, c.curve);
+  for (const [i, [a, b, s0, s1]] of pieces.entries()) {
+    const whole = curveSeconds(a, b, s0, s1, b);
+    if (left > whole && i < pieces.length - 1) {
+      left -= whole;
+      continue;
+    }
+    const k = (s1 - s0) / (b - a);
+    return Math.abs(k) < 1e-9 ? a + s0 * left : a + (s0 * Math.exp(k * left) - s0) / k;
+  }
+  return 0;
+}
+
+/** How fast a clip plays at timeline time `t`: its speed, or its curve's there. */
+export function speedAt(c: Clip, t: number): number {
+  if (!c.curve) return c.speed;
+  const u = playedAt(c, t - c.start) / Math.max(1e-9, c.out - c.in);
+  const curve = c.curve;
+  let i = 0;
+  while (i < curve.length - 2 && u > curve[i + 1][0]) i++;
+  const [[u0, s0], [u1, s1]] = [curve[i], curve[i + 1]];
+  return s0 + ((s1 - s0) * (Math.min(u1, Math.max(u0, u)) - u0)) / Math.max(1e-9, u1 - u0);
+}
+
+/** The part of a speed curve from `a` to `b` (shares of the clip, 0–1) as a curve of its own, for a piece cut from it. */
+export function curvePart(curve: [number, number][], a: number, b: number): [number, number][] {
+  const at = (u: number) => {
+    let i = 0;
+    while (i < curve.length - 2 && u > curve[i + 1][0]) i++;
+    const [[u0, s0], [u1, s1]] = [curve[i], curve[i + 1]];
+    return s0 + ((s1 - s0) * (u - u0)) / Math.max(1e-9, u1 - u0);
+  };
+  const r4 = (v: number) => Math.round(v * 10_000) / 10_000;
+  const points: [number, number][] = [[a, at(a)], ...curve.filter(([u]) => u > a && u < b), [b, at(b)]];
+  return points.map(([u, s]) => [r4((u - a) / (b - a)), r4(s)]);
+}
 
 /** Where in its media a clip is at timeline time `t` (reversed clips run from `out` back to `in`). */
 export function mediaTimeAt(c: Clip, t: number): number {
-  const into = (t - c.start) * c.speed;
+  const into = playedAt(c, t - c.start);
   return c.reverse ? c.out - into : c.in + into;
 }
 
 /** When on the timeline a clip plays media time `m` (`mediaTimeAt` the other way), kept within the part it plays. */
 export function timelineTimeAt(c: Clip, m: number): number {
   const into = Math.min(c.out, Math.max(c.in, m));
-  return c.start + (c.reverse ? c.out - into : into - c.in) / c.speed;
+  const played = c.reverse ? c.out - into : into - c.in;
+  if (!c.curve) return c.start + played / c.speed;
+  let seconds = 0;
+  for (const [a, b, s0, s1] of curvePieces(c, c.curve)) {
+    seconds += curveSeconds(a, b, s0, s1, Math.min(b, Math.max(a, played)));
+    if (played <= b) break;
+  }
+  return c.start + seconds;
 }
 
 /** 0–1: how far faded in/out the clip is at timeline time `t`. */

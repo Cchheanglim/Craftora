@@ -953,11 +953,11 @@ export function TimelineEditor({
                         </span>
                         {(media || isBlock(clip)) && <span className="tl__length mono">{media ? formatTimecode(length) : fadeLength(length)}</span>}
                       </span>
-                      {(clip.speed !== 1 || clip.reverse) && (
+                      {(clip.speed !== 1 || clip.curve || clip.reverse) && (
                         <span className="tl__tag mono">
                           {clip.reverse ? "◀ " : ""}
-                          {clip.speed !== 1 ? `${clip.speed}×` : ""}
-                          {clip.smooth && clip.speed < 1 ? " smooth" : ""}
+                          {clip.curve ? "curve" : clip.speed !== 1 ? `${clip.speed}×` : ""}
+                          {clip.smooth && clip.speed < 1 && !clip.curve ? " smooth" : ""}
                         </span>
                       )}
                       {trimTip?.clipId === clip.id && <span className={`tl__fade-tip mono tl__trim-tip is-${trimTip.edge}`}>{fadeLength(length)}</span>}

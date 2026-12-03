@@ -13,8 +13,11 @@ import {
   POSITIONS,
   mainTrack,
   showsPicture,
+  averageSpeed,
   clipEnd,
   clipLength,
+  curvePart,
+  playedAt,
   isStill,
   captionLines,
   unmarked,
@@ -45,6 +48,7 @@ export type ClipPatch = Partial<
     | "denoise"
     | "duck"
     | "steady"
+    | "curve"
     | "mirror"
     | "reverse"
     | "rotate"
@@ -342,6 +346,8 @@ function continuation(p: Project, clip: Clip, edge: "start" | "end"): Clip | und
       c.trackId === clip.trackId &&
       c.mediaId === clip.mediaId &&
       !c.reverse &&
+      !c.curve &&
+      !clip.curve &&
       c.speed !== clip.speed &&
       (edge === "end" ? near(c.start, clipEnd(clip)) && near(c.in, clip.out) : near(clipEnd(c), clip.start) && near(c.out, clip.in)),
   );
@@ -355,8 +361,17 @@ function rollCut(p: Project, left: Clip, right: Clip, time: number): Project {
   return { ...p, clips: p.clips.map((c) => (c.id === l.id ? l : c.id === r.id ? r : c)) };
 }
 
+/** A piece cut from `clip` (`segIn`–`segOut` of its media) keeps its own stretch of the clip's speed curve. */
+const piecePart = (clip: Clip, segIn: number, segOut: number) => {
+  if (!clip.curve) return {};
+  const d = clip.out - clip.in;
+  const [a, b] = clip.reverse ? [clip.out - segOut, clip.out - segIn] : [segIn - clip.in, segOut - clip.in];
+  return { curve: curvePart(clip.curve, a / d, b / d) };
+};
+
 function trim(clip: Clip, edge: "start" | "end", time: number, sourceLength: number | null): Clip {
-  const { speed } = clip;
+  // A speed curve stays stretched over the clip: the edge goes by its average speed.
+  const speed = averageSpeed(clip);
   if (sourceLength === null) {
     // Text and still images: no media length behind them, so only the minimum length limits them.
     if (edge === "start") {
@@ -572,7 +587,7 @@ function edit(p: Project, action: EditAction): Project {
               trackId: action.trackId,
               start: round(Math.min(timelineTimeAt(clip, from), timelineTimeAt(clip, to))),
               in: 0,
-              out: round((to - from) / clip.speed),
+              out: round(Math.abs(timelineTimeAt(clip, to) - timelineTimeAt(clip, from))),
               text: spokenText(line.text, layout, captions?.speakers, line.speaker, before?.speaker),
               color: line.look?.color ?? speakerColour(layout, line.speaker, captions?.colours),
               speaker: line.speaker,
@@ -584,8 +599,8 @@ function edit(p: Project, action: EditAction): Project {
               x: layout.x,
               y: layout.y,
               // When each word starts (whisper's times), for captions shown as they're said.
-              wordTimes: !clip.reverse && line.words?.length ? line.words.map((w) => round(Math.max(0, w - from) / clip.speed)) : undefined,
-              anim: sayingAnim(layout.reveal, (to - from) / clip.speed),
+              wordTimes: !clip.reverse && line.words?.length ? line.words.map((w) => round(timelineTimeAt(clip, Math.max(from, w)) - timelineTimeAt(clip, from))) : undefined,
+              anim: sayingAnim(layout.reveal, Math.abs(timelineTimeAt(clip, to) - timelineTimeAt(clip, from))),
             }),
           );
         });
@@ -633,7 +648,10 @@ function edit(p: Project, action: EditAction): Project {
       const clip = p.clips.find((c) => c.id === action.clipId);
       if (!clip || action.at <= clip.start + MIN_CLIP || action.at >= clipEnd(clip) - MIN_CLIP) return p;
       const firstLength = action.at - clip.start;
-      const used = firstLength * clip.speed;
+      const used = playedAt(clip, firstLength);
+      // A speed curve: each part keeps its own stretch of it.
+      const share = used / (clip.out - clip.in);
+      const curves = clip.curve ? [{ curve: curvePart(clip.curve, 0, share) }, { curve: curvePart(clip.curve, share, 1) }] : [{}, {}];
       let first: Clip;
       let second: Clip;
       if (isStill(p, clip)) {
@@ -642,12 +660,12 @@ function edit(p: Project, action: EditAction): Project {
         second = { ...clip, id: action.newClipId, start: round(action.at), in: 0, out: round(clipEnd(clip) - action.at) };
       } else if (clip.reverse) {
         const cut = round(clip.out - used);
-        first = { ...clip, in: cut };
-        second = { ...clip, id: action.newClipId, start: round(action.at), out: cut };
+        first = { ...clip, in: cut, ...curves[0] };
+        second = { ...clip, id: action.newClipId, start: round(action.at), out: cut, ...curves[1] };
       } else {
         const cut = round(clip.in + used);
-        first = { ...clip, out: cut };
-        second = { ...clip, id: action.newClipId, start: round(action.at), in: cut };
+        first = { ...clip, out: cut, ...curves[0] };
+        second = { ...clip, id: action.newClipId, start: round(action.at), in: cut, ...curves[1] };
       }
       // The fade in (and a text's in-animation) stays with the first part, the fade out with the second.
       first = fitFades({ ...first, fadeOut: 0, soundFadeOut: 0, anim: clip.anim && { ...clip.anim, out: undefined } });
@@ -671,7 +689,7 @@ function edit(p: Project, action: EditAction): Project {
     case "cutSilences": {
       const clip = p.clips.find((c) => c.id === action.clipId);
       if (!clip || isStill(p, clip) || action.ranges.length === 0) return p;
-      const minMedia = MIN_CLIP * clip.speed;
+      const minMedia = MIN_CLIP * averageSpeed(clip);
       const [pad, shortest] = action.exact ? [0, 0.03] : [0.04, 0.25];
       const sorted = action.ranges
         .map(([s, e]): [number, number] => [Math.max(clip.in, s + pad), Math.min(clip.out, e - pad)])
@@ -695,6 +713,7 @@ function edit(p: Project, action: EditAction): Project {
           start: round(t),
           in: segIn,
           out: segOut,
+          ...piecePart(clip, segIn, segOut),
           fadeIn: i === 0 ? clip.fadeIn : 0,
           fadeOut: i === ordered.length - 1 ? clip.fadeOut : 0,
           soundFadeIn: i === 0 ? clip.soundFadeIn : 0,
@@ -711,7 +730,7 @@ function edit(p: Project, action: EditAction): Project {
       const clip = p.clips.find((c) => c.id === action.clipId);
       const media = clip ? p.media.find((m) => m.id === clip.mediaId) : undefined;
       if (!clip || !media?.source.chapters?.length || isStill(p, clip)) return p;
-      const minMedia = MIN_CLIP * clip.speed;
+      const minMedia = MIN_CLIP * averageSpeed(clip);
       const cuts = [...new Set(media.source.chapters.map((ch) => round(ch.start)))]
         .filter((t) => t > clip.in + minMedia && t < clip.out - minMedia)
         .sort((a, b) => a - b);
@@ -727,6 +746,7 @@ function edit(p: Project, action: EditAction): Project {
           start: round(t),
           in: segIn,
           out: segOut,
+          ...piecePart(clip, segIn, segOut),
           fadeIn: i === 0 ? clip.fadeIn : 0,
           fadeOut: i === ordered.length - 1 ? clip.fadeOut : 0,
           soundFadeIn: i === 0 ? clip.soundFadeIn : 0,
@@ -774,7 +794,7 @@ function edit(p: Project, action: EditAction): Project {
       const clip = p.clips.find((c) => c.id === action.clipId);
       if (!clip || isStill(p, clip)) return p;
       const speed = clamp(action.speed, 0.25, 4);
-      return settle({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? fitFades({ ...c, speed }) : c)) });
+      return settle({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? fitFades({ ...c, speed, curve: undefined }) : c)) });
     }
 
     case "setTransition": {
