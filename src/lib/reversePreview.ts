@@ -7,9 +7,10 @@ import { useEffect, useReducer } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorText, playableFile } from "./engine";
 import type { VoiceId } from "./voiceFx";
+import { mediaTimeAt, type Clip } from "../project/model";
 
 /** Where a reversed copy is at timeline time `t`: it starts at the clip's `out` and runs forwards from the clip's start. */
-export const reversedCopyTime = (c: { start: number; speed: number }, t: number) => (t - c.start) * c.speed;
+export const reversedCopyTime = (c: Clip, t: number) => c.out - mediaTimeAt(c, t);
 
 /** A reversed copy: its address, or why it couldn't be made; absent while it's being made. */
 export interface ReversedCopy {

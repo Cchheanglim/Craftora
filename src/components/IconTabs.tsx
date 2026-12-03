@@ -3,7 +3,8 @@ import { Icon, type IconName } from "./Icon";
 import "./IconTabs.css";
 
 /**
- * A panel's tabs as icon-over-label buttons in a grid: two even rows in a narrow panel, one row when it's wide. Every
+ * A panel's tabs as icon-over-label buttons in a grid: up to five in one row, more in two even rows in a narrow panel
+ * and one row when it's wide. Every
  * tab is always in view (no More menu), and none moves when another is picked.
  */
 export function IconTabs<T extends string>({
@@ -24,7 +25,7 @@ export function IconTabs<T extends string>({
 }) {
   return (
     <div className="icon-tabs-box">
-      <div className="icon-tabs" role="tablist" aria-label={label} data-count={tabs.length} style={{ "--narrow": Math.ceil(tabs.length / 2) } as CSSProperties}>
+      <div className="icon-tabs" role="tablist" aria-label={label} data-count={tabs.length} style={{ "--narrow": tabs.length <= 5 ? tabs.length : Math.ceil(tabs.length / 2) } as CSSProperties}>
         {tabs.map((t) => (
           <button
             key={t.id}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, mediaTimeAt, peakBetween, peaksFor, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -429,7 +429,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const waveKey = useMemo(
     () =>
       project.clips
-        .map((c) => `${c.id}:${c.trackId}:${c.mediaId ?? ""}:${c.start}:${c.in}:${c.out}:${c.speed}:${c.reverse ? 1 : 0}:${c.volume}:${c.fadeIn}:${c.fadeOut}:${c.soundFadeIn ?? 0}:${c.soundFadeOut ?? 0}`)
+        .map((c) => `${c.id}:${c.trackId}:${c.mediaId ?? ""}:${c.start}:${c.in}:${c.out}:${c.speed}:${c.curve ?? ""}:${c.reverse ? 1 : 0}:${c.volume}:${c.fadeIn}:${c.fadeOut}:${c.soundFadeIn ?? 0}:${c.soundFadeOut ?? 0}`)
         .join("|"),
     [project.clips],
   );
@@ -763,7 +763,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             const voiced = voicedUrl(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
-            const rate = playback.speed * clip.speed;
+            const rate = playback.speed * speedAt(clip, time);
             return (
               <PictureLayer
                 key={clip.id}
@@ -900,7 +900,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 playing={running}
                 volume={clip.volume * mix(clip).sound * level}
                 muted={muted || trackMuted(clip)}
-                rate={playback.speed * clip.speed}
+                rate={playback.speed * speedAt(clip, time)}
                 reverse={clip.reverse && !reversed}
                 voice={voiced || reversed ? undefined : liveVoice(clip)}
                 pitch={voiced || reversed ? undefined : livePitch(clip)}

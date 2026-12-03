@@ -1043,7 +1043,39 @@ pub async fn detect_silences(
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_find, steady_move, steady_smoothing};
+
+    /// Stabilize as the app runs it (`steady_find`, then `steady_move`) on a still picture shaken on purpose: the steadied
+    /// frames move far less from one to the next. `cargo test --lib steadies -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn steadies_a_shaken_picture() {
+        let dir = std::env::temp_dir().join(format!("craftora-steady-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bin/ffmpeg/ffmpeg.exe");
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new(&ffmpeg).args(args).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        // One frame of a test pattern, seen through a 640x360 window that jumps a few pixels every frame (a hand-held camera).
+        let shake = "trim=end_frame=1,loop=loop=89:size=1,setpts=N/30/TB,crop=640:360:'40+14*sin(n*1.3)+6*sin(n*3.1)':'30+10*cos(n*1.7)'";
+        run(&["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=720x420:r=30:d=1", "-vf", shake, "-c:v", "libx264", "-crf", "10", "shaky.mp4"]);
+        run(&["-y", "-v", "error", "-i", "shaky.mp4", "-vf", &steady_find("shake.trf"), "-f", "null", "-"]);
+        run(&["-y", "-v", "error", "-i", "shaky.mp4", "-vf", &steady_move("shake.trf", steady_smoothing(2), false), "-c:v", "libx264", "-crf", "10", "steady.mp4"]);
+        // How much each frame differs from the one before on average (grey levels), away from the ends.
+        let motion = |file: &str| -> f64 {
+            let grey = run(&["-v", "error", "-i", file, "-vf", "scale=320:180,format=gray", "-f", "rawvideo", "-"]);
+            let frames: Vec<&[u8]> = grey.chunks_exact(320 * 180).collect();
+            let middle = &frames[15..frames.len() - 15];
+            middle.windows(2).map(|w| w[0].iter().zip(w[1]).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / (320.0 * 180.0)).sum::<f64>() / (middle.len() - 1) as f64
+        };
+        let (shaky, steady) = (motion("shaky.mp4"), motion("steady.mp4"));
+        println!("frame-to-frame difference {shaky:.2} -> {steady:.2}");
+        // Measured 13.5 -> 4.9; what's left is mostly the test pattern's sharp edges landing between pixels.
+        assert!(steady < shaky / 2.5, "{shaky:.2} -> {steady:.2}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reverses_in_pieces_from_the_end() {

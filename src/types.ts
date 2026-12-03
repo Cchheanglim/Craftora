@@ -238,6 +238,8 @@ export interface RenderClip {
   pitch: number;
   /** Reduce noise (project.rs `denoise_filter`). */
   denoise: boolean;
+  /** Speed curve: model.ts `Clip.curve` points ([share of the clip, speed]); a steady `speed` when empty. */
+  curve: [number, number][];
   /** Lower while someone talks: model.ts `duckKeys` points ([seconds into the clip, gain]); none when off. */
   duck: [number, number][];
   /** Fractions cut off each side: left, top, right, bottom. */

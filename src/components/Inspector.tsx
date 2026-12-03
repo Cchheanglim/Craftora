@@ -34,6 +34,7 @@ import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { LayerPlace } from "./LayerPlace";
 import { VOICES, useVoiceTracks } from "../lib/voiceFx";
 import { useSteadyCopies } from "../lib/steady";
+import { SpeedCurve } from "./SpeedCurve";
 import "./Inspector.css";
 
 export const TEXT_COLORS = [
@@ -134,6 +135,9 @@ export function Inspector({
   trackName,
   canSplit,
 }: InspectorProps) {
+  // Speed: Curve picked for a clip that has no curve yet (its ready-made ones show; one is picked to use it).
+  const [curveTab, setCurveTab] = useState(false);
+  useEffect(() => setCurveTab(false), [clip.id]);
   // A filter or effect block: only its timing is set here.
   const isBlock = blockClip(clip);
   const isShape = shapeClip(clip);
@@ -251,16 +255,35 @@ export function Inspector({
     ),
     speed: moving && (
       <>
-        <div className="insp__field">
-          <label htmlFor="insp-speed">Speed</label>
-          <Select
-            id="insp-speed"
-            value={String(clip.speed)}
-            options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×${s === 1 ? " (normal)" : ""}` }))}
-            onChange={(s) => onSpeed(Number(s))}
-          />
+        <div className="segmented" role="group" aria-label="Kind of speed">
+          <button type="button" aria-pressed={!clip.curve && !curveTab} onClick={() => (setCurveTab(false), clip.curve && onSpeed(1))}>
+            Normal
+          </button>
+          <button type="button" aria-pressed={Boolean(clip.curve) || curveTab} onClick={() => setCurveTab(true)}>
+            Curve
+          </button>
         </div>
-        {isPicture && (
+        {clip.curve || curveTab ? (
+          <>
+            <SpeedCurve curve={clip.curve} onChange={(curve, live) => onChange({ curve }, live)} onCheckpoint={onCheckpoint} />
+            <p className="insp__hint">
+              {clip.curve
+                ? `Plays in ${sec(clipLength(clip))} (${sec(clip.out - clip.in)} of the video). Drag a point up to go faster there; double-click to add or take away a point.`
+                : "Pick a curve: the clip speeds up and slows down along it."}
+            </p>
+          </>
+        ) : (
+          <div className="insp__field">
+            <label htmlFor="insp-speed">Speed</label>
+            <Select
+              id="insp-speed"
+              value={String(clip.speed)}
+              options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×${s === 1 ? " (normal)" : ""}` }))}
+              onChange={(s) => onSpeed(Number(s))}
+            />
+          </div>
+        )}
+        {isPicture && !clip.curve && !curveTab && (
           <label className="option" title="Slowed down with in-between frames made in the export, instead of each frame shown longer">
             <input type="checkbox" checked={Boolean(clip.smooth)} disabled={clip.speed >= 1} onChange={(e) => onChange({ smooth: e.target.checked || undefined })} />
             <span>Smooth slow-mo{clip.speed >= 1 ? " (pick a speed under 1×)" : ""}</span>

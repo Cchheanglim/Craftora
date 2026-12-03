@@ -70,6 +70,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !clip.smooth &&
     !clip.reverse &&
     clip.speed === 1 &&
+    !clip.curve &&
     !clip.fadeIn &&
     !clip.fadeOut &&
     !clip.soundFadeIn &&
@@ -197,12 +198,13 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       in: c.in,
       out: c.out,
       speed: c.mediaId ? c.speed : 1,
+      curve: c.mediaId && c.curve ? c.curve : [],
       volume: trackSilent(track) ? 0 : c.volume,
       mirror: c.mirror,
       reverse: c.reverse,
       // A shape's angle is drawn into its picture (`shape`), not turned by FFmpeg.
       rotate: c.shape ? 0 : (c.rotate ?? 0),
-      smooth: Boolean(c.smooth && c.speed < 1),
+      smooth: Boolean(c.smooth && c.speed < 1 && !c.curve),
       // An effect block takes no colour steps (the export refuses both on one block).
       look: !c.mediaId && c.effect ? [] : [...lookSteps(c.look, c.lookAmount), ...adjustSteps(c.adjust)],
       key: c.chroma && showsPicture(project, c) ? (keyLine(c.chroma) ?? undefined) : undefined,
@@ -296,7 +298,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     project.clips.some((c) => c.reverse) && "reverse",
     project.clips.some((c) => isCropped(c.crop)) && "crop",
     project.clips.some((c) => c.mediaId && c.aspect) && "scale",
-    project.clips.some((c) => c.speed !== 1) && "setpts, atempo",
+    project.clips.some((c) => c.speed !== 1 || c.curve) && "setpts, atempo",
     project.clips.some((c) => c.fadeIn || c.fadeOut)
       ? "fade, afade"
       : project.clips.some((c) => c.soundFadeIn || c.soundFadeOut) && "afade",

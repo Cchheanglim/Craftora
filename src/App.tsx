@@ -214,17 +214,25 @@ const FX_TABS = ["filters", "effects", "transitions", "shapes"] as const;
 /** A selected clip's own tabs beside Edit (Inspector `section`). */
 const CLIP_TABS = ["text", "adjust", "enhance", "background", "speed", "voicefx"] as const;
 /** The right panel's row: the selected clip's settings (Filters, Effects, Transitions and Shapes are in the left panel, MediaPanel). */
-const PANEL_TABS: { id: "edit" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
+const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
   { id: "edit", label: "Edit", icon: "pencil" },
   { id: "text", label: "Text", icon: "text" },
   { id: "adjust", label: "Adjust", icon: "sliders" },
   { id: "enhance", label: "Enhance", icon: "wand" },
   { id: "background", label: "Background", icon: "image" },
   { id: "speed", label: "Speed", icon: "clock" },
+  { id: "sound", label: "Sound", icon: "volume" },
   { id: "voicefx", label: "Voice", icon: "mic" },
   { id: "transcript", label: "Transcript", icon: "captions" },
   { id: "captions", label: "Captions", icon: "brush" },
   { id: "assistant", label: "Assistant", icon: "sparkle" },
+];
+/** The right panel's groups (owner 2026-12-03): the row on top picks one, and only its tabs show under it. */
+const PANEL_GROUPS: { id: string; label: string; tabs: (typeof PANEL_TABS)[number]["id"][] }[] = [
+  { id: "video", label: "Video", tabs: ["edit", "adjust", "enhance", "background", "speed"] },
+  { id: "sound", label: "Sound", tabs: ["sound", "voicefx"] },
+  { id: "text", label: "Text", tabs: ["text", "captions", "transcript"] },
+  { id: "ai", label: "AI", tabs: ["assistant"] },
 ];
 /** The Image editor's tool strip: the panel tools' ids are MediaPanel tabs; Cut out and Crop act on the picked photo. */
 const IMAGE_TOOLS: ImageTool[] = [
@@ -847,6 +855,17 @@ export default function App() {
     setSoundOpen(false);
     setRightTab(tab);
   };
+  // The right panel's group: the shown tab's, else the last one (for a panel of no group, like the voice-over recorder);
+  // each group comes back on the tab it was left on.
+  const panelGroup = useRef(PANEL_GROUPS[0]);
+  const groupTabs = useRef<Record<string, typeof rightTab>>({});
+  const tabGroup = PANEL_GROUPS.find((g) => (g.tabs as string[]).includes(rightTab));
+  if (tabGroup) {
+    panelGroup.current = tabGroup;
+    groupTabs.current[tabGroup.id] = rightTab;
+  }
+  // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice.
+  const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => pickTab(groupTabs.current[g.id] ?? (g.id === "sound" && !selectedHasSound ? "voicefx" : g.tabs[0]));
   // A filter, effect or transition picked on the timeline shows its settings here; let go of it, and the panel goes back to Edit.
   const fxOpen = fxDetail !== null && fxDetail === selectedId;
   useEffect(() => {
@@ -3510,12 +3529,26 @@ export default function App() {
   }, [tabOff]);
   const panelBody = (
     <>
-      {/* All eight in one row that scrolls sideways, ‹ › at its ends (like the popular editor). */}
+      {!imageMode && (
+        <div className="segmented app__groups" role="group" aria-label="Kind of settings">
+          {PANEL_GROUPS.map((g) => (
+            <button key={g.id} type="button" aria-pressed={g.id === panelGroup.current.id} onClick={() => pickGroup(g)}>
+              {g.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="app__tabs">
         {imageMode ? (
           <IconTabs tabs={imageTabs} value={imageTabs.find((t) => t.id === rightTab && !t.disabled)?.id ?? "edit"} onPick={pickTab} label="Properties" idPrefix="right-tab" />
         ) : (
-          <IconTabs tabs={PANEL_TABS} value={rightTab === "sound" || rightTab === "voice" || (FX_TABS as readonly string[]).includes(rightTab) ? null : (rightTab as (typeof PANEL_TABS)[number]["id"])} onPick={pickTab} label="Right panel" idPrefix="right-tab" />
+          <IconTabs
+            tabs={PANEL_TABS.filter((t) => panelGroup.current.tabs.includes(t.id))}
+            value={tabGroup ? (rightTab as (typeof PANEL_TABS)[number]["id"]) : null}
+            onPick={pickTab}
+            label="Right panel"
+            idPrefix="right-tab"
+          />
         )}
       </div>
       {imageMode && (rightTab === "filters" || rightTab === "effects") && picturePicked && selected ? (
