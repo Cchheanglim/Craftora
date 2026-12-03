@@ -160,6 +160,12 @@
   flex-shrink: 0;
 }
 
+/* The right panel's groups (Video, Sound, Text, AI) over their tabs. */
+.app__groups {
+  flex-shrink: 0;
+  margin: var(--space-3) var(--space-4) 0;
+}
+
 /* Shown while files are dragged over the window. */
 .app__drop {
   position: fixed;

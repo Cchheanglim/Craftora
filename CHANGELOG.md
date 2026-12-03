@@ -12,6 +12,13 @@
 - **Tools in tabs**: Filters (Simple, Fx, B&W), Effects (Camera, Style, Retro, Speed), Transitions (Fade, Slide, Wipe,
   Zoom) and Shapes (Basic, Symbols, Arrows, Bubbles) each have their own tabs, like the Image editor's Effects.
   Searching looks through all of them. Videos also get the Image editor's looks: HDR, Film, Faded film, B&W HDR and more.
+- **Right panel in groups**: a row on top picks Video (Edit, Adjust, Enhance, Background, Speed), Sound (Sound, Voice),
+  Text (Text, Transcript, Captions) or AI (Assistant), and only that group's tabs show, in one row. Sound is a tab now
+  too: a clip's volume, fades and Lower while someone talks.
+- **Stabilize**: tick it in a video's Edit panel to take the shake out of hand-held footage (Light, Medium or Strong;
+  stronger zooms in a little more to hide the edges). Craftora steadies the whole file once, in about the time the
+  video takes to play, showing how far it has got; then the preview plays the steady video and the export uses the
+  same one. Works on files on this PC (download a link first).
 
 **Faster**
 
