@@ -747,13 +747,18 @@ pub(crate) async fn steadied(app: &AppHandle, job: Option<&str>, path: &Path, le
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(STEADY);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't steady the video: {e}"))?;
     let out = dir.join(format!("{shake}-{smoothing}.mp4"));
+    // One at a time per file: every level shares its shake file. A cancelled export stops waiting.
+    let file = dir.join(&shake);
     let _making = loop {
         {
             let mut making = STEADYING.lock().unwrap();
-            if !making.contains(&out) {
-                making.push(out.clone());
-                break Steadying(out.clone());
+            if !making.contains(&file) {
+                making.push(file.clone());
+                break Steadying(file.clone());
             }
+        }
+        if job.is_some_and(|id| app.state::<crate::jobs::Jobs>().is_cancelled(id)) {
+            return Err("Cancelled".into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     };

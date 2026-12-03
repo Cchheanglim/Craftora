@@ -864,8 +864,12 @@ export default function App() {
     panelGroup.current = tabGroup;
     groupTabs.current[tabGroup.id] = rightTab;
   }
-  // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice.
-  const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => pickTab(groupTabs.current[g.id] ?? (g.id === "sound" && !selectedHasSound ? "voicefx" : g.tabs[0]));
+  // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice (also when it was left on
+  // Sound, which would send it straight back).
+  const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => {
+    const tab = groupTabs.current[g.id] ?? g.tabs[0];
+    pickTab(tab === "sound" && !selectedHasSound ? "voicefx" : tab);
+  };
   // A filter, effect or transition picked on the timeline shows its settings here; let go of it, and the panel goes back to Edit.
   const fxOpen = fxDetail !== null && fxDetail === selectedId;
   useEffect(() => {
