@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -255,6 +255,9 @@ struct ClipSpec {
     voice: String,
     #[serde(default)]
     pitch: f64,
+    /// Reduce noise: hum, fan and room noise taken out of the sound (`denoise_filter`).
+    #[serde(default)]
+    denoise: bool,
     /// Fractions of the picture cut off: left, top, right, bottom.
     #[serde(default)]
     crop: [f64; 4],
@@ -685,7 +688,7 @@ impl ClipSpec {
         if self.speed != 1.0 {
             chain.push_str(&atempo(self.speed));
         }
-        chain.push_str(&voice_filter(&self.voice, self.pitch));
+        chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
         chain.push_str(&format!(",volume={:.2}", self.volume));
         for r in self.ramps(true) {
             chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
@@ -716,9 +719,25 @@ impl ClipSpec {
     }
 }
 
-/// A voice changer's filters, each starting with a comma (empty for none). lib/voiceFx.ts plays the same voices in the
-/// preview: keep the two alike.
-pub(crate) fn voice_filter(voice: &str, pitch: f64) -> String {
+/// Reduce noise's RNNoise model (resources `models/rnnoise.rnnn`), set at start-up when it's there.
+pub(crate) static NOISE_MODEL: OnceLock<PathBuf> = OnceLock::new();
+
+/// Reduce noise, starting with a comma. RNNoise (`arnndn`) wants whole 10 ms blocks at 48 kHz (a part-filled last block
+/// came out as NaN) and answers 10 ms late: the end is padded and the late start cut, so the sound stays in sync.
+fn denoise_filter(model: Option<&Path>) -> String {
+    match model {
+        Some(model) => {
+            let model = model.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+            format!(",aresample=48000,apad=pad_dur=0.01,asetnsamples=n=480,arnndn=m='{model}',atrim=start=0.01,asetpts=PTS-STARTPTS")
+        }
+        // Without the model (a build that skipped fetch-sidecars): FFmpeg's FFT denoiser, milder, 25 ms late.
+        None => ",apad=pad_dur=0.025,afftdn=nr=20:nf=-30:tn=1,atrim=start=0.025,asetpts=PTS-STARTPTS".into(),
+    }
+}
+
+/// A voice changer's filters (after Reduce noise when `denoise`), each starting with a comma (empty for none).
+/// lib/voiceFx.ts plays the same voices in the preview: keep the two alike.
+pub(crate) fn voice_filter(voice: &str, pitch: f64, denoise: bool) -> String {
     let (shift, rest) = match voice {
         "chipmunk" => (7.0, ""),
         "deep" => (-5.0, ""),
@@ -734,7 +753,7 @@ pub(crate) fn voice_filter(voice: &str, pitch: f64) -> String {
         _ => (0.0, ""),
     };
     let semitones = shift + if pitch.is_finite() { pitch.clamp(-12.0, 12.0) } else { 0.0 };
-    let mut chain = String::new();
+    let mut chain = if denoise { denoise_filter(NOISE_MODEL.get().map(PathBuf::as_path)) } else { String::new() };
     if semitones.abs() > 0.01 {
         chain.push_str(&format!(",rubberband=pitch={:.5}", 2f64.powf(semitones / 12.0)));
     }
@@ -2415,6 +2434,33 @@ mod tests {
         text
     }
 
+    /// Reduce noise with the shipped RNNoise model (fetch-sidecars puts it in bin/models; this folder's path has commas
+    /// and spaces), run as the export runs it on a 44.1 kHz sound: as long, no broken samples, the noise mostly gone.
+    /// `cargo test --lib reduces_noise -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg with the RNNoise model from bin/models"]
+    fn reduces_noise_with_rnnoise() {
+        let dir = std::env::temp_dir().join(format!("craftora-noise-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin/models/rnnoise.rnnn");
+        assert!(model.is_file(), "run scripts/fetch-sidecars.ps1 first");
+        let samples = |filter: &str| -> Vec<f32> {
+            let graph = format!("[0:a]asetpts=PTS-STARTPTS{filter},aresample=48000[a]");
+            let source = "anoisesrc=color=pink:amplitude=0.06:duration=3:sample_rate=44100:seed=7";
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", source, "-filter_complex", &graph, "-map", "[a]", "-ac", "1", "-f", "f32le", "out.raw"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        };
+        let noisy = samples("");
+        let cleaned = samples(&super::denoise_filter(Some(&model)));
+        let db = |s: &[f32]| 10.0 * (s.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / s.len() as f64).log10();
+        println!("noise {:.1} dB -> {:.1} dB; {} -> {} samples", db(&noisy), db(&cleaned), noisy.len(), cleaned.len());
+        assert!(cleaned.iter().all(|s| s.is_finite()), "broken samples");
+        assert!(cleaned.len().abs_diff(noisy.len()) <= 480, "longer or shorter by more than 10 ms");
+        assert!(db(&noisy) - db(&cleaned) > 15.0, "too little noise taken out");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A timeline too long for one run, exported in parts, matches the one-pass export: as many frames and the same
     /// picture. `cargo test --lib long_timeline -- --ignored --nocapture`; `CRAFTORA_CLIPS=600` for a long one (parts
     /// only: one pass can't open that many).
@@ -2689,6 +2735,10 @@ mod tests {
         assert_eq!(clip(r#""voice":"robot""#).sound_edits().matches("afftfilt").count(), 1);
         assert!(!clip(r#""voice":"nonsense","pitch":0"#).sound_edits().contains("rubberband"));
         assert!(clip(r#""pitch":99"#).sound_edits().contains("rubberband=pitch=2.00000"));
+        // Reduce noise comes first, before the voice; without the model (tests) FFmpeg's FFT denoiser, in sync too.
+        let cleaned = clip(r#""denoise":true,"voice":"deep""#).sound_edits();
+        assert!(cleaned.starts_with(",apad=pad_dur=0.025,afftdn=nr=20:nf=-30:tn=1,atrim=start=0.025,asetpts=PTS-STARTPTS,rubberband"), "{cleaned}");
+        assert!(!clip(r#""voice":"deep""#).sound_edits().contains("afftdn"));
         // A crossfade moves, zooms and wipes nothing.
         let fade = clip(r#""transitionIn":1,"transitionOut":1"#);
         assert_eq!(fade.slide('W') + &fade.slide('H') + &fade.transition_moves(30) + &fade.reveal_in(4, 30), "");

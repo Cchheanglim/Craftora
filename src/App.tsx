@@ -3522,22 +3522,30 @@ export default function App() {
         // Image editor: the tiles go into the picked layer; the one it has is marked.
         <aside className="export" aria-label={rightTab === "filters" ? "Filters" : "Effects"}>
           <div className="export__body is-edit">
-            {(rightTab === "filters" ? selected.look : selected.effect) && (
-              <>
-                {rightTab === "filters" && selected.look && (
-                  <Slider
-                    id="image-look-strength"
-                    label="Strength"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={selected.lookAmount ?? 1}
-                    format={(v) => `${Math.round(v * 100)}%`}
-                    onCheckpoint={api.checkpoint}
-                    onChange={(lookAmount) => api.editLive({ type: "updateClip", clipId: selected.id, patch: { lookAmount } })}
-                  />
-                )}
-                {rightTab === "effects" && selected.effect && EFFECT_SETTINGS[selected.effect]?.includes("strength") && (
+            {/* Each under its own name: the Effects tab has both the layer's preset look and its effect. */}
+            {selected.look && (rightTab === "filters" || LOOKS.some((l) => l.id === selected.look && "preset" in l)) && (
+              <fieldset className="insp__group">
+                <legend>{LOOKS.find((l) => l.id === selected.look)?.label}</legend>
+                <Slider
+                  id="image-look-strength"
+                  label="Strength"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={selected.lookAmount ?? 1}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  onCheckpoint={api.checkpoint}
+                  onChange={(lookAmount) => api.editLive({ type: "updateClip", clipId: selected.id, patch: { lookAmount } })}
+                />
+                <button type="button" className="btn btn--ghost fx-detail__remove" onClick={() => api.edit({ type: "updateClip", clipId: selected.id, patch: { look: undefined, lookAmount: undefined } })}>
+                  Remove
+                </button>
+              </fieldset>
+            )}
+            {rightTab === "effects" && selected.effect && (
+              <fieldset className="insp__group">
+                <legend>{PICTURE_EFFECTS.find((e) => e.id === selected.effect)?.label}</legend>
+                {EFFECT_SETTINGS[selected.effect]?.includes("strength") && (
                   <Slider
                     id="image-effect-strength"
                     label="Strength"
@@ -3552,18 +3560,12 @@ export default function App() {
                 )}
                 <button
                   type="button"
-                  className="btn btn--ghost"
-                  onClick={() =>
-                    api.edit({
-                      type: "updateClip",
-                      clipId: selected.id,
-                      patch: rightTab === "filters" ? { look: undefined, lookAmount: undefined } : { effect: undefined, effectStrength: undefined, effectSpeed: undefined },
-                    })
-                  }
+                  className="btn btn--ghost fx-detail__remove"
+                  onClick={() => api.edit({ type: "updateClip", clipId: selected.id, patch: { effect: undefined, effectStrength: undefined, effectSpeed: undefined } })}
                 >
                   Remove
                 </button>
-              </>
+              </fieldset>
             )}
             {fxPanel(rightTab, false)}
           </div>

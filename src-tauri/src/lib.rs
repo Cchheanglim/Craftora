@@ -120,6 +120,9 @@ pub fn run() {
         })
         .setup(|app| {
             fonts::init(app.handle());
+            if let Some(model) = tauri::Manager::path(app).resource_dir().ok().map(|dir| dir.join("models").join("rnnoise.rnnn")).filter(|m| m.is_file()) {
+                let _ = project::NOISE_MODEL.set(model);
+            }
             // Exports interrupted by closing the app leave working folders behind.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
