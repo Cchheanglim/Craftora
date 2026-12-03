@@ -277,6 +277,8 @@ export interface Clip {
   voice?: VoiceId;
   /** Extra semitones up or down (−12…12) on top of the voice; 0 when absent. */
   pitch?: number;
+  /** Reduce noise: hum, fan and room noise taken out of the sound (project.rs `denoise_filter`). */
+  denoise?: boolean;
   crop: Crop;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;

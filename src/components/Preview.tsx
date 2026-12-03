@@ -317,11 +317,11 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const trackMuted = (c: Clip) => trackSilent(project.tracks.find((t) => t.id === c.trackId));
   const trackHidden = (c: Clip) => Boolean(project.tracks.find((t) => t.id === c.trackId)?.hidden);
   const mediaOf = (c: Clip) => project.media.find((m) => m.id === c.mediaId);
-  // Voice changer: a file on this PC plays its voice made by FFmpeg in place of its own sound (lib/voiceFx.ts).
+  // Voice changer and Reduce noise: a file on this PC plays its sound made by FFmpeg in place of its own (lib/voiceFx.ts).
   const voiceTracks = useVoiceTracks(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      return (c.voice || c.pitch) && source?.local ? [{ id: c.id, path: source.url, voice: c.voice, pitch: c.pitch }] : [];
+      return (c.voice || c.pitch || c.denoise) && source?.local ? [{ id: c.id, path: source.url, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
   /** Its voice made into a file, or nothing (no voice, still being made, or a link: those play it live). */
@@ -334,7 +334,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path: source.url, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch }] : [];
+      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path: source.url, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
   /** Its reversed copy, once made and playable: it plays forwards in place of the clip's media, sound and voice included. */

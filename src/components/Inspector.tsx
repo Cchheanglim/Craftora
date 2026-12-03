@@ -141,9 +141,11 @@ export function Inspector({
   const isImage = Boolean(media?.source.image);
   const isPicture = Boolean(media?.hasVideo);
   const hasSound = Boolean(media?.hasAudio);
-  // The Voice tab says while a voice is being made for the preview, or why it couldn't be (lib/voiceFx.ts).
+  // Says while a voice or cleaned sound is being made for the preview, or why it couldn't be (lib/voiceFx.ts).
   const voiceTrack = useVoiceTracks(
-    hasSound && media?.source.local && (clip.voice || clip.pitch) ? [{ id: clip.id, path: media.source.url, voice: clip.voice, pitch: clip.pitch }] : [],
+    hasSound && media?.source.local && (clip.voice || clip.pitch || clip.denoise)
+      ? [{ id: clip.id, path: media.source.url, voice: clip.voice, pitch: clip.pitch, denoise: clip.denoise }]
+      : [],
   ).get(clip.id);
   const streams = media && !media.source.local ? media.source.streams.filter((s) => s.kind === (isPicture ? "video" : "audio")) : [];
   const length = clipLength(clip);
@@ -620,6 +622,21 @@ export function Inspector({
                   onCheckpoint={onCheckpoint}
                   onChange={(volume) => onChange({ volume }, true)}
                 />
+                <label className="option">
+                  <input type="checkbox" checked={Boolean(clip.denoise)} onChange={(e) => onChange({ denoise: e.target.checked || undefined })} />
+                  <span>Reduce noise</span>
+                </label>
+                {clip.denoise &&
+                  (!media?.source.local ? (
+                    <p className="insp__hint">Heard in the export (a link plays as it is).</p>
+                  ) : voiceTrack?.error ? (
+                    <p className="insp__warn">
+                      <Icon name="alert" size={13} />
+                      Couldn't clean the sound: {voiceTrack.error}
+                    </p>
+                  ) : (
+                    !voiceTrack && <p className="insp__hint">Cleaning the sound for the preview…</p>
+                  ))}
                 <fieldset className="insp__group">
                   <legend>Sound fade</legend>
                   <Slider

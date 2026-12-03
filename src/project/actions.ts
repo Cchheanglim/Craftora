@@ -42,6 +42,7 @@ export type ClipPatch = Partial<
     | "unmutedVolume"
     | "voice"
     | "pitch"
+    | "denoise"
     | "mirror"
     | "reverse"
     | "rotate"
