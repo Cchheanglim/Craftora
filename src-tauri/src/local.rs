@@ -730,8 +730,9 @@ impl Drop for Steadying {
 /// Stabilize: `path` with its camera shake taken out by FFmpeg's vidstab in two passes (find the shake, then move each
 /// frame back and zoom in just enough to hide the edges), made once into Craftora's cache. The preview plays it and the
 /// export draws from it in place of the file, so both show the same picture. `progress` gets 0–100; under an export's
-/// `job` it stops when the export is cancelled. shortcut: an HDR video's copy is in ordinary colours, so an HDR export
-/// draws a steadied clip as SDR raised to PQ; keep it 10-bit if steadied HDR exports matter.
+/// `job` it stops when the export is cancelled. An HDR video's copy is in ordinary colours (an HDR export draws a steadied
+/// clip as SDR raised to PQ): vidstab works in 8 bits only (FFmpeg squeezes 10-bit frames down for it), and 8-bit HDR
+/// bands in skies and fades.
 pub(crate) async fn steadied(app: &AppHandle, job: Option<&str>, path: &Path, level: u8, mut progress: impl FnMut(f64)) -> Result<PathBuf, String> {
     let probe = run_probe(app, path).await?;
     let Some(video) = probe.streams.iter().find(|s| s.is_video()) else { return Err("There's no picture to steady.".into()) };

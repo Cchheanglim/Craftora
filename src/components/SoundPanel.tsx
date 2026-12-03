@@ -1,7 +1,7 @@
 import type { ClipPatch } from "../project/actions";
 import { clipLength, type Clip, type MediaItem } from "../project/model";
 import { Icon } from "./Icon";
-import { DuckOption, Slider } from "./Inspector";
+import { DenoiseOption, DuckOption, Slider } from "./Inspector";
 import "./SoundPanel.css";
 
 /** A settings panel's head: Back, its title over what it belongs to, and X. */
@@ -61,6 +61,7 @@ export function SoundPanel({
             onCheckpoint={onCheckpoint}
             onChange={(volume) => onChange({ volume }, true)}
           />
+          <DenoiseOption clip={clip} media={media} onChange={onChange} />
           <DuckOption id="sound-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />
           <fieldset className="insp__group">
             <legend>Fade</legend>

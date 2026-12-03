@@ -661,8 +661,7 @@ export function duckKeys(p: Project, c: Clip): [number, number][] {
     const m = p.media.find((x) => x.id === o.mediaId);
     const full = peaksFor(m);
     if (o.id === c.id || o.duck || !m || !full.length || o.volume <= 0 || trackSilent(p.tracks.find((t) => t.id === o.trackId))) continue;
-    // The wave's own length: a file's sound can end before its picture (10 bars a second, not spread over the video).
-    const total = m.source.peaksRate ? full.length / m.source.peaksRate : Math.max(0.1, m.source.duration);
+    const total = peaksSpan(m);
     for (let k = Math.max(0, Math.floor((o.start - c.start) / step)); k < Math.min(n, Math.ceil((clipEnd(o) - c.start) / step)); k++) {
       const a = Math.max(c.start + k * step, o.start);
       const b = Math.min(c.start + (k + 1) * step, clipEnd(o));
@@ -1197,17 +1196,24 @@ export function peakBetween(full: number[], total: number, a: number, b: number)
   return loudest;
 }
 
-export function clipPeaks(clip: Clip, media: MediaItem | undefined, bars: number, muted = false): number[] {
+/** Seconds a media item's loudness bars cover: as many as there are at their rate (a file's sound can end before its
+ * picture), else its length. */
+export const peaksSpan = (media: MediaItem) =>
+  media.source.peaksRate && media.source.peaks?.length ? media.source.peaks.length / media.source.peaksRate : Math.max(0.1, media.source.duration);
+
+/** A clip's sound wave in `bars` along it: each where it plays (speed curves too), with its volume, fades and the dips of
+ * Lower while someone talks (`duck`, its `duckKeys`). */
+export function clipPeaks(clip: Clip, media: MediaItem | undefined, bars: number, muted = false, duck: [number, number][] = []): number[] {
   const full = peaksFor(media);
-  if (!full.length || bars <= 0 || muted || clip.volume <= 0) return Array.from({ length: Math.max(0, bars) }, () => 4);
-  const total = Math.max(0.1, media?.source.duration || clip.out);
+  if (!media || !full.length || bars <= 0 || muted || clip.volume <= 0) return Array.from({ length: Math.max(0, bars) }, () => 4);
+  const total = peaksSpan(media);
   const len = clipLength(clip);
-  const at = (u: number) => (clip.reverse ? clip.out - u * (clip.out - clip.in) : clip.in + u * (clip.out - clip.in));
+  const at = (u: number) => mediaTimeAt(clip, clip.start + u * len);
   return Array.from({ length: bars }, (_, i) => {
     // Each bar: the loudest moment in the stretch of sound it stands for.
     const loud = peakBetween(full, total, at(i / bars), at((i + 1) / bars));
     const t = clip.start + ((i + 0.5) / bars) * len;
-    const fade = fadeAt(clip, t) * soundFadeAt(clip, t);
+    const fade = fadeAt(clip, t) * soundFadeAt(clip, t) * duckGain(duck, t - clip.start);
     return Math.max(4, Math.min(100, Math.round(loud * clip.volume * fade)));
   });
 }
@@ -1227,8 +1233,8 @@ export function waveBars(peaks: number[], count: number): number[] {
 
 export function silencesFromPeaks(media: MediaItem, start: number, end: number): [number, number][] {
   const full = peaksFor(media);
-  const total = media.source.duration;
-  if (!full.length || total <= 0 || end <= start) return [];
+  const total = peaksSpan(media);
+  if (!full.length || end <= start) return [];
   const step = total / full.length;
   const out: [number, number][] = [];
   let quietStart: number | null = null;

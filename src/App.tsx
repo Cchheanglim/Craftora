@@ -3701,6 +3701,15 @@ export default function App() {
               clip={selected}
               track={selectedTrack}
               media={project.media.find((m) => m.id === selected.mediaId)}
+              onDownload={
+                inDesktopApp
+                  ? () => {
+                      const item = project.media.find((m) => m.id === selected.mediaId);
+                      if (item && !downloadingIds.has(item.id)) downloadForEditing(item);
+                    }
+                  : undefined
+              }
+              downloading={Boolean(selected.mediaId && downloadingIds.has(selected.mediaId))}
               onRelink={(item) => void relink(item)}
               onPickColour={() => startPick(selected)}
               onAddText={addText}
