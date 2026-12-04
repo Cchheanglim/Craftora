@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
-import { DUCK_DEFAULT, duckGain, duckKeys, emptyProject, mediaFromSource, type Project } from "../src/project/model";
+import { DUCK_DEFAULT, clipPeaks, duckGain, duckKeys, emptyProject, mediaFromSource, peaksSpan, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
 /** 10 s of sound whose wave (10 bars a second) is loud in the given [from, to) seconds. */
@@ -48,7 +48,17 @@ test("lower while someone talks follows the talk on the other clips' sound waves
   const { planExport } = await import("../src/project/exportPlan");
   const plan = planExport(p, { output: "video", videoContainer: "mp4", audioContainer: "mp3", cutMode: "fast", frameId: "1080p", quality: "fast" });
   expect(plan.kind === "render" && plan.spec.clips.find((c) => c.mediaId === music.mediaId)?.duck).toEqual(keys);
+  // The timeline draws the dips: the music's wave is a quarter as tall where someone talks (its own sound is even).
+  const wave = clipPeaks(music, p.media.find((m) => m.id === music.mediaId), 100, false, keys);
+  expect([wave[10], wave[30], wave[50]]).toEqual([90, 23, 90]);
   // Muting the talk's track, or lowering it too, leaves nothing to lower under.
   expect(duckKeys(applyEdit(p, { type: "updateClip", clipId: "talk", patch: { duck: 0.5 } }), music)).toEqual([]);
   expect(duckKeys(applyEdit(p, { type: "updateClip", clipId: "talk", patch: { volume: 0 } }), music)).toEqual([]);
+});
+
+test("a sound wave covers the sound's own length, which can end before the picture", () => {
+  const talk = mediaFromSource({ ...sound("video", [[2, 4]]), duration: 12 });
+  // 100 bars at 10 a second: 10 s of sound in a 12 s video.
+  expect(peaksSpan(talk)).toBe(10);
+  expect(peaksSpan({ ...talk, source: { ...talk.source, peaksRate: undefined } })).toBe(12);
 });

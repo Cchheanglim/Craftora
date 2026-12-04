@@ -14,6 +14,7 @@ import {
   mainTrack,
   showsPicture,
   averageSpeed,
+  topSpeed,
   CURVE_SPEEDS,
   clipEnd,
   clipLength,
@@ -690,7 +691,8 @@ function edit(p: Project, action: EditAction): Project {
     case "cutSilences": {
       const clip = p.clips.find((c) => c.id === action.clipId);
       if (!clip || isStill(p, clip) || action.ranges.length === 0) return p;
-      const minMedia = MIN_CLIP * averageSpeed(clip);
+      // At its fastest, so no piece (from a fast stretch of a curve too) lasts less than MIN_CLIP.
+      const minMedia = MIN_CLIP * topSpeed(clip);
       const [pad, shortest] = action.exact ? [0, 0.03] : [0.04, 0.25];
       const sorted = action.ranges
         .map(([s, e]): [number, number] => [Math.max(clip.in, s + pad), Math.min(clip.out, e - pad)])
@@ -731,7 +733,8 @@ function edit(p: Project, action: EditAction): Project {
       const clip = p.clips.find((c) => c.id === action.clipId);
       const media = clip ? p.media.find((m) => m.id === clip.mediaId) : undefined;
       if (!clip || !media?.source.chapters?.length || isStill(p, clip)) return p;
-      const minMedia = MIN_CLIP * averageSpeed(clip);
+      // At its fastest, so no piece (from a fast stretch of a curve too) lasts less than MIN_CLIP.
+      const minMedia = MIN_CLIP * topSpeed(clip);
       const cuts = [...new Set(media.source.chapters.map((ch) => round(ch.start)))]
         .filter((t) => t > clip.in + minMedia && t < clip.out - minMedia)
         .sort((a, b) => a - b);

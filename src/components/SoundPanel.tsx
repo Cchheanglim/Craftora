@@ -1,7 +1,7 @@
 import type { ClipPatch } from "../project/actions";
 import { clipLength, type Clip, type MediaItem } from "../project/model";
 import { Icon } from "./Icon";
-import { DuckOption, Slider } from "./Inspector";
+import { DenoiseOption, DuckOption, Slider } from "./Inspector";
 import "./SoundPanel.css";
 
 /** A settings panel's head: Back, its title over what it belongs to, and X. */
@@ -24,28 +24,30 @@ export function PanelHead({ id, title, sub, onBack, onClose }: { id: string; tit
   );
 }
 
-/** The selected clip's sound: volume and fades, opened by clicking its sound wave on the timeline. */
+/** The selected clip's sound (the Sound tab; clicking its sound wave on the timeline opens it too): volume, Reduce
+ * noise, Lower while someone talks and fades. */
 export function SoundPanel({
   clip,
   media,
   onChange,
   onCheckpoint,
-  onBack,
-  onClose,
 }: {
   clip: Clip;
   media?: MediaItem;
   onChange: (patch: ClipPatch, live?: boolean) => void; // live = while a slider moves
   onCheckpoint: () => void; // a slider's first press (one undo step)
-  onBack: () => void; // back to the tab the user came from
-  onClose: () => void; // close the right panel
 }) {
   const maxFade = Math.floor(clipLength(clip) * 10) / 10;
   const sec = (v: number) => `${v.toFixed(1)} s`;
 
   return (
     <section className="sound-panel" aria-labelledby="sound-title">
-      <PanelHead id="sound-title" title="Sound" sub={media?.name ?? "Clip"} onBack={onBack} onClose={onClose} />
+      <header className="insp__head">
+        <Icon name="volume" size={14} />
+        <h2 id="sound-title" className="truncate">
+          {media?.name ?? "Clip"}
+        </h2>
+      </header>
       {!media?.hasAudio || media.source.image ? (
         <p className="insp__note">This clip has no sound.</p>
       ) : (
@@ -61,6 +63,7 @@ export function SoundPanel({
             onCheckpoint={onCheckpoint}
             onChange={(volume) => onChange({ volume }, true)}
           />
+          <DenoiseOption clip={clip} media={media} onChange={onChange} />
           <DuckOption id="sound-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />
           <fieldset className="insp__group">
             <legend>Fade</legend>
@@ -87,7 +90,6 @@ export function SoundPanel({
               onChange={(soundFadeOut) => onChange({ soundFadeOut }, true)}
             />
           </fieldset>
-          <p className="sound-panel__hint">Only the sound fades; the picture stays. On the timeline the sound wave gets smaller where it fades.</p>
         </>
       )}
     </section>

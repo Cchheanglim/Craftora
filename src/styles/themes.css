@@ -295,12 +295,9 @@
   border-right-color: rgb(15 23 42 / 0.4);
 }
 
-:root[data-colour="light"] .tl__clip:hover .tl__trim:not(:is(.app--image, .layer-style-dialog) *) {
-  background: rgb(15 23 42 / 0.3);
-}
-
-:root[data-colour="light"] .tl__clip.is-selected .tl__trim:not(:is(.app--image, .layer-style-dialog) *) {
-  background: rgb(15 23 42 / 0.7);
+/* As in the dark looks (TimelineEditor.css): a thin line at the edge on hover; selected, the outline is all. */
+:root[data-colour="light"] .tl__clip:not(.is-selected):hover .tl__trim:not(:is(.app--image, .layer-style-dialog) *)::after {
+  background: rgb(15 23 42 / 0.35);
 }
 
 :root[data-colour="light"] .export__code pre:not(:is(.app--image, .layer-style-dialog) *) {

@@ -537,7 +537,8 @@ export const CURVE_SPEEDS = [0.1, 10] as const;
 /** A speed curve's straight pieces in seconds of the file played: [from, to, speed at from, speed at to]. */
 function curvePieces(c: Clip, curve: [number, number][]) {
   const d = c.out - c.in;
-  return curve.slice(1).map(([u, s], i): [number, number, number, number] => [curve[i][0] * d, u * d, curve[i][1], s]);
+  // A piece of no width plays nothing (and would divide by zero).
+  return curve.slice(1).flatMap(([u, s], i): [number, number, number, number][] => (u > curve[i][0] ? [[curve[i][0] * d, u * d, curve[i][1], s]] : []));
 }
 
 /**
@@ -592,9 +593,14 @@ export function curvePart(curve: [number, number][], a: number, b: number): [num
     return s0 + ((s1 - s0) * (u - u0)) / Math.max(1e-9, u1 - u0);
   };
   const r4 = (v: number) => Math.round(v * 10_000) / 10_000;
-  const points: [number, number][] = [[a, at(a)], ...curve.filter(([u]) => u > a && u < b), [b, at(b)]];
-  return points.map(([u, s]) => [r4((u - a) / (b - a)), r4(s)]);
+  // Points right at the cut would round onto its ends: each kept point lands after the one before, the last at 1.
+  const inside = curve.filter(([u]) => u > a + 1e-4 && u < b - 1e-4);
+  const points = [[a, at(a)], ...inside, [b, at(b)]].map(([u, s]): [number, number] => [r4((u - a) / (b - a)), r4(s)]);
+  return points.filter(([u], i) => i === 0 || i === points.length - 1 || (u > points[i - 1][0] && u < 1)).map(([u, s], i, all) => [i === all.length - 1 ? 1 : u, s]);
 }
+
+/** The fastest a clip plays: its speed, or its curve's top. */
+export const topSpeed = (c: Clip) => (c.curve ? Math.max(...c.curve.map(([, s]) => s)) : c.speed);
 
 /** Where in its media a clip is at timeline time `t` (reversed clips run from `out` back to `in`). */
 export function mediaTimeAt(c: Clip, t: number): number {
@@ -654,6 +660,17 @@ const TALK_LEVEL = 20;
  */
 export function duckKeys(p: Project, c: Clip): [number, number][] {
   if (!c.duck) return [];
+  // Once per version of the project: the preview and the timeline both ask on every edit (and slider drags edit live).
+  let byClip = duckCache.get(p);
+  if (!byClip) duckCache.set(p, (byClip = new Map()));
+  let keys = byClip.get(c.id);
+  if (!keys) byClip.set(c.id, (keys = workOutDuck(p, c)));
+  return keys;
+}
+const duckCache = new WeakMap<Project, Map<string, [number, number][]>>();
+
+function workOutDuck(p: Project, c: Clip): [number, number][] {
+  if (!c.duck) return [];
   const step = 0.1; // the sound waves' bars
   const n = Math.ceil(clipLength(c) / step);
   const loud = new Uint8Array(n);
@@ -661,8 +678,7 @@ export function duckKeys(p: Project, c: Clip): [number, number][] {
     const m = p.media.find((x) => x.id === o.mediaId);
     const full = peaksFor(m);
     if (o.id === c.id || o.duck || !m || !full.length || o.volume <= 0 || trackSilent(p.tracks.find((t) => t.id === o.trackId))) continue;
-    // The wave's own length: a file's sound can end before its picture (10 bars a second, not spread over the video).
-    const total = m.source.peaksRate ? full.length / m.source.peaksRate : Math.max(0.1, m.source.duration);
+    const total = peaksSpan(m);
     for (let k = Math.max(0, Math.floor((o.start - c.start) / step)); k < Math.min(n, Math.ceil((clipEnd(o) - c.start) / step)); k++) {
       const a = Math.max(c.start + k * step, o.start);
       const b = Math.min(c.start + (k + 1) * step, clipEnd(o));
@@ -1197,17 +1213,24 @@ export function peakBetween(full: number[], total: number, a: number, b: number)
   return loudest;
 }
 
-export function clipPeaks(clip: Clip, media: MediaItem | undefined, bars: number, muted = false): number[] {
+/** Seconds a media item's loudness bars cover: as many as there are at their rate (a file's sound can end before its
+ * picture), else its length. */
+export const peaksSpan = (media: MediaItem) =>
+  media.source.peaksRate && media.source.peaks?.length ? media.source.peaks.length / media.source.peaksRate : Math.max(0.1, media.source.duration);
+
+/** A clip's sound wave in `bars` along it: each where it plays (speed curves too), with its volume, fades and the dips of
+ * Lower while someone talks (`duck`, its `duckKeys`). */
+export function clipPeaks(clip: Clip, media: MediaItem | undefined, bars: number, muted = false, duck: [number, number][] = []): number[] {
   const full = peaksFor(media);
-  if (!full.length || bars <= 0 || muted || clip.volume <= 0) return Array.from({ length: Math.max(0, bars) }, () => 4);
-  const total = Math.max(0.1, media?.source.duration || clip.out);
+  if (!media || !full.length || bars <= 0 || muted || clip.volume <= 0) return Array.from({ length: Math.max(0, bars) }, () => 4);
+  const total = peaksSpan(media);
   const len = clipLength(clip);
-  const at = (u: number) => (clip.reverse ? clip.out - u * (clip.out - clip.in) : clip.in + u * (clip.out - clip.in));
+  const at = (u: number) => mediaTimeAt(clip, clip.start + u * len);
   return Array.from({ length: bars }, (_, i) => {
     // Each bar: the loudest moment in the stretch of sound it stands for.
     const loud = peakBetween(full, total, at(i / bars), at((i + 1) / bars));
     const t = clip.start + ((i + 0.5) / bars) * len;
-    const fade = fadeAt(clip, t) * soundFadeAt(clip, t);
+    const fade = fadeAt(clip, t) * soundFadeAt(clip, t) * duckGain(duck, t - clip.start);
     return Math.max(4, Math.min(100, Math.round(loud * clip.volume * fade)));
   });
 }
@@ -1227,8 +1250,8 @@ export function waveBars(peaks: number[], count: number): number[] {
 
 export function silencesFromPeaks(media: MediaItem, start: number, end: number): [number, number][] {
   const full = peaksFor(media);
-  const total = media.source.duration;
-  if (!full.length || total <= 0 || end <= start) return [];
+  const total = peaksSpan(media);
+  if (!full.length || end <= start) return [];
   const step = total / full.length;
   const out: [number, number][] = [];
   let quietStart: number | null = null;

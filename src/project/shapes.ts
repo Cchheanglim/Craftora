@@ -20,7 +20,7 @@ const SHAPE_LIST = [
   { id: "pentagon", label: "Pentagon", path: "M 50 2 L 99 38 L 80 96 H 20 L 1 38 Z" },
   { id: "hexagon", label: "Hexagon", path: "M 25 5 H 75 L 100 50 L 75 95 H 25 L 0 50 Z" },
   { id: "octagon", label: "Octagon", path: "M 29 0 H 71 L 100 29 V 71 L 71 100 H 29 L 0 71 V 29 Z" },
-  { id: "parallelogram", label: "Parallelogram", path: "M 22 10 H 100 L 78 90 H 0 Z" },
+  { id: "parallelogram", label: "Slanted box", path: "M 22 10 H 100 L 78 90 H 0 Z" },
   { id: "trapezoid", label: "Trapezoid", path: "M 20 12 H 80 L 100 88 H 0 Z" },
   { id: "star", label: "Star", path: "M 50 2 L 62 36 L 98 37 L 69 59 L 79 94 L 50 73 L 21 94 L 31 59 L 2 37 L 38 36 Z" },
   {
@@ -66,7 +66,7 @@ const SHAPE_LIST = [
     label: "Speech bubble",
     path: "M 20 8 H 80 A 16 16 0 0 1 96 24 V 60 A 16 16 0 0 1 80 76 H 42 L 18 96 V 76 H 20 A 16 16 0 0 1 4 60 V 24 A 16 16 0 0 1 20 8 Z",
   },
-  { id: "square-speech", label: "Square speech bubble", path: "M 4 8 H 96 V 74 H 44 L 18 96 V 74 H 4 Z" },
+  { id: "square-speech", label: "Square bubble", path: "M 4 8 H 96 V 74 H 44 L 18 96 V 74 H 4 Z" },
   {
     id: "thought",
     label: "Thought bubble",
@@ -83,7 +83,7 @@ export const SHAPES: readonly { id: ShapeId; label: string; path: string; line?:
 /** The Shapes tab's own tabs, every shape in one. */
 export const SHAPE_TABS: { id: string; label: string; shapes: ShapeId[] }[] = [
   { id: "basic", label: "Basic", shapes: ["rect", "rounded-rect", "circle", "ring", "semicircle", "triangle", "right-triangle", "diamond", "pentagon", "hexagon", "octagon", "parallelogram", "trapezoid"] },
-  { id: "symbols", label: "Symbols", shapes: ["star", "sparkle", "heart", "crescent", "lightning", "drop", "cloud", "plus", "cross", "check"] },
+  { id: "symbols", label: "Icons", shapes: ["star", "sparkle", "heart", "crescent", "lightning", "drop", "cloud", "plus", "cross", "check"] },
   { id: "arrows", label: "Arrows", shapes: ["arrow", "double-arrow", "chevron", "line", "arrow-line"] },
   { id: "bubbles", label: "Bubbles", shapes: ["speech", "square-speech", "thought"] },
 ];

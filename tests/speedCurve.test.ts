@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
-import { clipEnd, clipLength, emptyProject, mediaFromSource, mediaTimeAt, speedAt, timelineTimeAt, type Project } from "../src/project/model";
+import { clipEnd, clipLength, clipPeaks, emptyProject, mediaFromSource, mediaTimeAt, speedAt, timelineTimeAt, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
 const source: MediaSource = { url: "C:\\walk.mp4", title: "walk", uploader: "", duration: 10, local: true, previewUrl: "", streams: [{ id: "v", kind: "video", label: "", detail: "", sizeMb: 1 }] };
@@ -28,6 +28,12 @@ test("a speed curve sets how long a clip lasts and where in its file it is", () 
   expect(speedAt(a, 0.5)).toBe(1);
   expect(speedAt(a, clipEnd(a) - 1e-6)).toBeCloseTo(2, 4);
   for (const t of [0, 0.7, 1.5, 2.2, clipLength(a)]) expect(timelineTimeAt(a, mediaTimeAt(a, t))).toBeCloseTo(t, 9);
+  // Its wave is drawn where it plays: a loud second of the file (3–4 s) sits after 1 s and the first 1.5 s at 1x.
+  const loudAt = (from: number, to: number) => Array.from({ length: 100 }, (_, i) => (i / 10 >= from && i / 10 < to ? 90 : 5));
+  const media = { ...p.media[0], source: { ...p.media[0].source, peaks: loudAt(3, 4), peaksRate: 10 } };
+  const wave = clipPeaks(a, media, 50);
+  const bar = (t: number) => wave[Math.floor((t / clipLength(a)) * 50)];
+  expect([bar(0.5), bar(1.2), bar(1.8), bar(2.4)]).toEqual([5, 90, 90, 5]);
   // The next clip on the magnetic track moved up to the new end.
   expect(clipOf(p, "b").start).toBeCloseTo(clipEnd(a), 3);
 });

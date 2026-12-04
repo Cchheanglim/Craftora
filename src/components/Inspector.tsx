@@ -63,6 +63,9 @@ interface InspectorProps {
   clip: Clip;
   track: Track;
   media?: MediaItem;
+  /** A link: downloads it (Stabilize needs the file on this PC), and whether that's under way. */
+  onDownload?: () => void;
+  downloading?: boolean;
   /** Applies a change; `live` skips the undo step (use after `checkpoint`). */
   onChange: (patch: ClipPatch, live?: boolean) => void;
   /** Still images and text: sets how many seconds the clip stays on screen. */
@@ -134,6 +137,8 @@ export function Inspector({
   onPeek,
   trackName,
   canSplit,
+  onDownload,
+  downloading,
 }: InspectorProps) {
   // Speed: Curve picked for a clip that has no curve yet (its ready-made ones show; one is picked to use it).
   const [curveTab, setCurveTab] = useState(false);
@@ -639,7 +644,15 @@ export function Inspector({
                     ))}
                   </div>
                   {!media?.source.local ? (
-                    <p className="insp__hint">Download the video first: only a file on this PC can be steadied.</p>
+                    <div className="insp__hint">
+                      {downloading ? "Downloading the video: it's steadied once it's on this PC." : "Only a file on this PC can be steadied."}
+                      {onDownload && !downloading && (
+                        <button type="button" className="btn btn--secondary" onClick={onDownload}>
+                          <Icon name="download" size={13} />
+                          Download it
+                        </button>
+                      )}
+                    </div>
                   ) : steadyCopy?.error ? (
                     <p className="insp__warn">
                       <Icon name="alert" size={13} />
@@ -661,11 +674,13 @@ export function Inspector({
           </fieldset>
           )}
 
+          {/* A video's sound is in the Sound tab (like the popular editor's Audio); a sound file's is here, its main settings. */}
           {!isText &&
             !isShape &&
             !still &&
             !isImage &&
             !isBlock &&
+            !isPicture &&
             (hasSound ? (
               <>
                 <Slider
@@ -679,21 +694,7 @@ export function Inspector({
                   onCheckpoint={onCheckpoint}
                   onChange={(volume) => onChange({ volume }, true)}
                 />
-                <label className="option">
-                  <input type="checkbox" checked={Boolean(clip.denoise)} onChange={(e) => onChange({ denoise: e.target.checked || undefined })} />
-                  <span>Reduce noise</span>
-                </label>
-                {clip.denoise &&
-                  (!media?.source.local ? (
-                    <p className="insp__hint">Heard in the export (a link plays as it is).</p>
-                  ) : voiceTrack?.error ? (
-                    <p className="insp__warn">
-                      <Icon name="alert" size={13} />
-                      Couldn't clean the sound: {voiceTrack.error}
-                    </p>
-                  ) : (
-                    !voiceTrack && <p className="insp__hint">Cleaning the sound for the preview…</p>
-                  ))}
+                <DenoiseOption clip={clip} media={media} onChange={onChange} />
                 <DuckOption id="insp-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />
                 <fieldset className="insp__group">
                   <legend>Sound fade</legend>
@@ -806,6 +807,32 @@ export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: {
       </div>
       {wheel && <ColorWheel color={current} onChange={onChange} onCheckpoint={onCheckpoint} />}
     </fieldset>
+  );
+}
+
+/** Reduce noise: the tick box, and while the preview's cleaned copy is made, that (lib/voiceFx.ts). In Edit and Sound. */
+export function DenoiseOption({ clip, media, onChange }: { clip: Clip; media?: MediaItem; onChange: (patch: ClipPatch) => void }) {
+  const local = Boolean(media?.source.local);
+  // The same made sound as the preview's (voice and pitch go into it too).
+  const made = useVoiceTracks(local && clip.denoise ? [{ id: clip.id, path: media!.source.url, voice: clip.voice, pitch: clip.pitch, denoise: true }] : []).get(clip.id);
+  return (
+    <>
+      <label className="option">
+        <input type="checkbox" checked={Boolean(clip.denoise)} onChange={(e) => onChange({ denoise: e.target.checked || undefined })} />
+        <span>Reduce noise</span>
+      </label>
+      {clip.denoise &&
+        (!local ? (
+          <p className="insp__hint">Heard in the export (a link plays as it is).</p>
+        ) : made?.error ? (
+          <p className="insp__warn">
+            <Icon name="alert" size={13} />
+            Couldn't clean the sound: {made.error}
+          </p>
+        ) : (
+          !made && <p className="insp__hint">Cleaning the sound for the preview…</p>
+        ))}
+    </>
   );
 }
 

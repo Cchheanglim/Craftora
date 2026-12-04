@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
 import { animSpans } from "../project/textMotion";
-import { MIN_CLIP, SPEEDS, TRANSITION_KINDS, clipEnd, clipLength, clipPeaks, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
+import { MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipPeaks, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
 import { LOOKS, PICTURE_EFFECTS, blockLabel, type FxItem } from "../project/effects";
 import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
@@ -788,6 +788,8 @@ export function TimelineEditor({
   // clips took a quarter of each frame). Presses go through `live`, so they see the latest props and time.
   const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time });
   live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time };
+  // Lower while someone talks: each lowered clip's dips, drawn in its sound wave.
+  const ducks = useMemo(() => new Map(project.clips.filter((c) => c.duck).map((c) => [c.id, duckKeys(project, c)])), [project]);
   const lanes = useMemo(
     () =>
           project.tracks.map((track) => (
@@ -892,7 +894,7 @@ export function TimelineEditor({
                       {media?.hasAudio && !media.source.image && (
                         // Clicked (not dragged), it opens the Sound panel (onPointerUp); a fade shows as the wave itself getting smaller.
                         <div className="tl__wave-band" style={media.hasVideo ? { height: `${waveBand}px` } : undefined} title="Click for volume and sound fades">
-                          <ClipWave clip={clip} media={media} bars={Math.min(1500, Math.max(8, Math.round((length * pps) / 4)))} muted={trackSilent(track)} />
+                          <ClipWave clip={clip} media={media} bars={Math.min(1500, Math.max(8, Math.round((length * pps) / 4)))} muted={trackSilent(track)} duck={ducks.get(clip.id)} />
                         </div>
                       )}
                       {media?.source.chapters
@@ -1419,10 +1421,10 @@ export function TimelineEditor({
  * A clip's sound wave. Drawn again only when the clip, its media, the zoom or mute change, not on
  * every frame of playback (a long clip has up to 1,500 bars).
  */
-const ClipWave = memo(function ClipWave({ clip, media, bars, muted, height }: { clip: Clip; media: MediaItem; bars: number; muted: boolean; height?: string }) {
+const ClipWave = memo(function ClipWave({ clip, media, bars, muted, duck, height }: { clip: Clip; media: MediaItem; bars: number; muted: boolean; duck?: [number, number][]; height?: string }) {
   return (
     <span className="tl__wave" style={height ? { height } : undefined} aria-hidden="true">
-      {clipPeaks(clip, media, bars, muted).map((h, i) => (
+      {clipPeaks(clip, media, bars, muted, duck).map((h, i) => (
         <span key={i} style={{ height: `${h}%` }} />
       ))}
     </span>
@@ -1489,7 +1491,7 @@ const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, dura
   const mediaAt = (j: number) => mediaTimeAt(clip, Math.min(clip.start + ((j + 0.5) * cell) / pps, clipEnd(clip)));
   const stripFrame = (j: number) => (strip.frames === 1 || duration <= 0 ? 0 : Math.min(strip.frames - 1, Math.max(0, Math.floor((mediaAt(j) / duration) * strip.frames))));
   // Own frames once a cell covers less than the filmstrip's frames apart.
-  const span = (cell / pps) * clip.speed;
+  const span = (cell / pps) * averageSpeed(clip);
   const step = url && duration > 0 && span < (duration / strip.frames) * 0.75 ? ([...CELL_STEPS].reverse().find((s) => s <= span) ?? CELL_STEPS[0]) : 0;
   const ownTime = (j: number) => Math.min(Math.max(0, duration - 0.05), Math.round(mediaAt(j) / step) * step);
   const cells = Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k);

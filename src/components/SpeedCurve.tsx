@@ -28,9 +28,10 @@ const same = (a: Curve, b: Curve) => a.length === b.length && a.every(([u, s], i
  */
 export function SpeedCurve({ curve, onChange, onCheckpoint }: { curve?: Curve; onChange: (curve: Curve, live?: boolean) => void; onCheckpoint: () => void }) {
   const svg = useRef<SVGSVGElement>(null);
+  /** The pointer in the graph's own units (past its margins), as [share of the clip, speed]. */
   const at = (e: { clientX: number; clientY: number }) => {
-    const r = svg.current!.getBoundingClientRect();
-    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), speedOf(((e.clientY - r.top) / r.height) * H)] as const;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse());
+    return [Math.min(1, Math.max(0, p.x / W)), speedOf(p.y)] as const;
   };
   /** Point `i` moved to share `u` and speed `s`: kept between its neighbours, the ends at 0 and 1. */
   const moved = (points: Curve, i: number, u: number, s: number): Curve =>
@@ -85,11 +86,12 @@ export function SpeedCurve({ curve, onChange, onCheckpoint }: { curve?: Curve; o
         ))}
       </div>
       {curve && (
-        <svg ref={svg} className="speed-curve__graph" viewBox={`-6 -6 ${W + 12} ${H + 12}`} onDoubleClick={addPoint} aria-label="Speed curve: drag a point up to play faster there">
+        <svg ref={svg} className="speed-curve__graph" viewBox={`-30 -8 ${W + 38} ${H + 16}`} onDoubleClick={addPoint} aria-label="Speed curve: drag a point up to play faster there">
+          {/* The speeds are named in a margin left of the graph, clear of the curve's first point. */}
           {[FAST, 1, SLOW].map((s) => (
             <g key={s}>
               <line x1={0} x2={W} y1={yOf(s)} y2={yOf(s)} className={s === 1 ? "is-normal" : undefined} />
-              <text x={2} y={yOf(s) + (s === FAST ? 9 : -3)}>{`${s}×`}</text>
+              <text x={-8} y={yOf(s) + 3} textAnchor="end">{`${s}×`}</text>
             </g>
           ))}
           <path d={path(curve)} />

@@ -864,8 +864,12 @@ export default function App() {
     panelGroup.current = tabGroup;
     groupTabs.current[tabGroup.id] = rightTab;
   }
-  // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice.
-  const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => pickTab(groupTabs.current[g.id] ?? (g.id === "sound" && !selectedHasSound ? "voicefx" : g.tabs[0]));
+  // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice (also when it was left on
+  // Sound, which would send it straight back).
+  const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => {
+    const tab = groupTabs.current[g.id] ?? g.tabs[0];
+    pickTab(tab === "sound" && !selectedHasSound ? "voicefx" : tab);
+  };
   // A filter, effect or transition picked on the timeline shows its settings here; let go of it, and the panel goes back to Edit.
   const fxOpen = fxDetail !== null && fxDetail === selectedId;
   useEffect(() => {
@@ -3636,11 +3640,6 @@ export default function App() {
           media={project.media.find((m) => m.id === selected.mediaId)}
           onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
-          onBack={() => pickTab(panelBack.current)}
-          onClose={() => {
-            pickTab(panelBack.current);
-            toggleRight();
-          }}
         />
       ) : rightTab === "voice" ? (
         <VoicePanel
@@ -3701,6 +3700,15 @@ export default function App() {
               clip={selected}
               track={selectedTrack}
               media={project.media.find((m) => m.id === selected.mediaId)}
+              onDownload={
+                inDesktopApp
+                  ? () => {
+                      const item = project.media.find((m) => m.id === selected.mediaId);
+                      if (item && !downloadingIds.has(item.id)) downloadForEditing(item);
+                    }
+                  : undefined
+              }
+              downloading={Boolean(selected.mediaId && downloadingIds.has(selected.mediaId))}
               onRelink={(item) => void relink(item)}
               onPickColour={() => startPick(selected)}
               onAddText={addText}

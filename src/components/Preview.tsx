@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -453,11 +453,11 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
         // The loudest moment of this clip within the bar's stretch of the timeline.
         const [a, b] = [mediaTimeAt(c, Math.max(from, c.start)), mediaTimeAt(c, Math.min(to, clipEnd(c)) - 0.001)];
         const inClip = Math.min(Math.max(t, c.start), clipEnd(c) - 0.001);
-        sum += peakBetween(full, Math.max(0.1, m.source.duration), a, b) * c.volume * fadeAt(c, inClip) * soundFadeAt(c, inClip);
+        sum += peakBetween(full, peaksSpan(m), a, b) * c.volume * fadeAt(c, inClip) * soundFadeAt(c, inClip) * duckGain(ducks.get(c.id) ?? [], inClip - c.start);
       }
       return Math.max(6, Math.min(100, Math.round(sum)));
     });
-  }, [waveKey, project.media, project.tracks, duration]);
+  }, [waveKey, project.media, project.tracks, duration, ducks]);
 
   const scrubWave = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || duration <= 0) return;
