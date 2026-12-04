@@ -161,7 +161,8 @@ import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
 import { composeCanvas, composeImage, composeThumbnail, photo } from "./lib/compose";
-import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, lumaToAlpha, maskAffine, remapMask } from "./lib/mask";
+import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, usedMask } from "./lib/mask";
+import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
 import { NewImageDialog } from "./components/NewImageDialog";
@@ -639,12 +640,13 @@ export default function App() {
   useEffect(() => {
     if (maskView && !project.clips.find((c) => c.id === maskView)?.mask) setMaskView(null);
   }, [maskView, project.clips]);
-  // An adjustment layer has no pixels of its own: picking it targets its mask, ready to paint (as photo editors do).
+  // An adjustment layer has no pixels of its own: its mask stays the target while it's picked, so painting always paints
+  // the mask (as photo editors do), even after a click on its own thumbnail.
   useEffect(() => {
     const clip = project.clips.find((c) => c.id === selectedId);
-    if (imageMode && clip && isAdjustment(clip) && clip.mask) setMaskEdit(clip.id);
+    if (imageMode && clip && isAdjustment(clip) && clip.mask && maskEdit !== clip.id) setMaskEdit(clip.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, imageMode]);
+  }, [selectedId, imageMode, maskEdit]);
   useEffect(() => {
     if (!imageMode) {
       setMaskEdit(null);
@@ -2199,6 +2201,33 @@ export default function App() {
     return clipId;
   };
   const addPaintLayer = () => void newPaintLayer().catch((err) => setError(`Couldn't add a layer: ${errorText(err)}`));
+  /**
+   * Merge down / Merge visible / Flatten image: the layers `ids` drawn as the picture draws them (compose.ts: masks,
+   * styles and adjustment layers baked in, see-through around them unless `flatten`) into one photo layer named `name`,
+   * in the lowest one's place and group; the others go. One undo step. Text and shapes become pixels.
+   */
+  const mergeLayers = async (ids: string[], name: string, flatten = false) => {
+    const p = projectRef.current;
+    const image = p.image;
+    if (!image || !ids.length) return;
+    const keep = new Set(ids);
+    const canvas = await composeCanvas({ ...p, clips: p.clips.filter((c) => keep.has(c.id)) }, { width: image.width, height: image.height, transparent: !flatten });
+    // Not the page canvas's `toBlob` (it waits for an idle page): an offscreen copy.
+    const copy = new OffscreenCanvas(canvas.width, canvas.height);
+    copy.getContext("2d")!.drawImage(canvas, 0, 0);
+    const source = await openLocal(await savePicture(await copy.convertToBlob({ type: "image/png" })));
+    const lowest = [...layersOf(projectRef.current)].reverse().find((l) => keep.has(l.clip.id));
+    if (!lowest) return;
+    const item = { ...mediaFromSource(source), name };
+    const clipId = crypto.randomUUID();
+    api.checkpoint();
+    api.editLive({ type: "importMedia", item });
+    for (const id of ids) api.editLive({ type: "deleteClip", clipId: id });
+    api.editLive({ type: "addClip", clipId, mediaId: item.id, trackId: lowest.track.id, at: 0 });
+    api.editLive({ type: "updateClip", clipId, patch: { name } });
+    setSelectedId(clipId);
+  };
+  const runMerge = (ids: string[], name: string, flatten = false) => void mergeLayers(ids, name, flatten).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
   /** Saves a layer PNG to disk, opens it as a local source, and pre-decodes it before swapping. */
   const saveLayerSource = async (png: Blob) => {
     const path = await savePicture(png);
@@ -2234,6 +2263,24 @@ export default function App() {
     }
     return aspect;
   };
+  // The targeted mask's layer width in picture pixels: Feather shows in pixels (MaskPanel) but is kept as a share of it.
+  const [maskLayerWidth, setMaskLayerWidth] = useState<number | null>(null);
+  const maskTarget = imageMode && selected && maskEdit === selected.id ? selected : null;
+  useEffect(() => {
+    const image = projectRef.current.image;
+    if (!maskTarget || !image) {
+      setMaskLayerWidth(null);
+      return;
+    }
+    let live = true;
+    void photoAspectOf(maskTarget, image.width, image.height).then((aspect) => {
+      if (live) setMaskLayerWidth(clipMaskBox(maskTarget, image.width, image.height, aspect).width);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maskTarget?.id, maskTarget?.size, maskTarget?.aspect, maskTarget?.mediaId, project.image?.width, project.image?.height]);
   /**
    * Adds a mask sized to `clip`'s box in image pixels, and targets it for editing: reveal all or hide all, or from the
    * selection (`"selection"` shows it, `"outside"` hides it).
@@ -2428,16 +2475,23 @@ export default function App() {
     return false;
   };
   /** Bakes a photo layer's mask into its pixels at the photo's own size and removes the mask. */
+  /** Layer mask > Invert (Ctrl+I with the mask targeted): what it showed it hides, one undo step. */
+  const invertLayerMask = async (clip: Clip) => {
+    if (!clip.mask) return;
+    api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
+  };
   const applyLayerMask = async (clip: Clip) => {
     const media = projectRef.current.media.find((m) => m.id === clip.mediaId);
     if (!clip.mask || !media?.source.image || !media.source.local || !inDesktopApp) return;
+    // With its Density and Feather, as it shows.
+    const maskUrl = await usedMask({ ...clip, mask: clip.mask });
     const [img, maskImg] = await Promise.all([
       photo(media.source.url),
       new Promise<HTMLImageElement>((resolve, reject) => {
         const m = new Image();
         m.onload = () => resolve(m);
         m.onerror = () => reject(new Error("Couldn't read the layer mask."));
-        m.src = clip.mask!;
+        m.src = maskUrl;
       }),
     ]);
     const [nw, nh] = [img.naturalWidth, img.naturalHeight];
@@ -2813,6 +2867,13 @@ export default function App() {
     if (ctrl && key === "d") return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
     if (ctrl && imageMode && key === "j") return (e.preventDefault(), duplicate());
+    if (ctrl && imageMode && key === "e") {
+      e.preventDefault();
+      const merge = commands.find((c) => c.id === (e.shiftKey ? "mergevisible" : "mergedown"));
+      return merge && !merge.disabled && merge.run();
+    }
+    // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
+    if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
     if (ctrl && imageMode && key === "g") return (e.preventDefault(), e.shiftKey ? ungroupLayers() : groupLayers());
     if (ctrl && imageMode && (key === "]" || key === "[") && selected) {
       e.preventDefault();
@@ -3289,6 +3350,10 @@ export default function App() {
   const picked = selected ? layerName(selected, project) : "";
   const pickedGroup = selected ? project.tracks.find((t) => t.id === selected.trackId)?.group : undefined;
   /** Ctrl G: the picked layers into a new group ("Group 1", "Group 2"…), all still picked. */
+  // Merge down's partner, Merge visible's and Flatten's layers (top first).
+  const layerList = imageMode ? layersOf(project) : [];
+  const mergeBelow = selected ? layerList[layerList.findIndex((l) => l.clip.id === selected.id) + 1] : undefined;
+  const visibleLayers = layerList.filter((l) => !l.track.hidden);
   const groupLayers = () => {
     const ids = layerPicks.length ? layerPicks : selectedId ? [selectedId] : [];
     const trackIds = project.clips.filter((c) => ids.includes(c.id)).map((c) => c.trackId);
@@ -3329,6 +3394,7 @@ export default function App() {
                   ]
                 : [
                     { id: "maskoff", label: selected.maskOff ? "Enable layer mask" : "Disable layer mask", icon: "blend", group: picked, run: () => api.edit({ type: "maskOff", clipId: selected.id, off: !selected.maskOff }) } satisfies Command,
+                    { id: "maskinvert", label: "Invert layer mask", keys: "Ctrl I", icon: "adjustment", group: picked, run: () => void invertLayerMask(selected).catch((err) => setError(`Couldn't invert the mask: ${errorText(err)}`)) } satisfies Command,
                     ...(picturePicked
                       ? [
                           {
@@ -3345,6 +3411,8 @@ export default function App() {
                   ]),
               { id: "group", label: "Group layers", keys: "Ctrl G", icon: "folder", group: picked, run: groupLayers },
               { id: "ungroup", label: "Ungroup layers", keys: "Ctrl Shift G", icon: "folder", group: picked, disabled: !pickedGroup, run: ungroupLayers },
+              // Into the layer under it, which keeps its name (as photo editors do).
+              { id: "mergedown", label: "Merge down", detail: "into the layer under it", keys: "Ctrl E", icon: "chevronDown", group: picked, disabled: !mergeBelow || !inDesktopApp, run: () => mergeBelow && runMerge([selected.id, mergeBelow.clip.id], layerName(mergeBelow.clip, project)) },
               { id: "up", label: "Move layer up", keys: "Ctrl ]", icon: "chevronUp", group: picked, run: () => moveLayer(-1) },
               { id: "down", label: "Move layer down", keys: "Ctrl [", icon: "chevronDown", group: picked, run: () => moveLayer(1) },
               { id: "delete", label: "Delete layer", keys: "Delete", icon: "trash", group: picked, run: remove },
@@ -3354,6 +3422,9 @@ export default function App() {
         { id: "addshape", label: "Add a shape", keys: "U", icon: "star", group: "Add", run: () => setImageTool("shapes") },
         { id: "addphoto", label: "Add a photo", icon: "image", group: "Add", run: () => setImageTool("media") },
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
+        { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged") },
+        // Every layer into one on the background colour; hidden layers go (they aren't in the picture).
+        { id: "flatten", label: "Flatten image", detail: "every layer into one", icon: "copy", group: "Picture", disabled: !layerList.length || !inDesktopApp, run: () => runMerge(layerList.map((l) => l.clip.id), "Flattened", true) },
         ...ADJUSTMENT_KINDS.map((k): Command => ({ id: `adj-${k.kind}`, label: `${k.label} adjustment layer`, detail: "changes the layers under it", icon: "adjustment", group: "Add", run: () => addAdjustment(k.kind) })),
         ...layersOf(project).map((l): Command => ({ id: `layer-${l.clip.id}`, label: `Pick “${layerName(l.clip, project)}”`, icon: "eye", group: "Layers", run: () => setSelectedId(l.clip.id) })),
         ...IMAGE_SIZES.map((size): Command => ({ id: `size-${size.id}`, label: `Resize to ${size.label}`, detail: `${size.width} × ${size.height}`, icon: "fit", group: "Picture", run: () => api.edit({ type: "setImage", patch: { width: size.width, height: size.height } }) })),
@@ -3430,6 +3501,9 @@ export default function App() {
             menuItem("dup", "Duplicate layer"),
             menuItem("group", "Group layers"),
             menuItem("ungroup", "Ungroup layers"),
+            menuItem("mergedown", "Merge down"),
+            menuItem("mergevisible", "Merge visible"),
+            menuItem("flatten", "Flatten image"),
             { id: "viacopy", label: "New layer via copy", keys: "Ctrl+J", disabled: !selection || !selected, run: () => runSelectionEdit("copy") },
             { id: "viacut", label: "New layer via cut", keys: "Ctrl+Shift+J", disabled: !selection || !selected, run: () => runSelectionEdit("cut") },
             menuItem("layerstyle", "Layer style…"),
@@ -3442,6 +3516,7 @@ export default function App() {
                 menuItem("maskreveal", "Reveal all"),
                 menuItem("maskhide", "Hide all"),
                 menuItem("maskoff", selected?.maskOff ? "Enable" : "Disable"),
+                menuItem("maskinvert", "Invert"),
                 menuItem("maskapply", "Apply"),
                 menuItem("maskdelete", "Delete"),
                 { id: "maskselection", label: "Reveal selection", disabled: !selection || !selected, run: () => selected && void addLayerMask(selected, "selection") },
@@ -3546,7 +3621,7 @@ export default function App() {
         <ImageOptions
           tool={imageTool}
           clip={selected}
-          kind={!selected ? null : isText(selected) ? "text" : selected.shape ? "shape" : "photo"}
+          kind={!selected ? null : isAdjustment(selected) ? "adjustment" : isText(selected) ? "text" : selected.shape ? "shape" : "photo"}
           name={picked}
           onChange={(patch, live) => selected && (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
@@ -3567,6 +3642,15 @@ export default function App() {
         <ZoomSelect view={imageView} />
       </span>
     </>
+  );
+  const maskPanel = (clip: Clip) => (
+    <MaskPanel
+      clip={clip}
+      layerWidth={maskLayerWidth ?? project.image?.width ?? 1}
+      onCheckpoint={api.checkpoint}
+      onChange={(patch) => api.editLive({ type: "updateClip", clipId: clip.id, patch })}
+      onInvert={() => void invertLayerMask(clip).catch((err) => setError(`Couldn't invert the mask: ${errorText(err)}`))}
+    />
   );
   const tabOff = imageMode && imageTabs.some((t) => t.id === rightTab && t.disabled);
   useEffect(() => {
@@ -3734,6 +3818,8 @@ export default function App() {
               </button>
             </p>
           )}
+          {/* A targeted mask's own settings: first for a layer with pixels, under the settings for an adjustment layer. */}
+          {imageMode && selected && maskEdit === selected.id && selected.mask && !isAdjustment(selected) && maskPanel(selected)}
           {selected && isAdjustment(selected) && (
             <AdjustmentPanel
               key={selected.id}
@@ -3743,6 +3829,7 @@ export default function App() {
               onChange={(adjustment) => api.editLive({ type: "updateClip", clipId: selected.id, patch: { adjustment } })}
             />
           )}
+          {imageMode && selected && isAdjustment(selected) && maskEdit === selected.id && selected.mask && maskPanel(selected)}
           {selected && selectedTrack && !isBlock(selected) && !isAdjustment(selected) && (
             <Inspector
               key={selected.id}

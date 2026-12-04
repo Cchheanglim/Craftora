@@ -485,6 +485,11 @@ function CurvesSettings({ adj, channel, onChannel, counts, onCheckpoint, onChang
           </g>
         ))}
         <line x1="0" y1="255" x2="255" y2="0" className="adj__base" />
+        {/* On RGB, each colour's own curve shows faintly (they act first, then the RGB curve). */}
+        {channel === "rgb" &&
+          (["r", "g", "b"] as const)
+            .filter((c) => adj.curves?.[c])
+            .map((c) => <path key={c} d={`M${curveTable(adj.curves![c]!).map((v, i) => `${i} ${(255 - v).toFixed(1)}`).join(" L")}`} className={`adj__curve adj__curve--${c} adj__curve--faint`} />)}
         <path d={`M${table.map((v, i) => `${i} ${(255 - v).toFixed(1)}`).join(" L")}`} className={`adj__curve adj__curve--${channel}`} />
         {points.map(([x, y], i) => (
           <rect key={i} x={x - 4} y={255 - y - 4} width="8" height="8" className={`adj__point${i === picked ? " is-picked" : ""}`} />

@@ -66,6 +66,9 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
   const [width, setWidth] = useState<number | string>(IMAGE_SIZES[0].width);
   const [height, setHeight] = useState<number | string>(IMAGE_SIZES[0].height);
   const [background, setBackground] = useState("#ffffff");
+  // See-through: no background colour at all (saved as "" like a cut-out picture's).
+  const [clear, setClear] = useState(false);
+  const fill = clear ? "" : background;
   // W and H show once "Your own" is picked, and stay while typing (even when the numbers match a preset).
   const [own, setOwn] = useState(false);
 
@@ -91,7 +94,7 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
   if (!open) return null;
 
   const handleCreate = () => {
-    onCreate(clampSide(width), clampSide(height), background);
+    onCreate(clampSide(width), clampSide(height), fill);
   };
 
   const handleWidthChange = (val: string) => {
@@ -193,7 +196,7 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
                       setHeight(item.height);
                       setOwn(false);
                     }}
-                    onDoubleClick={() => onCreate(item.width, item.height, background)}
+                    onDoubleClick={() => onCreate(item.width, item.height, fill)}
                   >
                     <div className="new-image__card-preview">
                       <span
@@ -300,7 +303,11 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
           )}
 
           <div className="new-image__label">Background</div>
-          <ColorField color={background} onChange={(c) => setBackground(c)} />
+          <label className="option">
+            <input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} />
+            <span>See-through</span>
+          </label>
+          {!clear && <ColorField color={background} onChange={(c) => setBackground(c)} />}
 
           <div className="new-image__label">Preview</div>
           <div className="new-image__preview-box">
@@ -309,7 +316,7 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
               style={{
                 width: `${preview.width}px`,
                 height: `${preview.height}px`,
-                background,
+                background: clear ? "repeating-conic-gradient(#d6d6d6 0 25%, #ffffff 0 50%) 0 0 / 12px 12px" : background,
               }}
             />
           </div>

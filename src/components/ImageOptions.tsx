@@ -48,7 +48,7 @@ const ALIGN_ITEMS: { label: string; patch: ClipPatch; path: ReactNode }[] = [
 export function ImageOptions(props: {
   tool: string;
   clip: Clip | null;
-  kind: "photo" | "text" | "shape" | null;
+  kind: "photo" | "text" | "shape" | "adjustment" | null;
   name: string;
   onChange: (patch: ClipPatch, live?: boolean) => void;
   onCheckpoint: () => void;
@@ -181,6 +181,32 @@ export function ImageOptions(props: {
     );
   }
 
+  const copyAndDelete = (
+    <>
+      <button type="button" className="btn btn--ghost" disabled={isOff?.("dup")} onClick={() => onCommand("dup")}>
+        <Icon name="copy" size={13} />
+        Duplicate
+      </button>
+      <button type="button" className="btn btn--ghost" disabled={isOff?.("delete")} onClick={() => onCommand("delete")}>
+        <Icon name="trash" size={13} />
+        Delete
+      </button>
+    </>
+  );
+
+  // An adjustment layer covers the whole picture: nothing to align, turn or crop.
+  if (kind === "adjustment") {
+    return (
+      <div className="image-options">
+        <span className="image-options__name" title={name}>
+          {name}
+        </span>
+        <span className="image-ws__opt-sep" />
+        {copyAndDelete}
+      </div>
+    );
+  }
+
   return (
     <div className="image-options">
       <span className="image-options__name" title={name}>
@@ -248,14 +274,7 @@ export function ImageOptions(props: {
         </>
       )}
       <span className="image-ws__opt-sep" />
-      <button type="button" className="btn btn--ghost" disabled={isOff?.("dup")} onClick={() => onCommand("dup")}>
-        <Icon name="copy" size={13} />
-        Duplicate
-      </button>
-      <button type="button" className="btn btn--ghost" disabled={isOff?.("delete")} onClick={() => onCommand("delete")}>
-        <Icon name="trash" size={13} />
-        Delete
-      </button>
+      {copyAndDelete}
     </div>
   );
 }
