@@ -327,6 +327,13 @@ const paths = {
       <path d="M8 5v14M12 5v14M15 5v14M17.5 5v14M19.5 5v14" />
     </>
   ),
+  // Image editor adjustment layer: a circle, half filled.
+  adjustment: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" />
+    </>
+  ),
   // Selection tools.
   marquee: <path d="M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4" />,
   ellipse: <path d="M12 4a8 8 0 0 1 3 .6M18.4 7a8 8 0 0 1 1.6 5M19.4 15a8 8 0 0 1-4.4 4.4M12 20a8 8 0 0 1-3-.6M5.6 17A8 8 0 0 1 4 12M4.6 9A8 8 0 0 1 9 4.6" />,

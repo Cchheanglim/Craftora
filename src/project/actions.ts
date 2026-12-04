@@ -37,6 +37,7 @@ import {
   type Transition,
 } from "./model";
 import { boxOf, cropOf } from "./crop";
+import type { Adjustment } from "./adjustments";
 import { newShapeClip, type ShapeId } from "./shapes";
 import type { CaptionLook } from "../types";
 
@@ -67,6 +68,7 @@ export type ClipPatch = Partial<
     | "opacity"
     | "blend"
     | "fillOpacity"
+    | "adjustment"
     | "style"
     | "name"
     | "outline"
@@ -133,6 +135,8 @@ export type EditAction =
   | { type: "addBlock"; clipId: string; at: number; length: number; trackId?: string; look?: Clip["look"]; effect?: Clip["effect"]; adjust?: Clip["adjust"] }
   /** A shape clip (`shapes.ts`) on track `trackId` (or another one free at `at`). */
   | { type: "addShape"; clipId: string; shape: ShapeId; at: number; length?: number; trackId?: string }
+  /** Image editor: an adjustment layer named `name`, just above the layer of clip `above` (else on top). */
+  | { type: "addAdjustment"; clipId: string; adjustment: Adjustment; name: string; above?: string }
   /** The media's captions as text clips on a new "Captions" track, lined up with each of its clips. */
   | { type: "addCaptions"; mediaId: string; trackId: string }
   /** Moves or resizes every caption at once: the ones shown from the media and every clip on a "Captions" track. */
@@ -550,6 +554,16 @@ function edit(p: Project, action: EditAction): Project {
       const length = round(Math.max(MIN_CLIP, action.length ?? DEFAULT_TEXT_LENGTH));
       const clip = newShapeClip(action.clipId, action.shape, 0, length);
       return place(p, p.tracks.find((t) => t.id === action.trackId), clip, action.at);
+    }
+
+    case "addAdjustment": {
+      // Over the whole picture (a full-size box, so its mask covers the picture), on a layer of its own.
+      const clip = newClip({ id: action.clipId, trackId: "", start: 0, in: 0, out: DEFAULT_TEXT_LENGTH, adjustment: action.adjustment, name: action.name });
+      const placed = place(p, undefined, clip, 0);
+      const trackId = placed.clips.find((c) => c.id === action.clipId)!.trackId;
+      const target = placed.clips.find((c) => c.id === action.above)?.trackId;
+      const to = placed.tracks.filter((t) => t.id !== trackId).findIndex((t) => t.id === target);
+      return applyEdit(placed, { type: "moveTrack", trackId, to: Math.max(0, to) });
     }
 
     case "addText": {

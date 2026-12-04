@@ -957,6 +957,8 @@ export function LayersPanel({
                       ) : (
                         <Icon name="image" size={16} />
                       )
+                    ) : clip.adjustment ? (
+                      <Icon name="adjustment" size={16} />
                     ) : clip.shape ? (
                       (() => {
                         const def = SHAPES.find((s) => s.id === clip.shape) ?? SHAPES[0];

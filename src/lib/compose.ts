@@ -6,7 +6,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
-import { clipEnd, isShape, isText, showsPicture, textLines, trackOrder, type Clip, type Project } from "../project/model";
+import { adjustmentFilter } from "../project/adjustments";
+import { clipEnd, isAdjustment, isShape, isText, showsPicture, textLines, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
 import { allowLocal } from "./engine";
 import { hasStyle, styleFilter } from "./layerStyle";
@@ -243,8 +244,11 @@ function fitTo(picture: HTMLCanvasElement, width: number, height: number): HTMLC
   return canvas;
 }
 
-/** The picture drawn on a canvas (`composeImage` before it's a file; the eyedropper reads it). */
-export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent">): Promise<HTMLCanvasElement> {
+/**
+ * The picture drawn on a canvas (`composeImage` before it's a file; the eyedropper reads it). `below`: only the layers
+ * under that layer's clip (an adjustment layer's histogram).
+ */
+export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent"> & { below?: string }): Promise<HTMLCanvasElement> {
   const { width: W, height: H } = options;
   const [canvas, ctx] = sheet(W, H);
   if (!options.transparent && project.image?.background) {
@@ -260,10 +264,11 @@ export async function composeCanvas(project: Project, options: Pick<ComposeOptio
     .filter((c) => hasStyle(c.style))
     // A photo is drawn turned and its filter works in the turned drawing, as CSS does; text arrives already turned.
     .map((c) => styleFilter(`compose-style-${c.id}`, c.style!, H, c.fillOpacity ?? 1, { x: -W, y: -H, width: 3 * W, height: 3 * H }, c.mediaId ? (c.angle ?? 0) : 0))
+    .concat(project.clips.filter(isAdjustment).map((c) => adjustmentFilter(`compose-adj-${c.id}`, c.adjustment)))
     .join("");
   document.body.append(styles);
   try {
-    await drawLayers(project, ctx, W, H);
+    await drawLayers(project, ctx, W, H, options.below);
   } finally {
     styles.remove();
   }
@@ -293,8 +298,8 @@ export async function composeThumbnail(project: Project, longSide = 480): Promis
   return promise;
 }
 
-/** Every layer from the bottom of the Layers list up. */
-async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: number, H: number) {
+/** Every layer from the bottom of the Layers list up (to just under `below`'s layer when given). */
+async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: number, H: number, below?: string) {
   // The Layers order, as the preview stacks them (z-index): bottom track first; on a track, later clips over earlier ones.
   const trackIndex = new Map(project.tracks.map((t, i) => [t.id, i]));
   const order = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + trackOrder(project, c.trackId).indexOf(c);
@@ -302,7 +307,19 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: nu
   const shown = project.clips.filter((c) => !hidden(c) && c.start <= 0 && clipEnd(c) > 0);
   const byOrder = (a: Clip, b: Clip) => order(a) - order(b);
 
-  for (const clip of shown.filter((c) => showsPicture(project, c) || isText(c) || isShape(c)).sort(byOrder)) {
+  for (const clip of shown.filter((c) => showsPicture(project, c) || isText(c) || isShape(c) || isAdjustment(c)).sort(byOrder)) {
+    if (clip.id === below) return;
+    if (isAdjustment(clip)) {
+      // Everything drawn so far through its filter, kept where its mask shows, then laid back at its opacity and blend
+      // (the preview's `backdrop-filter` on the layer).
+      const [adjusted, actx] = sheet(W, H);
+      actx.filter = `url(#compose-adj-${clip.id})`;
+      actx.drawImage(ctx.canvas, 0, 0);
+      actx.filter = "none";
+      await masked(actx, clip, { left: 0, top: 0, width: W, height: H });
+      mixed(ctx, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
+      continue;
+    }
     if (showsPicture(project, clip)) {
       const media = project.media.find((m) => m.id === clip.mediaId);
       if (!media?.source.local) throw new Error(`“${media?.name ?? "A photo"}” isn't a file on this PC, so it can't go into the picture.`);

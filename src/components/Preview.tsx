@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -22,6 +22,7 @@ import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
 import { reversedCopyTime, useReversedCopies } from "../lib/reversePreview";
 import { useSteadyCopies } from "../lib/steady";
+import { adjustmentFilter } from "../project/adjustments";
 import { LiveCanvas, PaintSurface, type LivePaint, type Painting } from "./PaintSurface";
 import { SelectSurface, SelectionOutline, type Selecting } from "./SelectSurface";
 import type { Selection } from "../lib/selection";
@@ -395,7 +396,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const overlays = [...texts, ...shapes].sort(byLayer);
   // The Image editor stacks every layer by the Layers order (photos over text too), 1 at the bottom (lib/compose.ts
   // draws the same order); the video editor keeps pictures under text, as its export does.
-  const stack = still ? new Map([...pictures, ...overlays].sort(byLayer).map((c, i) => [c.id, i + 1])) : undefined;
+  // Adjustment layers: each changes what's under it in the stack (`backdrop-filter`), as compose.ts does on the canvas.
+  const adjustments = still ? project.clips.filter((c) => isAdjustment(c) && active(c) && !trackHidden(c)).sort(byLayer) : [];
+  const stack = still ? new Map([...pictures, ...overlays, ...adjustments].sort(byLayer).map((c, i) => [c.id, i + 1])) : undefined;
   // Filter and effect blocks showing now change the pictures (not text), lowest track first.
   const blocks = blocksStyle(
     project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer),
@@ -916,6 +919,25 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
               />
             );
           })}
+          {adjustments.length > 0 && <AdjustmentFilters clips={adjustments} />}
+          {adjustments.map((clip) =>
+            viewingMaskClip?.id === clip.id ? (
+              <img key={clip.id} src={clip.mask} alt="" className="preview__adjust" style={{ zIndex: 99991 }} draggable={false} />
+            ) : (
+              <div
+                key={clip.id}
+                className="preview__adjust"
+                aria-hidden="true"
+                style={{
+                  zIndex: stack?.get(clip.id),
+                  backdropFilter: `url(#adj-${clip.id})`,
+                  opacity: (clip.opacity ?? 1) * (clip.fillOpacity ?? 1),
+                  mixBlendMode: clip.blend && clip.blend !== "normal" ? clip.blend : undefined,
+                  ...maskStyle(clip),
+                }}
+              />
+            ),
+          )}
           {overlays.filter(active).map((clip) => {
             const isSelected = clip.id === selectedId;
             const viewingMask = viewingMaskClip?.id === clip.id;
@@ -1266,6 +1288,13 @@ function StyleFilters({ clips, height }: { clips: Clip[]; height: number }) {
 const styled = (clip: Clip) => (hasStyle(clip.style) ? `url(#style-${clip.id})` : undefined);
 /** The Fill a layer's opacity carries: none when its style filter draws it. */
 const ownFill = (clip: Clip) => (hasStyle(clip.style) ? 1 : (clip.fillOpacity ?? 1));
+
+/** Each adjustment layer's filter (adjustments.ts), that its `backdrop-filter` points at. */
+function AdjustmentFilters({ clips }: { clips: Clip[] }) {
+  const key = clips.map((c) => `${c.id}:${JSON.stringify(c.adjustment)}`).join("|");
+  const markup = useMemo(() => clips.map((c) => adjustmentFilter(`adj-${c.id}`, c.adjustment!)).join(""), [key]);
+  return <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
+}
 
 function AdjustFilters({ clips }: { clips: Clip[] }) {
   // A filter's own steps too (the Image editor's presets: HDR's shadows and sharpen, Poster's posterize).
