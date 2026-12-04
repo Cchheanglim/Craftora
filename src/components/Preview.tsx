@@ -335,19 +335,23 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const steadyCopies = useSteadyCopies(
     project.clips.flatMap((c) => {
       const m = mediaOf(c);
-      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady }] : [];
+      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady, start: c.in, end: c.out }] : [];
     }),
   );
   const steadyUrl = (c: Clip) => {
     const url = steadyCopies.get(c.id)?.url;
     return url && !failed.has(url) ? url : undefined;
   };
+  /** Where the steadied copy starts in the file (it holds just the part around the clip). */
+  const steadyFrom = (c: Clip) => steadyCopies.get(c.id)?.from ?? 0;
   // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      const path = steadyCopies.get(c.id)?.path ?? source?.url ?? "";
-      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
+      const steady = steadyCopies.get(c.id);
+      const path = steady?.path ?? source?.url ?? "";
+      const from = steady?.path ? steadyFrom(c) : 0;
+      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in - from, end: c.out - from, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
   /** Its reversed copy, once made and playable: it plays forwards in place of the clip's media, sound and voice included. */
@@ -760,6 +764,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
             const t = playTime(clip);
+            // The steadied copy's time (it starts partway into the file); its own sound plays with it.
+            const shift = !reversed && steadyUrl(clip) ? steadyFrom(clip) : 0;
+            const cue = playCue(clip);
             const voiced = voicedUrl(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
@@ -834,8 +841,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                       <SyncedMedia
                         kind="video"
                         src={pictureUrl!}
-                        time={t}
-                        cue={playCue(clip)}
+                        time={t === null ? null : t - shift}
+                        cue={cue === undefined ? undefined : cue - shift}
                         playing={running}
                         volume={clip.volume * mix(clip).sound * level}
                         muted={muted || trackMuted(clip) || separateSound}

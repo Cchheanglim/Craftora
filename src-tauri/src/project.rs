@@ -373,6 +373,23 @@ impl Motion {
     }
 }
 
+/// Gain at `t` over the stretches `lo..=hi` of duck `points`, as halves of ifs: stretch k runs from point k-1 to point
+/// k (0 is before the first, `points.len()` after the last). FFmpeg works out just the stretch at `t`, and the
+/// expression stays a few levels deep: it gives up past ~96 (one long sum of lines broke at ~48 talk stretches).
+fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
+    // Bounds and lines rounded alike, so each line meets its bound.
+    let ms = |t: f64| (t * 1000.0).round() / 1000.0;
+    if lo == hi {
+        return match (lo.checked_sub(1).map(|k| points[k]), points.get(lo)) {
+            (Some((t0, g0)), Some(&(t1, g1))) if g1 != g0 => format!("{g0:.3}{:+.3}*(t{:+.3})/{:.3}", g1 - g0, -ms(t0), ms(t1) - ms(t0)),
+            (Some((_, g)), _) => format!("{g:.3}"),
+            (None, _) => format!("{:.3}", points[0].1),
+        };
+    }
+    let mid = (lo + hi).div_ceil(2);
+    format!("if(lt(t,{:.3}),{},{})", ms(points[mid - 1].0), duck_tree(points, lo, mid - 1), duck_tree(points, mid, hi))
+}
+
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
 /// values held outside them (textMotion.ts `pointsAt`). None without points.
 fn lerp(points: &[(f64, f64)], u: &str) -> Option<String> {
@@ -765,17 +782,13 @@ impl ClipSpec {
         chain
     }
 
-    /// Lower while someone talks, as the preview plays it (model.ts `duckGain`): straight lines between the points,
-    /// written as the first gain plus each line's change, over the clip's own time. Nothing without points.
+    /// Lower while someone talks, as the preview plays it (model.ts `duckGain`): straight lines between the points over
+    /// the clip's own time, the first and last gains held outside them (`duck_tree`). Nothing without points.
     fn duck_sound(&self) -> String {
-        let Some(&(_, first)) = self.duck.first() else { return String::new() };
-        let lines: String = self
-            .duck
-            .windows(2)
-            .filter(|w| w[1].1 != w[0].1)
-            .map(|w| format!("{:+.3}*clip((t{:+.3})/{:.3},0,1)", w[1].1 - w[0].1, -w[0].0, w[1].0 - w[0].0))
-            .collect();
-        format!(",volume='{first:.3}{lines}':eval=frame")
+        if self.duck.is_empty() {
+            return String::new();
+        }
+        format!(",volume='{}':eval=frame", duck_tree(&self.duck, 0, self.duck.len()))
     }
 
     /// drawtext's opacity over time for faded text, or nothing.
@@ -1171,17 +1184,18 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         if used.is_empty() {
             continue;
         }
+        let from = used.iter().map(|c| c.in_point).fold(f64::INFINITY, f64::min);
+        let to = used.iter().map(|c| c.out).fold(0.0, f64::max);
         let (path, offset) = if media.local && media.steady > 0 {
-            // Made now if the preview hasn't made it yet.
+            // Made now if the preview hasn't made it yet (each steadied clip is an entry of its own: exportPlan.ts).
             let report = |percent| {
                 let _ = app.emit("job-event", progress_event(&spec.id, "steadying", Some(percent)));
             };
-            (crate::local::steadied(app, Some(&spec.id), Path::new(&media.src), media.steady, report).await?, 0.0)
+            let (copy, holds_from, _) = crate::local::steadied(app, Some(&spec.id), Path::new(&media.src), media.steady, (from, to), report).await?;
+            (copy, holds_from)
         } else if media.local {
             (PathBuf::from(&media.src), 0.0)
         } else {
-            let from = used.iter().map(|c| c.in_point).fold(f64::INFINITY, f64::min);
-            let to = used.iter().map(|c| c.out).fold(0.0, f64::max);
             let request = Download { url: &media.src, format: &media.format, section: Some((from, to)), precise: true, target: DownloadTarget::Any };
             (download(app, &spec.id, &request, work, &format!("media-{n}")).await?, from)
         };
@@ -2041,8 +2055,9 @@ fn cover_bytes(data_url: &str) -> Option<Vec<u8>> {
 
 /// More than any look in effects.ts has, plus every Adjust slider and Enhance's steps.
 const MAX_LOOK_STEPS: usize = 24;
-/// Lower while someone talks: 4 points per talk stretch; an hour of short stretches stays under this.
-const MAX_DUCK_POINTS: usize = 20_000;
+/// Lower while someone talks: 4 points per talk stretch, so hours of talk (an hour of sound with this many exported in
+/// 2.5 s; the expression is ~3.5 MB).
+const MAX_DUCK_POINTS: usize = 100_000;
 /// A speed curve's points: the ready-made ones have up to 5; one drawn by hand a few more.
 const MAX_CURVE_POINTS: usize = 16;
 
@@ -2590,21 +2605,39 @@ mod tests {
     }
 
     /// Lower while someone talks as FFmpeg runs it: a steady tone at full, lowered and halfway-back gain where the
-    /// points say (model.ts `duckGain`). `cargo test --lib lowers_the_sound -- --ignored --nocapture`.
+    /// points say (model.ts `duckGain`), also under a long talk. `cargo test --lib lowers_the_sound -- --ignored --nocapture`.
     #[test]
     #[ignore = "runs FFmpeg"]
     fn lowers_the_sound_while_someone_talks() {
         let dir = std::env::temp_dir().join(format!("craftora-duck-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let clip: ClipSpec = serde_json::from_str(r#"{"role":"audio","start":0,"in":0,"out":3,"duck":[[0.75,1],[1,0.25],[2,0.25],[2.6,1]]}"#).unwrap();
-        let graph = format!("[0:a]asetpts=PTS-STARTPTS{}[a]", clip.sound_edits(0));
-        let args = ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=48000", "-filter_complex", &graph, "-map", "[a]", "-f", "f32le", "out.raw"];
-        run_bundled("ffmpeg", &args.map(String::from), &dir);
-        let s: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
-        let rms = |from: f64, to: f64| (s[(from * 48000.0) as usize..(to * 48000.0) as usize].iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / ((to - from) * 48000.0)).sqrt();
+        // A steady tone `seconds` long lowered as the export does it; its loudness between two times.
+        let lowered = |clip: &str, seconds: u32| {
+            let clip: ClipSpec = serde_json::from_str(clip).unwrap();
+            let graph = format!("[0:a]asetpts=PTS-STARTPTS{}[a]", clip.sound_edits(0));
+            let tone = format!("sine=frequency=440:duration={seconds}:sample_rate=48000");
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", &tone, "-filter_complex", &graph, "-map", "[a]", "-f", "f32le", "out.raw"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            let s: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            move |from: f64, to: f64| (s[(from * 48000.0) as usize..(to * 48000.0) as usize].iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / ((to - from) * 48000.0)).sqrt()
+        };
+        let rms = lowered(r#"{"role":"audio","start":0,"in":0,"out":3,"duck":[[0.75,1],[1,0.25],[2,0.25],[2.6,1]]}"#, 3);
         let full = rms(0.1, 0.6);
         let gains = [rms(1.2, 1.8) / full, rms(2.28, 2.32) / full, rms(2.7, 2.95) / full];
         println!("gains {gains:?}");
+        assert!((gains[0] - 0.25).abs() < 0.01 && (gains[1] - 0.625).abs() < 0.05 && (gains[2] - 1.0).abs() < 0.01, "{gains:?}");
+        // 60 talk stretches (240 points): more than FFmpeg takes as one long sum (it gives up past ~96 parts).
+        let points: Vec<String> = (0..60)
+            .flat_map(|i| {
+                let a = 1.0 + 2.0 * f64::from(i);
+                [(a - 0.25, 1.0), (a, 0.25), (a + 0.7, 0.25), (a + 1.3, 1.0)]
+            })
+            .map(|(t, gain)| format!("[{t},{gain}]"))
+            .collect();
+        let rms = lowered(&format!(r#"{{"role":"audio","start":0,"in":0,"out":121,"duck":[{}]}}"#, points.join(",")), 121);
+        let full = rms(0.1, 0.6);
+        let gains = [rms(119.1, 119.6) / full, rms(119.98, 120.02) / full, rms(120.35, 120.7) / full];
+        println!("long talk gains {gains:?}");
         assert!((gains[0] - 0.25).abs() < 0.01 && (gains[1] - 0.625).abs() < 0.05 && (gains[2] - 1.0).abs() < 0.01, "{gains:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2895,9 +2928,12 @@ mod tests {
         let tempo = curved.sound_edits(3);
         assert!(tempo.starts_with(",asendcmd=c='0.000 rubberband@c3 tempo 1.00000;0.100 rubberband@c3 tempo") && tempo.contains("',rubberband@c3=tempo=1.00000"), "{tempo}");
         assert_eq!(tempo.matches(';').count(), 29);
-        // Lower while someone talks: one volume filter, a line per change (flat stretches add nothing), last.
+        // Lower while someone talks: one volume filter, last; halves of ifs down to the line (or flat gain) at t.
         let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits(0);
-        assert!(ducked.ends_with(",volume='1.000-0.750*clip((t+0.250)/0.250,0,1)+0.750*clip((t-1.500)/0.600,0,1)':eval=frame"), "{ducked}");
+        assert!(
+            ducked.ends_with(",volume='if(lt(t,0.000),if(lt(t,-0.250),1.000,1.000-0.750*(t+0.250)/0.250),if(lt(t,1.500),0.250,if(lt(t,2.100),0.250+0.750*(t-1.500)/0.600,1.000)))':eval=frame"),
+            "{ducked}"
+        );
         assert!(!clip(r#""duck":[]"#).sound_edits(0).contains("clip("));
         // A crossfade moves, zooms and wipes nothing.
         let fade = clip(r#""transitionIn":1,"transitionOut":1"#);

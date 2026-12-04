@@ -159,7 +159,7 @@ export function Inspector({
       : [],
   ).get(clip.id);
   // Says how far the steadied copy has got, or why it couldn't be made (lib/steady.ts).
-  const steadyCopy = useSteadyCopies(isPicture && !isImage && media?.source.local && clip.steady ? [{ id: clip.id, path: media.source.url, level: clip.steady }] : []).get(clip.id);
+  const steadyCopy = useSteadyCopies(isPicture && !isImage && media?.source.local && clip.steady ? [{ id: clip.id, path: media.source.url, level: clip.steady, start: clip.in, end: clip.out }] : []).get(clip.id);
   const streams = media && !media.source.local ? media.source.streams.filter((s) => s.kind === (isPicture ? "video" : "audio")) : [];
   const length = clipLength(clip);
   const maxSoundFade = Math.floor(length * 10) / 10;

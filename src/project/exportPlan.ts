@@ -177,10 +177,11 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   // An Adjust layer with every slider at 0 changes nothing (and the export refuses a block with nothing to draw).
   const idle = (c: Clip) => isBlock(c) && !c.look && !c.effect && adjustSteps(c.adjust).length === 0;
-  // Stabilize: the clip draws from its file's steadied copy, a media entry of its own (project.rs makes or reuses it).
+  // Stabilize: the clip draws from a steadied copy of its part of the file, a media entry of its own (project.rs
+  // makes or reuses it; clips far apart in a long file get copies of their own parts).
   const steadyOf = (c: Clip) => {
     const m = project.media.find((x) => x.id === c.mediaId);
-    return c.steady && m?.source.local && m.hasVideo && !m.source.image ? `${m.id}~steady${c.steady}` : undefined;
+    return c.steady && m?.source.local && m.hasVideo && !m.source.image ? `${m.id}~steady${c.steady}~${c.in}-${c.out}` : undefined;
   };
   const clips: RenderClip[] = project.clips.filter((c) => (!hidden.has(c.trackId) || c.mediaId) && !idle(c)).map((c) => {
     const trackIndex = project.tracks.findIndex((t) => t.id === c.trackId);
@@ -259,7 +260,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   });
   const steadied = [...new Set(project.clips.map(steadyOf).filter((id) => id !== undefined))].map((id) => {
     const [mediaId, level] = id.split("~steady");
-    return { ...plain.find((m) => m.id === mediaId)!, id, steady: Number(level) };
+    return { ...plain.find((m) => m.id === mediaId)!, id, steady: parseInt(level) };
   });
   const media = [...plain, ...steadied];
 
