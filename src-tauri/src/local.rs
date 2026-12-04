@@ -732,15 +732,27 @@ impl Drop for Steadying {
 const STEADY_MARGIN: f64 = 2.0;
 const STEADY_STEP: f64 = 5.0;
 
-/// A made copy or shake file (`{name}-{from}-{to}{suffix}`) whose part of the file covers `start..end`: its
-/// `{name}-{from}-{to}` and that part.
+/// The part of a `length` s file to steady for a clip using `start..end`: `STEADY_MARGIN` either side widened to whole
+/// `STEADY_STEP`s, or the whole file when it's short or the part is most of it.
+fn steady_part(start: f64, end: f64, length: f64) -> (f64, f64) {
+    let from = (((start - STEADY_MARGIN) / STEADY_STEP).floor() * STEADY_STEP).max(0.0);
+    let to = (((end + STEADY_MARGIN) / STEADY_STEP).ceil() * STEADY_STEP).min(length);
+    if length < 60.0 || to - from > length / 2.0 { (0.0, length) } else { (from, to) }
+}
+
+/// The narrowest made copy or shake file (`{name}-{from}-{to}{suffix}`) whose part of the file covers `start..end`: its
+/// `{name}-{from}-{to}` and that part. The narrowest, so the preview and the export pick the same one (lib/steady.ts).
 fn steady_covering(dir: &Path, name: &str, suffix: &str, start: f64, end: f64) -> Option<(String, f64, f64)> {
-    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-        let file = entry.file_name().into_string().ok()?;
-        let (from, to) = file.strip_prefix(name)?.strip_prefix('-')?.strip_suffix(suffix)?.split_once('-')?;
-        let (from, to) = (from.parse::<f64>().ok()?, to.parse::<f64>().ok()?);
-        (from <= start + 1e-3 && to >= end - 1e-3).then(|| (format!("{name}-{from:.3}-{to:.3}"), from, to))
-    })
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok()?;
+            let (from, to) = file.strip_prefix(name)?.strip_prefix('-')?.strip_suffix(suffix)?.split_once('-')?;
+            let (from, to) = (from.parse::<f64>().ok()?, to.parse::<f64>().ok()?);
+            (from <= start + 1e-3 && to >= end - 1e-3).then(|| (format!("{name}-{from:.3}-{to:.3}"), from, to))
+        })
+        .min_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1)))
 }
 
 /// Stabilize: `start..end` of `path` (the part a clip uses) with its camera shake taken out by FFmpeg's vidstab in two
@@ -793,9 +805,7 @@ pub(crate) async fn steadied(
     }
     // The shake found is the same for every level: a copy at another level may have found it already.
     let (base, from, to) = steady_covering(&dir, &name, ".trf", start, end).unwrap_or_else(|| {
-        let from = (((start - STEADY_MARGIN) / STEADY_STEP).floor() * STEADY_STEP).max(0.0);
-        let to = (((end + STEADY_MARGIN) / STEADY_STEP).ceil() * STEADY_STEP).min(length);
-        let (from, to) = if length < 60.0 || to - from > length / 2.0 { (0.0, length) } else { (from, to) };
+        let (from, to) = steady_part(start, end, length);
         (format!("{name}-{from:.3}-{to:.3}"), from, to)
     });
     let out = dir.join(format!("{base}{copy}"));
@@ -1102,7 +1112,40 @@ pub async fn detect_silences(
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_find, steady_move, steady_smoothing};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
+
+    /// Stabilize's part of the file: the clip's part with 2 s either side in 5 s steps, kept inside the file; the whole
+    /// file when it's short (most phone clips) or the part is over half of it.
+    #[test]
+    fn steadies_the_part_a_clip_uses() {
+        assert_eq!(steady_part(5.0, 15.0, 40.0), (0.0, 40.0));
+        assert_eq!(steady_part(60.012, 69.979, 150.0), (55.0, 75.0));
+        assert_eq!(steady_part(140.0, 150.0, 150.0), (135.0, 150.0));
+        assert_eq!(steady_part(0.5, 10.0, 150.0), (0.0, 15.0));
+        assert_eq!(steady_part(10.0, 90.0, 150.0), (0.0, 150.0));
+    }
+
+    /// A copy made before is reused when its part covers the clip's (the narrowest such); other levels' copies, files
+    /// still being made and the old whole-file names don't count.
+    #[test]
+    fn reuses_a_steadied_copy_that_covers_the_part() {
+        let dir = std::env::temp_dir().join(format!("craftora-covering-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = "0123456789abcdef";
+        for file in ["55.000-75.000-20.mp4", "50.000-100.000-20.mp4", "0.000-30.000-20.mp4", "60.000-70.000-40.mp4", "58.000-72.000-20.part.mp4", "55.000-75.000.trf", "58.000-72.000.part.trf", "20.mp4"] {
+            std::fs::write(dir.join(format!("{n}-{file}")), b"").unwrap();
+        }
+        let found = |suffix: &str, start: f64, end: f64| steady_covering(&dir, n, suffix, start, end);
+        assert_eq!(found("-20.mp4", 60.0, 70.0), Some((format!("{n}-55.000-75.000"), 55.0, 75.0)));
+        assert_eq!(found("-20.mp4", 52.0, 70.0), Some((format!("{n}-50.000-100.000"), 50.0, 100.0)));
+        assert_eq!(found("-20.mp4", 20.0, 40.0), None);
+        assert_eq!(found("-40.mp4", 60.0, 70.0), Some((format!("{n}-60.000-70.000"), 60.0, 70.0)));
+        assert_eq!(found("-40.mp4", 59.0, 70.0), None);
+        assert_eq!(found("-10.mp4", 60.0, 70.0), None);
+        assert_eq!(found(".trf", 60.0, 70.0), Some((format!("{n}-55.000-75.000"), 55.0, 75.0)));
+        assert_eq!(steady_covering(&dir, "fedcba9876543210", "-20.mp4", 60.0, 70.0), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Stabilize as the app runs it (`steady_find`, then `steady_move`) on a still picture shaken on purpose: the steadied
     /// frames move far less from one to the next. `cargo test --lib steadies -- --ignored --nocapture`.

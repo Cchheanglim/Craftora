@@ -21,9 +21,10 @@
   faster, 0.1× to 10×); double-click to add or take away a point. The sound follows the speed and voices keep their
   pitch, the preview plays it as the export does, and splitting a curved clip keeps each part's stretch of the curve.
 - **Stabilize**: tick it in a video's Edit panel to take the shake out of hand-held footage (Light, Medium or Strong;
-  stronger zooms in a little more to hide the edges). Craftora steadies the whole file once, in about the time the
-  video takes to play, showing how far it has got; then the preview plays the steady video and the export uses the
-  same one. Works on files on this PC: on a link, Download it starts the download and it's steadied once it's in.
+  stronger zooms in a little more to hide the edges). Craftora steadies just the part the clip uses (a 10 second clip
+  of a long recording is ready in seconds), showing how far it has got; then the preview plays the steady video and
+  the export uses the same one. Splitting a steadied clip or trimming it shorter needs no new steadying. Works on
+  files on this PC: on a link, Download it starts the download and it's steadied once it's in.
 
 **Faster**
 

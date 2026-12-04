@@ -32,9 +32,13 @@ const listeners = new Set<() => void>();
 const copyKey = (path: string, level: number, start: number, end: number) => [path, level, start.toFixed(3), end.toFixed(3)].join("\n");
 const keyOf = (w: Wanted) => copyKey(w.path, w.level, w.start, w.end);
 const changed = () => listeners.forEach((l) => l());
-/** Copies made, by file and level: one that holds a clip's part serves it at once (after a split, a trim inwards). */
+/** Copies made, by file and level: the narrowest that holds a clip's part plays at once (after a split, a trim
+ * inwards) until Rust names the one the export will use (also the narrowest, from every copy on disk). */
 const made: { path: string; level: number; copy: Required<Pick<SteadyCopy, "url" | "path" | "from" | "to">> }[] = [];
-const covering = (w: Wanted) => made.find((m) => m.path === w.path && m.level === w.level && m.copy.from <= w.start + 1e-3 && w.end <= m.copy.to + 1e-3)?.copy;
+const covering = (w: Wanted) =>
+  made
+    .filter((m) => m.path === w.path && m.level === w.level && m.copy.from <= w.start + 1e-3 && w.end <= m.copy.to + 1e-3)
+    .sort((a, b) => a.copy.to - a.copy.from - (b.copy.to - b.copy.from))[0]?.copy;
 
 if (inDesktopApp)
   void listen<{ path: string; level: number; start: number; end: number; percent: number }>("steady-progress", ({ payload: p }) => {
@@ -46,7 +50,7 @@ if (inDesktopApp)
 
 function ask(w: Wanted) {
   const key = keyOf(w);
-  if (asked.has(key) || covering(w)) return;
+  if (asked.has(key)) return;
   asked.add(key);
   copies.set(key, { percent: 0 });
   invoke<{ path: string; from: number; to: number }>("steady_video", { path: w.path, level: w.level, start: w.start, end: w.end })
@@ -84,5 +88,10 @@ export function useSteadyCopies(items: Wanted[]): Map<string, SteadyCopy | undef
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
-  return new Map(items.map((i) => [i.id, covering(i) ?? copies.get(keyOf(i))]));
+  return new Map(
+    items.map((i) => {
+      const own = copies.get(keyOf(i));
+      return [i.id, own?.url ? own : (covering(i) ?? own)];
+    }),
+  );
 }
