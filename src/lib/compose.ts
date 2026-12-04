@@ -68,12 +68,12 @@ export async function photo(path: string): Promise<HTMLImageElement> {
  * Draws a layer at `opacity` times its Fill, in its blend mode (the preview's `opacity` and `mix-blend-mode`: the
  * canvas takes the same mode names, "normal" being "source-over").
  */
-function mixed(ctx: CanvasRenderingContext2D, clip: Clip, opacity: number, draw: () => void, styleDrawn = false) {
+function mixed(ctx: CanvasRenderingContext2D, tag: string, clip: Clip, opacity: number, draw: () => void, styleDrawn = false) {
   // A layer style's filter draws the Fill itself (it leaves the effects at full).
   const styled = hasStyle(clip.style);
   ctx.globalAlpha = opacity * (styled ? 1 : (clip.fillOpacity ?? 1));
   ctx.globalCompositeOperation = clip.blend && clip.blend !== "normal" ? clip.blend : "source-over";
-  ctx.filter = styled && !styleDrawn ? `url(#compose-style-${clip.id})` : "none";
+  ctx.filter = styled && !styleDrawn ? `url(#${tag}-style-${clip.id})` : "none";
   draw();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "source-over";
@@ -86,7 +86,7 @@ async function masked(ctx: CanvasRenderingContext2D, clip: Clip, box: MaskBox) {
 }
 
 /** One photo layer as `PictureLayer` draws it: crop window, mirror, filter and effects, quarter turn, then its box. */
-async function drawPicture(out: CanvasRenderingContext2D, clip: Clip, path: string, W: number, H: number) {
+async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Clip, path: string, W: number, H: number) {
   const img = await photo(path);
   const box = layerBox(clip, img.naturalWidth / img.naturalHeight, W, H);
   const [bw, bh] = [Math.round(box.width), Math.round(box.height)];
@@ -149,7 +149,7 @@ async function drawPicture(out: CanvasRenderingContext2D, clip: Clip, path: stri
   // Its mask over the box, before its turn and style (the preview masks the box's pixels inside `.preview__picture`).
   await masked(lctx, clip, { left: 0, top: 0, width: bw, height: bh });
   const [x, y] = [Math.round(box.left), Math.round(box.top)];
-  if (!clip.angle) return mixed(out, clip, clip.opacity ?? 1, () => out.drawImage(layer, x, y));
+  if (!clip.angle) return mixed(out, tag, clip, clip.opacity ?? 1, () => out.drawImage(layer, x, y));
   // Turned about its middle after its style, as the preview's CSS `rotate` comes after its filter: the style drawn on the
   // upright layer with room round it (its filter knows the turn, so the shadow still falls the way the light says).
   // Rule: never draw with a canvas `filter` under a rotation (Chromium filters in the turned space: the stroke came out
@@ -160,12 +160,13 @@ async function drawPicture(out: CanvasRenderingContext2D, clip: Clip, path: stri
     const s = clip.style!;
     m = Math.ceil(H * ((s.stroke?.size ?? 0) + (s.shadow ? s.shadow.distance + 1.5 * s.shadow.size : 0) + (s.glow ? 1.5 * s.glow.size : 0))) + 4;
     const [styled, sctx] = sheet(bw + 2 * m, bh + 2 * m);
-    sctx.filter = `url(#compose-style-${clip.id})`;
+    sctx.filter = `url(#${tag}-style-${clip.id})`;
     sctx.drawImage(layer, m, m);
     turned = styled;
   }
   mixed(
     out,
+    tag,
     clip,
     clip.opacity ?? 1,
     () => {
@@ -255,7 +256,9 @@ export async function composeCanvas(project: Project, options: Pick<ComposeOptio
     ctx.fillStyle = project.image.background;
     ctx.fillRect(0, 0, W, H);
   }
-  // Layer styles at this size, on the page while drawing (a canvas filter points at them like CSS does).
+  // Layer styles and adjustment layers at this size, on the page while drawing (a canvas filter points at them like CSS
+  // does), under names of this drawing's own: the histogram, the thumbnail and a save can be drawing at once.
+  const tag = `compose-${crypto.randomUUID().slice(0, 8)}`;
   const styles = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   styles.setAttribute("width", "0");
   styles.setAttribute("height", "0");
@@ -263,12 +266,12 @@ export async function composeCanvas(project: Project, options: Pick<ComposeOptio
   styles.innerHTML = project.clips
     .filter((c) => hasStyle(c.style))
     // A photo is drawn turned and its filter works in the turned drawing, as CSS does; text arrives already turned.
-    .map((c) => styleFilter(`compose-style-${c.id}`, c.style!, H, c.fillOpacity ?? 1, { x: -W, y: -H, width: 3 * W, height: 3 * H }, c.mediaId ? (c.angle ?? 0) : 0))
-    .concat(project.clips.filter(isAdjustment).map((c) => adjustmentFilter(`compose-adj-${c.id}`, c.adjustment)))
+    .map((c) => styleFilter(`${tag}-style-${c.id}`, c.style!, H, c.fillOpacity ?? 1, { x: -W, y: -H, width: 3 * W, height: 3 * H }, c.mediaId ? (c.angle ?? 0) : 0))
+    .concat(project.clips.filter(isAdjustment).map((c) => adjustmentFilter(`${tag}-adj-${c.id}`, c.adjustment)))
     .join("");
   document.body.append(styles);
   try {
-    await drawLayers(project, ctx, W, H, options.below);
+    await drawLayers(project, ctx, tag, W, H, options.below);
   } finally {
     styles.remove();
   }
@@ -299,7 +302,7 @@ export async function composeThumbnail(project: Project, longSide = 480): Promis
 }
 
 /** Every layer from the bottom of the Layers list up (to just under `below`'s layer when given). */
-async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: number, H: number, below?: string) {
+async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: string, W: number, H: number, below?: string) {
   // The Layers order, as the preview stacks them (z-index): bottom track first; on a track, later clips over earlier ones.
   const trackIndex = new Map(project.tracks.map((t, i) => [t.id, i]));
   const order = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + trackOrder(project, c.trackId).indexOf(c);
@@ -313,30 +316,30 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: nu
       // Everything drawn so far through its filter, kept where its mask shows, then laid back at its opacity and blend
       // (the preview's `backdrop-filter` on the layer).
       const [adjusted, actx] = sheet(W, H);
-      actx.filter = `url(#compose-adj-${clip.id})`;
+      actx.filter = `url(#${tag}-adj-${clip.id})`;
       actx.drawImage(ctx.canvas, 0, 0);
       actx.filter = "none";
       await masked(actx, clip, { left: 0, top: 0, width: W, height: H });
-      mixed(ctx, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
+      mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
       continue;
     }
     if (showsPicture(project, clip)) {
       const media = project.media.find((m) => m.id === clip.mediaId);
       if (!media?.source.local) throw new Error(`“${media?.name ?? "A photo"}” isn't a file on this PC, so it can't go into the picture.`);
-      await drawPicture(ctx, clip, media.source.url, W, H);
+      await drawPicture(ctx, tag, clip, media.source.url, W, H);
       continue;
     }
     if (isShape(clip)) {
       const img = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, W, H))}`);
       if (!maskOn(clip)) {
-        mixed(ctx, clip, 1, () => ctx.drawImage(img, 0, 0, W, H));
+        mixed(ctx, tag, clip, 1, () => ctx.drawImage(img, 0, 0, W, H));
         continue;
       }
       // Masked on a sheet of its own first, so its style follows the masked pixels.
       const [shape, sctx] = sheet(W, H);
       sctx.drawImage(img, 0, 0, W, H);
       await masked(sctx, clip, { ...shapeBox(clip, W, H), angle: clip.rotate ?? 0 });
-      mixed(ctx, clip, 1, () => ctx.drawImage(shape, 0, 0));
+      mixed(ctx, tag, clip, 1, () => ctx.drawImage(shape, 0, 0));
       continue;
     }
     const look = { ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing), color: clip.color ?? "#ffffff" };
@@ -347,6 +350,6 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, W: nu
       await masked(text.canvas.getContext("2d")!, clip, { left: left - text.x, top: top - text.y, width, height, angle: clip.rotate ?? 0 });
     }
     // The whole text fades as one, as CSS opacity does.
-    mixed(ctx, clip, clip.opacity ?? 1, () => ctx.drawImage(text.canvas, text.x, text.y));
+    mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(text.canvas, text.x, text.y));
   }
 }

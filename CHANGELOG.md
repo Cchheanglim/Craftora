@@ -4,6 +4,14 @@
 
 **New**
 
+- **Adjustment layers in the Image editor**: Layer > New adjustment layer (or the half-circle button at the top of the
+  Layers panel) adds Brightness/Contrast, Levels, Curves, Hue/Saturation, Colour balance, Black & white, Invert,
+  Posterize, Threshold or Gradient map as a layer of its own. It changes the colours of every layer under it and
+  leaves the photos as they are, so it can be changed or removed at any time. Levels and Curves show the picture's
+  histogram, with Red, Green and Blue of their own, presets and Auto; Curves takes points you drag. Each one comes
+  with a mask: paint it black to keep parts of the picture as they were (a selection makes the mask by itself).
+  Opacity and blend modes work on it like on any layer, and the saved picture matches the screen.
+
 - **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
   stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.
 - **Lower while someone talks**: tick it on the music (or any clip with sound) and it goes quieter by itself wherever
