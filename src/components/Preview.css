@@ -26,6 +26,15 @@
   inset: 0;
 }
 
+/* Image editor adjustment layer: a clear sheet over the picture whose backdrop is the layers under it, filtered. */
+.preview__adjust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .preview__pictures {
   /* The stage's: black, or an image's own background. */
   background: inherit;

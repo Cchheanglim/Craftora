@@ -107,6 +107,7 @@ import {
   sameFormat,
   previousOnTrack,
   clipLength,
+  isAdjustment,
   isBlock,
   isText,
   POSITIONS,
@@ -130,6 +131,8 @@ import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
 import { MediaPanel, type Tab as MediaTab } from "./components/MediaPanel";
 import { LayersPanel, layerName } from "./components/LayersPanel";
+import { AdjustmentPanel } from "./components/AdjustmentPanel";
+import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
 import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, invert, multiply, photoToImage, type PaintColours, type PaintTool } from "./lib/paint";
@@ -636,6 +639,12 @@ export default function App() {
   useEffect(() => {
     if (maskView && !project.clips.find((c) => c.id === maskView)?.mask) setMaskView(null);
   }, [maskView, project.clips]);
+  // An adjustment layer has no pixels of its own: picking it targets its mask, ready to paint (as photo editors do).
+  useEffect(() => {
+    const clip = project.clips.find((c) => c.id === selectedId);
+    if (imageMode && clip && isAdjustment(clip) && clip.mask) setMaskEdit(clip.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, imageMode]);
   useEffect(() => {
     if (!imageMode) {
       setMaskEdit(null);
@@ -2238,6 +2247,25 @@ export default function App() {
     api.edit({ type: "setMask", clipId: clip.id, mask });
     setMaskEdit(clip.id);
   };
+  /**
+   * Layer > New adjustment layer: just above the picked layer (else on top), named "Curves 2" and so on, with a mask
+   * that shows it everywhere (or only in the selection), picked and its mask targeted, its settings open.
+   */
+  const addAdjustment = (kind: AdjustmentKind) => {
+    const image = projectRef.current.image;
+    if (!image) return;
+    const { width: W, height: H } = image;
+    const clipId = crypto.randomUUID();
+    const count = projectRef.current.clips.filter((c) => c.adjustment?.kind === kind).length;
+    const sel = selectionRef.current;
+    const mask = sel ? selectionMask(sel, W, H, { left: 0, top: 0, width: W, height: H }) : blankMask(W, H, "white");
+    api.checkpoint();
+    api.editLive({ type: "addAdjustment", clipId, adjustment: ADJUSTMENT_KINDS.find((k) => k.kind === kind)!.start, name: `${adjustmentLabel(kind)} ${count + 1}`, above: selectedId ?? undefined });
+    api.editLive({ type: "setMask", clipId, mask });
+    setSelectedId(clipId);
+    setMaskEdit(clipId);
+    setRightTab("adjust");
+  };
   /** A new selection shape joined to the current one by `mode`, softened by the options bar's Feather. */
   const addShape = (shape: Selection, mode: SelectMode) => {
     const { feather } = selectSettingsRef.current;
@@ -3238,9 +3266,15 @@ export default function App() {
   const picturePicked = Boolean(selected && showsPicture(project, selected));
   const canSelectSubject = Boolean(inDesktopApp && project.media.find((m) => m.id === selected?.mediaId && m.source.image && m.source.local));
   const runSelectSubject = () => void selectSubject().catch((err) => setError(`Couldn't select the subject: ${errorText(err)}`));
+  const adjustPicked = Boolean(selected && isAdjustment(selected));
   const imageTabs = IMAGE_PANEL_TABS.map((t) => ({
     ...t,
-    disabled: t.id === "text" ? Boolean(selected && !isText(selected)) : ["adjust", "filters", "effects", "background"].includes(t.id) && !picturePicked,
+    // An adjustment layer has only its settings (Adjust) and the assistant.
+    disabled: adjustPicked
+      ? !["adjust", "assistant"].includes(t.id)
+      : t.id === "text"
+        ? Boolean(selected && !isText(selected))
+        : ["adjust", "filters", "effects", "background"].includes(t.id) && !picturePicked,
     // Said on hover (owner: greyed tabs gave no reason).
     why: t.id === "text" ? "Pick a text layer to change its text" : `Pick a photo layer to use ${t.label}`,
   }));
@@ -3320,6 +3354,7 @@ export default function App() {
         { id: "addshape", label: "Add a shape", keys: "U", icon: "star", group: "Add", run: () => setImageTool("shapes") },
         { id: "addphoto", label: "Add a photo", icon: "image", group: "Add", run: () => setImageTool("media") },
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
+        ...ADJUSTMENT_KINDS.map((k): Command => ({ id: `adj-${k.kind}`, label: `${k.label} adjustment layer`, detail: "changes the layers under it", icon: "adjustment", group: "Add", run: () => addAdjustment(k.kind) })),
         ...layersOf(project).map((l): Command => ({ id: `layer-${l.clip.id}`, label: `Pick “${layerName(l.clip, project)}”`, icon: "eye", group: "Layers", run: () => setSelectedId(l.clip.id) })),
         ...IMAGE_SIZES.map((size): Command => ({ id: `size-${size.id}`, label: `Resize to ${size.label}`, detail: `${size.width} × ${size.height}`, icon: "fit", group: "Picture", run: () => api.edit({ type: "setImage", patch: { width: size.width, height: size.height } }) })),
         { id: "bg", label: "Background colour", detail: "and the picture's size", icon: "fit", group: "Picture", run: () => (setSelectedId(null), pickTab("edit")) },
@@ -3382,6 +3417,12 @@ export default function App() {
           label: "Layer",
           items: [
             menuItem("newlayer", "New layer"),
+            {
+              id: "adjustments",
+              label: "New adjustment layer",
+              run: () => {},
+              items: ADJUSTMENT_KINDS.map((k) => menuItem(`adj-${k.kind}`, `${k.label}…`)),
+            },
             menuItem("addtext", "New text layer"),
             menuItem("addshape", "New shape layer…"),
             menuItem("addphoto", "New photo layer…"),
@@ -3529,8 +3570,8 @@ export default function App() {
   );
   const tabOff = imageMode && imageTabs.some((t) => t.id === rightTab && t.disabled);
   useEffect(() => {
-    if (tabOff) setRightTab("edit");
-  }, [tabOff]);
+    if (tabOff) setRightTab(adjustPicked ? "adjust" : "edit");
+  }, [tabOff, adjustPicked]);
   const panelBody = (
     <>
       {!imageMode && (
@@ -3693,7 +3734,16 @@ export default function App() {
               </button>
             </p>
           )}
-          {selected && selectedTrack && !isBlock(selected) && (
+          {selected && isAdjustment(selected) && (
+            <AdjustmentPanel
+              key={selected.id}
+              project={project}
+              clip={selected}
+              onCheckpoint={api.checkpoint}
+              onChange={(adjustment) => api.editLive({ type: "updateClip", clipId: selected.id, patch: { adjustment } })}
+            />
+          )}
+          {selected && selectedTrack && !isBlock(selected) && !isAdjustment(selected) && (
             <Inspector
               key={selected.id}
               section={(CLIP_TABS as readonly string[]).includes(rightTab) ? (rightTab as ClipSection) : "edit"}
@@ -4048,6 +4098,7 @@ export default function App() {
                 onMaskEdit={setMaskEdit}
                 maskView={maskView}
                 onMaskView={setMaskView}
+                onAddAdjustment={addAdjustment}
                 menu={[
                   menuItem("dup", "Duplicate layer"),
                   menuItem("group", "Group layers"),

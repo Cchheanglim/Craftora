@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -22,6 +22,7 @@ import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
 import { reversedCopyTime, useReversedCopies } from "../lib/reversePreview";
 import { useSteadyCopies } from "../lib/steady";
+import { adjustmentFilter } from "../project/adjustments";
 import { LiveCanvas, PaintSurface, type LivePaint, type Painting } from "./PaintSurface";
 import { SelectSurface, SelectionOutline, type Selecting } from "./SelectSurface";
 import type { Selection } from "../lib/selection";
@@ -335,19 +336,23 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const steadyCopies = useSteadyCopies(
     project.clips.flatMap((c) => {
       const m = mediaOf(c);
-      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady }] : [];
+      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady, start: c.in, end: c.out }] : [];
     }),
   );
   const steadyUrl = (c: Clip) => {
     const url = steadyCopies.get(c.id)?.url;
     return url && !failed.has(url) ? url : undefined;
   };
+  /** Where the steadied copy starts in the file (it holds just the part around the clip). */
+  const steadyFrom = (c: Clip) => steadyCopies.get(c.id)?.from ?? 0;
   // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      const path = steadyCopies.get(c.id)?.path ?? source?.url ?? "";
-      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in, end: c.out, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
+      const steady = steadyCopies.get(c.id);
+      const path = steady?.path ?? source?.url ?? "";
+      const from = steady?.path ? steadyFrom(c) : 0;
+      return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in - from, end: c.out - from, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
   /** Its reversed copy, once made and playable: it plays forwards in place of the clip's media, sound and voice included. */
@@ -391,7 +396,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const overlays = [...texts, ...shapes].sort(byLayer);
   // The Image editor stacks every layer by the Layers order (photos over text too), 1 at the bottom (lib/compose.ts
   // draws the same order); the video editor keeps pictures under text, as its export does.
-  const stack = still ? new Map([...pictures, ...overlays].sort(byLayer).map((c, i) => [c.id, i + 1])) : undefined;
+  // Adjustment layers: each changes what's under it in the stack (`backdrop-filter`), as compose.ts does on the canvas.
+  const adjustments = still ? project.clips.filter((c) => isAdjustment(c) && active(c) && !trackHidden(c)).sort(byLayer) : [];
+  const stack = still ? new Map([...pictures, ...overlays, ...adjustments].sort(byLayer).map((c, i) => [c.id, i + 1])) : undefined;
   // Filter and effect blocks showing now change the pictures (not text), lowest track first.
   const blocks = blocksStyle(
     project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer),
@@ -760,6 +767,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
             const t = playTime(clip);
+            // The steadied copy's time (it starts partway into the file); its own sound plays with it.
+            const shift = !reversed && steadyUrl(clip) ? steadyFrom(clip) : 0;
+            const cue = playCue(clip);
             const voiced = voicedUrl(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
@@ -834,8 +844,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                       <SyncedMedia
                         kind="video"
                         src={pictureUrl!}
-                        time={t}
-                        cue={playCue(clip)}
+                        time={t === null ? null : t - shift}
+                        cue={cue === undefined ? undefined : cue - shift}
                         playing={running}
                         volume={clip.volume * mix(clip).sound * level}
                         muted={muted || trackMuted(clip) || separateSound}
@@ -909,6 +919,25 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
               />
             );
           })}
+          {adjustments.length > 0 && <AdjustmentFilters clips={adjustments} />}
+          {adjustments.map((clip) =>
+            viewingMaskClip?.id === clip.id ? (
+              <img key={clip.id} src={clip.mask} alt="" className="preview__adjust" style={{ zIndex: 99991 }} draggable={false} />
+            ) : (
+              <div
+                key={clip.id}
+                className="preview__adjust"
+                aria-hidden="true"
+                style={{
+                  zIndex: stack?.get(clip.id),
+                  backdropFilter: `url(#adj-${clip.id})`,
+                  opacity: (clip.opacity ?? 1) * (clip.fillOpacity ?? 1),
+                  mixBlendMode: clip.blend && clip.blend !== "normal" ? clip.blend : undefined,
+                  ...maskStyle(clip),
+                }}
+              />
+            ),
+          )}
           {overlays.filter(active).map((clip) => {
             const isSelected = clip.id === selectedId;
             const viewingMask = viewingMaskClip?.id === clip.id;
@@ -1259,6 +1288,13 @@ function StyleFilters({ clips, height }: { clips: Clip[]; height: number }) {
 const styled = (clip: Clip) => (hasStyle(clip.style) ? `url(#style-${clip.id})` : undefined);
 /** The Fill a layer's opacity carries: none when its style filter draws it. */
 const ownFill = (clip: Clip) => (hasStyle(clip.style) ? 1 : (clip.fillOpacity ?? 1));
+
+/** Each adjustment layer's filter (adjustments.ts), that its `backdrop-filter` points at. */
+function AdjustmentFilters({ clips }: { clips: Clip[] }) {
+  const key = clips.map((c) => `${c.id}:${JSON.stringify(c.adjustment)}`).join("|");
+  const markup = useMemo(() => clips.map((c) => adjustmentFilter(`adj-${c.id}`, c.adjustment!)).join(""), [key]);
+  return <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
+}
 
 function AdjustFilters({ clips }: { clips: Clip[] }) {
   // A filter's own steps too (the Image editor's presets: HDR's shadows and sharpen, Poster's posterize).

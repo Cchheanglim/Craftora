@@ -727,28 +727,65 @@ impl Drop for Steadying {
     }
 }
 
-/// Stabilize: `path` with its camera shake taken out by FFmpeg's vidstab in two passes (find the shake, then move each
-/// frame back and zoom in just enough to hide the edges), made once into Craftora's cache. The preview plays it and the
-/// export draws from it in place of the file, so both show the same picture. `progress` gets 0–100; under an export's
-/// `job` it stops when the export is cancelled. An HDR video's copy is in ordinary colours (an HDR export draws a steadied
-/// clip as SDR raised to PQ): vidstab works in 8 bits only (FFmpeg squeezes 10-bit frames down for it), and 8-bit HDR
-/// bands in skies and fades.
-pub(crate) async fn steadied(app: &AppHandle, job: Option<&str>, path: &Path, level: u8, mut progress: impl FnMut(f64)) -> Result<PathBuf, String> {
+/// Stabilize works on the part a clip uses and this much either side (vidstab smooths the camera's path over up to 40
+/// frames either side, so the clip's ends steady like its middle), widened to whole `STEADY_STEP`s so small trims fit.
+const STEADY_MARGIN: f64 = 2.0;
+const STEADY_STEP: f64 = 5.0;
+
+/// The part of a `length` s file to steady for a clip using `start..end`: `STEADY_MARGIN` either side widened to whole
+/// `STEADY_STEP`s, or the whole file when it's short or the part is most of it.
+fn steady_part(start: f64, end: f64, length: f64) -> (f64, f64) {
+    let from = (((start - STEADY_MARGIN) / STEADY_STEP).floor() * STEADY_STEP).max(0.0);
+    let to = (((end + STEADY_MARGIN) / STEADY_STEP).ceil() * STEADY_STEP).min(length);
+    if length < 60.0 || to - from > length / 2.0 { (0.0, length) } else { (from, to) }
+}
+
+/// The narrowest made copy or shake file (`{name}-{from}-{to}{suffix}`) whose part of the file covers `start..end`: its
+/// `{name}-{from}-{to}` and that part. The narrowest, so the preview and the export pick the same one (lib/steady.ts).
+fn steady_covering(dir: &Path, name: &str, suffix: &str, start: f64, end: f64) -> Option<(String, f64, f64)> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok()?;
+            let (from, to) = file.strip_prefix(name)?.strip_prefix('-')?.strip_suffix(suffix)?.split_once('-')?;
+            let (from, to) = (from.parse::<f64>().ok()?, to.parse::<f64>().ok()?);
+            (from <= start + 1e-3 && to >= end - 1e-3).then(|| (format!("{name}-{from:.3}-{to:.3}"), from, to))
+        })
+        .min_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1)))
+}
+
+/// Stabilize: `start..end` of `path` (the part a clip uses) with its camera shake taken out by FFmpeg's vidstab in two
+/// passes (find the shake, then move each frame back and zoom in just enough to hide the edges), made once into
+/// Craftora's cache: a copy of that part with `STEADY_MARGIN` either side, or of the whole file when it's short or the
+/// part is most of it; a copy made before that covers the part is used as it is (after a split or a trim). Returns the
+/// copy and the part of the file it holds (it starts at `from`). The preview plays it and the export draws from it in
+/// place of the file, so both show the same picture. `progress` gets 0–100; under an export's `job` it stops when the
+/// export is cancelled. An HDR video's copy is in ordinary colours (an HDR export draws a steadied clip as SDR raised to
+/// PQ): vidstab works in 8 bits only (FFmpeg squeezes 10-bit frames down for it), and 8-bit HDR bands in skies and fades.
+pub(crate) async fn steadied(
+    app: &AppHandle,
+    job: Option<&str>,
+    path: &Path,
+    level: u8,
+    (start, end): (f64, f64),
+    mut progress: impl FnMut(f64),
+) -> Result<(PathBuf, f64, f64), String> {
     let probe = run_probe(app, path).await?;
     let Some(video) = probe.streams.iter().find(|s| s.is_video()) else { return Err("There's no picture to steady.".into()) };
     let hdr = video.is_hdr();
     let length = probe.format.duration.as_deref().and_then(|d| d.parse::<f64>().ok()).unwrap_or(0.0).max(0.1);
+    let start = start.clamp(0.0, length);
+    let end = end.clamp(start, length);
     let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut hasher = DefaultHasher::new();
     (path, modified, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);
-    // The shake found is the same for every level; each level is a copy of its own.
-    let shake = format!("{:016x}", hasher.finish());
+    let name = format!("{:016x}", hasher.finish());
     let smoothing = steady_smoothing(level);
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(STEADY);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't steady the video: {e}"))?;
-    let out = dir.join(format!("{shake}-{smoothing}.mp4"));
-    // One at a time per file: every level shares its shake file. A cancelled export stops waiting.
-    let file = dir.join(&shake);
+    // One at a time per file: the levels share shake files. A cancelled export stops waiting.
+    let file = dir.join(&name);
     let _making = loop {
         {
             let mut making = STEADYING.lock().unwrap();
@@ -762,33 +799,48 @@ pub(crate) async fn steadied(app: &AppHandle, job: Option<&str>, path: &Path, le
         }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     };
-    if out.is_file() {
-        return Ok(out);
+    let copy = format!("-{smoothing}.mp4");
+    if let Some((base, from, to)) = steady_covering(&dir, &name, &copy, start, end) {
+        return Ok((dir.join(base + &copy), from, to));
     }
+    // The shake found is the same for every level: a copy at another level may have found it already.
+    let (base, from, to) = steady_covering(&dir, &name, ".trf", start, end).unwrap_or_else(|| {
+        let (from, to) = steady_part(start, end, length);
+        (format!("{name}-{from:.3}-{to:.3}"), from, to)
+    });
+    let out = dir.join(format!("{base}{copy}"));
     let input = path.to_string_lossy().into_owned();
+    // Both passes read exactly the same frames: the shake file counts them.
+    let (ss, t) = (format!("{from:.3}"), format!("{:.3}", to - from));
+    let part_of_file = if from > 0.0 || to < length { vec!["-ss", ss.as_str(), "-t", t.as_str()] } else { Vec::new() };
+    let seconds = (to - from).max(0.1);
     // FFmpeg runs in the cache folder: the shake file's plain name needs no escaping in the filters.
-    let trf = format!("{shake}.trf");
+    let trf = format!("{base}.trf");
     if !dir.join(&trf).is_file() {
-        let part = format!("{shake}.part.trf");
+        let part = format!("{base}.part.trf");
         let find = steady_find(&part);
-        let args = ["-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-i", &input, "-an", "-vf", &find, "-f", "null", "-"];
-        ffmpeg_seen(app, job, &dir, &args, |s| progress((s / length * 50.0).clamp(0.0, 50.0))).await?;
+        let mut args = vec!["-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1"];
+        args.extend(&part_of_file);
+        args.extend(["-i", &input, "-an", "-vf", &find, "-f", "null", "-"]);
+        ffmpeg_seen(app, job, &dir, &args, |s| progress((s / seconds * 50.0).clamp(0.0, 50.0))).await?;
         std::fs::rename(dir.join(&part), dir.join(&trf)).map_err(|e| format!("Couldn't steady the video: {e}"))?;
     }
-    let part = format!("{shake}-{smoothing}.part.mp4");
+    let part = format!("{base}-{smoothing}.part.mp4");
     let steady = steady_move(&trf, smoothing, hdr);
+    let mut args = vec!["-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1"];
+    args.extend(&part_of_file);
     #[rustfmt::skip]
-    let args = [
-        "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-i", &input, "-map", "0:v:0", "-map", "0:a:0?",
+    args.extend([
+        "-i", &input, "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", &steady, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &part,
-    ];
-    let made = ffmpeg_seen(app, job, &dir, &args, |s| progress((50.0 + s / length * 50.0).clamp(50.0, 100.0))).await;
+    ]);
+    let made = ffmpeg_seen(app, job, &dir, &args, |s| progress((50.0 + s / seconds * 50.0).clamp(50.0, 100.0))).await;
     if let Err(e) = made {
         let _ = std::fs::remove_file(dir.join(&part));
         return Err(e);
     }
     std::fs::rename(dir.join(&part), &out).map_err(|e| format!("Couldn't steady the video: {e}"))?;
-    Ok(out)
+    Ok((out, from, to))
 }
 
 /// FFmpeg with `-progress pipe:1` in `dir`, telling `seen` the seconds written so far; under an export's `job` it stops
@@ -826,22 +878,33 @@ async fn ffmpeg_seen(app: &AppHandle, job: Option<&str>, dir: &Path, args: &[&st
     }
 }
 
-/// The preview's Stabilize (lib/steady.ts): the opened file's steadied copy (`steadied`), with `steady-progress` events
-/// as it's made.
+/// A steadied copy for the preview (`steadied`): its path and the part of the file it holds.
+#[derive(serde::Serialize)]
+pub struct SteadyCopy {
+    path: String,
+    from: f64,
+    to: f64,
+}
+
+/// The preview's Stabilize (lib/steady.ts): a steadied copy holding `start..end` of the opened file (`steadied`), with
+/// `steady-progress` events as it's made.
 #[tauri::command]
-pub async fn steady_video(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, level: u8) -> Result<String, String> {
+pub async fn steady_video(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, level: u8, start: f64, end: f64) -> Result<SteadyCopy, String> {
     let file = normalize(Path::new(&path))?;
     if !opened.contains(&file) {
         return Err("Open the file first.".into());
     }
-    let out = steadied(&app, None, &file, level, |percent| {
-        let _ = app.emit("steady-progress", serde_json::json!({ "path": path, "level": level, "percent": percent }));
+    if !(start.is_finite() && end.is_finite() && start < end) {
+        return Err("Nothing to steady.".into());
+    }
+    let (out, from, to) = steadied(&app, None, &file, level, (start, end), |percent| {
+        let _ = app.emit("steady-progress", serde_json::json!({ "path": path, "level": level, "start": start, "end": end, "percent": percent }));
     })
     .await?;
     let out = normalize(&out)?;
     allow_preview(&app, &out)?;
     opened.allow(out.clone());
-    Ok(out.to_string_lossy().into_owned())
+    Ok(SteadyCopy { path: out.to_string_lossy().into_owned(), from, to })
 }
 
 /// Seconds turned around at a time: FFmpeg's `reverse` holds every frame it turns around in memory (3 s of 720p at
@@ -1049,7 +1112,40 @@ pub async fn detect_silences(
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_find, steady_move, steady_smoothing};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
+
+    /// Stabilize's part of the file: the clip's part with 2 s either side in 5 s steps, kept inside the file; the whole
+    /// file when it's short (most phone clips) or the part is over half of it.
+    #[test]
+    fn steadies_the_part_a_clip_uses() {
+        assert_eq!(steady_part(5.0, 15.0, 40.0), (0.0, 40.0));
+        assert_eq!(steady_part(60.012, 69.979, 150.0), (55.0, 75.0));
+        assert_eq!(steady_part(140.0, 150.0, 150.0), (135.0, 150.0));
+        assert_eq!(steady_part(0.5, 10.0, 150.0), (0.0, 15.0));
+        assert_eq!(steady_part(10.0, 90.0, 150.0), (0.0, 150.0));
+    }
+
+    /// A copy made before is reused when its part covers the clip's (the narrowest such); other levels' copies, files
+    /// still being made and the old whole-file names don't count.
+    #[test]
+    fn reuses_a_steadied_copy_that_covers_the_part() {
+        let dir = std::env::temp_dir().join(format!("craftora-covering-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = "0123456789abcdef";
+        for file in ["55.000-75.000-20.mp4", "50.000-100.000-20.mp4", "0.000-30.000-20.mp4", "60.000-70.000-40.mp4", "58.000-72.000-20.part.mp4", "55.000-75.000.trf", "58.000-72.000.part.trf", "20.mp4"] {
+            std::fs::write(dir.join(format!("{n}-{file}")), b"").unwrap();
+        }
+        let found = |suffix: &str, start: f64, end: f64| steady_covering(&dir, n, suffix, start, end);
+        assert_eq!(found("-20.mp4", 60.0, 70.0), Some((format!("{n}-55.000-75.000"), 55.0, 75.0)));
+        assert_eq!(found("-20.mp4", 52.0, 70.0), Some((format!("{n}-50.000-100.000"), 50.0, 100.0)));
+        assert_eq!(found("-20.mp4", 20.0, 40.0), None);
+        assert_eq!(found("-40.mp4", 60.0, 70.0), Some((format!("{n}-60.000-70.000"), 60.0, 70.0)));
+        assert_eq!(found("-40.mp4", 59.0, 70.0), None);
+        assert_eq!(found("-10.mp4", 60.0, 70.0), None);
+        assert_eq!(found(".trf", 60.0, 70.0), Some((format!("{n}-55.000-75.000"), 55.0, 75.0)));
+        assert_eq!(steady_covering(&dir, "fedcba9876543210", "-20.mp4", 60.0, 70.0), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Stabilize as the app runs it (`steady_find`, then `steady_move`) on a still picture shaken on purpose: the steadied
     /// frames move far less from one to the next. `cargo test --lib steadies -- --ignored --nocapture`.

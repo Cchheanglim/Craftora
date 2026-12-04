@@ -7,6 +7,7 @@ import type { VoiceId } from "../lib/voiceFx";
 import type { Caption, MediaSource } from "../types";
 import type { LibraryEntry } from "../lib/storage";
 import type { Adjust, LookId, PictureEffectId } from "./effects";
+import type { Adjustment } from "./adjustments";
 import type { ShapeId } from "./shapes";
 
 /**
@@ -261,6 +262,8 @@ export interface Clip {
   blend?: BlendMode;
   /** Image editor: the layer's own pixels' opacity, 0–1, leaving its layer style at full (1 when absent). */
   fillOpacity?: number;
+  /** Image editor: an adjustment layer (adjustments.ts): no pixels of its own, it changes every layer under it. */
+  adjustment?: Adjustment;
   /** Image editor layer style (Layer → Layer style): its effects, each on while present. */
   style?: LayerStyle;
   /** Image editor layer mask: a greyscale PNG data URL over the layer's own box (moves, scales, turns and flips with it); white shows, black hides. */
@@ -959,8 +962,11 @@ export const isBlock = (c: Clip) => !c.mediaId && Boolean(c.look || c.effect || 
 /** A shape clip (`shapes.ts`). */
 export const isShape = (c: Clip) => Boolean(c.shape);
 
-/** A text clip (not media, a shape or a filter/effect block). */
-export const isText = (c: Clip) => !c.mediaId && !c.shape && !isBlock(c);
+/** An Image editor adjustment layer (adjustments.ts). */
+export const isAdjustment = (c: Clip): c is Clip & { adjustment: Adjustment } => !c.mediaId && Boolean(c.adjustment);
+
+/** A text clip (not media, a shape, a filter/effect block or an adjustment layer). */
+export const isText = (c: Clip) => !c.mediaId && !c.shape && !isBlock(c) && !c.adjustment;
 
 /** A name for the project list: the first thing imported. */
 export const projectName = (p: Project) => p.name ?? p.media[0]?.name.replace(/\.[a-z0-9]{2,4}$/i, "") ?? "Untitled project";
