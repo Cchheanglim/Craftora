@@ -3546,7 +3546,7 @@ export default function App() {
         <ImageOptions
           tool={imageTool}
           clip={selected}
-          kind={!selected ? null : isText(selected) ? "text" : selected.shape ? "shape" : "photo"}
+          kind={!selected ? null : isAdjustment(selected) ? "adjustment" : isText(selected) ? "text" : selected.shape ? "shape" : "photo"}
           name={picked}
           onChange={(patch, live) => selected && (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
