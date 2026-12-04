@@ -2,7 +2,9 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { applyEdit } from "../project/actions";
 import { BLEND_MODES, layersOf, type BlendMode, type Clip, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
+import { ADJUSTMENT_KINDS, type AdjustmentKind } from "../project/adjustments";
 import { SHAPES, colourName, shapeLabel } from "../project/shapes";
+import { ContextMenu, type MenuItem as PopItem } from "./ContextMenu";
 import { Icon } from "./Icon";
 import type { MenuItem } from "./MenuBar";
 import { Select } from "./Select";
@@ -87,6 +89,7 @@ export function LayersPanel({
   maskView,
   onMaskView,
   menu,
+  onAddAdjustment,
 }: {
   project: Project;
   api: ProjectApi;
@@ -102,6 +105,8 @@ export function LayersPanel({
   onMaskView?: (id: string | null) => void;
   /** The picked layer's commands (App's Layer menu); shown under the panel's own items. */
   menu?: (MenuItem | "sep")[];
+  /** The half-circle button's list: a new adjustment layer of that kind. */
+  onAddAdjustment?: (kind: AdjustmentKind) => void;
 }) {
   const layers = layersOf(project);
   const groups = new Map((project.groups ?? []).map((g) => [g.id, g]));
@@ -197,6 +202,7 @@ export function LayersPanel({
   const editInputRef = useRef<HTMLInputElement>(null);
   const editingCancelledRef = useRef(false);
 
+  const [adjustMenu, setAdjustMenu] = useState<{ x: number; y: number } | null>(null);
   // Context menu state
   const [ctxMenu, setCtxMenu] = useState<{ clipId: string; x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -574,6 +580,21 @@ export function LayersPanel({
               <path d="m6 9 6 6 6-6" />
             </svg>
           </button>
+          {onAddAdjustment && (
+            <button
+              type="button"
+              className="btn btn--icon"
+              style={{ width: 26, height: 26 }}
+              aria-label="New adjustment layer"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setAdjustMenu(adjustMenu ? null : { x: r.left, y: r.bottom + 2 });
+              }}
+            >
+              <Icon name="adjustment" size={14} />
+            </button>
+          )}
           <button
             type="button"
             className="btn btn--icon"
@@ -1134,6 +1155,16 @@ export function LayersPanel({
             ),
           )}
         </div>
+      )}
+      {adjustMenu && onAddAdjustment && (
+        <ContextMenu
+          x={adjustMenu.x}
+          y={adjustMenu.y}
+          label="New adjustment layer"
+          // Grouped as photo editors list them: tones, colours, then the special ones.
+          items={ADJUSTMENT_KINDS.flatMap((k, i): PopItem[] => [...(i === 3 || i === 6 ? (["sep"] as const) : []), { label: `${k.label}…`, icon: "adjustment", onClick: () => onAddAdjustment(k.kind) }])}
+          onClose={() => setAdjustMenu(null)}
+        />
       )}
     </section>
   );

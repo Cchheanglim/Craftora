@@ -1,0 +1,179 @@
+/* Image editor adjustment layer settings (AdjustmentPanel.tsx): dense, in the Properties panel's own controls. */
+.adj .insp__head svg {
+  flex: none;
+}
+
+.adj__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.adj__field > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.adj__seg {
+  margin-bottom: 8px;
+}
+
+.adj__seg button {
+  height: 24px;
+  font-size: 12px;
+}
+
+.adj__graph {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 2px 0 4px;
+  overflow: visible;
+  touch-action: none;
+  user-select: none;
+}
+
+.adj__graph--grab {
+  cursor: ew-resize;
+}
+
+.adj__graph--curve {
+  cursor: crosshair;
+}
+
+.adj__bg {
+  fill: var(--bg-input);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.adj__hist {
+  fill: var(--line-strong);
+  opacity: 0.55;
+}
+
+.adj__grid line {
+  stroke: var(--line);
+  stroke-width: 0.6;
+}
+
+.adj__base {
+  stroke: var(--line-strong);
+  stroke-width: 0.8;
+  stroke-dasharray: 3 3;
+}
+
+.adj__curve {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.6;
+}
+
+.adj__curve--r {
+  stroke: #e5484d;
+}
+
+.adj__curve--g {
+  stroke: #30a46c;
+}
+
+.adj__curve--b {
+  stroke: #3e8ef7;
+}
+
+.adj__point {
+  fill: var(--bg-panel);
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.adj__point.is-picked {
+  fill: var(--text);
+}
+
+.adj__handle {
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.adj__edge {
+  stroke: var(--line);
+}
+
+.adj__mark {
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.adj__tone {
+  height: 8px;
+  margin: 0 0 8px;
+  background: linear-gradient(90deg, #000, #fff);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+
+.adj__label {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.adj__numbers {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.adj__numbers--2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.adj__numbers--3 {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.adj__numbers--io label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.adj__number {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.adj__numbers--3 .adj__number:nth-child(2) {
+  text-align: center;
+}
+
+.adj__numbers--3 .adj__number:nth-child(3),
+.adj__numbers--2:not(.adj__numbers--io) .adj__number:nth-child(2) {
+  text-align: right;
+}
+
+.adj__buttons {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.adj__buttons .btn {
+  height: 26px;
+  font-size: 12px;
+}

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ADJUSTMENT_KINDS, adjustmentFilter, adjustmentSteps, autoRange, balanceTables, curveTable, CURVE_START, histogram, levelsTable, LEVELS_START } from "../src/project/adjustments";
 import { applyEdit } from "../src/project/actions";
-import { isAdjustment, isText, layersOf, newImageProject } from "../src/project/model";
+import { isAdjustment, isText, layersOf, newImageProject, upgradeProject } from "../src/project/model";
 
 test("levels: black and white points stretch the range, grey bends the middle", () => {
   expect(levelsTable(LEVELS_START)).toEqual(Array.from({ length: 256 }, (_, v) => v));
@@ -87,4 +87,15 @@ test("a new adjustment layer goes just above the picked layer and isn't text", (
   expect(order(p)[0]).toBe("levels");
   p = applyEdit(p, { type: "updateClip", clipId: "levels", patch: { adjustment: { kind: "levels", levels: { rgb: [10, 1, 240, 0, 255] } } } });
   expect(p.clips.find((c) => c.id === "levels")!.adjustment?.levels?.rgb).toEqual([10, 1, 240, 0, 255]);
+});
+
+test("an adjustment layer comes back the same after saving and reopening", () => {
+  let p = newImageProject(400, 300);
+  p = applyEdit(p, { type: "addAdjustment", clipId: "c", adjustment: { kind: "curves", curves: { rgb: [[0, 0], [64, 46], [190, 214], [255, 255]], r: [[0, 10], [255, 255]] } }, name: "Curves 1" });
+  p = applyEdit(p, { type: "setMask", clipId: "c", mask: "data:image/png;base64,AAAA" });
+  const reopened = upgradeProject(JSON.parse(JSON.stringify(p)));
+  const layer = reopened.clips.find((c) => c.id === "c")!;
+  expect(layer.adjustment).toEqual(p.clips.find((c) => c.id === "c")!.adjustment);
+  expect(isAdjustment(layer)).toBe(true);
+  expect(layer.mask).toBe("data:image/png;base64,AAAA");
 });
