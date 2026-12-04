@@ -2201,6 +2201,33 @@ export default function App() {
     return clipId;
   };
   const addPaintLayer = () => void newPaintLayer().catch((err) => setError(`Couldn't add a layer: ${errorText(err)}`));
+  /**
+   * Merge down / Merge visible / Flatten image: the layers `ids` drawn as the picture draws them (compose.ts: masks,
+   * styles and adjustment layers baked in, see-through around them unless `flatten`) into one photo layer named `name`,
+   * in the lowest one's place and group; the others go. One undo step. Text and shapes become pixels.
+   */
+  const mergeLayers = async (ids: string[], name: string, flatten = false) => {
+    const p = projectRef.current;
+    const image = p.image;
+    if (!image || !ids.length) return;
+    const keep = new Set(ids);
+    const canvas = await composeCanvas({ ...p, clips: p.clips.filter((c) => keep.has(c.id)) }, { width: image.width, height: image.height, transparent: !flatten });
+    // Not the page canvas's `toBlob` (it waits for an idle page): an offscreen copy.
+    const copy = new OffscreenCanvas(canvas.width, canvas.height);
+    copy.getContext("2d")!.drawImage(canvas, 0, 0);
+    const source = await openLocal(await savePicture(await copy.convertToBlob({ type: "image/png" })));
+    const lowest = [...layersOf(projectRef.current)].reverse().find((l) => keep.has(l.clip.id));
+    if (!lowest) return;
+    const item = { ...mediaFromSource(source), name };
+    const clipId = crypto.randomUUID();
+    api.checkpoint();
+    api.editLive({ type: "importMedia", item });
+    for (const id of ids) api.editLive({ type: "deleteClip", clipId: id });
+    api.editLive({ type: "addClip", clipId, mediaId: item.id, trackId: lowest.track.id, at: 0 });
+    api.editLive({ type: "updateClip", clipId, patch: { name } });
+    setSelectedId(clipId);
+  };
+  const runMerge = (ids: string[], name: string, flatten = false) => void mergeLayers(ids, name, flatten).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
   /** Saves a layer PNG to disk, opens it as a local source, and pre-decodes it before swapping. */
   const saveLayerSource = async (png: Blob) => {
     const path = await savePicture(png);
@@ -2840,6 +2867,11 @@ export default function App() {
     if (ctrl && key === "d") return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
     if (ctrl && imageMode && key === "j") return (e.preventDefault(), duplicate());
+    if (ctrl && imageMode && key === "e") {
+      e.preventDefault();
+      const merge = commands.find((c) => c.id === (e.shiftKey ? "mergevisible" : "mergedown"));
+      return merge && !merge.disabled && merge.run();
+    }
     // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
     if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
     if (ctrl && imageMode && key === "g") return (e.preventDefault(), e.shiftKey ? ungroupLayers() : groupLayers());
@@ -3318,6 +3350,10 @@ export default function App() {
   const picked = selected ? layerName(selected, project) : "";
   const pickedGroup = selected ? project.tracks.find((t) => t.id === selected.trackId)?.group : undefined;
   /** Ctrl G: the picked layers into a new group ("Group 1", "Group 2"…), all still picked. */
+  // Merge down's partner, Merge visible's and Flatten's layers (top first).
+  const layerList = imageMode ? layersOf(project) : [];
+  const mergeBelow = selected ? layerList[layerList.findIndex((l) => l.clip.id === selected.id) + 1] : undefined;
+  const visibleLayers = layerList.filter((l) => !l.track.hidden);
   const groupLayers = () => {
     const ids = layerPicks.length ? layerPicks : selectedId ? [selectedId] : [];
     const trackIds = project.clips.filter((c) => ids.includes(c.id)).map((c) => c.trackId);
@@ -3375,6 +3411,8 @@ export default function App() {
                   ]),
               { id: "group", label: "Group layers", keys: "Ctrl G", icon: "folder", group: picked, run: groupLayers },
               { id: "ungroup", label: "Ungroup layers", keys: "Ctrl Shift G", icon: "folder", group: picked, disabled: !pickedGroup, run: ungroupLayers },
+              // Into the layer under it, which keeps its name (as photo editors do).
+              { id: "mergedown", label: "Merge down", detail: "into the layer under it", keys: "Ctrl E", icon: "chevronDown", group: picked, disabled: !mergeBelow || !inDesktopApp, run: () => mergeBelow && runMerge([selected.id, mergeBelow.clip.id], layerName(mergeBelow.clip, project)) },
               { id: "up", label: "Move layer up", keys: "Ctrl ]", icon: "chevronUp", group: picked, run: () => moveLayer(-1) },
               { id: "down", label: "Move layer down", keys: "Ctrl [", icon: "chevronDown", group: picked, run: () => moveLayer(1) },
               { id: "delete", label: "Delete layer", keys: "Delete", icon: "trash", group: picked, run: remove },
@@ -3384,6 +3422,9 @@ export default function App() {
         { id: "addshape", label: "Add a shape", keys: "U", icon: "star", group: "Add", run: () => setImageTool("shapes") },
         { id: "addphoto", label: "Add a photo", icon: "image", group: "Add", run: () => setImageTool("media") },
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
+        { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged") },
+        // Every layer into one on the background colour; hidden layers go (they aren't in the picture).
+        { id: "flatten", label: "Flatten image", detail: "every layer into one", icon: "copy", group: "Picture", disabled: !layerList.length || !inDesktopApp, run: () => runMerge(layerList.map((l) => l.clip.id), "Flattened", true) },
         ...ADJUSTMENT_KINDS.map((k): Command => ({ id: `adj-${k.kind}`, label: `${k.label} adjustment layer`, detail: "changes the layers under it", icon: "adjustment", group: "Add", run: () => addAdjustment(k.kind) })),
         ...layersOf(project).map((l): Command => ({ id: `layer-${l.clip.id}`, label: `Pick “${layerName(l.clip, project)}”`, icon: "eye", group: "Layers", run: () => setSelectedId(l.clip.id) })),
         ...IMAGE_SIZES.map((size): Command => ({ id: `size-${size.id}`, label: `Resize to ${size.label}`, detail: `${size.width} × ${size.height}`, icon: "fit", group: "Picture", run: () => api.edit({ type: "setImage", patch: { width: size.width, height: size.height } }) })),
@@ -3460,6 +3501,9 @@ export default function App() {
             menuItem("dup", "Duplicate layer"),
             menuItem("group", "Group layers"),
             menuItem("ungroup", "Ungroup layers"),
+            menuItem("mergedown", "Merge down"),
+            menuItem("mergevisible", "Merge visible"),
+            menuItem("flatten", "Flatten image"),
             { id: "viacopy", label: "New layer via copy", keys: "Ctrl+J", disabled: !selection || !selected, run: () => runSelectionEdit("copy") },
             { id: "viacut", label: "New layer via cut", keys: "Ctrl+Shift+J", disabled: !selection || !selected, run: () => runSelectionEdit("cut") },
             menuItem("layerstyle", "Layer style…"),

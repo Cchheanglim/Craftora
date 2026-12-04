@@ -11,6 +11,11 @@
   histogram, with Red, Green and Blue of their own, presets and Auto; Curves takes points you drag. Each one comes
   with a mask: paint it black to keep parts of the picture as they were (a selection makes the mask by itself).
   Opacity and blend modes work on it like on any layer, and the saved picture matches the screen.
+- **Image editor layers, more like a photo editor's**: Layer > Merge down (Ctrl+E), Merge visible (Ctrl+Shift+E) and
+  Flatten image put layers together into one, exactly as they look (text and shapes become pixels; Undo brings them
+  back). A layer mask now has Density (how much its black hides), Feather (softer edges) and Invert (Ctrl+I) in the
+  panel under the layer's settings. A new image can start see-through (New image > Background > See-through), and an
+  adjustment layer never changes the grey-and-white checks behind a see-through picture.
 
 - **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
   stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.
