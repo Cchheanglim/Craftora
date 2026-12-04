@@ -11,7 +11,7 @@ import { clipEnd, isAdjustment, isShape, isText, showsPicture, textLines, trackO
 import { shapeBox, shapeSvg } from "../project/shapes";
 import { allowLocal } from "./engine";
 import { hasStyle, styleFilter } from "./layerStyle";
-import { applyMaskTo, maskOn, type MaskBox } from "./mask";
+import { applyMaskTo, maskOn, usedMask, type MaskBox } from "./mask";
 import { textCanvas, textLayout } from "./textPicture";
 
 /** How to save: the picture's size, see-through or on its background colour, and the file type. */
@@ -82,7 +82,7 @@ function mixed(ctx: CanvasRenderingContext2D, tag: string, clip: Clip, opacity: 
 
 /** Keeps only what the layer's mask shows of its own pixels on `ctx` (lib/mask.ts), when it has a mask in use. */
 async function masked(ctx: CanvasRenderingContext2D, clip: Clip, box: MaskBox) {
-  if (maskOn(clip)) applyMaskTo(ctx, await load(clip.mask), box);
+  if (maskOn(clip)) applyMaskTo(ctx, await load(await usedMask(clip)), box);
 }
 
 /** One photo layer as `PictureLayer` draws it: crop window, mirror, filter and effects, quarter turn, then its box. */
@@ -315,12 +315,31 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
     if (isAdjustment(clip)) {
       // Everything drawn so far through its filter, kept where its mask shows, then laid back at its opacity and blend
       // (the preview's `backdrop-filter` on the layer).
+      const box = { left: 0, top: 0, width: W, height: H };
       const [adjusted, actx] = sheet(W, H);
       actx.filter = `url(#${tag}-adj-${clip.id})`;
       actx.drawImage(ctx.canvas, 0, 0);
       actx.filter = "none";
-      await masked(actx, clip, { left: 0, top: 0, width: W, height: H });
-      mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
+      await masked(actx, clip, box);
+      const opacity = (clip.opacity ?? 1) * (clip.fillOpacity ?? 1);
+      if (clip.blend && clip.blend !== "normal") {
+        mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
+        continue;
+      }
+      // Normal: a blend from the old colours to the new by mask × opacity that keeps how see-through each pixel was
+      // (laid over with source-over, a soft edge of a see-through picture would get more solid): the old taken away by
+      // that share, the new added in its place.
+      const [share, sctx] = sheet(W, H);
+      sctx.fillStyle = "#fff";
+      sctx.fillRect(0, 0, W, H);
+      await masked(sctx, clip, box);
+      ctx.globalAlpha = opacity;
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.drawImage(share, 0, 0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(adjusted, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
       continue;
     }
     if (showsPicture(project, clip)) {

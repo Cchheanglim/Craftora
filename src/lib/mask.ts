@@ -37,16 +37,121 @@ export function blankMask(width: number, height: number, fill: "white" | "black"
 /** The layer's mask is used: it has one and it isn't switched off. */
 export const maskOn = (clip: Pick<Clip, "mask" | "maskOff">): clip is Pick<Clip, "maskOff"> & { mask: string } => Boolean(clip.mask && !clip.maskOff);
 
+type MaskSettings = Pick<Clip, "mask" | "maskDensity" | "maskFeather">;
+const usedKey = (c: MaskSettings) => `${c.maskDensity ?? 1}|${c.maskFeather ?? 0}|${c.mask}`;
+/** Masks made with their settings, the newest last (a few kept: each is a picture). */
+const used = new Map<string, { url?: string; promise: Promise<string> }>();
+const madeListeners = new Set<() => void>();
+
+/** Calls `listener` each time a mask with settings is ready (the preview draws it then); returns the unsubscribe. */
+export function onMaskMade(listener: () => void): () => void {
+  madeListeners.add(listener);
+  return () => void madeListeners.delete(listener);
+}
+
+/**
+ * The mask as it's used: the painted mask with its Feather (blurred by that share of its width, its edges carried on
+ * past the border so they don't darken) and its Density (black lifted toward white), made once per mask and settings
+ * on a canvas, so the preview, the saved picture and Apply all use the same pixels. The painted mask when neither is set.
+ */
+export function usedMask(clip: MaskSettings & { mask: string }): Promise<string> {
+  const density = clamp01(clip.maskDensity ?? 1);
+  const feather = Math.max(0, clip.maskFeather ?? 0);
+  if (density >= 1 && feather <= 0) return Promise.resolve(clip.mask);
+  const key = usedKey(clip);
+  const known = used.get(key);
+  if (known) return known.promise;
+  const entry: { url?: string; promise: Promise<string> } = {
+    promise: new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Couldn't read the layer mask."));
+      img.src = clip.mask;
+    }).then((img) => {
+      const [w, h] = [img.naturalWidth, img.naturalHeight];
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      const r = feather * w;
+      if (r > 0) {
+        const pad = Math.ceil(3 * r);
+        const big = document.createElement("canvas");
+        big.width = w + 2 * pad;
+        big.height = h + 2 * pad;
+        const b = big.getContext("2d")!;
+        b.drawImage(img, pad, pad);
+        // The edge rows and columns stretched outward, corners from the corner pixels.
+        b.drawImage(img, 0, 0, w, 1, pad, 0, w, pad);
+        b.drawImage(img, 0, h - 1, w, 1, pad, pad + h, w, pad);
+        b.drawImage(img, 0, 0, 1, h, 0, pad, pad, h);
+        b.drawImage(img, w - 1, 0, 1, h, pad + w, pad, pad, h);
+        for (const [sx, sy, dx, dy] of [[0, 0, 0, 0], [w - 1, 0, pad + w, 0], [0, h - 1, 0, pad + h], [w - 1, h - 1, pad + w, pad + h]]) b.drawImage(img, sx, sy, 1, 1, dx, dy, pad, pad);
+        ctx.filter = `blur(${r}px)`;
+        ctx.drawImage(big, -pad, -pad);
+        ctx.filter = "none";
+      } else {
+        ctx.drawImage(img, 0, 0);
+      }
+      if (density < 1) {
+        const data = ctx.getImageData(0, 0, w, h);
+        const px = data.data;
+        for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) px[i + c] = 255 - density * (255 - px[i + c]);
+        ctx.putImageData(data, 0, 0);
+      }
+      entry.url = canvas.toDataURL("image/png");
+      madeListeners.forEach((l) => l());
+      return entry.url;
+    }),
+  };
+  entry.promise.catch(() => used.delete(key));
+  used.set(key, entry);
+  // shortcut: keeps the 24 newest; a document with more feathered masks than that remakes them as it's drawn.
+  if (used.size > 24) used.delete(used.keys().next().value!);
+  return entry.promise;
+}
+
+/** `usedMask` for drawing right now: the made one when ready, else the painted mask (and it's being made). */
+export function usedMaskNow(clip: MaskSettings & { mask: string }): string {
+  if ((clip.maskDensity ?? 1) >= 1 && !(clip.maskFeather ?? 0)) return clip.mask;
+  const known = used.get(usedKey(clip));
+  if (known?.url) return known.url;
+  void usedMask(clip).catch(() => {});
+  return clip.mask;
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** The mask's pixels turned to their opposite (Invert): what it showed it hides. */
+export async function invertedMask(mask: string): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const m = new Image();
+    m.onload = () => resolve(m);
+    m.onerror = () => reject(new Error("Couldn't read the layer mask."));
+    m.src = mask;
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < data.data.length; i += 4) for (let c = 0; c < 3; c++) data.data[i + c] = 255 - data.data[i + c];
+  ctx.putImageData(data, 0, 0);
+  return canvas.toDataURL("image/png");
+}
+
 /**
  * The layer's mask as CSS on the element holding its pixels; nothing when it has none or it's switched off. `place`: for
  * an element covering the whole `width` × `height` frame (a shape's picture), the layer's box in it and its turn.
  */
-export function maskStyle(clip: Pick<Clip, "mask" | "maskOff">, place?: { width: number; height: number; box: MaskBox }): CSSProperties {
+export function maskStyle(clip: Pick<Clip, "mask" | "maskOff" | "maskDensity" | "maskFeather">, place?: { width: number; height: number; box: MaskBox }): CSSProperties {
   if (!maskOn(clip)) return {};
-  let image = `url("${clip.mask}")`;
+  const mask = usedMaskNow(clip);
+  let image = `url("${mask}")`;
   if (place) {
     const { width, height, box } = place;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="${clip.mask}" x="${box.left}" y="${box.top}" width="${box.width}" height="${box.height}" preserveAspectRatio="none" transform="rotate(${box.angle ?? 0} ${box.left + box.width / 2} ${box.top + box.height / 2})"/></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="${mask}" x="${box.left}" y="${box.top}" width="${box.width}" height="${box.height}" preserveAspectRatio="none" transform="rotate(${box.angle ?? 0} ${box.left + box.width / 2} ${box.top + box.height / 2})"/></svg>`;
     image = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
   }
   return {

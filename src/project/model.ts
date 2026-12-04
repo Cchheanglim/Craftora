@@ -270,6 +270,10 @@ export interface Clip {
   mask?: string;
   /** The mask is kept but not used (Shift+click in a photo editor). */
   maskOff?: boolean;
+  /** Mask Density, 0–1 (1 when absent): how much its black hides (0.5 = black hides half). lib/mask.ts `usedMask`. */
+  maskDensity?: number;
+  /** Mask Feather: its edges softened by a blur this share of the layer's own width (none when absent). */
+  maskFeather?: number;
   /** Shapes, pictures and text (an Image editor layer's opacity): 0–1 (1 when absent). */
   opacity?: number;
   /** Shape clips: 0 or absent = filled; > 0 = outline only, its thickness as a share of the frame height. */

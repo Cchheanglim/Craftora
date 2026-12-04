@@ -161,7 +161,8 @@ import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
 import { composeCanvas, composeImage, composeThumbnail, photo } from "./lib/compose";
-import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, lumaToAlpha, maskAffine, remapMask } from "./lib/mask";
+import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, usedMask } from "./lib/mask";
+import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
 import { NewImageDialog } from "./components/NewImageDialog";
@@ -2428,16 +2429,23 @@ export default function App() {
     return false;
   };
   /** Bakes a photo layer's mask into its pixels at the photo's own size and removes the mask. */
+  /** Layer mask > Invert (Ctrl+I with the mask targeted): what it showed it hides, one undo step. */
+  const invertLayerMask = async (clip: Clip) => {
+    if (!clip.mask) return;
+    api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
+  };
   const applyLayerMask = async (clip: Clip) => {
     const media = projectRef.current.media.find((m) => m.id === clip.mediaId);
     if (!clip.mask || !media?.source.image || !media.source.local || !inDesktopApp) return;
+    // With its Density and Feather, as it shows.
+    const maskUrl = await usedMask({ ...clip, mask: clip.mask });
     const [img, maskImg] = await Promise.all([
       photo(media.source.url),
       new Promise<HTMLImageElement>((resolve, reject) => {
         const m = new Image();
         m.onload = () => resolve(m);
         m.onerror = () => reject(new Error("Couldn't read the layer mask."));
-        m.src = clip.mask!;
+        m.src = maskUrl;
       }),
     ]);
     const [nw, nh] = [img.naturalWidth, img.naturalHeight];

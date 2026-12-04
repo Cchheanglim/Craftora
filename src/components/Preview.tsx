@@ -14,7 +14,7 @@ import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMa
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
-import { maskOn, maskStyle } from "../lib/mask";
+import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -332,6 +332,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
    * then FFmpeg's, as the export sounds). Its own media server allows Web Audio (`crossOrigin`). */
   const liveVoice = (c: Clip) => (voicedUrl(c) ? undefined : c.voice);
   const livePitch = (c: Clip) => (voicedUrl(c) ? undefined : c.pitch);
+  // A mask with Density or Feather is made a moment after it changes (lib/mask.ts `usedMask`): drawn again then.
+  const [, maskMade] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => onMaskMade(maskMade), []);
   // Stabilize: a video file on this PC plays its steadied copy once made (lib/steady.ts), the one the export uses.
   const steadyCopies = useSteadyCopies(
     project.clips.flatMap((c) => {
@@ -691,6 +694,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
           else playback.toggle();
         }}
       >
+        {still && !still.background && <div className="preview__checks" style={{ "--aspect": stageAspect } as CSSProperties} aria-hidden="true" />}
         <div
           ref={stageRef}
           className={still && !still.background ? "preview__stage is-clear" : "preview__stage"}

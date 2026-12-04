@@ -72,9 +72,23 @@
   background: #000;
 }
 
-/* A see-through picture (no background colour): the usual grey-and-white checks. */
-.preview__stage.is-clear {
+/*
+ * A see-through picture (no background colour): the usual grey-and-white checks on a sheet of their own behind it, and
+ * the picture its own backdrop (a filter): an adjustment layer changes the picture, never the checks.
+ */
+.preview__checks {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100cqw, calc(100cqh * var(--aspect)));
+  height: min(100cqh, calc(100cqw / var(--aspect)));
   background: repeating-conic-gradient(#d6d6d6 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
+  pointer-events: none;
+}
+
+.preview__stage.is-clear {
+  background: transparent;
+  filter: opacity(1);
 }
 
 /* One picture: a box placed like the export, with the crop as a window onto the video. */
