@@ -90,6 +90,7 @@ export function LayersPanel({
   onMaskView,
   menu,
   onAddAdjustment,
+  onHistory,
 }: {
   project: Project;
   api: ProjectApi;
@@ -107,6 +108,8 @@ export function LayersPanel({
   menu?: (MenuItem | "sep")[];
   /** The half-circle button's list: a new adjustment layer of that kind. */
   onAddAdjustment?: (kind: AdjustmentKind) => void;
+  /** The Image editor: the History tab beside this one. */
+  onHistory?: () => void;
 }) {
   const layers = layersOf(project);
   // The layers others are clipped to (their names are underlined).
@@ -517,6 +520,11 @@ export function LayersPanel({
           <span className="layers-panel__title">Layers</span>
           <span className="layers-panel__count">{layers.length}</span>
         </div>
+        {onHistory && (
+          <button type="button" className="layers-panel__tab" onClick={onHistory}>
+            History
+          </button>
+        )}
         <div className="layers-panel__header-actions">
           <button
             type="button"

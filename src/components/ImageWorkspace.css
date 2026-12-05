@@ -603,6 +603,31 @@
   gap: 0;
 }
 
+/* The other tab in the strip (Layers | History): on the strip's colour until picked. */
+.layers-panel__tab {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.layers-panel__tab:hover {
+  color: var(--text);
+}
+
+/* Right after the picked tab, the header's buttons stay at the far end. */
+.layers-panel__header-left + .layers-panel__tab {
+  margin-right: auto;
+}
+
 .image-ws .layers-panel__header-actions .btn--icon {
   width: 20px !important;
   height: 20px !important;
