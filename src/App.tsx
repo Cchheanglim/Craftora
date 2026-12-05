@@ -87,7 +87,7 @@ import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
-import { captionsLanguage, captionsModel, preference, setCaptionsModel } from "./lib/preferences";
+import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference } from "./lib/preferences";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch } from "./project/actions";
@@ -579,6 +579,9 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   // The whole app full screen (F11), apart from the preview's own.
   const [fullScreen, setFullScreen] = useState(false);
+  // Image editor: View > Rulers, remembered on this PC.
+  const [rulers, setRulers] = useState(() => preference("imageRulers"));
+  const toggleRulers = () => setRulers((on) => (setPreference("imageRulers", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -2875,6 +2878,8 @@ export default function App() {
     }
     // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
     if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
+    // Ctrl+R: the rulers, as photo editors (the page would reload otherwise).
+    if (ctrl && imageMode && key === "r") return (e.preventDefault(), toggleRulers());
     if (ctrl && e.altKey && imageMode && key === "g") {
       e.preventDefault();
       const clip = commands.find((c) => c.id === "clipmask");
@@ -3595,6 +3600,8 @@ export default function App() {
             menuItem("z100", "100%"),
             { id: "z200", label: "200%", run: () => imageView.zoomTo(200) },
             "sep",
+            { id: "rulers", label: "Rulers", keys: "Ctrl+R", checked: rulers, run: toggleRulers },
+            "sep",
             { id: "panels", label: "Show or hide panels", keys: "Tab", run: () => pressKey("Tab") },
             { id: "fullscreen", label: "Full screen", keys: "F11", checked: fullScreen, run: () => toggleFullScreen() },
           ],
@@ -4187,6 +4194,7 @@ export default function App() {
             // The Text tool has no panel: a click on the picture types (its styles are in the top bar and the Text tab).
             flyout={imageTool !== "move" && imageTool !== "hand" && imageTool !== "text" && !paintTool && !selectTool ? mediaPanel(imageTool as MediaTab) : null}
             colours={<ColourSquares colours={paintColours} onChange={changeColours} />}
+            rulers={rulers}
             canvas={preview}
             view={imageView}
             properties={panelBody}

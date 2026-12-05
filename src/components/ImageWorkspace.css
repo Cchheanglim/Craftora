@@ -346,6 +346,44 @@
   cursor: grabbing;
 }
 
+/* View > Rulers: along the work area's top and left, over the grey around the picture (the picture sits 32px in). */
+.image-ws__rulers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.image-ws__ruler {
+  position: absolute;
+  display: block;
+  background: var(--bg-panel);
+  color: var(--text-3);
+  border-color: var(--line-strong);
+  font-family: var(--font-ui);
+}
+
+.image-ws__ruler.is-top {
+  top: 0;
+  left: 0;
+}
+
+.image-ws__ruler.is-left {
+  top: 0;
+  left: 0;
+}
+
+.image-ws__ruler-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
 .image-ws__camera {
   position: absolute;
   inset: 32px;
