@@ -260,6 +260,8 @@ export interface Clip {
   /** Image editor: how the layer mixes with what's under it (`BLEND_MODES`; CSS mix-blend-mode = canvas
    * globalCompositeOperation); normal when absent. */
   blend?: BlendMode;
+  /** Image editor: a clipping mask: the layer shows only where its base (`clipBase`) has pixels. */
+  clipped?: boolean;
   /** Image editor: the layer's own pixels' opacity, 0–1, leaving its layer style at full (1 when absent). */
   fillOpacity?: number;
   /** Image editor: an adjustment layer (adjustments.ts): no pixels of its own, it changes every layer under it. */
@@ -899,6 +901,21 @@ export const newImageProject = (width = 1080, height = 1080, background = "#ffff
 /** An image's layers, top first: each track with its one clip (actions.ts `asLayers`); empty tracks left out. */
 export function layersOf(p: Project): { track: Track; clip: Clip }[] {
   return p.tracks.flatMap((track) => p.clips.filter((c) => c.trackId === track.id).map((clip) => ({ track, clip })));
+}
+
+/**
+ * The layer a clipped layer shows through: the nearest one under it that isn't clipped itself, in the same group, as in
+ * photo editors. None (it shows as a plain layer) at the bottom, across a group's edge or onto an adjustment layer.
+ */
+export function clipBase(p: Project, clip: Clip): Clip | undefined {
+  if (!clip.clipped) return;
+  const layers = layersOf(p);
+  const at = layers.findIndex((l) => l.clip.id === clip.id);
+  if (at < 0) return;
+  for (const { track, clip: under } of layers.slice(at + 1)) {
+    if (track.group !== layers[at].track.group) return;
+    if (!under.clipped) return isAdjustment(under) ? undefined : under;
+  }
 }
 
 export function emptyProject(): Project {

@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { adjustmentFilter } from "../project/adjustments";
-import { clipEnd, isAdjustment, isShape, isText, showsPicture, textLines, trackOrder, type Clip, type Project } from "../project/model";
+import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, textLines, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
 import { allowLocal } from "./engine";
 import { hasStyle, styleFilter } from "./layerStyle";
@@ -310,17 +310,23 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
   const shown = project.clips.filter((c) => !hidden(c) && c.start <= 0 && clipEnd(c) > 0);
   const byOrder = (a: Clip, b: Clip) => order(a) - order(b);
 
+  // Each base's pixels, drawn once per drawing: the layers clipped to it show only there.
+  const alphas = new Map<string, Promise<HTMLCanvasElement>>();
+  const alphaOf = (base: Clip) => alphas.get(base.id) ?? alphas.set(base.id, layerAlpha(project, base, W, H)).get(base.id)!;
+
   for (const clip of shown.filter((c) => showsPicture(project, c) || isText(c) || isShape(c) || isAdjustment(c)).sort(byOrder)) {
     if (clip.id === below) return;
+    const base = clipBase(project, clip);
     if (isAdjustment(clip)) {
-      // Everything drawn so far through its filter, kept where its mask shows, then laid back at its opacity and blend
-      // (the preview's `backdrop-filter` on the layer).
+      // Everything drawn so far through its filter, kept where its mask (and its base) shows, then laid back at its
+      // opacity and blend (the preview's `backdrop-filter` on the layer).
       const box = { left: 0, top: 0, width: W, height: H };
       const [adjusted, actx] = sheet(W, H);
       actx.filter = `url(#${tag}-adj-${clip.id})`;
       actx.drawImage(ctx.canvas, 0, 0);
       actx.filter = "none";
       await masked(actx, clip, box);
+      if (base) keepWhere(actx, await alphaOf(base));
       const opacity = (clip.opacity ?? 1) * (clip.fillOpacity ?? 1);
       if (clip.blend && clip.blend !== "normal") {
         mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
@@ -333,6 +339,7 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       sctx.fillStyle = "#fff";
       sctx.fillRect(0, 0, W, H);
       await masked(sctx, clip, box);
+      if (base) keepWhere(sctx, await alphaOf(base));
       ctx.globalAlpha = opacity;
       ctx.globalCompositeOperation = "destination-out";
       ctx.drawImage(share, 0, 0);
@@ -342,33 +349,55 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       ctx.globalCompositeOperation = "source-over";
       continue;
     }
-    if (showsPicture(project, clip)) {
-      const media = project.media.find((m) => m.id === clip.mediaId);
-      if (!media?.source.local) throw new Error(`“${media?.name ?? "A photo"}” isn't a file on this PC, so it can't go into the picture.`);
-      await drawPicture(ctx, tag, clip, media.source.url, W, H);
+    if (base) {
+      // Clipped: drawn with its style on a sheet of its own, kept where its base has pixels, then laid on in its blend.
+      const [own, octx] = sheet(W, H);
+      await drawLayer(project, octx, tag, { ...clip, blend: undefined }, W, H);
+      keepWhere(octx, await alphaOf(base));
+      ctx.globalCompositeOperation = clip.blend && clip.blend !== "normal" ? clip.blend : "source-over";
+      ctx.drawImage(own, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
       continue;
     }
-    if (isShape(clip)) {
-      const img = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, W, H))}`);
-      if (!maskOn(clip)) {
-        mixed(ctx, tag, clip, 1, () => ctx.drawImage(img, 0, 0, W, H));
-        continue;
-      }
-      // Masked on a sheet of its own first, so its style follows the masked pixels.
-      const [shape, sctx] = sheet(W, H);
-      sctx.drawImage(img, 0, 0, W, H);
-      await masked(sctx, clip, { ...shapeBox(clip, W, H), angle: clip.rotate ?? 0 });
-      mixed(ctx, tag, clip, 1, () => ctx.drawImage(shape, 0, 0));
-      continue;
-    }
-    const look = { ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing), color: clip.color ?? "#ffffff" };
-    const text = textCanvas(look, W, H);
-    if (maskOn(clip)) {
-      // The preview masks the letters' own box (with what their edge and shadows reach inside it), turned with them.
-      const { left, top, width, height } = textLayout(look, W, H);
-      await masked(text.canvas.getContext("2d")!, clip, { left: left - text.x, top: top - text.y, width, height, angle: clip.rotate ?? 0 });
-    }
-    // The whole text fades as one, as CSS opacity does.
-    mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(text.canvas, text.x, text.y));
+    await drawLayer(project, ctx, tag, clip, W, H);
   }
+}
+
+/** Keeps `ctx`'s pixels only where `alpha` has them (a clipping mask). */
+function keepWhere(ctx: CanvasRenderingContext2D, alpha: HTMLCanvasElement) {
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.drawImage(alpha, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/** A layer alone on a see-through sheet the picture's size: where the layers clipped to it show (the preview's too). */
+export function layerAlpha(project: Project, base: Clip, W: number, H: number): Promise<HTMLCanvasElement> {
+  return composeCanvas({ ...project, clips: [base] }, { width: W, height: H, transparent: true });
+}
+
+/** One photo, shape or text layer onto `ctx`, in its blend mode and with its style. */
+async function drawLayer(project: Project, ctx: CanvasRenderingContext2D, tag: string, clip: Clip, W: number, H: number) {
+  if (showsPicture(project, clip)) {
+    const media = project.media.find((m) => m.id === clip.mediaId);
+    if (!media?.source.local) throw new Error(`“${media?.name ?? "A photo"}” isn't a file on this PC, so it can't go into the picture.`);
+    return drawPicture(ctx, tag, clip, media.source.url, W, H);
+  }
+  if (isShape(clip)) {
+    const img = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, W, H))}`);
+    if (!maskOn(clip)) return mixed(ctx, tag, clip, 1, () => ctx.drawImage(img, 0, 0, W, H));
+    // Masked on a sheet of its own first, so its style follows the masked pixels.
+    const [shape, sctx] = sheet(W, H);
+    sctx.drawImage(img, 0, 0, W, H);
+    await masked(sctx, clip, { ...shapeBox(clip, W, H), angle: clip.rotate ?? 0 });
+    return mixed(ctx, tag, clip, 1, () => ctx.drawImage(shape, 0, 0));
+  }
+  const look = { ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing), color: clip.color ?? "#ffffff" };
+  const text = textCanvas(look, W, H);
+  if (maskOn(clip)) {
+    // The preview masks the letters' own box (with what their edge and shadows reach inside it), turned with them.
+    const { left, top, width, height } = textLayout(look, W, H);
+    await masked(text.canvas.getContext("2d")!, clip, { left: left - text.x, top: top - text.y, width, height, angle: clip.rotate ?? 0 });
+  }
+  // The whole text fades as one, as CSS opacity does.
+  mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(text.canvas, text.x, text.y));
 }
