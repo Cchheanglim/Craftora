@@ -17,6 +17,10 @@
   back). A layer mask now has Density (how much its black hides), Feather (softer edges) and Invert (Ctrl+I) in the
   panel under the layer's settings. A new image can start see-through (New image > Background > See-through), and an
   adjustment layer never changes the grey-and-white checks behind a see-through picture.
+- **Clipping masks in the Image editor**: Layer > Create clipping mask (Ctrl+Alt+G) makes a layer show only where the
+  layer under it has pixels: a photo inside text or a shape, or an adjustment layer that changes just one layer. The
+  clipped layer is set in with an arrow in Layers and the layer it shows through is underlined. Moving the layer under
+  it moves the window with it, and the saved picture matches the screen. Release clipping mask puts it back.
 
 - **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
   stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.

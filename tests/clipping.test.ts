@@ -18,6 +18,9 @@ test("a clipped layer shows through the nearest layer under it that isn't clippe
   // Released: a plain layer again.
   const back = applyEdit(p, { type: "updateClip", clipId: "c", patch: { clipped: undefined } });
   expect([baseOf(back, "d"), baseOf(back, "c")]).toEqual(["c", undefined]);
+  // Saved and opened again.
+  const reopened: Project = JSON.parse(JSON.stringify(p));
+  expect([baseOf(reopened, "d"), baseOf(reopened, "c")]).toEqual(["b", "b"]);
 });
 
 test("no base at the bottom, across a group's edge or onto an adjustment layer", () => {

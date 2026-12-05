@@ -411,6 +411,12 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     const base = clipBases.get(clip.id);
     return base && { id: `clip-${clip.id}`, alpha: clipAlphas.get(base.id), W: picW, H: picH };
   };
+  // A press on a base picks the top layer clipped to it (what shows there, as photo editors' auto-select does); picked
+  // in Layers, the base moves itself. Adjustment layers don't move, so they're passed over.
+  const pressTarget = (clip: Clip) =>
+    clip.id === selectedId || picks.includes(clip.id)
+      ? clip
+      : (project.clips.filter((c) => clipBases.get(c.id)?.id === clip.id && !isAdjustment(c) && !trackHidden(c)).sort(byLayer).pop() ?? clip);
   // Filter and effect blocks showing now change the pictures (not text), lowest track first.
   const blocks = blocksStyle(
     project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer),
@@ -577,10 +583,11 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     change({ size, x: free(stage.width, width, left), y: free(stage.height, height, top) });
   };
 
-  const beginGesture = (clip: Clip, mode: Gesture["mode"]) => (e: ReactPointerEvent<HTMLElement>) => {
+  const beginGesture = (pressed: Clip, mode: Gesture["mode"]) => (e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0 || !stageRef.current) return;
     e.stopPropagation();
     e.preventDefault();
+    const clip = still && mode === "move" ? pressTarget(pressed) : pressed;
     // Image editor: Ctrl+click picks the next layer down under the pointer (a click picks the top one).
     if (still && mode === "move" && (e.ctrlKey || e.metaKey)) {
       const under = [...new Set(document.elementsFromPoint(e.clientX, e.clientY).map((el) => stageRef.current!.contains(el) && el.closest<HTMLElement>("[data-clip]")?.dataset.clip).filter(Boolean))] as string[];
@@ -591,7 +598,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     // Captions not on the timeline aren't clips: they're picked as a whole.
     onSelect(clip.trackId.startsWith(SHOWN_CAPTIONS) ? SHOWN_CAPTIONS : clip.id);
     const stage = stageRef.current.getBoundingClientRect();
-    const el = mode === "move" ? e.currentTarget : e.currentTarget.parentElement!;
+    const el =
+      mode !== "move" ? e.currentTarget.parentElement! : clip === pressed ? e.currentTarget : (stageRef.current.querySelector<HTMLElement>(`[data-clip="${CSS.escape(clip.id)}"]`) ?? e.currentTarget);
     const elBox = el.getBoundingClientRect();
     // A rotated shape's DOM bounding rect is its wider axis-aligned envelope; keep the unrotated box for drag maths.
     // A turned text or photo: its own box, about the same middle (its layout size, scaled as the stage is shown).
@@ -1010,6 +1018,12 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             const shadows = still ? textShadowFilter(clip) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
+            const letters =
+              shadows || viewingMask || (still && maskOn(clip)) ? (
+                <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{pose.text}</span>
+              ) : (
+                pose.text
+              );
             return (
               <div
                 key={clip.id}
@@ -1041,13 +1055,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
               >
                 {/* Softness and glow on the letters only: not the box edge or the selection outline; its mask likewise. */}
                 {/* Clipped: its style and letters kept where its base has pixels (compose.ts clips the styled layer too). */}
-                <span style={clipped ? { display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) } : { display: "contents" }}>
-                  {shadows || viewingMask || (still && maskOn(clip)) ? (
-                    <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{pose.text}</span>
-                  ) : (
-                    pose.text
-                  )}
-                </span>
+                {clipped ? <span style={{ display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) }}>{letters}</span> : letters}
                 {viewingMask && clip.mask && (
                   <img
                     src={clip.mask}

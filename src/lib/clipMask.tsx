@@ -42,10 +42,12 @@ interface Drawn {
 
 /** What changes a base's pixels, not where it sits or how big (those follow by `moved`; a resize draws it again). */
 function looksKey(p: Project, base: Clip) {
-  const { x, y, angle, rotate, ...rest } = base;
+  const { x, y, angle, rotate, mask, ...rest } = base;
   const hidden = p.tracks.find((t) => t.id === base.trackId)?.hidden;
+  // A painted mask is a long picture text, read on every drawing of the stage: its length and end stand for it.
+  const maskPrint = mask && `${mask.length}:${mask.slice(-64)}`;
   // A photo's `rotate` is a quarter turn of its pixels; text's and a shape's is where it's turned.
-  return JSON.stringify([rest, base.mediaId ? rotate : 0, hidden, p.image?.width, p.image?.height, p.media.find((m) => m.id === base.mediaId)?.source.url]);
+  return JSON.stringify([rest, maskPrint, base.mediaId ? rotate : 0, hidden, p.image?.width, p.image?.height, p.media.find((m) => m.id === base.mediaId)?.source.url]);
 }
 
 /** The photo's own shape (layerBox needs it) from the preview's picture, else the picture's. */
