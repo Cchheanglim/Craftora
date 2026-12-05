@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
+import { Rulers, type GuideLines, type StageBox } from "./Rulers";
 import { Select } from "./Select";
 import "./ImageWorkspace.css";
 
@@ -214,8 +215,14 @@ export function ImageWorkspace(props: {
   layers: ReactNode;
   /** The foreground/background colour squares, under the tools. */
   colours?: ReactNode;
+  /** View > Rulers. */
+  rulers?: boolean;
+  /** View > Grid. */
+  grid?: boolean;
+  /** The picture's guides, View > Guides, whether they can be moved, and a drag's result (one change). */
+  guides?: { lines: GuideLines; show: boolean; locked: boolean; onChange: (lines: GuideLines) => void };
 }) {
-  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours } = props;
+  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers, grid, guides } = props;
 
   const [panelsVisible, setPanelsVisible] = useState(true);
   const [spaceDown, setSpaceDown] = useState(false);
@@ -228,6 +235,29 @@ export function ImageWorkspace(props: {
   viewRef.current = view;
 
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  // Where the picture is in the work area (the rulers measure from it): read after every drawing, and when the work
+  // area or the picture changes size without one.
+  const [stageBox, setStageBox] = useState<StageBox | null>(null);
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const area = workAreaRef.current;
+    const stage = area?.querySelector<HTMLElement>(".preview__stage");
+    if (!area || !stage) return;
+    const [a, s] = [area.getBoundingClientRect(), stage.getBoundingClientRect()];
+    const next = { left: s.left - a.left, top: s.top - a.top, width: s.width, height: s.height, areaW: a.width, areaH: a.height };
+    setStageBox((old) => (old && (Object.keys(next) as (keyof StageBox)[]).every((k) => Math.abs(old[k] - next[k]) < 0.01) ? old : next));
+  };
+  useLayoutEffect(() => measure.current());
+  useEffect(() => {
+    const area = workAreaRef.current;
+    if (!area) return;
+    const sizes = new ResizeObserver(() => measure.current());
+    sizes.observe(area);
+    const stage = area.querySelector(".preview__stage");
+    if (stage) sizes.observe(stage);
+    return () => sizes.disconnect();
+  }, [stageBox !== null]);
 
   // Keyboard: Tab hides the panels, Space pans, Ctrl+0 fits, Ctrl+= / Ctrl+- zoom.
   useEffect(() => {
@@ -400,6 +430,18 @@ export function ImageWorkspace(props: {
         >
           {canvas}
         </div>
+        {stageBox && (rulers || grid || guides?.show) && (
+          <Rulers
+            box={stageBox}
+            picture={doc}
+            rulers={Boolean(rulers)}
+            grid={Boolean(grid)}
+            guides={guides?.lines ?? { x: [], y: [] }}
+            showGuides={Boolean(guides?.show)}
+            movable={activeTool === "move" && !guides?.locked}
+            onGuides={(lines) => guides?.onChange(lines)}
+          />
+        )}
       </main>
       <footer className="image-ws__status mono">
         <span>

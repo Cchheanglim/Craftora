@@ -1,7 +1,8 @@
 /**
  * Clipping masks on screen (Image editor): each base layer drawn alone by compose.ts (`layerAlpha`, the same pixels the
  * saved picture clips to), shown as an SVG `<mask>` on the layers clipped to it. Moving, turning or resizing the base
- * moves that picture with it at once; a change to its pixels or size draws it again (the newest wins).
+ * moves that drawing with it at once; once the base has settled it's drawn again (the parts it brought in from past
+ * the picture's edge weren't in the old drawing).
  */
 import { useEffect, useReducer, useRef, type CSSProperties } from "react";
 import { layerBox } from "../project/layerBox";
@@ -40,13 +41,17 @@ interface Drawn {
   aspect: number;
 }
 
-/** What changes a base's pixels, not where it sits or how big (those follow by `moved`; a resize draws it again). */
-function looksKey(p: Project, base: Clip) {
-  const { x, y, angle, rotate, ...rest } = base;
+/** Everything that changes a base's drawing. */
+function drawKey(p: Project, base: Clip) {
+  const { mask, ...rest } = base;
   const hidden = p.tracks.find((t) => t.id === base.trackId)?.hidden;
-  // A photo's `rotate` is a quarter turn of its pixels; text's and a shape's is where it's turned.
-  return JSON.stringify([rest, base.mediaId ? rotate : 0, hidden, p.image?.width, p.image?.height, p.media.find((m) => m.id === base.mediaId)?.source.url]);
+  // A painted mask is a long picture text, read on every drawing of the stage: its length and end stand for it.
+  const maskPrint = mask && `${mask.length}:${mask.slice(-64)}`;
+  return JSON.stringify([rest, maskPrint, hidden, p.image?.width, p.image?.height, p.media.find((m) => m.id === base.mediaId)?.source.url]);
 }
+
+/** How long a base stays still before it's drawn again (a drag moves the old drawing meanwhile). */
+const SETTLE_MS = 250;
 
 /** The photo's own shape (layerBox needs it) from the preview's picture, else the picture's. */
 async function photoAspect(clip: Clip, W: number, H: number) {
@@ -65,7 +70,7 @@ export function useClipAlphas(project: Project, bases: Clip[]): Map<string, Clip
   const latest = useRef({ project, bases });
   latest.current = { project, bases };
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const want = bases.map((b) => `${b.id}=${looksKey(project, b)}`).join("|");
+  const want = bases.map((b) => `${b.id}=${drawKey(project, b)}`).join("|");
 
   useEffect(() => {
     const draw = async (id: string) => {
@@ -76,7 +81,7 @@ export function useClipAlphas(project: Project, bases: Clip[]): Map<string, Clip
         for (;;) {
           const { project: p, bases: now } = latest.current;
           const base = now.find((b) => b.id === id);
-          const key = base && looksKey(p, base);
+          const key = base && drawKey(p, base);
           if (!base || !key || drawn.current.get(id)?.key === key) return;
           const aspect = await photoAspect(base, W, H);
           const canvas = await layerAlpha(p, base, W, H);
@@ -93,7 +98,12 @@ export function useClipAlphas(project: Project, bases: Clip[]): Map<string, Clip
         busy.current.delete(id);
       }
     };
-    for (const base of latest.current.bases) void draw(base.id);
+    // A new base at once (its layers are hidden until then); a changed one once it has settled.
+    const { project: p, bases: now } = latest.current;
+    const due = now.filter((b) => drawn.current.get(b.id)?.key !== drawKey(p, b));
+    due.filter((b) => !drawn.current.has(b.id)).forEach((b) => void draw(b.id));
+    const later = window.setTimeout(() => due.forEach((b) => void draw(b.id)), SETTLE_MS);
+    return () => window.clearTimeout(later);
   }, [want, W, H]);
 
   useEffect(() => () => drawn.current.forEach((d) => URL.revokeObjectURL(d.url)), []);

@@ -17,6 +17,19 @@
   back). A layer mask now has Density (how much its black hides), Feather (softer edges) and Invert (Ctrl+I) in the
   panel under the layer's settings. A new image can start see-through (New image > Background > See-through), and an
   adjustment layer never changes the grey-and-white checks behind a see-through picture.
+- **Clipping masks in the Image editor**: Layer > Create clipping mask (Ctrl+Alt+G) makes a layer show only where the
+  layer under it has pixels: a photo inside text or a shape, or an adjustment layer that changes just one layer. The
+  clipped layer is set in with an arrow in Layers and the layer it shows through is underlined. Moving the layer under
+  it moves the window with it, and the saved picture matches the screen. Release clipping mask puts it back.
+- **Rulers and guides in the Image editor**: View > Rulers (Ctrl+R) puts rulers in picture pixels along the top and
+  left of the work area, 0 at the picture's corner, following zoom and scrolling. Drag out of a ruler to add a guide,
+  drag a guide with the Move tool to move it, or back onto its ruler to remove it (each one undo step). View > Guides
+  (Ctrl+;) shows or hides them, Lock guides (Ctrl+Alt+;) keeps them still, Clear guides removes them all. Guides are
+  saved with the picture and never appear in the saved file. A dragged layer snaps its edges or middle onto the
+  guides as well as onto the picture's edges and middle; View > Snap (Ctrl+Shift+;) turns snapping off. View > Grid
+  (Ctrl+') shows a line every 100 px with fainter ones every 25 px, and layers snap to it while it shows.
+- **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
+  picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 
 - **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
   stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.

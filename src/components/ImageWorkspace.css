@@ -346,6 +346,101 @@
   cursor: grabbing;
 }
 
+/* View > Grid, under the guides. */
+.image-ws__grid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Guides: a 1px line across the whole work area, grabbed a few px either side of it with the Move tool. */
+.image-ws__guide {
+  position: absolute;
+  pointer-events: none;
+}
+
+.image-ws__guide.is-movable {
+  pointer-events: auto;
+}
+
+.image-ws__guide.is-x {
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  margin-left: -3px;
+  cursor: ew-resize;
+}
+
+.image-ws__guide.is-y {
+  left: 0;
+  right: 0;
+  height: 7px;
+  margin-top: -3px;
+  cursor: ns-resize;
+}
+
+.image-ws__guide::after {
+  content: "";
+  position: absolute;
+  background: #29d4ff;
+}
+
+.image-ws__guide.is-x::after {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+}
+
+.image-ws__guide.is-y::after {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+}
+
+/* View > Rulers: along the work area's top and left, over the grey around the picture (the picture sits 32px in). */
+.image-ws__rulers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.image-ws__ruler {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  pointer-events: auto;
+  background: var(--bg-panel);
+  color: var(--text-3);
+  border-color: var(--line-strong);
+  font-family: var(--font-ui);
+}
+
+.image-ws__ruler.is-top {
+  top: 0;
+  left: 0;
+}
+
+.image-ws__ruler.is-left {
+  top: 0;
+  left: 0;
+}
+
+.image-ws__ruler-corner {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
 .image-ws__camera {
   position: absolute;
   inset: 32px;

@@ -87,7 +87,8 @@ import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
-import { captionsLanguage, captionsModel, preference, setCaptionsModel } from "./lib/preferences";
+import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference } from "./lib/preferences";
+import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch } from "./project/actions";
@@ -579,6 +580,19 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   // The whole app full screen (F11), apart from the preview's own.
   const [fullScreen, setFullScreen] = useState(false);
+  // Image editor: View > Rulers, remembered on this PC.
+  const [rulers, setRulers] = useState(() => preference("imageRulers"));
+  const toggleRulers = () => setRulers((on) => (setPreference("imageRulers", !on), !on));
+  const [showGuides, setShowGuides] = useState(() => preference("imageGuides"));
+  const toggleGuides = () => setShowGuides((on) => (setPreference("imageGuides", !on), !on));
+  const [guidesLocked, setGuidesLocked] = useState(() => preference("imageGuidesLocked"));
+  const toggleGuidesLocked = () => setGuidesLocked((on) => (setPreference("imageGuidesLocked", !on), !on));
+  const [snap, setSnap] = useState(() => preference("imageSnap"));
+  const toggleSnap = () => setSnap((on) => (setPreference("imageSnap", !on), !on));
+  const [grid, setGrid] = useState(() => preference("imageGrid"));
+  const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
+  const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
+  const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -2875,6 +2889,12 @@ export default function App() {
     }
     // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
     if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
+    // Ctrl+R: the rulers, as photo editors (the page would reload otherwise).
+    if (ctrl && imageMode && key === "r") return (e.preventDefault(), toggleRulers());
+    // Ctrl+; shows or hides the guides, Ctrl+Alt+; locks them.
+    if (ctrl && imageMode && key === "'") return (e.preventDefault(), toggleGrid());
+    // (Ctrl+Shift+; snaps; with Shift the key may arrive as ":".)
+    if (ctrl && imageMode && (key === ";" || key === ":")) return (e.preventDefault(), e.shiftKey ? toggleSnap() : e.altKey ? toggleGuidesLocked() : toggleGuides());
     if (ctrl && e.altKey && imageMode && key === "g") {
       e.preventDefault();
       const clip = commands.find((c) => c.id === "clipmask");
@@ -3272,7 +3292,21 @@ export default function App() {
       // An image is its first moment: arrow keys or an old playhead can't hide its layers.
       playback={imageMode ? { ...playback, time: 0, playing: false } : playback}
       frame={project.image ? { id: "image", label: "", ...project.image } : frameOf(effective)}
-      still={imageMode && project.image ? { background: project.image.background } : undefined}
+      still={
+        imageMode && project.image
+          ? {
+              background: project.image.background,
+              // View > Snap: the guides that show, and the grid's lines while it shows.
+              snap: snap
+                ? {
+                    x: [...((showGuides && project.image.guides?.x) || []), ...(grid ? gridLines(project.image.width) : [])],
+                    y: [...((showGuides && project.image.guides?.y) || []), ...(grid ? gridLines(project.image.height) : [])],
+                  }
+                : null,
+              smart: snap && smartGuides,
+            }
+          : undefined
+      }
       maskView={imageMode ? maskView : null}
       selecting={selectTool ? { tool: selectTool, settings: selectSettings, selection, onChange: changeSelection, onWand: (p, mode) => void wand(p, mode).catch((err) => setError(`Couldn't select: ${errorText(err)}`)) } : undefined}
       selection={imageMode ? selection : null}
@@ -3594,6 +3628,14 @@ export default function App() {
             menuItem("fit", "Fit on screen"),
             menuItem("z100", "100%"),
             { id: "z200", label: "200%", run: () => imageView.zoomTo(200) },
+            "sep",
+            { id: "rulers", label: "Rulers", keys: "Ctrl+R", checked: rulers, run: toggleRulers },
+            { id: "grid", label: "Grid", keys: "Ctrl+'", checked: grid, run: toggleGrid },
+            { id: "guides", label: "Guides", keys: "Ctrl+;", checked: showGuides, run: toggleGuides },
+            { id: "lockguides", label: "Lock guides", keys: "Ctrl+Alt+;", checked: guidesLocked, run: toggleGuidesLocked },
+            { id: "smartguides", label: "Smart guides", checked: smartGuides, run: toggleSmartGuides },
+            { id: "snap", label: "Snap", keys: "Ctrl+Shift+;", checked: snap, run: toggleSnap },
+            { id: "clearguides", label: "Clear guides", disabled: !project.image?.guides, run: () => api.edit({ type: "setImage", patch: { guides: { x: [], y: [] } } }) },
             "sep",
             { id: "panels", label: "Show or hide panels", keys: "Tab", run: () => pressKey("Tab") },
             { id: "fullscreen", label: "Full screen", keys: "F11", checked: fullScreen, run: () => toggleFullScreen() },
@@ -4187,6 +4229,14 @@ export default function App() {
             // The Text tool has no panel: a click on the picture types (its styles are in the top bar and the Text tab).
             flyout={imageTool !== "move" && imageTool !== "hand" && imageTool !== "text" && !paintTool && !selectTool ? mediaPanel(imageTool as MediaTab) : null}
             colours={<ColourSquares colours={paintColours} onChange={changeColours} />}
+            rulers={rulers}
+            grid={grid}
+            guides={{
+              lines: project.image?.guides ?? { x: [], y: [] },
+              show: showGuides,
+              locked: guidesLocked,
+              onChange: (lines) => api.edit({ type: "setImage", patch: { guides: lines } }),
+            }}
             canvas={preview}
             view={imageView}
             properties={panelBody}

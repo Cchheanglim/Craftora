@@ -456,7 +456,13 @@ export interface Project {
   /** Cover (on the main track): the project's picture (a JPEG data URL), also built into exported videos. */
   cover?: string;
   /** An image (the Image editor): its size in pixels and background colour (#rrggbb); a video when absent. */
-  image?: { width: number; height: number; background: string };
+  image?: {
+    width: number;
+    height: number;
+    background: string;
+    /** Guides in picture pixels: up-and-down lines at `x`, across lines at `y` (View > Guides). */
+    guides?: { x: number[]; y: number[] };
+  };
   /** The name the user gave it (right-click a project → Rename); its first file's name when absent. */
   name?: string;
   /** Image editor: layer groups (`Track.group`). */

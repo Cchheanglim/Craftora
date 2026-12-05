@@ -276,7 +276,7 @@
 .layers-panel__clip-arrow {
   flex: none;
   margin-left: 4px;
-  color: var(--text-dim);
+  color: var(--text-3);
 }
 
 .layers-panel__row.is-clip-base .layers-panel__name {
