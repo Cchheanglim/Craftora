@@ -272,6 +272,18 @@
   margin-left: 16px;
 }
 
+/* A clipping mask: the clipped layer set in behind an arrow down to its base, whose name is underlined. */
+.layers-panel__clip-arrow {
+  flex: none;
+  margin-left: 4px;
+  color: var(--text-dim);
+}
+
+.layers-panel__row.is-clip-base .layers-panel__name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .layers-panel__row[hidden] {
   display: none;
 }

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { applyEdit } from "../project/actions";
-import { BLEND_MODES, layersOf, type BlendMode, type Clip, type Project } from "../project/model";
+import { BLEND_MODES, clipBase, layersOf, type BlendMode, type Clip, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import { ADJUSTMENT_KINDS, type AdjustmentKind } from "../project/adjustments";
 import { SHAPES, colourName, shapeLabel } from "../project/shapes";
@@ -109,6 +109,8 @@ export function LayersPanel({
   onAddAdjustment?: (kind: AdjustmentKind) => void;
 }) {
   const layers = layersOf(project);
+  // The layers others are clipped to (their names are underlined).
+  const clipBases = new Set(layers.map((l) => clipBase(project, l.clip)?.id).filter(Boolean));
   const groups = new Map((project.groups ?? []).map((g) => [g.id, g]));
   const groupLayers = (id: string) => layers.filter((l) => l.track.group === id);
   const headRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -916,7 +918,9 @@ export function LayersPanel({
                 hidden={group?.closed}
                 className={`layers-panel__row${isSelected ? " is-selected" : ""}${group ? " is-grouped" : ""}${
                   track.hidden ? " is-hidden" : ""
-                }${track.locked ? " is-locked" : ""}${isDragging ? " is-dragging" : ""}`}
+                }${track.locked ? " is-locked" : ""}${isDragging ? " is-dragging" : ""}${clipBase(project, clip) ? " is-clipped" : ""}${
+                  clipBases.has(clip.id) ? " is-clip-base" : ""
+                }`}
                 role="button"
                 tabIndex={0}
                 aria-pressed={isSelected}
@@ -957,6 +961,9 @@ export function LayersPanel({
                 >
                   <Icon name={track.hidden ? "eyeOff" : "eye"} size={14} />
                 </button>
+
+                {/* Clipped to the layer under it: set in, with an arrow down to it (its base's name is underlined). */}
+                {clipBase(project, clip) && <Icon name="clipped" size={12} className="layers-panel__clip-arrow" />}
 
                 {/* 40x26 Thumbnail (+ optional Layer mask thumbnail) */}
                 <div className="layers-panel__thumbs">

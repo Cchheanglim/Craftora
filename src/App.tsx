@@ -2874,6 +2874,11 @@ export default function App() {
     }
     // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
     if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
+    if (ctrl && e.altKey && imageMode && key === "g") {
+      e.preventDefault();
+      const clip = commands.find((c) => c.id === "clipmask");
+      return clip && !clip.disabled && clip.run();
+    }
     if (ctrl && imageMode && key === "g") return (e.preventDefault(), e.shiftKey ? ungroupLayers() : groupLayers());
     if (ctrl && imageMode && (key === "]" || key === "[") && selected) {
       e.preventDefault();
@@ -3411,6 +3416,16 @@ export default function App() {
                   ]),
               { id: "group", label: "Group layers", keys: "Ctrl G", icon: "folder", group: picked, run: groupLayers },
               { id: "ungroup", label: "Ungroup layers", keys: "Ctrl Shift G", icon: "folder", group: picked, disabled: !pickedGroup, run: ungroupLayers },
+              // As photo editors: shows only where the layer under it has pixels (one step; Release undoes it).
+              {
+                id: "clipmask",
+                label: selected.clipped ? "Release clipping mask" : "Create clipping mask",
+                keys: "Ctrl Alt G",
+                icon: "clipped",
+                group: picked,
+                disabled: !selected.clipped && !clipBase(project, { ...selected, clipped: true }),
+                run: () => api.edit({ type: "updateClip", clipId: selected.id, patch: { clipped: selected.clipped ? undefined : true } }),
+              },
               // Into the layer under it, which keeps its name (as photo editors do).
               { id: "mergedown", label: "Merge down", detail: "into the layer under it", keys: "Ctrl E", icon: "chevronDown", group: picked, disabled: !mergeBelow || !inDesktopApp, run: () => mergeBelow && runMerge([selected.id, mergeBelow.clip.id], layerName(mergeBelow.clip, project)) },
               { id: "up", label: "Move layer up", keys: "Ctrl ]", icon: "chevronUp", group: picked, run: () => moveLayer(-1) },
@@ -3523,6 +3538,7 @@ export default function App() {
                 { id: "maskoutside", label: "Hide selection", disabled: !selection || !selected, run: () => selected && void addLayerMask(selected, "outside") },
               ],
             },
+            menuItem("clipmask", selected?.clipped ? "Release clipping mask" : "Create clipping mask"),
             menuItem("up", "Bring forward"),
             menuItem("down", "Send backward"),
             "sep",
