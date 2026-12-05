@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { rulerStep } from "../lib/guides";
 
 /** Where the picture is in the work area, in screen pixels, and the work area's size. */
@@ -9,6 +9,12 @@ export interface StageBox {
   height: number;
   areaW: number;
   areaH: number;
+}
+
+/** Guides in picture pixels: up-and-down lines at `x`, across lines at `y`. */
+export interface GuideLines {
+  x: number[];
+  y: number[];
 }
 
 export const RULER = 18;
@@ -60,19 +66,96 @@ function drawRuler(canvas: HTMLCanvasElement, across: boolean, box: StageBox, pi
   ctx.stroke();
 }
 
-/** Photo editors' rulers along the work area's top and left, in picture pixels. */
-export function Rulers({ box, pictureW }: { box: StageBox; pictureW: number }) {
+/** A guide being dragged: out of a ruler (`index` null) or one already there. */
+interface Dragging {
+  axis: "x" | "y";
+  index: number | null;
+  /** Where it is now, in picture pixels; null while it's over its ruler (let go there, it's deleted). */
+  at: number | null;
+}
+
+/**
+ * Photo editors' rulers along the work area's top and left, in picture pixels, and the guides over the picture: drag
+ * one out of a ruler, move it with the Move tool, drag it back onto the ruler to delete it. Each drag is one change.
+ */
+export function Rulers({
+  box,
+  picture,
+  rulers,
+  guides,
+  showGuides,
+  movable,
+  onGuides,
+}: {
+  box: StageBox;
+  picture: { width: number; height: number };
+  rulers: boolean;
+  guides: GuideLines;
+  showGuides: boolean;
+  /** The Move tool is on and the guides aren't locked. */
+  movable: boolean;
+  onGuides: (guides: GuideLines) => void;
+}) {
   const top = useRef<HTMLCanvasElement>(null);
   const left = useRef<HTMLCanvasElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<Dragging | null>(null);
   useLayoutEffect(() => {
-    if (top.current) drawRuler(top.current, true, box, pictureW);
-    if (left.current) drawRuler(left.current, false, box, pictureW);
-  }, [box, pictureW]);
+    if (top.current) drawRuler(top.current, true, box, picture.width);
+    if (left.current) drawRuler(left.current, false, box, picture.width);
+  }, [box, picture.width, rulers]);
+
+  const k = box.width / Math.max(picture.width, 1);
+  const screen = (axis: "x" | "y", v: number) => (axis === "x" ? box.left : box.top) + v * k;
+  // The pointer in picture pixels, or null over the guide's own ruler or outside the work area.
+  const valueAt = (axis: "x" | "y", e: ReactPointerEvent) => {
+    const r = root.current!.getBoundingClientRect();
+    const [px, py] = [e.clientX - r.left, e.clientY - r.top];
+    if (px < 0 || py < 0 || px > r.width || py > r.height) return null;
+    if (rulers && (axis === "x" ? px : py) < RULER) return null;
+    return Math.round(((axis === "x" ? px - box.left : py - box.top) / k) * 10) / 10;
+  };
+  const begin = (axis: "x" | "y", index: number | null) => (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ axis, index, at: index === null ? null : guides[axis][index] });
+  };
+  const move = (e: ReactPointerEvent) => drag && setDrag({ ...drag, at: valueAt(drag.axis, e) });
+  const end = () => {
+    if (!drag) return;
+    const lines = guides[drag.axis].filter((_, i) => i !== drag.index);
+    if (drag.at !== null) lines.push(drag.at);
+    if (drag.index !== null || drag.at !== null) onGuides({ ...guides, [drag.axis]: lines });
+    setDrag(null);
+  };
+  const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: () => setDrag(null) };
+
+  const line = (axis: "x" | "y", v: number, index: number | null) => (
+    <span
+      key={`${axis}-${index ?? "new"}`}
+      className={`image-ws__guide is-${axis}${movable ? " is-movable" : ""}`}
+      style={axis === "x" ? { left: screen("x", v) } : { top: screen("y", v) }}
+      onPointerDown={movable && index !== null ? begin(axis, index) : undefined}
+      {...handlers}
+    />
+  );
   return (
-    <div className="image-ws__rulers" aria-hidden="true">
-      <canvas ref={top} className="image-ws__ruler is-top" style={{ width: box.areaW, height: RULER }} />
-      <canvas ref={left} className="image-ws__ruler is-left" style={{ width: RULER, height: box.areaH }} />
-      <span className="image-ws__ruler-corner" />
+    <div ref={root} className="image-ws__rulers">
+      {showGuides &&
+        (["x", "y"] as const).flatMap((axis) =>
+          guides[axis].map((v, i) => (drag?.axis === axis && drag.index === i ? null : line(axis, v, i))),
+        )}
+      {drag && drag.at !== null && line(drag.axis, drag.at, drag.index)}
+      {rulers && (
+        <>
+          {/* The top ruler gives across guides, the left one up-and-down ones. */}
+          <canvas ref={top} className="image-ws__ruler is-top" style={{ width: box.areaW, height: RULER }} onPointerDown={begin("y", null)} {...handlers} />
+          <canvas ref={left} className="image-ws__ruler is-left" style={{ width: RULER, height: box.areaH }} onPointerDown={begin("x", null)} {...handlers} />
+          <span className="image-ws__ruler-corner" />
+        </>
+      )}
     </div>
   );
 }

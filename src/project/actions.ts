@@ -842,10 +842,19 @@ function edit(p: Project, action: EditAction): Project {
 
     case "setImage": {
       if (!p.image) return p;
-      const { width, height, background } = { ...p.image, ...action.patch };
+      const { width, height, background, guides } = { ...p.image, ...action.patch };
       const side = (v: number) => clamp(Math.round(v) || 16, 16, MAX_IMAGE_SIDE);
-      // "" = see-through (a checkerboard on screen, nothing under the layers in a PNG).
-      return { ...p, image: { width: side(width), height: side(height), background: background === "" || /^#[0-9a-f]{6}$/i.test(background) ? background : p.image.background } };
+      const lines = guides && { x: guides.x.filter(Number.isFinite), y: guides.y.filter(Number.isFinite) };
+      return {
+        ...p,
+        image: {
+          width: side(width),
+          height: side(height),
+          // "" = see-through (a checkerboard on screen, nothing under the layers in a PNG).
+          background: background === "" || /^#[0-9a-f]{6}$/i.test(background) ? background : p.image.background,
+          ...(lines && (lines.x.length || lines.y.length) && { guides: lines }),
+        },
+      };
     }
 
     case "moveTrack": {
