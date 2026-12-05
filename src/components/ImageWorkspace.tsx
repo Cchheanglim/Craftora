@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
-import { Rulers, type StageBox } from "./Rulers";
+import { Rulers, type GuideLines, type StageBox } from "./Rulers";
 import { Select } from "./Select";
 import "./ImageWorkspace.css";
 
@@ -217,8 +217,10 @@ export function ImageWorkspace(props: {
   colours?: ReactNode;
   /** View > Rulers. */
   rulers?: boolean;
+  /** The picture's guides, View > Guides, whether they can be moved, and a drag's result (one change). */
+  guides?: { lines: GuideLines; show: boolean; locked: boolean; onChange: (lines: GuideLines) => void };
 }) {
-  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers } = props;
+  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers, guides } = props;
 
   const [panelsVisible, setPanelsVisible] = useState(true);
   const [spaceDown, setSpaceDown] = useState(false);
@@ -426,7 +428,17 @@ export function ImageWorkspace(props: {
         >
           {canvas}
         </div>
-        {rulers && stageBox && <Rulers box={stageBox} pictureW={doc.width} />}
+        {stageBox && (rulers || guides?.show) && (
+          <Rulers
+            box={stageBox}
+            picture={doc}
+            rulers={Boolean(rulers)}
+            guides={guides?.lines ?? { x: [], y: [] }}
+            showGuides={Boolean(guides?.show)}
+            movable={activeTool === "move" && !guides?.locked}
+            onGuides={(lines) => guides?.onChange(lines)}
+          />
+        )}
       </main>
       <footer className="image-ws__status mono">
         <span>

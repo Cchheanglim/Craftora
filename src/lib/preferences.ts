@@ -1,7 +1,7 @@
 import type { SpeechModelId } from "./engine";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
@@ -19,6 +19,9 @@ const DEFAULTS: Record<Preference, boolean> = {
   fxFromAnywhere: false,
   // Image editor: View > Rulers (Ctrl+R).
   imageRulers: true,
+  // View > Guides (Ctrl+;) and Lock guides (Ctrl+Alt+;).
+  imageGuides: true,
+  imageGuidesLocked: false,
 };
 
 export function preference(name: Preference): boolean {
