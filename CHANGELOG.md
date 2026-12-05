@@ -34,6 +34,9 @@
 - **Width and height link**: a link button between W and H in a layer's Edit panel. Linked, typing W or H keeps the
   layer's shape (photos and text start linked, shapes free); a photo you unlink can be stretched to any size, and a
   linked shape keeps its shape when you drag a corner (Shift does the opposite).
+- **History panel**: a History tab beside Layers lists every step you took (Move, Rotate, Opacity change, Guides…),
+  the one shown now highlighted and undone ones greyed; click a step to go back or forward to it.
+- **Ctrl+N and Ctrl+O in the Image editor**: Ctrl+N opens the New image window, Ctrl+O opens a photo as a new picture.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 

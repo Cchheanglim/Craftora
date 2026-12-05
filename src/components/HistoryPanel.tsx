@@ -1,5 +1,37 @@
 import { useLayoutEffect, useRef } from "react";
+import { Icon, type IconName } from "./Icon";
 import "./HistoryPanel.css";
+
+/** Each step's icon by its name (project/stepName.ts), as photo editors mark the tool that made it. */
+const ICONS: [RegExp, IconName][] = [
+  [/^Open$/, "image"],
+  [/^Move$/, "pointer"],
+  [/^(Free transform|Canvas size)$/, "fit"],
+  [/^Rotate$/, "rotate"],
+  [/^Crop$/, "crop"],
+  [/^Flip$/, "flip"],
+  [/^(Opacity|Fill|Blending) change$/, "blend"],
+  [/^(Layer style|Effect)$/, "sparkle"],
+  [/text/i, "text"],
+  [/shape/i, "star"],
+  [/^Delete/, "trash"],
+  [/^New layer$/, "plus"],
+  [/adjustment|Adjust|Filter|^New .* layer$/i, "adjustment"],
+  [/mask/i, "clipped"],
+  [/^Paint$/, "brush"],
+  [/^Remove background$/, "scissors"],
+  [/^(Duplicate layer|Paste)$/, "copy"],
+  [/group/i, "folder"],
+  [/^Guides$/, "grid"],
+  [/^Background colour$/, "bucket"],
+  [/^Hide layer$/, "eyeOff"],
+  [/^Show layer$/, "eye"],
+  [/^Lock layer$/, "lock"],
+  [/^Unlock layer$/, "unlock"],
+  [/^(Select|Deselect)$/, "marquee"],
+  [/^Link width/, "link"],
+];
+const iconOf = (name: string): IconName => ICONS.find(([test]) => test.test(name))?.[1] ?? "pencil";
 
 /**
  * The Image editor's History panel, the Layers panel's neighbour tab: every step taken (useProject's names), the one
@@ -43,7 +75,8 @@ export function HistoryPanel({
               aria-current={i === history.at ? "step" : undefined}
               onClick={() => i !== history.at && onStep(i - history.at)}
             >
-              {name || "Change"}
+              <Icon name={iconOf(name)} size={12} />
+              <span>{name || "Change"}</span>
             </button>
           </li>
         ))}
