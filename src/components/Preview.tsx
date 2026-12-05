@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
@@ -153,7 +154,8 @@ type Edge = "n" | "s" | "e" | "w";
 /** A picture-in-picture, shape or text being moved or resized on the preview. */
 interface Gesture {
   clipId: string;
-  mode: "move" | Corner | Edge;
+  /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
+  mode: "move" | "turn" | Corner | Edge;
   originX: number;
   originY: number;
   stage: DOMRect;
@@ -172,6 +174,8 @@ interface Gesture {
   others: { id: string; x: number; y: number; freeX: number; freeY: number }[];
   /** Image editor, View > Snap on: the lines a moved layer snaps to besides the picture's (screen px from its corner). */
   lines?: { x: number[]; y: number[] };
+  /** Turning: the layer's middle on screen, the pointer's direction from it at the start (radians), its angle then. */
+  turn?: { cx: number; cy: number; from: number; angle: number };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -241,6 +245,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const [snapping, setSnapping] = useState(false);
   // Image editor, smart guides: the line a moved layer lined up on, as shares of the stage (none while not snapped).
   const [smartLine, setSmartLine] = useState<{ x?: number; y?: number; px: number } | null>(null);
+  // Image editor: a layer being turned from outside a corner: its angle, shown beside the pointer.
+  const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
   /** Preview files that failed to load (refused by their server, or unplayable). */
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const fail = useCallback((src: string) => setFailed((all) => (all.has(src) ? all : new Set(all).add(src))), []);
@@ -537,6 +543,17 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       g.moved = true;
       api.checkpoint();
     }
+    if (g.mode === "turn" && g.turn) {
+      const { cx, cy, from, angle: start } = g.turn;
+      const turned = start + ((Math.atan2(e.clientY - cy, e.clientX - cx) - from) * 180) / Math.PI;
+      // Shift: 15° steps, as photo editors; kept between -180° and 180° like the Angle slider, to a tenth.
+      const stepped = e.shiftKey ? Math.round(turned / 15) * 15 : turned;
+      const angle = Math.round((((stepped % 360) + 540) % 360) * 10) / 10 - 180;
+      const clip = project.clips.find((c) => c.id === g.clipId);
+      api.editLive({ type: "updateClip", clipId: g.clipId, patch: clip?.mediaId ? { angle } : { rotate: angle } });
+      setTurning({ x: e.clientX, y: e.clientY, angle });
+      return;
+    }
     const { stage, box } = g;
     const left0 = box.left - stage.left;
     const top0 = box.top - stage.top;
@@ -678,10 +695,18 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       y: clip.y,
       others,
       lines: still?.snap && mode === "move" ? snapLines(stage, [clip.id, ...picks]) : undefined,
+      turn:
+        mode === "turn"
+          ? (() => {
+              const [cx, cy] = [elBox.left + elBox.width / 2, elBox.top + elBox.height / 2];
+              return { cx, cy, from: Math.atan2(e.clientY - cy, e.clientX - cx), angle: (clip.mediaId ? clip.angle : clip.rotate) ?? 0 };
+            })()
+          : undefined,
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
     const up = () => {
       setSmartLine(null);
+      setTurning(null);
       if (gestureRef.current) {
         justDragged.current = true;
         window.setTimeout(() => (justDragged.current = false), 100);
@@ -731,10 +756,17 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     onItemMenu?.(clip.id, e.clientX, e.clientY);
   };
 
-  const handles = (clip: Clip) =>
-    (isText(clip) ? ["nw", "ne", "sw", "se"] : ["nw", "ne", "sw", "se", "n", "s", "e", "w"]).map((corner) => (
+  const handles = (clip: Clip) => [
+    // Image editor: just outside each corner, a drag turns the layer (Shift: 15° steps).
+    ...(still
+      ? ["nw", "ne", "sw", "se"].map((corner) => (
+          <span key={`turn-${corner}`} className={`preview__turn is-${corner}`} onPointerDown={beginGesture(clip, "turn")} onContextMenu={openItemMenu(clip)} aria-hidden="true" />
+        ))
+      : []),
+    ...(isText(clip) ? ["nw", "ne", "sw", "se"] : ["nw", "ne", "sw", "se", "n", "s", "e", "w"]).map((corner) => (
       <span key={corner} className={`preview__handle is-${corner}`} onPointerDown={beginGesture(clip, corner as Corner | Edge)} onContextMenu={openItemMenu(clip)} aria-hidden="true" />
-    ));
+    )),
+  ];
 
   return (
     <section className={fullscreen ? (idle ? "preview is-fullscreen is-idle" : "preview is-fullscreen") : "preview"} aria-label="Preview">
@@ -817,6 +849,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
           {/* Smart guides: what the moved layer lined up on, one screen pixel wide whatever the zoom. */}
           {smartLine?.x !== undefined && <span className="preview__smart is-x" style={{ left: `${smartLine.x * 100}%`, width: smartLine.px }} aria-hidden="true" />}
           {smartLine?.y !== undefined && <span className="preview__smart is-y" style={{ top: `${smartLine.y * 100}%`, height: smartLine.px }} aria-hidden="true" />}
+          {/* The angle while turning, beside the pointer (on the page itself: the zoomed stage would scale it). */}
+          {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div
             className="preview__pictures"
             style={viewingMaskClip ? undefined : { filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
