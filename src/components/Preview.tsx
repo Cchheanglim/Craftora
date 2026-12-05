@@ -540,10 +540,10 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
       // View > Snap off: none; on: the picture's edges and middle, and the guides.
-      const scale = stage.width / (project.image?.width ?? frame.width);
-      const snaps = (lines: number[] | undefined, free: number, size: number) => (still?.snap === null ? [] : snapTargets(free, size, lines ?? [], scale));
+      const [scaleX, scaleY] = [stage.width / (project.image?.width ?? frame.width), stage.height / (project.image?.height ?? frame.height)];
+      const snaps = (lines: number[] | undefined, free: number, size: number, scale: number) => (still?.snap === null ? [] : snapTargets(free, size, lines ?? [], scale));
       const to = still
-        ? { x: placeFree(left0 + dx, freeX, g.x, snaps(still.snap?.x, freeX, box.width)), y: placeFree(top0 + dy, freeY, g.y, snaps(still.snap?.y, freeY, box.height)) }
+        ? { x: placeFree(left0 + dx, freeX, g.x, snaps(still.snap?.x, freeX, box.width, scaleX)), y: placeFree(top0 + dy, freeY, g.y, snaps(still.snap?.y, freeY, box.height, scaleY)) }
         : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
       change(to);
       // The other picked layers go as far as it went (snapped), keeping their places to it.

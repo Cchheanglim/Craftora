@@ -20,3 +20,10 @@ export function rulerStep(screenPerPixel: number, minGap = 56): { major: number;
 export function snapTargets(free: number, size: number, lines: number[], scale: number): number[] {
   return [0, free / 2, free, ...lines.flatMap((g) => [g * scale, g * scale - size / 2, g * scale - size])];
 }
+
+/** View > Grid: a line every `every` picture pixels, split into `parts` by fainter ones. */
+export const GRID = { every: 100, parts: 4 };
+
+/** The grid's lines along a side `size` picture pixels long, every `step` pixels from 0 (the snapping places). */
+export const gridLines = (size: number, step = GRID.every / GRID.parts) =>
+  Array.from({ length: Math.floor(size / step) + 1 }, (_, i) => i * step);

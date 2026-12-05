@@ -217,10 +217,12 @@ export function ImageWorkspace(props: {
   colours?: ReactNode;
   /** View > Rulers. */
   rulers?: boolean;
+  /** View > Grid. */
+  grid?: boolean;
   /** The picture's guides, View > Guides, whether they can be moved, and a drag's result (one change). */
   guides?: { lines: GuideLines; show: boolean; locked: boolean; onChange: (lines: GuideLines) => void };
 }) {
-  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers, guides } = props;
+  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers, grid, guides } = props;
 
   const [panelsVisible, setPanelsVisible] = useState(true);
   const [spaceDown, setSpaceDown] = useState(false);
@@ -428,11 +430,12 @@ export function ImageWorkspace(props: {
         >
           {canvas}
         </div>
-        {stageBox && (rulers || guides?.show) && (
+        {stageBox && (rulers || grid || guides?.show) && (
           <Rulers
             box={stageBox}
             picture={doc}
             rulers={Boolean(rulers)}
+            grid={Boolean(grid)}
             guides={guides?.lines ?? { x: [], y: [] }}
             showGuides={Boolean(guides?.show)}
             movable={activeTool === "move" && !guides?.locked}

@@ -346,6 +346,14 @@
   cursor: grabbing;
 }
 
+/* View > Grid, under the guides. */
+.image-ws__grid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 /* Guides: a 1px line across the whole work area, grabbed a few px either side of it with the Move tool. */
 .image-ws__guide {
   position: absolute;

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { rulerStep } from "../lib/guides";
+import { GRID, rulerStep } from "../lib/guides";
 
 /** Where the picture is in the work area, in screen pixels, and the work area's size. */
 export interface StageBox {
@@ -66,6 +66,41 @@ function drawRuler(canvas: HTMLCanvasElement, across: boolean, box: StageBox, pi
   ctx.stroke();
 }
 
+/** The grid over the picture's part of the work area: lines every GRID.every picture pixels, fainter ones between. */
+function drawGrid(canvas: HTMLCanvasElement, box: StageBox, picture: { width: number; height: number }) {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(box.areaW * dpr);
+  canvas.height = Math.round(box.areaH * dpr);
+  const ctx = canvas.getContext("2d")!;
+  const k = box.width / Math.max(picture.width, 1);
+  const [x0, y0] = [Math.max(0, box.left), Math.max(0, box.top)];
+  const [x1, y1] = [Math.min(box.areaW, box.left + box.width), Math.min(box.areaH, box.top + box.height)];
+  const minor = GRID.every / GRID.parts;
+  ctx.lineWidth = 1;
+  for (const strong of [false, true]) {
+    const step = strong ? GRID.every : minor;
+    // The fainter lines only while they're far enough apart to see.
+    if (!strong && step * k < 6) continue;
+    ctx.strokeStyle = strong ? "rgb(128 128 128 / 0.85)" : "rgb(128 128 128 / 0.45)";
+    ctx.beginPath();
+    for (let v = 0; v <= picture.width; v += step) {
+      const x = box.left + v * k;
+      if (x < x0 - 1 || x > x1 + 1 || (!strong && v % GRID.every === 0)) continue;
+      const at = Math.round(x * dpr) + 0.5;
+      ctx.moveTo(at, y0 * dpr);
+      ctx.lineTo(at, y1 * dpr);
+    }
+    for (let v = 0; v <= picture.height; v += step) {
+      const y = box.top + v * k;
+      if (y < y0 - 1 || y > y1 + 1 || (!strong && v % GRID.every === 0)) continue;
+      const at = Math.round(y * dpr) + 0.5;
+      ctx.moveTo(x0 * dpr, at);
+      ctx.lineTo(x1 * dpr, at);
+    }
+    ctx.stroke();
+  }
+}
+
 /** A guide being dragged: out of a ruler (`index` null) or one already there. */
 interface Dragging {
   axis: "x" | "y";
@@ -82,6 +117,7 @@ export function Rulers({
   box,
   picture,
   rulers,
+  grid,
   guides,
   showGuides,
   movable,
@@ -90,6 +126,8 @@ export function Rulers({
   box: StageBox;
   picture: { width: number; height: number };
   rulers: boolean;
+  /** View > Grid. */
+  grid: boolean;
   guides: GuideLines;
   showGuides: boolean;
   /** The Move tool is on and the guides aren't locked. */
@@ -99,11 +137,13 @@ export function Rulers({
   const top = useRef<HTMLCanvasElement>(null);
   const left = useRef<HTMLCanvasElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLCanvasElement>(null);
   const [drag, setDrag] = useState<Dragging | null>(null);
   useLayoutEffect(() => {
     if (top.current) drawRuler(top.current, true, box, picture.width);
     if (left.current) drawRuler(left.current, false, box, picture.width);
-  }, [box, picture.width, rulers]);
+    if (gridRef.current) drawGrid(gridRef.current, box, picture);
+  }, [box, picture.width, picture.height, rulers, grid]);
 
   const k = box.width / Math.max(picture.width, 1);
   const screen = (axis: "x" | "y", v: number) => (axis === "x" ? box.left : box.top) + v * k;
@@ -144,6 +184,7 @@ export function Rulers({
   );
   return (
     <div ref={root} className="image-ws__rulers">
+      {grid && <canvas ref={gridRef} className="image-ws__grid" style={{ width: box.areaW, height: box.areaH }} aria-hidden="true" />}
       {showGuides &&
         (["x", "y"] as const).flatMap((axis) => guides[axis].map((v, i) => line(axis, drag?.axis === axis && drag.index === i ? drag.at : v, i)))}
       {drag && drag.index === null && drag.at !== null && line(drag.axis, drag.at, null)}

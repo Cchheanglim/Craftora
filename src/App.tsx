@@ -88,6 +88,7 @@ import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
 import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference } from "./lib/preferences";
+import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch } from "./project/actions";
@@ -588,6 +589,8 @@ export default function App() {
   const toggleGuidesLocked = () => setGuidesLocked((on) => (setPreference("imageGuidesLocked", !on), !on));
   const [snap, setSnap] = useState(() => preference("imageSnap"));
   const toggleSnap = () => setSnap((on) => (setPreference("imageSnap", !on), !on));
+  const [grid, setGrid] = useState(() => preference("imageGrid"));
+  const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -2887,6 +2890,7 @@ export default function App() {
     // Ctrl+R: the rulers, as photo editors (the page would reload otherwise).
     if (ctrl && imageMode && key === "r") return (e.preventDefault(), toggleRulers());
     // Ctrl+; shows or hides the guides, Ctrl+Alt+; locks them.
+    if (ctrl && imageMode && key === "'") return (e.preventDefault(), toggleGrid());
     // (Ctrl+Shift+; snaps; with Shift the key may arrive as ":".)
     if (ctrl && imageMode && (key === ";" || key === ":")) return (e.preventDefault(), e.shiftKey ? toggleSnap() : e.altKey ? toggleGuidesLocked() : toggleGuides());
     if (ctrl && e.altKey && imageMode && key === "g") {
@@ -3288,7 +3292,16 @@ export default function App() {
       frame={project.image ? { id: "image", label: "", ...project.image } : frameOf(effective)}
       still={
         imageMode && project.image
-          ? { background: project.image.background, snap: snap ? (showGuides && project.image.guides) || { x: [], y: [] } : null }
+          ? {
+              background: project.image.background,
+              // View > Snap: the guides that show, and the grid's lines while it shows.
+              snap: snap
+                ? {
+                    x: [...((showGuides && project.image.guides?.x) || []), ...(grid ? gridLines(project.image.width) : [])],
+                    y: [...((showGuides && project.image.guides?.y) || []), ...(grid ? gridLines(project.image.height) : [])],
+                  }
+                : null,
+            }
           : undefined
       }
       maskView={imageMode ? maskView : null}
@@ -3614,6 +3627,7 @@ export default function App() {
             { id: "z200", label: "200%", run: () => imageView.zoomTo(200) },
             "sep",
             { id: "rulers", label: "Rulers", keys: "Ctrl+R", checked: rulers, run: toggleRulers },
+            { id: "grid", label: "Grid", keys: "Ctrl+'", checked: grid, run: toggleGrid },
             { id: "guides", label: "Guides", keys: "Ctrl+;", checked: showGuides, run: toggleGuides },
             { id: "lockguides", label: "Lock guides", keys: "Ctrl+Alt+;", checked: guidesLocked, run: toggleGuidesLocked },
             { id: "snap", label: "Snap", keys: "Ctrl+Shift+;", checked: snap, run: toggleSnap },
@@ -4212,6 +4226,7 @@ export default function App() {
             flyout={imageTool !== "move" && imageTool !== "hand" && imageTool !== "text" && !paintTool && !selectTool ? mediaPanel(imageTool as MediaTab) : null}
             colours={<ColourSquares colours={paintColours} onChange={changeColours} />}
             rulers={rulers}
+            grid={grid}
             guides={{
               lines: project.image?.guides ?? { x: [], y: [] },
               show: showGuides,
