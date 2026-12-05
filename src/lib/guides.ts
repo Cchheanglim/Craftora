@@ -13,13 +13,30 @@ export function rulerStep(screenPerPixel: number, minGap = 56): { major: number;
   return { major, minor };
 }
 
-/**
- * Where a box `size` screen pixels long can sit along an axis to snap: the picture's edges and middle, and its left
- * (top) edge, middle or right (bottom) edge on each guide (`lines` in picture pixels, `scale` screen px per pixel).
- */
-export function snapTargets(free: number, size: number, lines: number[], scale: number): number[] {
-  return [0, free / 2, free, ...lines.flatMap((g) => [g * scale, g * scale - size / 2, g * scale - size])];
+/** A place a dragged box can snap to along an axis: its start `at` there, lined up on the line at `line`. */
+export interface Snap {
+  at: number;
+  line: number;
 }
+
+/**
+ * Where a box `size` screen pixels long can sit along an axis to snap (screen pixels from the picture's start, `free`
+ * = picture length - size): its edges and middle on the picture's, and its start, middle or end on each of `lines`
+ * (guides, other layers' edges and middles).
+ */
+export function snapTargets(free: number, size: number, lines: number[]): Snap[] {
+  const length = free + size;
+  return [
+    { at: 0, line: 0 },
+    { at: free / 2, line: length / 2 },
+    { at: free, line: length },
+    ...lines.flatMap((line) => [line, line - size / 2, line - size].map((at) => ({ at, line }))),
+  ];
+}
+
+/** The snap nearest to `offset` within `reach`, if any. */
+export const nearestSnap = (offset: number, snaps: Snap[], reach: number): Snap | undefined =>
+  snaps.filter((s) => Math.abs(offset - s.at) < reach).sort((a, b) => Math.abs(offset - a.at) - Math.abs(offset - b.at))[0];
 
 /** View > Grid: a line every `every` picture pixels, split into `parts` by fainter ones. */
 export const GRID = { every: 100, parts: 4 };

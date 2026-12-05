@@ -15,7 +15,7 @@ import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
-import { snapTargets } from "../lib/guides";
+import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { Icon } from "./Icon";
@@ -77,8 +77,9 @@ interface PreviewProps {
   /** Remove a colour → Pick: the next click on this clip's picture gives its colour (#rrggbb); Escape or a click beside it cancels. */
   picking?: { clipId: string; onPicked: (color: string) => void; onCancel: (unreadable?: boolean) => void };
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
-   * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off. */
-  still?: { background: string; snap?: { x: number[]; y: number[] } | null };
+   * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
+   * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
+  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean };
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
   painting?: Painting;
   /** The Image editor: clip id whose mask is shown alone over a black stage. */
@@ -169,6 +170,8 @@ interface Gesture {
   y: number;
   /** Image editor: the other picked layers, moved as far (where they were and their free space, px). */
   others: { id: string; x: number; y: number; freeX: number; freeY: number }[];
+  /** Image editor, View > Snap on: the lines a moved layer snaps to besides the picture's (screen px from its corner). */
+  lines?: { x: number[]; y: number[] };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -184,11 +187,11 @@ function placeAlong(offset: number, free: number): number {
  * The Image editor's `placeAlong`: past the edges too, and a layer bigger than the picture moves as well (its share
  * of the free space, which is then negative). `old` stays when the layer is exactly as big as the picture.
  */
-function placeFree(offset: number, free: number, old: number, snaps: number[] = [0, free / 2, free]): number {
-  if (Math.abs(free) < 1) return old;
-  // The nearest snap within reach.
-  const near = snaps.filter((t) => Math.abs(offset - t) < SNAP_PX).sort((a, b) => Math.abs(offset - a) - Math.abs(offset - b))[0];
-  return (near ?? offset) / free;
+function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { share: number; line?: number } {
+  if (Math.abs(free) < 1) return { share: old };
+  // The nearest snap within reach (lib/guides.ts), and the line it lined up on.
+  const near = nearestSnap(offset, snaps, SNAP_PX);
+  return { share: (near?.at ?? offset) / free, line: near?.line };
 }
 
 
@@ -236,6 +239,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   );
   const [fullscreen, setFullscreen] = useState(false);
   const [snapping, setSnapping] = useState(false);
+  // Image editor, smart guides: the line a moved layer lined up on, as shares of the stage (none while not snapped).
+  const [smartLine, setSmartLine] = useState<{ x?: number; y?: number; px: number } | null>(null);
   /** Preview files that failed to load (refused by their server, or unplayable). */
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const fail = useCallback((src: string) => setFailed((all) => (all.has(src) ? all : new Set(all).add(src))), []);
@@ -540,11 +545,16 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
       // View > Snap off: none; on: the picture's edges and middle, and the guides.
-      const [scaleX, scaleY] = [stage.width / (project.image?.width ?? frame.width), stage.height / (project.image?.height ?? frame.height)];
-      const snaps = (lines: number[] | undefined, free: number, size: number, scale: number) => (still?.snap === null ? [] : snapTargets(free, size, lines ?? [], scale));
-      const to = still
-        ? { x: placeFree(left0 + dx, freeX, g.x, snaps(still.snap?.x, freeX, box.width, scaleX)), y: placeFree(top0 + dy, freeY, g.y, snaps(still.snap?.y, freeY, box.height, scaleY)) }
-        : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
+      // View > Snap off: none; on: the picture's edges and middle, the guides and (smart guides) the other layers.
+      const sx = placeFree(left0 + dx, freeX, g.x, g.lines ? snapTargets(freeX, box.width, g.lines.x) : []);
+      const sy = placeFree(top0 + dy, freeY, g.y, g.lines ? snapTargets(freeY, box.height, g.lines.y) : []);
+      const to = still ? { x: sx.share, y: sy.share } : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
+      if (still?.smart) {
+        // `px`: one screen pixel in the stage's own pixels (the work area shows it zoomed).
+        const px = (stageRef.current?.offsetWidth ?? stage.width) / stage.width;
+        const line = { x: sx.line === undefined ? undefined : sx.line / stage.width, y: sy.line === undefined ? undefined : sy.line / stage.height, px };
+        setSmartLine((old) => (old?.x === line.x && old?.y === line.y ? old : line.x === undefined && line.y === undefined ? null : line));
+      }
       change(to);
       // The other picked layers go as far as it went (snapped), keeping their places to it.
       const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
@@ -590,6 +600,24 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     const left = fromLeft ? left0 + box.width - width : left0;
     const top = fromTop ? top0 + box.height - height : top0;
     change({ size, x: free(stage.width, width, left), y: free(stage.height, height, top) });
+  };
+
+  /**
+   * The lines a moved layer snaps to besides the picture's edges and middle, in screen px from the stage's corner: the
+   * guides, and with smart guides each other shown layer's edges and middle (`skip`: the ones moving).
+   */
+  const snapLines = (stage: DOMRect, skip: string[]) => {
+    const [kx, ky] = [stage.width / (project.image?.width ?? frame.width), stage.height / (project.image?.height ?? frame.height)];
+    const lines = { x: (still?.snap?.x ?? []).map((v) => v * kx), y: (still?.snap?.y ?? []).map((v) => v * ky) };
+    if (!still?.smart || !stageRef.current) return lines;
+    for (const el of stageRef.current.querySelectorAll<HTMLElement>("[data-clip]")) {
+      if (skip.includes(el.dataset.clip ?? "") || getComputedStyle(el).visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      lines.x.push(r.left - stage.left, r.left + r.width / 2 - stage.left, r.right - stage.left);
+      lines.y.push(r.top - stage.top, r.top + r.height / 2 - stage.top, r.bottom - stage.top);
+    }
+    return lines;
   };
 
   const beginGesture = (pressed: Clip, mode: Gesture["mode"]) => (e: ReactPointerEvent<HTMLElement>) => {
@@ -649,9 +677,11 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       x: clip.x,
       y: clip.y,
       others,
+      lines: still?.snap && mode === "move" ? snapLines(stage, [clip.id, ...picks]) : undefined,
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
     const up = () => {
+      setSmartLine(null);
       if (gestureRef.current) {
         justDragged.current = true;
         window.setTimeout(() => (justDragged.current = false), 100);
@@ -784,6 +814,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
           {still && <StyleFilters clips={project.clips} height={stageRef.current?.clientHeight ?? frame.height} />}
           <KeyFilters clips={project.clips} />
           {viewingMaskClip && <div style={{ position: "absolute", inset: 0, background: "#000", zIndex: 99990, pointerEvents: "none" }} aria-hidden="true" />}
+          {/* Smart guides: what the moved layer lined up on, one screen pixel wide whatever the zoom. */}
+          {smartLine?.x !== undefined && <span className="preview__smart is-x" style={{ left: `${smartLine.x * 100}%`, width: smartLine.px }} aria-hidden="true" />}
+          {smartLine?.y !== undefined && <span className="preview__smart is-y" style={{ top: `${smartLine.y * 100}%`, height: smartLine.px }} aria-hidden="true" />}
           <div
             className="preview__pictures"
             style={viewingMaskClip ? undefined : { filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}

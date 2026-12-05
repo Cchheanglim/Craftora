@@ -27,6 +27,26 @@
 }
 
 /* Image editor adjustment layer: a clear sheet over the picture whose backdrop is the layers under it, filtered. */
+/* Image editor, smart guides: the line a moved layer lined up on (magenta, as photo editors). */
+.preview__smart {
+  position: absolute;
+  z-index: 99992;
+  background: #ff3df2;
+  pointer-events: none;
+}
+
+.preview__smart.is-x {
+  top: 0;
+  bottom: 0;
+  translate: -50% 0;
+}
+
+.preview__smart.is-y {
+  left: 0;
+  right: 0;
+  translate: 0 -50%;
+}
+
 .preview__adjust {
   position: absolute;
   inset: 0;

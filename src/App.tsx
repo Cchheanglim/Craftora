@@ -591,6 +591,8 @@ export default function App() {
   const toggleSnap = () => setSnap((on) => (setPreference("imageSnap", !on), !on));
   const [grid, setGrid] = useState(() => preference("imageGrid"));
   const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
+  const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
+  const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -3301,6 +3303,7 @@ export default function App() {
                     y: [...((showGuides && project.image.guides?.y) || []), ...(grid ? gridLines(project.image.height) : [])],
                   }
                 : null,
+              smart: snap && smartGuides,
             }
           : undefined
       }
@@ -3630,6 +3633,7 @@ export default function App() {
             { id: "grid", label: "Grid", keys: "Ctrl+'", checked: grid, run: toggleGrid },
             { id: "guides", label: "Guides", keys: "Ctrl+;", checked: showGuides, run: toggleGuides },
             { id: "lockguides", label: "Lock guides", keys: "Ctrl+Alt+;", checked: guidesLocked, run: toggleGuidesLocked },
+            { id: "smartguides", label: "Smart guides", checked: smartGuides, run: toggleSmartGuides },
             { id: "snap", label: "Snap", keys: "Ctrl+Shift+;", checked: snap, run: toggleSnap },
             { id: "clearguides", label: "Clear guides", disabled: !project.image?.guides, run: () => api.edit({ type: "setImage", patch: { guides: { x: [], y: [] } } }) },
             "sep",

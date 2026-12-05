@@ -25,7 +25,9 @@
   left of the work area, 0 at the picture's corner, following zoom and scrolling. Drag out of a ruler to add a guide,
   drag a guide with the Move tool to move it, or back onto its ruler to remove it (each one undo step). View > Guides
   (Ctrl+;) shows or hides them, Lock guides (Ctrl+Alt+;) keeps them still, Clear guides removes them all. Guides are
-  saved with the picture and never appear in the saved file.
+  saved with the picture and never appear in the saved file. A dragged layer snaps its edges or middle onto the
+  guides as well as onto the picture's edges and middle; View > Snap (Ctrl+Shift+;) turns snapping off. View > Grid
+  (Ctrl+') shows a line every 100 px with fainter ones every 25 px, and layers snap to it while it shows.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 

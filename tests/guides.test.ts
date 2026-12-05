@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
 import { newImageProject, type Project } from "../src/project/model";
-import { gridLines, rulerStep, snapTargets } from "../src/lib/guides";
+import { gridLines, nearestSnap, rulerStep, snapTargets } from "../src/lib/guides";
 
 test("ruler numbers are 1, 2 or 5 × a power of ten, far enough apart on screen", () => {
   for (const scale of [0.05, 0.1, 0.37, 0.61, 1, 1.375, 2.75, 8, 32]) {
@@ -26,10 +26,14 @@ test("guides stay through other picture changes, go when emptied, and come back 
   expect(applyEdit(p, { type: "setImage", patch: { guides: { x: [], y: [] } } }).image?.guides).toBeUndefined();
 });
 
-test("a dragged layer snaps with its edges or middle on a guide, and to the picture's edges and middle", () => {
-  // Picture 1600 px shown 800 px wide (0.5); the box 200 px wide, so 600 px of free space; a guide at x = 400.
-  expect(snapTargets(600, 200, [400], 0.5)).toEqual([0, 300, 600, 200, 100, 0]);
-  expect(snapTargets(600, 200, [], 0.5)).toEqual([0, 300, 600]);
+test("a dragged layer snaps with its edges or middle on a line, and to the picture's edges and middle", () => {
+  // The picture shown 800 px wide, the box 200 px wide (600 px free); a guide 200 px in.
+  const snaps = snapTargets(600, 200, [200]);
+  expect(snaps.map((s) => s.at)).toEqual([0, 300, 600, 200, 100, 0]);
+  expect(snaps.map((s) => s.line)).toEqual([0, 400, 800, 200, 200, 200]);
+  // Its middle 4 px past the guide: the middle-on-guide snap (at 100), not its start 96 px away.
+  expect(nearestSnap(104, snaps, 6)).toEqual({ at: 100, line: 200 });
+  expect(nearestSnap(150, snaps, 6)).toBeUndefined();
 });
 
 test("the grid's snapping lines run every 25 px from 0 to the picture's edge", () => {
