@@ -108,6 +108,13 @@ const paths = {
   chevronUp: <path d="m6 15 6-6 6 6" />,
   chevronLeft: <path d="m15 6-6 6 6 6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
+  /** A clipped layer's arrow down to its base (Layers panel). */
+  clipped: (
+    <>
+      <path d="m10 15 5 5 5-5" />
+      <path d="M4 4h7a4 4 0 0 1 4 4v12" />
+    </>
+  ),
   terminal: <path d="m4 17 6-6-6-6M12 19h8" />,
   // A video camera: the film-strip drawing read as a window grid at 13 px.
   film: (

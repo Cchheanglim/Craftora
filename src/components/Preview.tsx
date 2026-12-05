@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { Frame } from "../types";
-import { isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { clipBase, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -15,6 +15,7 @@ import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
+import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -402,6 +403,14 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   // Adjustment layers: each changes what's under it in the stack (`backdrop-filter`), as compose.ts does on the canvas.
   const adjustments = still ? project.clips.filter((c) => isAdjustment(c) && active(c) && !trackHidden(c)).sort(byLayer) : [];
   const stack = still ? new Map([...pictures, ...overlays, ...adjustments].sort(byLayer).map((c, i) => [c.id, i + 1])) : undefined;
+  // Clipping masks: each clipped layer's base, and each base's pixels drawn for the masks (lib/clipMask.tsx).
+  const clipBases = new Map(still ? project.clips.flatMap((c) => (clipBase(project, c) ? [[c.id, clipBase(project, c)!] as const] : [])) : []);
+  const clipAlphas = useClipAlphas(project, [...new Map([...clipBases.values()].map((b) => [b.id, b])).values()]);
+  const [picW, picH] = [project.image?.width ?? frame.width, project.image?.height ?? frame.height];
+  const clipTo = (clip: Clip) => {
+    const base = clipBases.get(clip.id);
+    return base && { id: `clip-${clip.id}`, alpha: clipAlphas.get(base.id), W: picW, H: picH };
+  };
   // Filter and effect blocks showing now change the pictures (not text), lowest track first.
   const blocks = blocksStyle(
     project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer),
@@ -800,6 +809,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
+                clipTo={clipTo(clip)}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
                 handles={isSelected ? handles(clip) : null}
@@ -924,6 +934,21 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             );
           })}
           {adjustments.length > 0 && <AdjustmentFilters clips={adjustments} />}
+          {/* Clipped text, shapes and adjustment layers (a clipped photo's mask is its PictureLayer's own). */}
+          {clipBases.size > 0 && (
+            <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+              {project.clips
+                .filter((c) => clipBases.has(c.id) && !showsPicture(project, c))
+                .map((c) => {
+                  const k = (stageRef.current?.clientWidth ?? frame.width) / picW;
+                  // Text: in its letters' box (the span its mask is on), turned with it; the others cover the stage.
+                  const place = isText(c) ? layerPlace(c, picW, picH, 1) : undefined;
+                  const local = place && boxFrame(place.left * k, place.top * k, place.width * k, place.height * k, place.angle);
+                  const to = clipTo(c)!;
+                  return <ClipMask key={c.id} id={to.id} alpha={to.alpha} W={picW} H={picH} k={k} local={local} />;
+                })}
+            </svg>
+          )}
           {adjustments.map((clip) =>
             viewingMaskClip?.id === clip.id ? (
               <img key={clip.id} src={clip.mask} alt="" className="preview__adjust" style={{ zIndex: 99991 }} draggable={false} />
@@ -937,7 +962,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   backdropFilter: `url(#adj-${clip.id})`,
                   // Its blend mode is inside the filter (adjustmentFilter).
                   opacity: (clip.opacity ?? 1) * (clip.fillOpacity ?? 1),
-                  ...maskStyle(clip),
+                  ...(clipBases.has(clip.id) ? clipMaskStyle(`clip-${clip.id}`, maskStyle(clip)) : maskStyle(clip)),
                 }}
               />
             ),
@@ -971,6 +996,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   selected={isSelected || picks.includes(clip.id)}
                   still={Boolean(still)}
                   viewingMask={viewingMask}
+                  clipId={clipBases.has(clip.id) ? `clip-${clip.id}` : undefined}
                   onPointerDown={beginGesture(clip, "move")}
                   onContextMenu={openItemMenu(clip)}
                   handles={isSelected ? handles(clip) : null}
@@ -983,6 +1009,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             const shadows = still ? textShadowFilter(clip) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
+            const clipped = clipBases.has(clip.id) && !viewingMask;
             return (
               <div
                 key={clip.id}
@@ -1000,7 +1027,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   // The Image editor's layer blend mode (lib/compose.ts draws the same with globalCompositeOperation).
                   mixBlendMode: viewingMask ? undefined : clip.blend,
                   zIndex: viewingMask ? 99991 : stack?.get(clip.id),
-                  filter: viewingMask ? undefined : [styled(clip), m.filter].filter(Boolean).join(" ") || undefined,
+                  pointerEvents: clipped && !isSelected && !picks.includes(clip.id) ? "none" : undefined,
+                  filter: viewingMask ? undefined : [!clipped && styled(clip), m.filter].filter(Boolean).join(" ") || undefined,
                   ...revealStyle(m.reveal),
                   ...textFont(clip),
                   // The Image editor's own (textPicture.ts draws them into the saved picture).
@@ -1012,11 +1040,14 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Softness and glow on the letters only: not the box edge or the selection outline; its mask likewise. */}
-                {shadows || viewingMask || (still && maskOn(clip)) ? (
-                  <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{pose.text}</span>
-                ) : (
-                  pose.text
-                )}
+                {/* Clipped: its style and letters kept where its base has pixels (compose.ts clips the styled layer too). */}
+                <span style={clipped ? { display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) } : { display: "contents" }}>
+                  {shadows || viewingMask || (still && maskOn(clip)) ? (
+                    <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{pose.text}</span>
+                  ) : (
+                    pose.text
+                  )}
+                </span>
                 {viewingMask && clip.mask && (
                   <img
                     src={clip.mask}
@@ -1479,6 +1510,8 @@ interface PictureLayerProps {
   mask?: CSSProperties;
   /** The Image editor: show the mask greyscale alone in place of the layer's pixels. */
   viewingMask?: boolean;
+  /** The Image editor: clipped to its base (lib/clipMask.tsx): its mask's id and the base's pixels on a W × H picture. */
+  clipTo?: { id: string; alpha?: ClipAlpha; W: number; H: number };
   onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
   handles: ReactNode;
@@ -1492,7 +1525,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, poster, mask, viewingMask, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, poster, mask, viewingMask, clipTo, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -1554,6 +1587,10 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
     }),
     [keptW, keptH, left, top],
   );
+  // Clipped: its base's pixels in this box's own pixels (the box placed as `box` does, turned by `rotate` below).
+  const clipped = viewingMask ? undefined : clipTo;
+  const boxHeight = boxWidth / aspect;
+  const clipLocal = boxFrame(clip.x * (stageWidth - boxWidth), clip.y * (stageWidth / stageAspect - boxHeight), boxWidth, boxHeight, clip.angle ?? 0);
 
   return (
     <div
@@ -1565,13 +1602,22 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
         opacity: viewingMask ? 1 : opacity,
         mixBlendMode: viewingMask ? undefined : clip.blend,
         zIndex: viewingMask ? 99991 : z,
-        filter: viewingMask ? undefined : styled(clip),
+        filter: viewingMask || clipped ? undefined : styled(clip),
         rotate: clip.angle ? `${clip.angle}deg` : undefined,
+        // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it).
+        pointerEvents: clipped && !selected ? "none" : undefined,
       }}
       onPointerDown={onPointerDown}
       onContextMenu={onContextMenu}
       onClick={onPointerDown ? (e) => e.stopPropagation() : undefined}
     >
+      {clipped && (
+        <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+          <ClipMask id={clipped.id} alpha={clipped.alpha} W={clipped.W} H={clipped.H} k={stageWidth / clipped.W} local={clipLocal} />
+        </svg>
+      )}
+      {/* Clipped: the style and the pixels kept where the base has pixels (compose.ts clips the styled layer too). */}
+      <div style={clipped ? { position: "absolute", inset: 0, filter: styled(clip), ...clipMaskStyle(clipped.id) } : { display: "contents" }}>
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
       <div style={mask?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...mask } : { display: "contents" }}>
       <div className="preview__crop" style={turned}>
@@ -1623,6 +1669,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
           <span className="preview__bar is-bottom" style={{ height: `${fx.bars * 100}%` }} aria-hidden="true" />
         </>
       )}
+      </div>
       </div>
       {viewingMask && clip.mask && (
         <img
@@ -1710,10 +1757,12 @@ interface ShapeLayerProps {
   still?: boolean;
   /** The Image editor: show the mask greyscale alone over the shape's box. */
   viewingMask?: boolean;
+  /** The Image editor: clipped to its base, this mask's id (lib/clipMask.tsx), over its style too. */
+  clipId?: string;
 }
 
 /** One shape on the stage: a full-frame SVG picture with a hit box over its bounding box. */
-function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, onPointerDown, onContextMenu, handles, z, still, viewingMask }: ShapeLayerProps) {
+function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
   const src = useMemo(
     () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, frame.width, frame.height))}`,
     [clip.shape, clip.color, clip.size, clip.aspect, clip.x, clip.y, clip.opacity, clip.outline, clip.rotate, clip.points, frame.width, frame.height],
@@ -1728,6 +1777,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
     filter: [styled(clip), transFilter].filter(Boolean).join(" ") || undefined,
     transform: transTransform,
     ...revealStyle(reveal),
+    ...(clipId && !viewingMask && clipMaskStyle(clipId)),
   };
   return (
     <>
@@ -1749,6 +1799,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
           height: `${(box.height / frame.height) * 100}%`,
           transform: clip.rotate ? `rotate(${clip.rotate}deg)` : undefined,
           zIndex: viewingMask ? 99991 : z,
+          pointerEvents: clipId && !viewingMask && !selected ? "none" : undefined,
         }}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}
