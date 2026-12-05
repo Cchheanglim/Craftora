@@ -21,6 +21,11 @@
   layer under it has pixels: a photo inside text or a shape, or an adjustment layer that changes just one layer. The
   clipped layer is set in with an arrow in Layers and the layer it shows through is underlined. Moving the layer under
   it moves the window with it, and the saved picture matches the screen. Release clipping mask puts it back.
+- **Rulers and guides in the Image editor**: View > Rulers (Ctrl+R) puts rulers in picture pixels along the top and
+  left of the work area, 0 at the picture's corner, following zoom and scrolling. Drag out of a ruler to add a guide,
+  drag a guide with the Move tool to move it, or back onto its ruler to remove it (each one undo step). View > Guides
+  (Ctrl+;) shows or hides them, Lock guides (Ctrl+Alt+;) keeps them still, Clear guides removes them all. Guides are
+  saved with the picture and never appear in the saved file.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 

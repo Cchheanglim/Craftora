@@ -1,7 +1,7 @@
 import type { SpeechModelId } from "./engine";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
@@ -22,6 +22,8 @@ const DEFAULTS: Record<Preference, boolean> = {
   // View > Guides (Ctrl+;) and Lock guides (Ctrl+Alt+;).
   imageGuides: true,
   imageGuidesLocked: false,
+  // View > Snap (Ctrl+Shift+;): dragged layers snap to the picture's edges and middle and to the guides.
+  imageSnap: true,
 };
 
 export function preference(name: Preference): boolean {

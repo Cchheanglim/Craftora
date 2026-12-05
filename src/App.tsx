@@ -586,6 +586,8 @@ export default function App() {
   const toggleGuides = () => setShowGuides((on) => (setPreference("imageGuides", !on), !on));
   const [guidesLocked, setGuidesLocked] = useState(() => preference("imageGuidesLocked"));
   const toggleGuidesLocked = () => setGuidesLocked((on) => (setPreference("imageGuidesLocked", !on), !on));
+  const [snap, setSnap] = useState(() => preference("imageSnap"));
+  const toggleSnap = () => setSnap((on) => (setPreference("imageSnap", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -2885,7 +2887,8 @@ export default function App() {
     // Ctrl+R: the rulers, as photo editors (the page would reload otherwise).
     if (ctrl && imageMode && key === "r") return (e.preventDefault(), toggleRulers());
     // Ctrl+; shows or hides the guides, Ctrl+Alt+; locks them.
-    if (ctrl && imageMode && key === ";") return (e.preventDefault(), e.altKey ? toggleGuidesLocked() : toggleGuides());
+    // (Ctrl+Shift+; snaps; with Shift the key may arrive as ":".)
+    if (ctrl && imageMode && (key === ";" || key === ":")) return (e.preventDefault(), e.shiftKey ? toggleSnap() : e.altKey ? toggleGuidesLocked() : toggleGuides());
     if (ctrl && e.altKey && imageMode && key === "g") {
       e.preventDefault();
       const clip = commands.find((c) => c.id === "clipmask");
@@ -3283,7 +3286,11 @@ export default function App() {
       // An image is its first moment: arrow keys or an old playhead can't hide its layers.
       playback={imageMode ? { ...playback, time: 0, playing: false } : playback}
       frame={project.image ? { id: "image", label: "", ...project.image } : frameOf(effective)}
-      still={imageMode && project.image ? { background: project.image.background } : undefined}
+      still={
+        imageMode && project.image
+          ? { background: project.image.background, snap: snap ? (showGuides && project.image.guides) || { x: [], y: [] } : null }
+          : undefined
+      }
       maskView={imageMode ? maskView : null}
       selecting={selectTool ? { tool: selectTool, settings: selectSettings, selection, onChange: changeSelection, onWand: (p, mode) => void wand(p, mode).catch((err) => setError(`Couldn't select: ${errorText(err)}`)) } : undefined}
       selection={imageMode ? selection : null}
@@ -3609,6 +3616,7 @@ export default function App() {
             { id: "rulers", label: "Rulers", keys: "Ctrl+R", checked: rulers, run: toggleRulers },
             { id: "guides", label: "Guides", keys: "Ctrl+;", checked: showGuides, run: toggleGuides },
             { id: "lockguides", label: "Lock guides", keys: "Ctrl+Alt+;", checked: guidesLocked, run: toggleGuidesLocked },
+            { id: "snap", label: "Snap", keys: "Ctrl+Shift+;", checked: snap, run: toggleSnap },
             { id: "clearguides", label: "Clear guides", disabled: !project.image?.guides, run: () => api.edit({ type: "setImage", patch: { guides: { x: [], y: [] } } }) },
             "sep",
             { id: "panels", label: "Show or hide panels", keys: "Tab", run: () => pressKey("Tab") },

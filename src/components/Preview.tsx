@@ -15,6 +15,7 @@ import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
+import { snapTargets } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { Icon } from "./Icon";
@@ -75,8 +76,9 @@ interface PreviewProps {
   silent?: boolean;
   /** Remove a colour → Pick: the next click on this clip's picture gives its colour (#rrggbb); Escape or a click beside it cancels. */
   picking?: { clipId: string; onPicked: (color: string) => void; onCancel: (unreadable?: boolean) => void };
-  /** The Image editor: the picture on its background colour, without play controls. */
-  still?: { background: string };
+  /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
+   * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off. */
+  still?: { background: string; snap?: { x: number[]; y: number[] } | null };
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
   painting?: Painting;
   /** The Image editor: clip id whose mask is shown alone over a black stage. */
@@ -182,11 +184,13 @@ function placeAlong(offset: number, free: number): number {
  * The Image editor's `placeAlong`: past the edges too, and a layer bigger than the picture moves as well (its share
  * of the free space, which is then negative). `old` stays when the layer is exactly as big as the picture.
  */
-function placeFree(offset: number, free: number, old: number): number {
+function placeFree(offset: number, free: number, old: number, snaps: number[] = [0, free / 2, free]): number {
   if (Math.abs(free) < 1) return old;
-  for (const target of [0, free / 2, free]) if (Math.abs(offset - target) < SNAP_PX) return target / free;
-  return offset / free;
+  // The nearest snap within reach.
+  const near = snaps.filter((t) => Math.abs(offset - t) < SNAP_PX).sort((a, b) => Math.abs(offset - a) - Math.abs(offset - b))[0];
+  return (near ?? offset) / free;
 }
+
 
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
 /** Text's edge (outline or box) as classes; see Preview.css. */
@@ -535,7 +539,12 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       api.editLive(g.captions ? { type: "layoutCaptions", patch } : { type: "updateClip", clipId: g.clipId, patch });
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
-      const to = still ? { x: placeFree(left0 + dx, freeX, g.x), y: placeFree(top0 + dy, freeY, g.y) } : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
+      // View > Snap off: none; on: the picture's edges and middle, and the guides.
+      const scale = stage.width / (project.image?.width ?? frame.width);
+      const snaps = (lines: number[] | undefined, free: number, size: number) => (still?.snap === null ? [] : snapTargets(free, size, lines ?? [], scale));
+      const to = still
+        ? { x: placeFree(left0 + dx, freeX, g.x, snaps(still.snap?.x, freeX, box.width)), y: placeFree(top0 + dy, freeY, g.y, snaps(still.snap?.y, freeY, box.height)) }
+        : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
       change(to);
       // The other picked layers go as far as it went (snapped), keeping their places to it.
       const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];

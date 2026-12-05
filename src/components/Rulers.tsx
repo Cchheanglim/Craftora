@@ -132,11 +132,12 @@ export function Rulers({
   };
   const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: () => setDrag(null) };
 
-  const line = (axis: "x" | "y", v: number, index: number | null) => (
+  // A dragged guide stays the same element (moving it in the page would end the drag); over its ruler it's hidden.
+  const line = (axis: "x" | "y", v: number | null, index: number | null) => (
     <span
       key={`${axis}-${index ?? "new"}`}
       className={`image-ws__guide is-${axis}${movable ? " is-movable" : ""}`}
-      style={axis === "x" ? { left: screen("x", v) } : { top: screen("y", v) }}
+      style={{ [axis === "x" ? "left" : "top"]: screen(axis, v ?? 0), visibility: v === null ? "hidden" : undefined }}
       onPointerDown={movable && index !== null ? begin(axis, index) : undefined}
       {...handlers}
     />
@@ -144,10 +145,8 @@ export function Rulers({
   return (
     <div ref={root} className="image-ws__rulers">
       {showGuides &&
-        (["x", "y"] as const).flatMap((axis) =>
-          guides[axis].map((v, i) => (drag?.axis === axis && drag.index === i ? null : line(axis, v, i))),
-        )}
-      {drag && drag.at !== null && line(drag.axis, drag.at, drag.index)}
+        (["x", "y"] as const).flatMap((axis) => guides[axis].map((v, i) => line(axis, drag?.axis === axis && drag.index === i ? drag.at : v, i)))}
+      {drag && drag.index === null && drag.at !== null && line(drag.axis, drag.at, null)}
       {rulers && (
         <>
           {/* The top ruler gives across guides, the left one up-and-down ones. */}

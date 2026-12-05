@@ -12,3 +12,11 @@ export function rulerStep(screenPerPixel: number, minGap = 56): { major: number;
   const minor = [10, 5, 2].map((n) => major / n).find((m) => m * screenPerPixel >= 5) ?? major;
   return { major, minor };
 }
+
+/**
+ * Where a box `size` screen pixels long can sit along an axis to snap: the picture's edges and middle, and its left
+ * (top) edge, middle or right (bottom) edge on each guide (`lines` in picture pixels, `scale` screen px per pixel).
+ */
+export function snapTargets(free: number, size: number, lines: number[], scale: number): number[] {
+  return [0, free / 2, free, ...lines.flatMap((g) => [g * scale, g * scale - size / 2, g * scale - size])];
+}
