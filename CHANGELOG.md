@@ -21,6 +21,8 @@
   layer under it has pixels: a photo inside text or a shape, or an adjustment layer that changes just one layer. The
   clipped layer is set in with an arrow in Layers and the layer it shows through is underlined. Moving the layer under
   it moves the window with it, and the saved picture matches the screen. Release clipping mask puts it back.
+- **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
+  picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 
 - **Reduce noise**: tick it under Volume in a clip's Edit panel to take out hum, fan and room noise while the voice
   stays as it is. A file on this PC plays cleaned in the preview after a moment; a link is cleaned in the export.

@@ -199,9 +199,10 @@ export function FxPanel({
         ) : (
           <>
             <img
-              // Craftora's cat until a frame of the video is ready (or when nothing is under the playhead).
-              src={((item.kind === "filter" || item.kind === "adjust") && frame) || "/craftora.svg"}
-              className={(item.kind === "filter" || item.kind === "adjust") && frame ? "is-frame" : undefined}
+              // Filters and effects show the picture under the playhead (the picked photo in the Image editor); Craftora's
+              // cat until that frame is ready, when nothing is there, and on transitions (two clips).
+              src={(item.kind !== "transition" && item.kind !== "fade" && frame) || "/craftora.svg"}
+              className={item.kind !== "transition" && item.kind !== "fade" && frame ? "is-frame" : undefined}
               alt=""
               draggable={false}
               style={look ? { filter: look } : undefined}
