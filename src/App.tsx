@@ -107,6 +107,7 @@ import {
   sameFormat,
   previousOnTrack,
   clipLength,
+  clipBase,
   isAdjustment,
   isBlock,
   isText,

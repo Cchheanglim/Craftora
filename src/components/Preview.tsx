@@ -1027,6 +1027,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   // The Image editor's layer blend mode (lib/compose.ts draws the same with globalCompositeOperation).
                   mixBlendMode: viewingMask ? undefined : clip.blend,
                   zIndex: viewingMask ? 99991 : stack?.get(clip.id),
+                  pointerEvents: clipped && !isSelected && !picks.includes(clip.id) ? "none" : undefined,
                   filter: viewingMask ? undefined : [!clipped && styled(clip), m.filter].filter(Boolean).join(" ") || undefined,
                   ...revealStyle(m.reveal),
                   ...textFont(clip),
@@ -1603,6 +1604,8 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
         zIndex: viewingMask ? 99991 : z,
         filter: viewingMask || clipped ? undefined : styled(clip),
         rotate: clip.angle ? `${clip.angle}deg` : undefined,
+        // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it).
+        pointerEvents: clipped && !selected ? "none" : undefined,
       }}
       onPointerDown={onPointerDown}
       onContextMenu={onContextMenu}
@@ -1796,6 +1799,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
           height: `${(box.height / frame.height) * 100}%`,
           transform: clip.rotate ? `rotate(${clip.rotate}deg)` : undefined,
           zIndex: viewingMask ? 99991 : z,
+          pointerEvents: clipId && !viewingMask && !selected ? "none" : undefined,
         }}
         onPointerDown={onPointerDown}
         onContextMenu={onContextMenu}

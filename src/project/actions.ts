@@ -67,6 +67,7 @@ export type ClipPatch = Partial<
     | "shape"
     | "opacity"
     | "blend"
+    | "clipped"
     | "fillOpacity"
     | "adjustment"
     | "maskDensity"
