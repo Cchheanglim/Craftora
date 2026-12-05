@@ -66,6 +66,37 @@
   grid-column: 1 / -1;
 }
 
+/* W, the W/H link, H (LayerPlace). */
+.insp__pair.insp__size {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.insp__pair.insp__size > :last-child {
+  grid-column: auto;
+}
+
+.insp__link {
+  align-self: end;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: var(--control-h, 26px);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.insp__link:hover {
+  color: var(--text);
+}
+
+.insp__link[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+
 .insp__swatches {
   display: flex;
   gap: 6px;

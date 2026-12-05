@@ -29,6 +29,8 @@
   guides as well as onto the picture's edges and middle; View > Snap (Ctrl+Shift+;) turns snapping off. View > Grid
   (Ctrl+') shows a line every 100 px with fainter ones every 25 px, and layers snap to it while it shows. View >
   Smart guides lines a dragged layer up with the other layers' edges and middles, a magenta line showing where.
+- **Turn a layer by dragging**: in the Image editor, move the pointer just outside a corner of the picked layer (it
+  becomes a curved arrow) and drag to turn it; the angle shows beside the pointer, and Shift turns in 15° steps.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 

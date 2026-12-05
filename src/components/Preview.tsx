@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { clipBase, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -174,6 +174,8 @@ interface Gesture {
   others: { id: string; x: number; y: number; freeX: number; freeY: number }[];
   /** Image editor, View > Snap on: the lines a moved layer snaps to besides the picture's (screen px from its corner). */
   lines?: { x: number[]; y: number[] };
+  /** Its W/H link (`keepsShape`): a shape's corner drags keep its shape (Shift: the other way). */
+  linked: boolean;
   /** Turning: the layer's middle on screen, the pointer's direction from it at the start (radians), its angle then. */
   turn?: { cx: number; cy: number; from: number; angle: number };
 }
@@ -548,7 +550,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       const turned = start + ((Math.atan2(e.clientY - cy, e.clientX - cx) - from) * 180) / Math.PI;
       // Shift: 15° steps, as photo editors; kept between -180° and 180° like the Angle slider, to a tenth.
       const stepped = e.shiftKey ? Math.round(turned / 15) * 15 : turned;
-      const angle = Math.round((((stepped % 360) + 540) % 360) * 10) / 10 - 180;
+      const angle = Math.round(((((stepped % 360) + 540) % 360) - 180) * 10) / 10;
       const clip = project.clips.find((c) => c.id === g.clipId);
       api.editLive({ type: "updateClip", clipId: g.clipId, patch: clip?.mediaId ? { angle } : { rotate: angle } });
       setTurning({ x: e.clientX, y: e.clientY, angle });
@@ -581,8 +583,9 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       return;
     }
     const free = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
-    if (g.isShape && !(e.shiftKey && g.mode.length === 2)) {
-      // Shapes stretch freely: a side handle moves that side, a corner both (Shift+corner keeps the shape below); the opposite stays.
+    if (g.isShape && !(g.linked !== e.shiftKey && g.mode.length === 2)) {
+      // Shapes stretch freely: a side handle moves that side, a corner both (linked by the W/H link, or with Shift, a
+      // corner keeps the shape below); the opposite stays.
       const has = (side: string) => g.mode.includes(side);
       const width = clamp(box.width + (has("w") ? -dx : has("e") ? dx : 0), MIN_SHAPE * stage.width, MAX_SHAPE * stage.width);
       const height = clamp(box.height + (has("n") ? -dy : has("s") ? dy : 0), width * MIN_ASPECT, width * MAX_ASPECT);
@@ -695,6 +698,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       y: clip.y,
       others,
       lines: still?.snap && mode === "move" ? snapLines(stage, [clip.id, ...picks]) : undefined,
+      linked: keepsShape(clip),
       turn:
         mode === "turn"
           ? (() => {
