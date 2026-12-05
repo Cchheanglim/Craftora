@@ -31,7 +31,11 @@ test("each kind's filter: nothing when idle, exact tables when set", () => {
     // A new layer changes nothing until it's set, except the kinds that always do something.
     expect(steps === "").toBe(!["bw", "invert", "posterize", "threshold", "gradient"].includes(start.kind));
     expect(adjustmentFilter("a", start)).toContain('color-interpolation-filters="sRGB"');
+    expect(adjustmentFilter("a", start)).not.toContain("feBlend");
   }
+  // The screen's blend mode lives in the filter (backdrop-filter can't take mix-blend-mode).
+  expect(adjustmentFilter("a", { kind: "invert" }, "luminosity")).toMatch(/<\/feComponentTransfer><feBlend in2="SourceGraphic" mode="luminosity"\/><\/filter>$/);
+  expect(adjustmentFilter("a", { kind: "invert" }, "normal")).not.toContain("feBlend");
   expect(adjustmentSteps({ kind: "invert" })).toContain('tableValues="1.0000 0.9961');
   // Posterize 2: the darker half black, the brighter half white.
   const poster = adjustmentSteps({ kind: "posterize", steps: 2 });

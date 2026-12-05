@@ -935,8 +935,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 style={{
                   zIndex: stack?.get(clip.id),
                   backdropFilter: `url(#adj-${clip.id})`,
+                  // Its blend mode is inside the filter (adjustmentFilter).
                   opacity: (clip.opacity ?? 1) * (clip.fillOpacity ?? 1),
-                  mixBlendMode: clip.blend && clip.blend !== "normal" ? clip.blend : undefined,
                   ...maskStyle(clip),
                 }}
               />
@@ -1295,8 +1295,8 @@ const ownFill = (clip: Clip) => (hasStyle(clip.style) ? 1 : (clip.fillOpacity ??
 
 /** Each adjustment layer's filter (adjustments.ts), that its `backdrop-filter` points at. */
 function AdjustmentFilters({ clips }: { clips: Clip[] }) {
-  const key = clips.map((c) => `${c.id}:${JSON.stringify(c.adjustment)}`).join("|");
-  const markup = useMemo(() => clips.map((c) => adjustmentFilter(`adj-${c.id}`, c.adjustment!)).join(""), [key]);
+  const key = clips.map((c) => `${c.id}:${c.blend ?? ""}:${JSON.stringify(c.adjustment)}`).join("|");
+  const markup = useMemo(() => clips.map((c) => adjustmentFilter(`adj-${c.id}`, c.adjustment!, c.blend)).join(""), [key]);
   return <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
 }
 
