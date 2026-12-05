@@ -133,6 +133,7 @@ import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
 import { MediaPanel, type Tab as MediaTab } from "./components/MediaPanel";
 import { LayersPanel, layerName } from "./components/LayersPanel";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
@@ -581,6 +582,8 @@ export default function App() {
   // The whole app full screen (F11), apart from the preview's own.
   const [fullScreen, setFullScreen] = useState(false);
   // Image editor: View > Rulers, remembered on this PC.
+  // Image editor: the Layers panel or its neighbour tab, History.
+  const [dockTab, setDockTab] = useState<"layers" | "history">("layers");
   const [rulers, setRulers] = useState(() => preference("imageRulers"));
   const toggleRulers = () => setRulers((on) => (setPreference("imageRulers", !on), !on));
   const [showGuides, setShowGuides] = useState(() => preference("imageGuides"));
@@ -2866,6 +2869,12 @@ export default function App() {
     const key = e.key?.toLowerCase();
     if (!key) return;
     if (ctrl && key === "enter" && inEditor) return (e.preventDefault(), addToQueue());
+    // Image editor, as photo editors: Ctrl+O opens a photo as a new picture, Ctrl+N the New image window.
+    if (ctrl && !e.shiftKey && imageMode && (key === "o" || key === "n")) {
+      e.preventDefault();
+      const run = commands.find((c) => c.id === (key === "o" ? "open" : "new"));
+      return run && !run.disabled && run.run();
+    }
     if (ctrl && key === "o" && inDesktopApp) return (e.preventDefault(), void importFiles());
     if (ctrl && key === "b") return (e.preventDefault(), e.altKey ? toggleRight() : toggleLeft());
     if (key === "f11") return (e.preventDefault(), toggleFullScreen());
@@ -3480,8 +3489,8 @@ export default function App() {
         ...IMAGE_SIZES.map((size): Command => ({ id: `size-${size.id}`, label: `Resize to ${size.label}`, detail: `${size.width} × ${size.height}`, icon: "fit", group: "Picture", run: () => api.edit({ type: "setImage", patch: { width: size.width, height: size.height } }) })),
         { id: "bg", label: "Background colour", detail: "and the picture's size", icon: "fit", group: "Picture", run: () => (setSelectedId(null), pickTab("edit")) },
         { id: "export", label: "Export picture", detail: "PNG or JPG", icon: "upload", group: "Picture", run: () => setExportOpen(true) },
-        { id: "new", label: "New image", icon: "plus", group: "Picture", run: () => setNewImageOpen(true) },
-        { id: "open", label: "Open a photo", icon: "folder", group: "Picture", run: () => void openPhoto() },
+        { id: "new", label: "New image", keys: "Ctrl N", icon: "plus", group: "Picture", run: () => setNewImageOpen(true) },
+        { id: "open", label: "Open a photo", detail: "as a new picture", keys: "Ctrl O", icon: "folder", group: "Picture", disabled: !inDesktopApp, run: () => void openPhoto() },
         { id: "fit", label: "Zoom to fit", keys: "Ctrl 0", icon: "fit", group: "View", run: imageView.fit },
         { id: "z100", label: "Zoom to 100%", icon: "search", group: "View", run: () => imageView.zoomTo(100) },
       ];
@@ -4241,7 +4250,19 @@ export default function App() {
             view={imageView}
             properties={panelBody}
             layers={
+              dockTab === "history" ? (
+                <HistoryPanel
+                  history={api.history}
+                  layerCount={layersOf(project).length}
+                  // Back or forward that many steps, as Undo / Redo pressed that many times.
+                  onStep={(by) => {
+                    for (let i = 0; i < Math.abs(by); i++) (by < 0 ? api.undo : api.redo)();
+                  }}
+                  onLayers={() => setDockTab("layers")}
+                />
+              ) : (
               <LayersPanel
+                onHistory={() => setDockTab("history")}
                 project={project}
                 api={api}
                 selectedId={selectedId}
@@ -4274,6 +4295,7 @@ export default function App() {
                   menuItem("delete", "Delete layer"),
                 ]}
               />
+              )
             }
           />
         ) : inEditor && (

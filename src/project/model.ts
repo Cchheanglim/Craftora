@@ -262,6 +262,8 @@ export interface Clip {
   blend?: BlendMode;
   /** Image editor: a clipping mask: the layer shows only where its base (`clipBase`) has pixels. */
   clipped?: boolean;
+  /** Image editor: the W/H link (`keepsShape`): typed W or H, and a shape's corner drags, keep the layer's shape. */
+  aspectLock?: boolean;
   /** Image editor: the layer's own pixels' opacity, 0–1, leaving its layer style at full (1 when absent). */
   fillOpacity?: number;
   /** Image editor: an adjustment layer (adjustments.ts): no pixels of its own, it changes every layer under it. */
@@ -991,6 +993,9 @@ export const isShape = (c: Clip) => Boolean(c.shape);
 
 /** An Image editor adjustment layer (adjustments.ts). */
 export const isAdjustment = (c: Clip): c is Clip & { adjustment: Adjustment } => !c.mediaId && Boolean(c.adjustment);
+
+/** Whether W and H keep the layer's shape: its link when set, else photos and text yes, shapes no. */
+export const keepsShape = (c: Pick<Clip, "aspectLock" | "shape">) => c.aspectLock ?? !c.shape;
 
 /** A text clip (not media, a shape, a filter/effect block or an adjustment layer). */
 export const isText = (c: Clip) => !c.mediaId && !c.shape && !isBlock(c) && !c.adjustment;

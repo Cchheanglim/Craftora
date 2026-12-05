@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { layerBox, placeAt, share, type PixelBox } from "../project/layerBox";
 import { textLayout } from "../lib/textPicture";
 import type { ClipPatch } from "../project/actions";
-import { isText, textLines, type Clip, type MediaItem } from "../project/model";
+import { isText, keepsShape, textLines, type Clip, type MediaItem } from "../project/model";
+import { Icon } from "./Icon";
 
 const SIDES = [
   ["left", "X"],
@@ -49,15 +50,17 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
       return onChange({ size, x: share(left, image.width - sized.width, clip.x), y: share(top, image.height - sized.height, clip.y) });
     }
     const next = { ...box, [side]: value };
-    // A picture keeps its shape: its height sets the width.
-    if (!clip.shape && side === "height") next.width = (value * box.width) / box.height;
-    onChange(placeAt(clip, picture ?? 1, image.width, image.height, next));
+    // Linked (the W/H link), the other side follows to keep the shape.
+    if (keepsShape(clip) && side === "width") next.height = (value * box.height) / box.width;
+    if (keepsShape(clip) && side === "height") next.width = (value * box.width) / box.height;
+    // A photo not linked is stretched to the typed size (its own shape as `aspect`, height / width).
+    const stretched = !clip.shape && !keepsShape(clip) && next.height > 0 ? { aspect: next.height / next.width } : {};
+    onChange({ ...placeAt({ ...clip, ...stretched }, picture ?? 1, image.width, image.height, next), ...stretched });
   };
 
   if (!box) return null;
-  return (
-    <div className="insp__pair">
-      {SIDES.map(([side, label]) => (
+  const linked = keepsShape(clip);
+  const field = ([side, label]: (typeof SIDES)[number]) => (
         <div className="insp__field" key={side}>
           <label htmlFor={`insp-place-${side}`}>{label}</label>
           <input
@@ -76,7 +79,26 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
             }}
           />
         </div>
-      ))}
-    </div>
+  );
+  return (
+    <>
+      <div className="insp__pair">{SIDES.slice(0, 2).map(field)}</div>
+      {/* W, the link (keep the shape), H; text always keeps its shape (its letters can't stretch). */}
+      <div className="insp__pair insp__size">
+        {field(SIDES[2])}
+        {!text && (
+          <button
+            type="button"
+            className="insp__link"
+            aria-pressed={linked}
+            aria-label={linked ? "Width and height linked" : "Width and height not linked"}
+            onClick={() => onChange({ aspectLock: !linked })}
+          >
+            <Icon name="link" size={13} />
+          </button>
+        )}
+        {field(SIDES[3])}
+      </div>
+    </>
   );
 }

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useReducer } from "react";
 import { applyEdit, type EditAction } from "./actions";
+import { stepName } from "./stepName";
 import type { Selection } from "../lib/selection";
 import type { MediaItem, Project } from "./model";
 
@@ -14,7 +15,14 @@ interface State {
   /** The selection at each step in `past` / `future`, side by side. */
   pastSelections?: (Selection | null)[];
   futureSelections?: (Selection | null)[];
+  /** The History panel's name for the step that made `project` ("" while a drag's first change hasn't come yet). */
+  name?: string;
+  pastNames?: string[];
+  futureNames?: string[];
 }
+
+/** The first step's name: the picture or project as it was opened. */
+const OPENED = "Open";
 
 type Action =
   | { type: "edit"; edit: EditAction; transient: boolean }
@@ -26,7 +34,7 @@ type Action =
    * A project built from several named edits at once (the AI assistant applies its edits
    * to a copy, then hands over the result). `transient` as for "edit".
    */
-  | { type: "commit"; project: Project; transient: boolean }
+  | { type: "commit"; project: Project; transient: boolean; name?: string }
   /** Another project replaces this one (opened, or new); history starts over. */
   | { type: "reset"; project: Project }
   /** A new Image editor selection; `transient` (cleared for another picture) isn't an undo step. */
@@ -34,26 +42,33 @@ type Action =
   /** Fresh preview links or a found/missing file: not an edit, so it applies to every undo step. */
   | { type: "refreshMedia"; mediaId: string; patch: Partial<MediaItem> };
 
-/** `state` with `project` as the new current step (the old one goes into the past; nothing is left to redo). */
-const pushed = (state: State, project: Project, selection = state.selection ?? null): State => ({
+/** `state` with `project` as the new current step, called `name` (the old one goes into the past; nothing is left to redo). */
+const pushed = (state: State, project: Project, name: string, selection = state.selection ?? null): State => ({
   project,
   past: [...state.past, state.project].slice(-HISTORY_LIMIT),
   future: [],
   selection,
   pastSelections: [...(state.pastSelections ?? state.past.map(() => null)), state.selection ?? null].slice(-HISTORY_LIMIT),
   futureSelections: [],
+  name,
+  pastNames: [...namesOf(state.pastNames, state.past.length), state.name || OPENED].slice(-HISTORY_LIMIT),
+  futureNames: [],
 });
+
+/** `names` as long as its steps (older states kept none). */
+const namesOf = (names: string[] | undefined, length: number) => names ?? Array.from({ length }, () => "");
 
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "edit": {
       const project = applyEdit(state.project, action.edit);
       if (project === state.project) return state;
-      if (action.transient) return { ...state, project };
-      return pushed(state, project);
+      // A drag's step is named by its first change (Move, Rotate, Free transform…).
+      if (action.transient) return { ...state, project, name: state.name === "" ? stepName(action.edit) : state.name };
+      return pushed(state, project, stepName(action.edit));
     }
     case "checkpoint":
-      return pushed(state, state.project);
+      return pushed(state, state.project, "");
     case "undo": {
       const previous = state.past[state.past.length - 1];
       if (!previous) return state;
@@ -65,6 +80,9 @@ export function reducer(state: State, action: Action): State {
         selection: selections[state.past.length - 1] ?? null,
         pastSelections: selections.slice(0, state.past.length - 1),
         futureSelections: [state.selection ?? null, ...(state.futureSelections ?? state.future.map(() => null))],
+        name: namesOf(state.pastNames, state.past.length)[state.past.length - 1],
+        pastNames: namesOf(state.pastNames, state.past.length).slice(0, -1),
+        futureNames: [state.name ?? "", ...namesOf(state.futureNames, state.future.length)],
       };
     }
     case "redo": {
@@ -78,18 +96,21 @@ export function reducer(state: State, action: Action): State {
         selection: selections[0] ?? null,
         pastSelections: [...(state.pastSelections ?? state.past.map(() => null)), state.selection ?? null],
         futureSelections: selections.slice(1),
+        name: namesOf(state.futureNames, state.future.length)[0],
+        pastNames: [...namesOf(state.pastNames, state.past.length), state.name ?? ""],
+        futureNames: namesOf(state.futureNames, state.future.length).slice(1),
       };
     }
     case "commit":
       if (action.project === state.project) return state;
       if (action.transient) return { ...state, project: action.project };
-      return pushed(state, action.project);
+      return pushed(state, action.project, action.name ?? "Several changes");
     case "reset":
-      return { project: action.project, past: [], future: [] };
+      return { project: action.project, past: [], future: [], name: OPENED };
     case "select":
       if (action.selection === (state.selection ?? null)) return state;
       if (action.transient) return { ...state, selection: action.selection };
-      return pushed(state, state.project, action.selection);
+      return pushed(state, state.project, action.selection ? "Select" : "Deselect", action.selection);
     case "refreshMedia": {
       // A new source only reaches the steps showing the same file: an older step may hold another (the photo before
       // Remove background), and a list picture made after a cut-out wrote the cut-out into it, so Undo kept it.
@@ -106,13 +127,13 @@ export function reducer(state: State, action: Action): State {
 
 /** The project plus Undo/Redo. Every change goes through `edit` with a named action. */
 export function useProject(initial: () => Project) {
-  const [state, dispatch] = useReducer(reducer, undefined, () => ({ project: initial(), past: [], future: [] }));
+  const [state, dispatch] = useReducer(reducer, undefined, () => ({ project: initial(), past: [], future: [], name: OPENED }));
   const edit = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: false }), []);
   const editLive = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: true }), []);
   const checkpoint = useCallback(() => dispatch({ type: "checkpoint" }), []);
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
-  const commit = useCallback((project: Project, transient: boolean) => dispatch({ type: "commit", project, transient }), []);
+  const commit = useCallback((project: Project, transient: boolean, name?: string) => dispatch({ type: "commit", project, transient, name }), []);
   const reset = useCallback((project: Project) => dispatch({ type: "reset", project }), []);
   const select = useCallback((selection: Selection | null, transient = false) => dispatch({ type: "select", selection, transient }), []);
   const refreshMedia = useCallback((mediaId: string, patch: Partial<MediaItem>) => dispatch({ type: "refreshMedia", mediaId, patch }), []);
@@ -124,6 +145,8 @@ export function useProject(initial: () => Project) {
       selection: state.selection ?? null,
       canUndo: state.past.length > 0,
       canRedo: state.future.length > 0,
+      /** The History panel: every step's name, oldest first, and which one is now (later ones can be redone). */
+      history: { names: [...namesOf(state.pastNames, state.past.length), state.name || OPENED, ...namesOf(state.futureNames, state.future.length)], at: state.past.length },
       edit,
       /** For live updates during a drag, after `checkpoint`. */
       editLive,
