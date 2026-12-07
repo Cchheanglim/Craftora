@@ -64,6 +64,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 # Also already in the build (through webview2-com): the PC's antivirus scans each download (scan.rs).
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

@@ -197,6 +197,7 @@ pub fn run() {
             notify::notify,
             speech::make_captions,
             fonts::font_file,
+            fonts::pc_fonts,
             cutout::cutout_model,
             cutout::save_cutout,
             cutout::cutout_source,
