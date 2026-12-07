@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
@@ -7,7 +7,7 @@ import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
 import { fxDrag, mediaDrag } from "./TimelineEditor";
-import { SHOWN_CAPTIONS, withShownCaptions } from "../project/actions";
+import { SHOWN_CAPTIONS, withShownCaptions, type ClipPatch } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
@@ -216,7 +216,35 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: `${font.css}, "Segoe UI", sans-serif`, fontWeight: font.id === "impact" ? 400 : undefined } : edge;
 }
 
-export function Preview({ project, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {
+  // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
+  // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
+  const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
+  const pending = useRef(moving);
+  const pause = useRef(0);
+  const project = useMemo(() => (Object.keys(moving).length ? { ...saved, clips: saved.clips.map((c) => (moving[c.id] ? { ...c, ...moving[c.id] } : c)) } : saved), [saved, moving]);
+  const handOver = useCallback((all: Record<string, ClipPatch>) => {
+    for (const [clipId, patch] of Object.entries(all)) api.editLive({ type: "updateClip", clipId, patch });
+  }, [api.editLive]);
+  const drag = (clipId: string, patch: ClipPatch) => {
+    pending.current = { ...pending.current, [clipId]: { ...pending.current[clipId], ...patch } };
+    setMoving(pending.current);
+    // Paused a moment: the rest of the app catches up, in a render the next move can interrupt.
+    window.clearTimeout(pause.current);
+    const now = pending.current;
+    pause.current = window.setTimeout(() => startTransition(() => handOver(now)), 150);
+  };
+  const settle = () => {
+    window.clearTimeout(pause.current);
+    if (!Object.keys(pending.current).length) return;
+    handOver(pending.current);
+    pending.current = {};
+    setMoving(pending.current);
+  };
+  // Closed mid-drag: the moves still reach the project.
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  useEffect(() => () => settleRef.current(), []);
   const [mutedByHand, setMuted] = useState(false);
   const muted = mutedByHand || Boolean(silent);
   // Up / Down (App.tsx) set the preview's volume in tenths, shown for a moment.
@@ -593,15 +621,14 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       const stepped = e.shiftKey ? Math.round(turned / 15) * 15 : turned;
       const angle = Math.round(((((stepped % 360) + 540) % 360) - 180) * 10) / 10;
       const clip = project.clips.find((c) => c.id === g.clipId);
-      api.editLive({ type: "updateClip", clipId: g.clipId, patch: clip?.mediaId ? { angle } : { rotate: angle } });
+      drag(g.clipId, clip?.mediaId ? { angle } : { rotate: angle });
       setTurning({ x: e.clientX, y: e.clientY, angle });
       return;
     }
     const { stage, box } = g;
     const left0 = box.left - stage.left;
     const top0 = box.top - stage.top;
-    const change = (patch: { x: number; y: number; size?: number; aspect?: number }) =>
-      api.editLive(g.captions ? { type: "layoutCaptions", patch } : { type: "updateClip", clipId: g.clipId, patch });
+    const change = (patch: { x: number; y: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
       // View > Snap off: none; on: the picture's edges and middle, and the guides.
@@ -619,7 +646,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
       // The other picked layers go as far as it went (snapped), keeping their places to it.
       const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
       for (const o of g.others) {
-        api.editLive({ type: "updateClip", clipId: o.id, patch: { x: Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, y: Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY } });
+        drag(o.id, { x: Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, y: Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY });
       }
       return;
     }
@@ -751,6 +778,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
     const up = () => {
+      settle();
       setSmartLine(null);
       setTurning(null);
       if (gestureRef.current) {
