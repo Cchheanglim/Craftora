@@ -30,8 +30,24 @@ export function loadFont(id?: string): Promise<void> {
 export const fontLoaded = (id?: string) => !libraryFont(id) || ready.has(id!);
 
 let pcFonts: Promise<PcFont[]> | undefined;
-/** The fonts installed on this PC (fonts.rs `pc_fonts`), asked once; none outside the desktop app. */
+/**
+ * The fonts installed on this PC (fonts.rs `pc_fonts`) that the page can draw by name (pcFontCheck.worker.ts), asked
+ * once; none outside the desktop app.
+ */
 export function loadPcFonts(): Promise<PcFont[]> {
-  pcFonts ??= "__TAURI_INTERNALS__" in window ? invoke<PcFont[]>("pc_fonts").catch(() => ((pcFonts = undefined), [])) : Promise.resolve([]);
+  pcFonts ??= !("__TAURI_INTERNALS__" in window)
+    ? Promise.resolve([])
+    : invoke<PcFont[]>("pc_fonts")
+        .then(
+          (list) =>
+            new Promise<PcFont[]>((resolve) => {
+              const check = new Worker(new URL("./pcFontCheck.worker.ts", import.meta.url), { type: "module" });
+              check.onmessage = (e: MessageEvent<boolean[]>) => (check.terminate(), resolve(list.filter((_, i) => e.data[i])));
+              // Unchecked rather than none (the check itself failed to start).
+              check.onerror = () => (check.terminate(), resolve(list));
+              check.postMessage(list);
+            }),
+        )
+        .catch(() => ((pcFonts = undefined), []));
   return pcFonts;
 }

@@ -6,6 +6,7 @@ const FIELD_NAMES: [string, string][] = [
   ["aspectLock", "Link width and height"],
   ["text", "Edit text"],
   ["bend", "Warp text"],
+  ["font", "Font change"],
   ["angle", "Rotate"],
   ["rotate", "Rotate"],
   ["size", "Free transform"],
