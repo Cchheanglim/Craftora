@@ -470,6 +470,8 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+  /* The picture clips itself; the picked layer's frame reaches into the work area. */
+  overflow: visible;
 }
 
 /* Dock: the picked layer's Properties on top, a line that drags, Layers under it */
@@ -804,6 +806,12 @@
   outline: 1px solid #ffffff;
   outline-offset: -1px;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+}
+
+/* The same white line on the picked layer's frame, so it shows past the picture's edge (the layer keeps the dark ring). */
+.app--image .preview__frame.is-outlined {
+  outline: 1px solid #ffffff;
+  outline-offset: -1px;
 }
 
 /* Image editor only: the owner wants no dots in the Video editor (its edges still show the resize cursor). */

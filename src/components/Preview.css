@@ -245,6 +245,18 @@
   outline-offset: -1px;
 }
 
+/* Image editor: the picked layer's box over everything, holding its grab spots (only they take presses). */
+.preview__frame {
+  position: absolute;
+  z-index: 1;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.preview__frame > * {
+  pointer-events: auto;
+}
+
 /* Unseen grab spots on the selection's corners and sides (owner: no white squares); the cursor shows the resize. */
 .preview__handle {
   position: absolute;
