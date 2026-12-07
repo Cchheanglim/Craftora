@@ -31,6 +31,9 @@ export function Select<T extends string>({
   const key = `select-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // The choices are drawn only while the list is open or its button has focus (pressed or tabbed to, so they're there
+  // when it opens): a closed list redrawn with every change made the editor's dropdowns most of a drag's work.
+  const [near, setNear] = useState(false);
   // Like a native <select>: a value missing from the list shows the first choice.
   const current = options.find((o) => o.value === value) ?? options[0];
 
@@ -61,6 +64,9 @@ export function Select<T extends string>({
         aria-expanded={open}
         disabled={disabled}
         title={title}
+        onPointerDown={() => setNear(true)}
+        onFocus={() => setNear(true)}
+        onBlur={() => setNear(false)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
           e.preventDefault();
@@ -84,12 +90,13 @@ export function Select<T extends string>({
           if (isOpen) list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
         }}
       >
-        {options.map((o) => (
-          <button key={o.value} type="button" role="option" aria-selected={o.value === value} disabled={o.disabled} onClick={() => pick(o.value)}>
-            <span className="truncate">{o.label}</span>
-            {o.value === value && <Icon name="check" size={14} />}
-          </button>
-        ))}
+        {(open || near) &&
+          options.map((o) => (
+            <button key={o.value} type="button" role="option" aria-selected={o.value === value} disabled={o.disabled} onClick={() => pick(o.value)}>
+              <span className="truncate">{o.label}</span>
+              {o.value === value && <Icon name="check" size={14} />}
+            </button>
+          ))}
       </div>
     </>
   );
