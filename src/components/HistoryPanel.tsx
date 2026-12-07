@@ -12,7 +12,7 @@ const ICONS: [RegExp, IconName][] = [
   [/^Flip$/, "flip"],
   [/^(Opacity|Fill|Blending) change$/, "blend"],
   [/^(Layer style|Effect)$/, "sparkle"],
-  [/text/i, "text"],
+  [/text|font/i, "text"],
   [/shape/i, "star"],
   [/^Delete/, "trash"],
   [/^New layer$/, "plus"],

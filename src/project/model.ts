@@ -422,11 +422,13 @@ export function pcFont(id?: string): Pick<PcFont, "family" | "weight"> | undefin
 }
 export type TextFont = (typeof TEXT_FONTS)[number]["id"] | PcFontId;
 
+/** A family name for CSS, quoted (quotes or backslashes in it would otherwise make the whole font line invalid). */
+export const cssFamily = (name: string) => `"${name.replace(/["\\]/g, "\\$&")}"`;
+
 /** How the page draws a text font: its CSS family list and weight; nothing for the default (Segoe UI). */
 export function textFontFace(id?: string): { family: string; weight: number } | undefined {
   const pc = pcFont(id);
-  // Quoted (a family with quotes or backslashes in its name would otherwise make the whole font line invalid).
-  if (pc) return { family: `"${pc.family.replace(/["\\]/g, "\\$&")}", "Segoe UI", sans-serif`, weight: pc.weight };
+  if (pc) return { family: `${cssFamily(pc.family)}, "Segoe UI", sans-serif`, weight: pc.weight };
   const font = TEXT_FONTS.find((f) => f.id === id);
   // Impact is bold by design.
   return font && { family: `${font.css}, "Segoe UI", sans-serif`, weight: font.id === "impact" ? 400 : 700 };
