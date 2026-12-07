@@ -39,6 +39,8 @@
 - **History panel**: a History tab beside Layers lists every step you took (Move, Rotate, Opacity change, Guides…),
   the one shown now highlighted and undone ones greyed, each with a small icon for what made it; click a step to go
   back or forward to it.
+- **Curved text**: in the Image editor, Text tab > Curve bends a text round a circle, up into an arch or down into a
+  smile (100% makes a whole circle). The saved picture matches the screen, Khmer and other scripts included.
 - **Ctrl+N and Ctrl+O in the Image editor**: Ctrl+N opens the New image window, Ctrl+O opens a photo as a new picture.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
@@ -67,6 +69,10 @@
 
 **Faster**
 
+- **Smoother dragging**: moving, resizing or turning a layer on the picture now redraws only the picture while
+  you drag; the panels catch up when you pause or let go (before, every move redrew the whole window: about three
+  times the work). Every move of a drag also used to stop and restart the captions' listeners in the background, and
+  closed dropdowns and icons were redrawn with every change; none of that happens now.
 - **Fetching links is quicker**: Craftora checks a video's preview picture and its sound at the same time instead of
   one after the other (about 1 s less on most YouTube links), and the wait shows what the fetch is doing ("Reading the
   page", "Getting the site's player", "Checking the preview").
