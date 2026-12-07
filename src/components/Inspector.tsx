@@ -5,7 +5,6 @@ import {
   NO_CROP,
   POSITIONS,
   SPEEDS,
-  TEXT_FONTS,
   DUCK_DEFAULT,
   clipEnd,
   clipLength,
@@ -24,7 +23,7 @@ import {
 } from "../project/model";
 import { formatClock } from "../lib/timecode";
 import { formatSize } from "../project/exportPlan";
-import { fontLoaded, loadFont } from "../lib/fonts";
+import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -216,7 +215,7 @@ export function Inspector({
               <Slider id="insp-text-angle" label="Angle" min={-180} max={180} step={1} value={clip.rotate ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(rotate) => onChange({ rotate: rotate || undefined }, true)} />
             </>
           )}
-          <FontLibrary selected={clip.font} onChange={onChange} />
+          <FontLibrary selected={clip.font} video={!still} onChange={onChange} />
         </>
       )
     ),
@@ -1164,46 +1163,13 @@ export function AddText({ onAdd, still }: { onAdd: (size?: number) => void; /** 
   );
 }
 
-/** The font library (model.ts `TEXT_FONTS`), by kind; a library font downloads the first time it's picked (lib/fonts.ts). */
-export function FontLibrary({ selected, onChange }: { selected?: TextFont; onChange: (patch: ClipPatch) => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const pick = (id?: TextFont) => {
-    setBusy(id ?? null);
-    setFailed(false);
-    loadFont(id)
-      .then(() => onChange({ font: id }))
-      .catch(() => setFailed(true))
-      .finally(() => setBusy(null));
-  };
-  const groups = [...new Set(TEXT_FONTS.map((f) => f.group))];
-  const row = (id: TextFont | undefined, label: string, css?: string) => {
-    const ready = fontLoaded(id);
-    return (
-      <button key={id ?? "default"} type="button" className="insp__font" aria-pressed={selected === id} onClick={() => pick(id)}>
-        <span style={ready && css ? { fontFamily: `${css}, "Segoe UI", sans-serif` } : undefined}>{label}</span>
-        {busy === (id ?? null) && id ? (
-          <span className="insp__font-note">Downloading…</span>
-        ) : (
-          !ready && <Icon name="download" size={13} aria-label="Downloads the first time you pick it" />
-        )}
-      </button>
-    );
-  };
+/** Text → Font: every font, on this PC and the free library (FontPicker). `video`: only ones the video export can draw. */
+export function FontLibrary({ selected, video, onChange }: { selected?: TextFont; video: boolean; onChange: (patch: ClipPatch) => void }) {
   return (
     <fieldset className="insp__group">
       <legend>Font</legend>
-      <div className="insp__fonts">
-        {row(undefined, "Segoe UI (default)")}
-        {groups.map((group) => (
-          <div key={group} className="insp__fonts">
-            <span className="insp__fonts-group">{group}</span>
-            {TEXT_FONTS.filter((f) => f.group === group).map((f) => row(f.id, f.label, f.css))}
-          </div>
-        ))}
-      </div>
-      {failed && <p className="insp__hint">Couldn't download that font. Check the internet connection and try again.</p>}
-      <p className="insp__hint">Free fonts from Google Fonts: each one downloads the first time you pick it.</p>
+      <FontPicker value={selected} video={video} onChange={(font) => onChange({ font })} />
+      <p className="insp__hint">Fonts on this PC, and free fonts from Google Fonts that download the first time you pick one.</p>
     </fieldset>
   );
 }

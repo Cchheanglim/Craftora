@@ -1,0 +1,99 @@
+/* The font list opens under its button like Select's (.select__list), with a search box that stays on top. */
+.font-picker {
+  inset: auto;
+  top: anchor(bottom);
+  left: anchor(left);
+  width: 280px;
+  max-width: 90vw;
+  height: min(420px, 70vh);
+  margin: 4px 0 0;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+.font-picker:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: pop-in var(--dur-fast) var(--ease-out) backwards;
+}
+
+.font-picker__search {
+  flex: none;
+  height: 28px;
+  font-size: var(--text-sm);
+}
+
+.font-picker__list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.font-picker__group {
+  flex: none;
+  padding: 8px var(--space-2) 2px;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.font-picker__list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex: none;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  /* Rows out of view aren't drawn, so opening the list doesn't load hundreds of fonts at once. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+
+.font-picker__list button:hover,
+.font-picker__list button:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.font-picker__list button[aria-selected="true"] {
+  background: var(--bg-selected);
+}
+
+.font-picker__list button > svg {
+  flex: none;
+  color: var(--text-2);
+}
+
+.font-picker__list button[aria-selected="true"] > svg {
+  color: var(--accent);
+}
+
+.font-picker__note {
+  flex: none;
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.font-picker__failed {
+  padding: 4px var(--space-2);
+  color: var(--danger);
+}

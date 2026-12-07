@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import type { ClipPatch } from "../project/actions";
-import { TEXT_FONTS, type Clip, type TextFont } from "../project/model";
-import { loadFont } from "../lib/fonts";
+import type { Clip } from "../project/model";
+import { FontPicker } from "./FontPicker";
 import { Icon } from "./Icon";
 import { TEXT_COLORS } from "./Inspector";
-import { Select } from "./Select";
 import "./ImageOptions.css";
-
-const FONT_OPTIONS = [
-  { value: "", label: "Segoe UI" },
-  ...TEXT_FONTS.map((f) => ({ value: f.id as string, label: f.label })),
-];
 
 const ALIGN_ITEMS: { label: string; patch: ClipPatch; path: ReactNode }[] = [
   {
@@ -98,17 +92,7 @@ export function ImageOptions(props: {
         <label className="image-options__label" htmlFor="image-opt-font">
           Font
         </label>
-        <Select<string>
-          id="image-opt-font"
-          className="image-options__font"
-          value={clip.font ?? ""}
-          options={FONT_OPTIONS}
-          onChange={(font) => {
-            const next = (font || undefined) as TextFont | undefined;
-            void loadFont(next).catch(() => {});
-            onChange({ font: next });
-          }}
-        />
+        <FontPicker id="image-opt-font" className="image-options__font" value={clip.font} video={false} onChange={(font) => onChange({ font })} />
         <label className="image-options__label" htmlFor="image-opt-size">
           Size
         </label>
