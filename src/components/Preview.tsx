@@ -932,7 +932,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 scaleX={t === null ? 1 : (mix(clip).scaleX ?? 1)}
                 transFilter={t === null ? "" : (mix(clip).filter ?? "")}
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
-                framed={Boolean(still) && isSelected}
+                framed={Boolean(frameBox) && isSelected}
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
@@ -1121,7 +1121,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   transTransform={transTransform}
                   reveal={m.reveal}
                   selected={isSelected || picks.includes(clip.id)}
-                  framed={Boolean(still) && isSelected}
+                  framed={Boolean(frameBox) && isSelected}
                   still={Boolean(still)}
                   viewingMask={viewingMask}
                   clipId={clipBases.has(clip.id) ? `clip-${clip.id}` : undefined}
@@ -1147,7 +1147,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             return (
               <div
                 key={clip.id}
-                className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(still) && isSelected)}
+                className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameBox) && isSelected)}
                 data-clip={clip.id}
                 style={{
                   left: `${clip.x * 100}%`,

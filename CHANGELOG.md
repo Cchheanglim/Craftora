@@ -31,6 +31,8 @@
   Smart guides lines a dragged layer up with the other layers' edges and middles, a magenta line showing where.
 - **Turn a layer by dragging**: in the Image editor, move the pointer just outside a corner of the picked layer (it
   becomes a curved arrow) and drag to turn it; the angle shows beside the pointer, and Shift turns in 15° steps.
+  This works on layers that fill the picture or reach past its edge too: the picked layer's box and its handles now
+  show over the grey around the picture, so its corners can be grabbed there.
 - **Width and height link**: a link button between W and H in a layer's Edit panel. Linked, typing W or H keeps the
   layer's shape (photos and text start linked, shapes free); a photo you unlink can be stretched to any size, and a
   linked shape keeps its shape when you drag a corner (Shift does the opposite).
