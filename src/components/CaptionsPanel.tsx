@@ -113,7 +113,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
           <fieldset className="captions-panel__controls" disabled={!canChange}>
             <TextStyles clip={look} onChange={(patch) => change(patch)} />
             {/* The Text tab's font library: each font shown in itself; it downloads before it's used. */}
-            <FontLibrary selected={look.font} onChange={(patch) => change({ font: patch.font })} />
+            <FontLibrary selected={look.font} video onChange={(patch) => change({ font: patch.font })} />
             <ColorField color={look.color} onChange={(color, live) => change({ color }, live)} onCheckpoint={api.checkpoint} />
             <fieldset className="insp__field">
               <legend>Edge</legend>
