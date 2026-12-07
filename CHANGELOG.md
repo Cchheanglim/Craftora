@@ -31,9 +31,15 @@
   Smart guides lines a dragged layer up with the other layers' edges and middles, a magenta line showing where.
 - **Turn a layer by dragging**: in the Image editor, move the pointer just outside a corner of the picked layer (it
   becomes a curved arrow) and drag to turn it; the angle shows beside the pointer, and Shift turns in 15° steps.
+  This works on layers that fill the picture or reach past its edge too: the picked layer's box and its handles now
+  show over the grey around the picture, so its corners can be grabbed there.
 - **Width and height link**: a link button between W and H in a layer's Edit panel. Linked, typing W or H keeps the
   layer's shape (photos and text start linked, shapes free); a photo you unlink can be stretched to any size, and a
   linked shape keeps its shape when you drag a corner (Shift does the opposite).
+- **History panel**: a History tab beside Layers lists every step you took (Move, Rotate, Opacity change, Guides…),
+  the one shown now highlighted and undone ones greyed, each with a small icon for what made it; click a step to go
+  back or forward to it.
+- **Ctrl+N and Ctrl+O in the Image editor**: Ctrl+N opens the New image window, Ctrl+O opens a photo as a new picture.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
 
