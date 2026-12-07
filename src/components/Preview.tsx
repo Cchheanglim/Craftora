@@ -13,7 +13,7 @@ import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
 import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
-import { textShadowFilter } from "../lib/textPicture";
+import { textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
@@ -203,7 +203,7 @@ function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { 
 
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
 /** Text's edge (outline or box) as classes; see Preview.css. */
-const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`].filter(Boolean).join(" ");
+const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
 
 /** The clip's font, falling back like the export does for letters it lacks. Impact is bold by design. */
 function textFont(clip: Clip): CSSProperties {
@@ -1141,13 +1141,23 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             const lines = textLines(clip.text ?? "", clip.size, frame, clip.font, clip.spacing);
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
-            const shadows = still ? textShadowFilter(clip) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
+            // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
+            const bent = still && clip.bend ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
+            const em = (px: number) => `${px / (bent?.size || 1)}em`;
+            const words = bent?.pieces
+              ? bent.pieces.map((p, i) => (
+                  <span key={i} className="preview__piece" style={{ left: em(p.x - p.width / 2), top: em(p.y - bent.baseline), transformOrigin: `${em(p.width / 2)} ${em(bent.baseline)}`, rotate: `${p.angle}rad` }}>
+                    {p.text}
+                  </span>
+                ))
+              : pose.text;
+            const shadows = still ? textShadowFilter(clip, Boolean(bent)) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
             const letters =
               shadows || viewingMask || (still && maskOn(clip)) ? (
-                <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{pose.text}</span>
+                <span style={{ display: "block", visibility: viewingMask ? "hidden" : undefined, filter: shadows || undefined, ...(still && maskStyle(clip)) }}>{words}</span>
               ) : (
-                pose.text
+                words
               );
             return (
               <div
@@ -1172,6 +1182,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   ...textFont(clip),
                   // The Image editor's own (textPicture.ts draws them into the saved picture).
                   ...(still && { textShadow: shadows || viewingMask ? "none" : undefined, letterSpacing: clip.spacing ? `${clip.spacing}em` : undefined, rotate: clip.rotate ? `${clip.rotate}deg` : undefined }),
+                  ...(bent && { width: em(bent.width), height: em(bent.height) }),
                   ...(viewingMask && { background: "transparent", boxShadow: "none" }),
                 }}
                 onPointerDown={beginGesture(clip, "move")}
