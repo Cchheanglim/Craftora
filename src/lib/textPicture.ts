@@ -1,4 +1,4 @@
-import { TEXT_FONTS } from "../project/model";
+import { textFontFace } from "../project/model";
 import type { RenderClip } from "../types";
 
 type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend"> & { rotate?: number };
@@ -89,9 +89,9 @@ let measuring: CanvasRenderingContext2D | undefined;
  * the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx` is left set to the text's font.
  */
 export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
-  const font = TEXT_FONTS.find((f) => f.id === c.font);
+  const font = textFontFace(c.font);
   const size = c.size * H;
-  ctx.font = `${font?.id === "impact" ? 400 : 700} ${size}px ${font ? `${font.css}, "Segoe UI", sans-serif` : '"Segoe UI", "Geist Variable", system-ui, sans-serif'}`;
+  ctx.font = `${font?.weight ?? 700} ${size}px ${font?.family ?? '"Segoe UI", "Geist Variable", system-ui, sans-serif'}`;
   ctx.letterSpacing = `${(c.spacing ?? 0) * size}px`;
   const lines = c.text.split("\n");
   const widths = lines.map((line) => ctx.measureText(line).width);
