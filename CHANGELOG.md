@@ -70,8 +70,7 @@
 **Faster**
 
 - **Smoother dragging**: moving, resizing or turning a layer on the picture now redraws only the picture while
-  you drag; the panels catch up when you pause or let go (before, every move redrew the whole window: about three
-  times the work). Every move of a drag also used to stop and restart the captions' listeners in the background, and
+  you drag; the panels catch up when you pause or let go (before, every move redrew the whole window). Every move of a drag also used to stop and restart the captions' listeners in the background, and
   closed dropdowns and icons were redrawn with every change; none of that happens now.
 - **Fetching links is quicker**: Craftora checks a video's preview picture and its sound at the same time instead of
   one after the other (about 1 s less on most YouTube links), and the wait shows what the fetch is doing ("Reading the
