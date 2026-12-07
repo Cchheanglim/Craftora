@@ -245,10 +245,11 @@
   outline-offset: -1px;
 }
 
-/* Image editor: the picked layer's box over everything, holding its grab spots (only they take presses). */
+/* Image editor: the picked layer's box, holding its grab spots (only they take presses). The stage is no stacking
+   context, so it's ordered with the layers: over all of them and the mask view, under selections and painting. */
 .preview__frame {
   position: absolute;
-  z-index: 1;
+  z-index: 99993;
   translate: -50% -50%;
   pointer-events: none;
 }

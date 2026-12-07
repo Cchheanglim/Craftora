@@ -808,10 +808,15 @@
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
 }
 
-/* The same white line on the picked layer's frame, so it shows past the picture's edge (the layer keeps the dark ring). */
+/* The picked layer's white line is its frame's, so it shows past the picture's edge; the layer keeps the dark ring (a
+   line drawn twice looks bolder on a turned layer). */
 .app--image .preview__frame.is-outlined {
   outline: 1px solid #ffffff;
   outline-offset: -1px;
+}
+
+.app--image .preview__stage .is-selected.is-framed {
+  outline: none;
 }
 
 /* Image editor only: the owner wants no dots in the Video editor (its edges still show the resize cursor). */

@@ -203,7 +203,7 @@ function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { 
 
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
 /** Text's edge (outline or box) as classes; see Preview.css. */
-const textClass = (clip: Clip, selected: boolean) => ["preview__text", selected && "is-selected", clip.edge && `is-${clip.edge}`].filter(Boolean).join(" ");
+const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`].filter(Boolean).join(" ");
 
 /** The clip's font, falling back like the export does for letters it lacks. Impact is bold by design. */
 function textFont(clip: Clip): CSSProperties {
@@ -932,6 +932,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 scaleX={t === null ? 1 : (mix(clip).scaleX ?? 1)}
                 transFilter={t === null ? "" : (mix(clip).filter ?? "")}
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
+                framed={Boolean(still) && isSelected}
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
@@ -1120,6 +1121,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   transTransform={transTransform}
                   reveal={m.reveal}
                   selected={isSelected || picks.includes(clip.id)}
+                  framed={Boolean(still) && isSelected}
                   still={Boolean(still)}
                   viewingMask={viewingMask}
                   clipId={clipBases.has(clip.id) ? `clip-${clip.id}` : undefined}
@@ -1145,7 +1147,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             return (
               <div
                 key={clip.id}
-                className={textClass(clip, isSelected || picks.includes(clip.id))}
+                className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(still) && isSelected)}
                 data-clip={clip.id}
                 style={{
                   left: `${clip.x * 100}%`,
@@ -1639,6 +1641,8 @@ interface PictureLayerProps {
   /** CSS filter from a blur or dissolve transition ("" = none). */
   transFilter: string;
   selected: boolean;
+  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameBox`). */
+  framed?: boolean;
   poster?: string;
   /** The Image editor: its layer mask over the box's pixels (lib/mask.ts `maskStyle`), not over the selection frame. */
   mask?: CSSProperties;
@@ -1659,7 +1663,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, poster, mask, viewingMask, clipTo, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -1728,7 +1732,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
 
   return (
     <div
-      className={selected && !fillsFrame ? "preview__picture is-selected" : "preview__picture"}
+      className={selected && !fillsFrame ? `preview__picture is-selected${framed ? " is-framed" : ""}` : "preview__picture"}
       data-clip={clip.id}
       style={{
         ...box,
@@ -1882,6 +1886,8 @@ interface ShapeLayerProps {
   transTransform?: string;
   reveal?: string;
   selected: boolean;
+  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameBox`). */
+  framed?: boolean;
   onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
   handles: ReactNode;
@@ -1896,7 +1902,7 @@ interface ShapeLayerProps {
 }
 
 /** One shape on the stage: a full-frame SVG picture with a hit box over its bounding box. */
-function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
+function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, framed, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
   const src = useMemo(
     () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, frame.width, frame.height))}`,
     [clip.shape, clip.color, clip.size, clip.aspect, clip.x, clip.y, clip.opacity, clip.outline, clip.rotate, clip.points, frame.width, frame.height],
@@ -1924,7 +1930,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
         <img className="preview__shape" src={src} alt="" draggable={false} style={shapeStyle} />
       )}
       <div
-        className={selected ? "preview__shape-box is-selected" : "preview__shape-box"}
+        className={selected ? `preview__shape-box is-selected${framed ? " is-framed" : ""}` : "preview__shape-box"}
         data-clip={clip.id}
         style={{
           left: `${(box.left / frame.width) * 100}%`,
