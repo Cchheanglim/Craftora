@@ -271,6 +271,7 @@ export interface RenderClip {
   glow?: number;
   glowColor?: string;
   spacing?: number;
+  bend?: number;
   /** Pictures and text: an Image editor layer's opacity (shapes draw theirs into `picture`). */
   opacity?: number;
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */

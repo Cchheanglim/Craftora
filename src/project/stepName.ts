@@ -5,6 +5,7 @@ const FIELD_NAMES: [string, string][] = [
   ["clipped", "Clipping mask"],
   ["aspectLock", "Link width and height"],
   ["text", "Edit text"],
+  ["bend", "Warp text"],
   ["angle", "Rotate"],
   ["rotate", "Rotate"],
   ["size", "Free transform"],

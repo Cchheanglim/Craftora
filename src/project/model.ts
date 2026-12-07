@@ -339,6 +339,9 @@ export interface Clip {
   glow?: number;
   glowColor?: string;
   spacing?: number;
+  /** Image editor text bent round a circle (textPicture.ts `bentPieces`), -1 to 1: the share of a full circle its widest
+   * line makes, arching up when positive and hanging down when negative; straight when absent. */
+  bend?: number;
   /** A layer's own name (Image editor); its text, shape or file name when absent. */
   name?: string;
   /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */

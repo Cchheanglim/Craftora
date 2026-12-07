@@ -273,29 +273,34 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
   const stageRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
   // Image editor: the picked layer's grab spots in a frame over the screen, copied from the layer's box, so the
-  // picture's edge never cuts them off (a layer reaching past it still turns and resizes there).
-  const [frameBox, setFrameBox] = useState<{ x: number; y: number; w: number; h: number; turn: number; outlined: boolean } | null>(null);
+  // picture's edge never cuts them off (a layer reaching past it still turns and resizes there). Placed on its node
+  // directly: through state, every move of a drag would draw the preview twice.
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [frameOn, setFrameOn] = useState<{ outlined: boolean } | null>(null);
   const placeFrame = useRef(() => {});
   placeFrame.current = () => {
     const screen = screenRef.current;
     const el = still && selectedId ? stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(selectedId)}"]`) : null;
     const clip = project.clips.find((c) => c.id === selectedId);
-    let next: typeof frameBox = null;
+    let on: typeof frameOn = null;
     // Not over a hidden layer, nor over the brush, selection, text or colour picking surfaces (they took the presses).
     if (screen && el && clip && !painting && !selecting && !placeText && !picking && getComputedStyle(el).visibility !== "hidden") {
       const [s, r, css] = [screen.getBoundingClientRect(), el.getBoundingClientRect(), getComputedStyle(el)];
       // The work area shows the screen zoomed; the frame is placed in the screen's own pixels.
       const k = s.width / parseFloat(getComputedStyle(screen).width) || 1;
-      next = {
-        x: (r.left + r.width / 2 - s.left) / k - screen.clientLeft,
-        y: (r.top + r.height / 2 - s.top) / k - screen.clientTop,
-        w: parseFloat(css.width),
-        h: parseFloat(css.height),
-        turn: (clip.mediaId ? clip.angle : clip.rotate) ?? 0,
-        outlined: el.classList.contains("is-selected"),
-      };
+      const turn = (clip.mediaId ? clip.angle : clip.rotate) ?? 0;
+      on = { outlined: el.classList.contains("is-selected") };
+      if (frameRef.current) {
+        Object.assign(frameRef.current.style, {
+          left: `${(r.left + r.width / 2 - s.left) / k - screen.clientLeft}px`,
+          top: `${(r.top + r.height / 2 - s.top) / k - screen.clientTop}px`,
+          width: css.width,
+          height: css.height,
+          rotate: turn ? `${turn}deg` : "",
+        });
+      }
     }
-    setFrameBox((old) => (old && next && (Object.keys(next) as (keyof typeof next)[]).every((key) => old[key] === next[key]) ? old : next));
+    setFrameOn((old) => (old?.outlined === on?.outlined ? old : on));
   };
   useLayoutEffect(() => placeFrame.current());
   useEffect(() => {
@@ -932,7 +937,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                 scaleX={t === null ? 1 : (mix(clip).scaleX ?? 1)}
                 transFilter={t === null ? "" : (mix(clip).filter ?? "")}
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
-                framed={Boolean(frameBox) && isSelected}
+                framed={Boolean(frameOn) && isSelected}
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
@@ -1121,7 +1126,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
                   transTransform={transTransform}
                   reveal={m.reveal}
                   selected={isSelected || picks.includes(clip.id)}
-                  framed={Boolean(frameBox) && isSelected}
+                  framed={Boolean(frameOn) && isSelected}
                   still={Boolean(still)}
                   viewingMask={viewingMask}
                   clipId={clipBases.has(clip.id) ? `clip-${clip.id}` : undefined}
@@ -1147,7 +1152,7 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             return (
               <div
                 key={clip.id}
-                className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameBox) && isSelected)}
+                className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameOn) && isSelected)}
                 data-clip={clip.id}
                 style={{
                   left: `${clip.x * 100}%`,
@@ -1213,11 +1218,8 @@ export function Preview({ project, api, playback, frame, duration, selectedId, p
             </div>
           ))}
         </div>
-        {frameBox && selected && (
-          <div
-            className={frameBox.outlined ? "preview__frame is-outlined" : "preview__frame"}
-            style={{ left: frameBox.x, top: frameBox.y, width: frameBox.w, height: frameBox.h, rotate: frameBox.turn ? `${frameBox.turn}deg` : undefined }}
-          >
+        {frameOn && selected && (
+          <div ref={frameRef} className={frameOn.outlined ? "preview__frame is-outlined" : "preview__frame"}>
             {handles(selected)}
           </div>
         )}
@@ -1641,7 +1643,7 @@ interface PictureLayerProps {
   /** CSS filter from a blur or dissolve transition ("" = none). */
   transFilter: string;
   selected: boolean;
-  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameBox`). */
+  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   poster?: string;
   /** The Image editor: its layer mask over the box's pixels (lib/mask.ts `maskStyle`), not over the selection frame. */
@@ -1886,7 +1888,7 @@ interface ShapeLayerProps {
   transTransform?: string;
   reveal?: string;
   selected: boolean;
-  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameBox`). */
+  /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;

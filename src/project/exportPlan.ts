@@ -243,7 +243,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       edgeColor: c.edgeColor,
       edgeSize: c.edgeSize,
       ...(role === "text" && c.glow && { glow: c.glow, glowColor: c.glowColor }),
-      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing }),
+      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend }),
     };
   });
   const plain = used.map((m) => {
