@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { ClipPatch } from "../project/actions";
 import {
   MAX_CROP,
@@ -426,7 +426,7 @@ export function Inspector({
                 step={0.5}
                 value={length}
                 onPointerDown={onCheckpoint}
-                onKeyDown={onCheckpoint}
+                onKeyDown={(e) => slides(e) && onCheckpoint()}
                 onChange={(e) => onDuration(Number(e.target.value), true)}
               />
               <label className="insp__num mono" aria-label="Duration in seconds">
@@ -886,13 +886,16 @@ export function Slider({
         value={Math.min(max, value)}
         disabled={max <= min}
         onPointerDown={onCheckpoint}
-        onKeyDown={onCheckpoint}
+        onKeyDown={(e) => slides(e) && onCheckpoint()}
         onChange={(e) => onChange(Number(e.target.value))}
       />
       <span className="mono">{format(value)}</span>
     </div>
   );
 }
+
+/** A key that moves a focused slider. Others (Ctrl+Y, Tab) made an undo step first, which dropped what Redo had. */
+const slides = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && /^(Arrow|Page|Home$|End$)/.test(e.key);
 
 const KEY_COLOURS = [
   { label: "Green screen", value: "#00b140" },

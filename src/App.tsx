@@ -2883,11 +2883,15 @@ export default function App() {
     // Esc leaves full screen unless it's closing something first: a menu, a window, or the preview's full screen.
     if (key === "escape" && fullScreen && !isTyping(e.target) && !e.defaultPrevented && !document.querySelector("dialog[open], .preview.is-fullscreen"))
       return (e.preventDefault(), toggleFullScreen(false));
-    if (isTyping(e.target) || !inEditor) return;
+    // A slider or tick box keeps the focus after a change: Ctrl+Z there is the app's Undo (the page's own undo
+    // retyped an older value into another field).
+    const field = isTyping(e.target) && !(e.target instanceof HTMLInputElement && ["range", "checkbox", "radio", "color"].includes(e.target.type));
+    if (field || !inEditor) return;
     // A window is open (Export, Layer style, Feather…): its keys are its own, not the picture's behind it.
     if (document.querySelector("dialog[open]")) return;
     if (ctrl && key === "z" && !e.shiftKey) return (e.preventDefault(), api.undo());
     if (ctrl && (key === "y" || (key === "z" && e.shiftKey))) return (e.preventDefault(), api.redo());
+    if (isTyping(e.target)) return;
     // Image editor selections, with photo editors' keys.
     if (imageMode && selectionKeys(e, ctrl, key)) return e.preventDefault();
     if (ctrl && key === "d") return (e.preventDefault(), duplicate());

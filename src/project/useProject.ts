@@ -42,8 +42,26 @@ type Action =
   /** Fresh preview links or a found/missing file: not an edit, so it applies to every undo step. */
   | { type: "refreshMedia"; mediaId: string; patch: Partial<MediaItem> };
 
+/**
+ * `state` without its current step when that is a checkpoint nothing followed (a slider pressed but not moved, a
+ * key on a focused slider): such a step changes nothing, so Undo would look dead and History would list a blank.
+ */
+const settled = (state: State): State => {
+  const n = state.past.length - 1;
+  if (state.name !== "" || n < 0 || state.project !== state.past[n]) return state;
+  return {
+    ...state,
+    past: state.past.slice(0, -1),
+    pastSelections: state.pastSelections?.slice(0, -1),
+    name: namesOf(state.pastNames, state.past.length)[n],
+    pastNames: namesOf(state.pastNames, state.past.length).slice(0, -1),
+  };
+};
+
 /** `state` with `project` as the new current step, called `name` (the old one goes into the past; nothing is left to redo). */
-const pushed = (state: State, project: Project, name: string, selection = state.selection ?? null): State => ({
+const pushed = (from: State, project: Project, name: string, selection = from.selection ?? null): State => {
+  const state = settled(from);
+  return {
   project,
   past: [...state.past, state.project].slice(-HISTORY_LIMIT),
   future: [],
@@ -53,7 +71,8 @@ const pushed = (state: State, project: Project, name: string, selection = state.
   name,
   pastNames: [...namesOf(state.pastNames, state.past.length), state.name || OPENED].slice(-HISTORY_LIMIT),
   futureNames: [],
-});
+  };
+};
 
 /** `names` as long as its steps (older states kept none). */
 const namesOf = (names: string[] | undefined, length: number) => names ?? Array.from({ length }, () => "");
@@ -70,6 +89,7 @@ export function reducer(state: State, action: Action): State {
     case "checkpoint":
       return pushed(state, state.project, "");
     case "undo": {
+      if (settled(state) !== state) return reducer(settled(state), action);
       const previous = state.past[state.past.length - 1];
       if (!previous) return state;
       const selections = state.pastSelections ?? [];
@@ -139,14 +159,15 @@ export function useProject(initial: () => Project) {
   const refreshMedia = useCallback((mediaId: string, patch: Partial<MediaItem>) => dispatch({ type: "refreshMedia", mediaId, patch }), []);
   // The same object until the project changes: effects that depend on it (App's event listeners)
   // re-subscribed on every playback frame when this was a new object each render.
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const shown = settled(state);
+    return {
       project: state.project,
       selection: state.selection ?? null,
-      canUndo: state.past.length > 0,
+      canUndo: shown.past.length > 0,
       canRedo: state.future.length > 0,
       /** The History panel: every step's name, oldest first, and which one is now (later ones can be redone). */
-      history: { names: [...namesOf(state.pastNames, state.past.length), state.name || OPENED, ...namesOf(state.futureNames, state.future.length)], at: state.past.length },
+      history: { names: [...namesOf(shown.pastNames, shown.past.length), shown.name || OPENED, ...namesOf(shown.futureNames, shown.future.length)], at: shown.past.length },
       edit,
       /** For live updates during a drag, after `checkpoint`. */
       editLive,
@@ -158,9 +179,8 @@ export function useProject(initial: () => Project) {
       /** Sets the Image editor's selection as an undo step (`transient`: without one). */
       select,
       refreshMedia,
-    }),
-    [state, edit, editLive, checkpoint, undo, redo, commit, reset, select, refreshMedia],
-  );
+    };
+  }, [state, edit, editLive, checkpoint, undo, redo, commit, reset, select, refreshMedia]);
 }
 
 export type ProjectApi = ReturnType<typeof useProject>;

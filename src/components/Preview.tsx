@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, TEXT_FONTS, type Clip, type Project } from "../project/model";
+import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
 import { stretchSide } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -205,15 +205,15 @@ function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { 
 /** Text's edge (outline or box) as classes; see Preview.css. */
 const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
 
-/** The clip's font, falling back like the export does for letters it lacks. Impact is bold by design. */
+/** The clip's font, falling back like the export does for letters it lacks. */
 function textFont(clip: Clip): CSSProperties {
-  const font = TEXT_FONTS.find((f) => f.id === clip.font);
+  const font = textFontFace(clip.font);
   // A style preset's edge colour and strength (Preview.css reads them; project.rs draws the same).
   const edge = {
     ...(clip.edgeColor && { "--edge-color": clip.edgeColor }),
     ...(clip.edgeSize && { "--edge-k": clip.edgeSize }),
   } as CSSProperties;
-  return font ? { ...edge, fontFamily: `${font.css}, "Segoe UI", sans-serif`, fontWeight: font.id === "impact" ? 400 : undefined } : edge;
+  return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
 export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {

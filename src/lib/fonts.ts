@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { libraryFont } from "../project/model";
+import { libraryFont, type PcFont } from "../project/model";
 
 const loading = new Map<string, Promise<void>>();
 /** Library fonts on the page (document.fonts.check says yes for a family it has never seen, so it can't tell). */
@@ -28,3 +28,10 @@ export function loadFont(id?: string): Promise<void> {
 
 /** Whether a library font is ready on the page now. */
 export const fontLoaded = (id?: string) => !libraryFont(id) || ready.has(id!);
+
+let pcFonts: Promise<PcFont[]> | undefined;
+/** The fonts installed on this PC (fonts.rs `pc_fonts`), asked once; none outside the desktop app. */
+export function loadPcFonts(): Promise<PcFont[]> {
+  pcFonts ??= "__TAURI_INTERNALS__" in window ? invoke<PcFont[]>("pc_fonts").catch(() => ((pcFonts = undefined), [])) : Promise.resolve([]);
+  return pcFonts;
+}

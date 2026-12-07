@@ -21,3 +21,17 @@ test("each step is named by what made it, a drag by its first change, and names 
   s = reducer(s, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { clipped: true } }, transient: false });
   expect(listed(s)).toEqual(["Open", "New text layer", "Move", "Create clipping mask"]);
 });
+
+test("a checkpoint nothing followed (a slider pressed, not moved) is no step: Undo goes past it", () => {
+  let s = reducer({ project: newImageProject(1600, 900), past: [], future: [], name: "Open" }, { type: "edit", edit: { type: "addText", clipId: "t", at: 0, text: "Hi" }, transient: false });
+  s = reducer(s, { type: "checkpoint" });
+  s = reducer(s, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { opacity: 0.5 } }, transient: true });
+  s = reducer(reducer(s, { type: "checkpoint" }), { type: "checkpoint" });
+  // Undo right after the blank checkpoints undoes the opacity change itself.
+  const undone = reducer(s, { type: "undo" });
+  expect([undone.name, undone.project.clips[0].opacity, undone.past.length]).toEqual(["New text layer", undefined, 1]);
+  expect(listed(undone)).toEqual(["Open", "New text layer", "Opacity change"]);
+  // The next change replaces the blank instead of stacking on it.
+  s = reducer(s, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { x: 0.1 } }, transient: false });
+  expect(listed(s)).toEqual(["Open", "New text layer", "Opacity change", "Move"]);
+});

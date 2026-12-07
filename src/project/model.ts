@@ -402,7 +402,35 @@ export const TEXT_FONTS = [
 ] as const;
 /** A font from the library (downloaded when picked), not one Windows has. */
 export const libraryFont = (id?: string) => TEXT_FONTS.find((f) => f.id === id && "file" in f) as Extract<(typeof TEXT_FONTS)[number], { file: string }> | undefined;
-export type TextFont = (typeof TEXT_FONTS)[number]["id"];
+
+/** A font family installed on this PC (fonts.rs `pc_fonts`). */
+export interface PcFont {
+  family: string;
+  /** The face bold text is drawn with: the page asks for this weight, so it never makes up a bold the export can't. */
+  weight: number;
+  /** The video export can draw that face. */
+  video: boolean;
+  /** Pictures instead of letters (Wingdings…). */
+  symbol: boolean;
+}
+/** A PC font in `Clip.font`: its family and its face's weight (fonts.rs `pc_file` finds the same face's file). */
+export type PcFontId = `pc:${number}:${string}`;
+export const pcFontId = (f: Pick<PcFont, "family" | "weight">): PcFontId => `pc:${f.weight}:${f.family}`;
+export function pcFont(id?: string): Pick<PcFont, "family" | "weight"> | undefined {
+  const m = id?.match(/^pc:(\d+):(.+)$/s);
+  return m ? { family: m[2], weight: Number(m[1]) } : undefined;
+}
+export type TextFont = (typeof TEXT_FONTS)[number]["id"] | PcFontId;
+
+/** How the page draws a text font: its CSS family list and weight; nothing for the default (Segoe UI). */
+export function textFontFace(id?: string): { family: string; weight: number } | undefined {
+  const pc = pcFont(id);
+  // Quoted (a family with quotes or backslashes in its name would otherwise make the whole font line invalid).
+  if (pc) return { family: `"${pc.family.replace(/["\\]/g, "\\$&")}", "Segoe UI", sans-serif`, weight: pc.weight };
+  const font = TEXT_FONTS.find((f) => f.id === id);
+  // Impact is bold by design.
+  return font && { family: `${font.css}, "Segoe UI", sans-serif`, weight: font.id === "impact" ? 400 : 700 };
+}
 export type TextEdge = "outline" | "box";
 
 /**

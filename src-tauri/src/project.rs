@@ -988,7 +988,14 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
         }
         // A library font is downloaded when it's picked (fonts.rs): without its file, the text would come out in another font.
         if clip.role == Role::Text && !["", "arial", "impact", "georgia", "comic"].contains(&clip.font.as_str()) && crate::fonts::installed(&clip.font).is_none() {
-            return Err(format!("The font “{}” isn't on this PC. Pick it again in the Text tab to download it, then export.", clip.font));
+            // A PC font (fonts.rs `pc_file`): gone from this PC, or a face FFmpeg can't open on its own.
+            if let Some((_, family)) = clip.font.strip_prefix("pc:").and_then(|f| f.split_once(':')) {
+                if crate::fonts::pc_file(&clip.font).is_none() {
+                    return Err(format!("The font “{family}” can't be used in a video on this PC. Pick another font in the Text tab, then export."));
+                }
+            } else {
+                return Err(format!("The font “{}” isn't on this PC. Pick it again in the Text tab to download it, then export.", clip.font));
+            }
         }
         match clip.role {
             Role::Video if !clip.effect.is_empty() && effect_filter(&clip.effect, 0.0, clip.length(), (1920, 1080, 30), (1.0, 1.0)).is_none() => {
@@ -2003,8 +2010,8 @@ fn font_path(text: &str, font: &str) -> PathBuf {
         _ => &[],
     };
     let latin = !has('\u{1780}', '\u{17FF}') && !has('\u{2190}', '\u{2BFF}');
-    // A font from the library (fonts.rs), downloaded when it was picked: `validate` refuses the export without it.
-    if let Some(file) = crate::fonts::installed(font).filter(|_| latin) {
+    // A font from the library (fonts.rs), downloaded when it was picked, or a PC font: `validate` refuses the export without it.
+    if let Some(file) = crate::fonts::installed(font).or_else(|| crate::fonts::pc_file(font)).filter(|_| latin) {
         return file;
     }
     chosen
