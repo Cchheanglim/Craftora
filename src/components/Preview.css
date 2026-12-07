@@ -223,6 +223,17 @@
   touch-action: none;
 }
 
+/* A bent text's piece (Image editor), placed and turned by Preview from textPicture.ts `textLayout`; the letters' wrappers
+   fill the box the pieces sit in, so a mask or clip covers them. */
+.preview__piece {
+  position: absolute;
+  white-space: pre;
+}
+
+.preview__text.is-bent span:not(.preview__piece) {
+  height: 100%;
+}
+
 /* Edges as the export draws them (project.rs): an outline about 5% of the letter height, or a box. */
 .preview__text.is-outline {
   text-shadow: none;

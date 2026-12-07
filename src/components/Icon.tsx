@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 /** Stroke icons drawn on a 24px grid, 1.75px stroke (Lucide-compatible shapes). */
 const paths = {
   logo: (
@@ -356,7 +358,8 @@ interface IconProps {
   className?: string;
 }
 
-export function Icon({ name, size = 16, className }: IconProps) {
+// Plain values only, so an icon whose name and size stay the same isn't drawn again when its parent is.
+export const Icon = memo(function Icon({ name, size = 16, className }: IconProps) {
   return (
     <svg
       aria-hidden="true"
@@ -373,4 +376,4 @@ export function Icon({ name, size = 16, className }: IconProps) {
       {paths[name]}
     </svg>
   );
-}
+});

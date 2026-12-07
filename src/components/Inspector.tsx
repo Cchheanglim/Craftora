@@ -211,6 +211,8 @@ export function Inspector({
           {still && (
             <>
               <Slider id="insp-text-spacing" label="Spacing" min={-0.1} max={0.5} step={0.01} value={clip.spacing ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(spacing) => onChange({ spacing: spacing || undefined }, true)} />
+              {/* Round a circle: up past 0, down below it; 100% makes the widest line a whole circle. */}
+              <Slider id="insp-text-curve" label="Curve" min={-1} max={1} step={0.01} value={clip.bend ?? 0} format={pct} onCheckpoint={onCheckpoint} onChange={(bend) => onChange({ bend: bend || undefined }, true)} />
               <Slider id="insp-text-angle" label="Angle" min={-180} max={180} step={1} value={clip.rotate ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(rotate) => onChange({ rotate: rotate || undefined }, true)} />
             </>
           )}

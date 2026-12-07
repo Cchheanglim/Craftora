@@ -839,7 +839,8 @@ export default function App() {
   };
   // What gets exported: the timeline plus the captions shown on the preview.
   const toExport = useMemo(() => (showCaptions ? withShownCaptions(project) : project), [project, showCaptions]);
-  const plan = useMemo(() => planExport(toExport, effective), [toExport, effective]);
+  // Only while the Export window shows it: planned on every move of a drag, it made dragging lag.
+  const plan = useMemo(() => (exportOpen ? planExport(toExport, effective) : null), [exportOpen, toExport, effective]);
   const selected = project.clips.find((c) => c.id === selectedId) ?? null;
   const editingMask = Boolean(imageMode && selected && maskEdit === selected.id && selected.mask);
   const savedColours = useRef<PaintColours | null>(null);
@@ -927,7 +928,7 @@ export default function App() {
           }),
         );
     },
-    [api],
+    [api.refreshMedia],
   );
 
   /** Puts fetched or opened media in the library; with `place`, also on the timeline. */
@@ -955,7 +956,7 @@ export default function App() {
       setView("editor");
       return item;
     },
-    [api, prepare],
+    [api.edit, prepare],
   );
 
   // Files on this PC get a picture of their first frame and their real FFmpeg audio wave.
@@ -978,7 +979,7 @@ export default function App() {
           .catch(() => {});
       }, 3000);
     }
-  }, [project.media, api]);
+  }, [project.media, api.refreshMedia]);
   useEffect(() => {
     if (!inDesktopApp) return;
     for (const m of project.media) {
@@ -1054,7 +1055,7 @@ export default function App() {
           });
       });
     }
-  }, [project.media, api]);
+  }, [project.media, api.refreshMedia]);
 
   // A fetched video's captions, read once and kept with the media, so they stay after it's downloaded.
   const captionsTried = useRef(new Set<string>());
@@ -1070,7 +1071,7 @@ export default function App() {
         })
         .catch(() => {});
     }
-  }, [project.media, api]);
+  }, [project.media, api.refreshMedia]);
 
   // A link's download added again (Media library, Downloads) knows only its link: the website's captions are read from
   // it once more. Offline, it just stays without them (Captions from the website reads the link again when picked).
@@ -1088,7 +1089,7 @@ export default function App() {
         })
         .catch(() => {});
     }
-  }, [project.media, api]);
+  }, [project.media, api.refreshMedia]);
 
   /** Media id → how making its captions is going, for the Media list. */
   const [captioning, setCaptioning] = useState<Record<string, string>>({});
@@ -1264,7 +1265,8 @@ export default function App() {
       void unlisten.then((stop) => stop());
       void unlines.then((stop) => stop());
     };
-  }, [api]);
+    // Not `api`: a new object after every edit, so each move of a drag subscribed again (two calls into Rust each).
+  }, [api.refreshMedia]);
   // Media that captions can be made for from its sound: unless they're made already (finished, each sentence its own
   // line). The site's or a file's captions don't count: they may be wrong, late or in another language. Not while
   // it's being done (a failed try can be tried again).
@@ -1461,7 +1463,7 @@ export default function App() {
     };
     const timer = window.setInterval(() => void catchUp(), 1000);
     return () => window.clearInterval(timer);
-  }, [recordingIds, api]);
+  }, [recordingIds, api.refreshMedia]);
 
   /** A link's media takes `local`, its downloaded file: it plays and exports from it, still that link's (`withOrigin`). */
   const takeFile = (item: MediaItem, local: MediaSource, name?: string) => {
@@ -2675,7 +2677,7 @@ export default function App() {
     setFreshId(id);
     setQueuedCount((n) => n + 1);
   };
-  const addToQueue = () => queueExport(plan, project);
+  const addToQueue = () => queueExport(planExport(toExport, effective), project);
 
   // A clip's right-click menu (and Ctrl+C, Ctrl+X, Ctrl+V).
   const clipboard = useRef<Clip | null>(null);
@@ -4044,7 +4046,7 @@ export default function App() {
           <ExportPanel
             settings={effective}
             onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
-            plan={plan}
+            plan={plan ?? planExport(toExport, effective)}
             cutModeApplies={cutModeApplies(toExport, effective)}
             hasPicture={hasPicture}
             still={imageMode ? project.image : undefined}

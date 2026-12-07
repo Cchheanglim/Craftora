@@ -1,7 +1,7 @@
 import { TEXT_FONTS } from "../project/model";
 import type { RenderClip } from "../types";
 
-type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing"> & { rotate?: number };
+type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend"> & { rotate?: number };
 
 /** A shadow in shares of the letter height, as CSS `drop-shadow` takes it. */
 export interface TextShadow {
@@ -24,18 +24,71 @@ export function textShadows(c: Pick<TextLook, "edge" | "edgeColor" | "edgeSize" 
 }
 
 /**
- * `textShadows` as a CSS filter on the letters, for a text whose shadow Preview.css can't draw (softness or glow), else
- * nothing. Not `text-shadow`: Chromium casts the fill's shadow over the outline, which tinted it.
+ * `textShadows` as a CSS filter on the letters, for a text whose shadow Preview.css can't draw (softness or glow, or
+ * `always`: a bent text, whose turned pieces would each turn their own `text-shadow`), else nothing. Not `text-shadow`:
+ * Chromium casts the fill's shadow over the outline, which tinted it.
  */
-export const textShadowFilter = (c: Parameters<typeof textShadows>[0]) =>
-  c.edgeBlur || c.glow ? textShadows(c).map((s) => `drop-shadow(${s.x}em ${s.y}em ${s.blur}em ${s.color})`).join(" ") : undefined;
+export const textShadowFilter = (c: Parameters<typeof textShadows>[0], always = false) =>
+  always || c.edgeBlur || c.glow ? textShadows(c).map((s) => `drop-shadow(${s.x}em ${s.y}em ${s.blur}em ${s.color})`).join(" ") : undefined;
+
+/** A piece of a bent text, drawn as one run: the middle of its baseline at `x`, `y` (px from the text's box), turned by
+ * `angle` radians. */
+export interface TextPiece {
+  text: string;
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+}
+
+/** Scripts whose letters join, or run right to left: bent a word at a time, which keeps their shapes. */
+const JOINED = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
+const RIGHT_TO_LEFT = /^\P{L}*[֐-ࣿיִ-﷿ﹰ-﻿]/u;
+
+/**
+ * Lines bent round a circle (`bend` -1 to 1: the widest line makes that share of a full circle, arching up when
+ * positive and hanging down when negative), as pieces drawn one by one: letters (grapheme clusters, which keep Khmer,
+ * Thai and Hindi letters whole) or words in scripts whose letters join. Each piece goes where the straight line has it,
+ * kerning included (the width up to and with it, less its own), on its line's circle; the lines share the circle's
+ * middle. `baseline`: from a line box's top. The box holds every piece's line box, turned. Pure, for tests.
+ */
+export function bentPieces(lines: string[], measure: (run: string) => number, lineHeight: number, baseline: number, bend: number) {
+  const widths = lines.map(measure);
+  const radius = Math.max(1, ...widths) / (Math.abs(bend) * 2 * Math.PI);
+  const up = bend > 0;
+  const pieces: TextPiece[] = [];
+  const [xs, ys]: number[][] = [[], []];
+  lines.forEach((line, i) => {
+    // This line's baseline below the lines' middle, and its circle (the middle's own: `radius` away).
+    const below = i * lineHeight + baseline - (lines.length * lineHeight) / 2;
+    const r = Math.max(lineHeight / 4, up ? radius - below : radius + below);
+    const rtl = RIGHT_TO_LEFT.test(line);
+    for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: JOINED.test(line) ? "word" : "grapheme" }).segment(line)) {
+      const own = measure(segment);
+      const end = measure(line.slice(0, index + segment.length));
+      const a = ((rtl ? widths[i] - end : end - own) + own / 2 - widths[i] / 2) / r;
+      const piece = { text: segment, x: r * Math.sin(a), y: up ? radius - r * Math.cos(a) : r * Math.cos(a) - radius, angle: up ? a : -a, width: own };
+      pieces.push(piece);
+      for (const [px, py] of [[-own / 2, -baseline], [own / 2, -baseline], [-own / 2, lineHeight - baseline], [own / 2, lineHeight - baseline]]) {
+        xs.push(piece.x + px * Math.cos(piece.angle) - py * Math.sin(piece.angle));
+        ys.push(piece.y + px * Math.sin(piece.angle) + py * Math.cos(piece.angle));
+      }
+    }
+  });
+  if (!pieces.length) return { pieces, width: 0, height: lines.length * lineHeight };
+  const [left, top] = [Math.min(...xs), Math.min(...ys)];
+  return { pieces: pieces.map((p) => ({ ...p, x: p.x - left, y: p.y - top })), width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
+/** One canvas for measuring text, reused (`textLayout` without its own). */
+let measuring: CanvasRenderingContext2D | undefined;
 
 /**
  * How a text lies on a `W` × `H` image as the preview lays it out (Preview.css `.preview__text`: its font, 1.15em lines
- * centred in the widest): its lines and their widths, and its box in pixels, placed in shares of the free space as
- * `left: x%` with `translate: -x%` does (before any turn). `ctx` is left set to the text's font.
+ * centred in the widest, or bent: `bentPieces`): its lines and their widths, and its box in pixels, placed in shares of
+ * the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx` is left set to the text's font.
  */
-export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing">, W: number, H: number, ctx = document.createElement("canvas").getContext("2d")!) {
+export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
   const font = TEXT_FONTS.find((f) => f.id === c.font);
   const size = c.size * H;
   ctx.font = `${font?.id === "impact" ? 400 : 700} ${size}px ${font ? `${font.css}, "Segoe UI", sans-serif` : '"Segoe UI", "Geist Variable", system-ui, sans-serif'}`;
@@ -44,9 +97,12 @@ export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font
   const widths = lines.map((line) => ctx.measureText(line).width);
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText(c.text);
   const lineHeight = 1.15 * size;
-  const width = Math.max(0, ...widths);
-  const height = lines.length * lineHeight;
-  return { size, lines, widths, ascent, descent, lineHeight, left: (W - width) * c.x, top: (H - height) * c.y, width, height };
+  // Each line box is 1.15em tall with the letters' own height centred in it (CSS half-leading, floored as Chromium does).
+  const baseline = Math.floor((lineHeight - ascent - descent) / 2) + ascent;
+  const bent = c.bend ? bentPieces(lines, (run) => ctx.measureText(run).width, lineHeight, baseline, Math.max(-1, Math.min(1, c.bend))) : undefined;
+  const width = bent?.width ?? Math.max(0, ...widths);
+  const height = bent?.height ?? lines.length * lineHeight;
+  return { size, lines, widths, ascent, descent, lineHeight, baseline, pieces: bent?.pieces, left: (W - width) * c.x, top: (H - height) * c.y, width, height };
 }
 
 /**
@@ -55,7 +111,7 @@ export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font
  * and shadows reach, placed at `x`, `y` on the `W` × `H` image. A library font must be loaded first.
  */
 export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCanvasElement; x: number; y: number } {
-  const { size, lines, widths, ascent, descent, lineHeight, left, top, width, height } = textLayout(c, W, H);
+  const { size, lines, widths, lineHeight, baseline, pieces, left, top, width, height } = textLayout(c, W, H);
   const angle = ((c.rotate ?? 0) * Math.PI) / 180;
   const shadows = textShadows(c);
   // How far the edge and shadows reach past the letters' box (a drop-shadow's blur: 3 standard deviations), then the
@@ -91,13 +147,22 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
     ctx.strokeStyle = c.edgeColor ?? "#000";
   }
   ctx.fillStyle = c.color;
-  lines.forEach((line, i) => {
-    const lx = left + (width - widths[i]) / 2;
-    // Each line box is 1.15em tall with the letters' own height centred in it (CSS half-leading, floored as Chromium does).
-    const ly = top + i * lineHeight + Math.floor((lineHeight - ascent - descent) / 2) + ascent;
-    if (c.edge === "outline") ctx.strokeText(line, lx, ly);
-    ctx.fillText(line, lx, ly);
-  });
+  // Bent: each piece about the middle of its baseline, turned (Preview's pieces are placed the same way).
+  for (const p of pieces ?? []) {
+    ctx.save();
+    ctx.translate(left + p.x, top + p.y);
+    ctx.rotate(p.angle);
+    if (c.edge === "outline") ctx.strokeText(p.text, -p.width / 2, 0);
+    ctx.fillText(p.text, -p.width / 2, 0);
+    ctx.restore();
+  }
+  if (!pieces) {
+    lines.forEach((line, i) => {
+      const [lx, ly] = [left + (width - widths[i]) / 2, top + i * lineHeight + baseline];
+      if (c.edge === "outline") ctx.strokeText(line, lx, ly);
+      ctx.fillText(line, lx, ly);
+    });
+  }
 
   // Each shadow under what's drawn so far, as a drop-shadow chain: the shadow alone (drawn a sheet-width away, its
   // offset moving it back), then the letters over it. A canvas shadow's offset isn't turned with the drawing, so it's

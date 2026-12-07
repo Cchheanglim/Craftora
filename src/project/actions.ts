@@ -92,6 +92,7 @@ export type ClipPatch = Partial<
     | "glow"
     | "glowColor"
     | "spacing"
+    | "bend"
     | "anim"
     | "fadeIn"
     | "fadeOut"
