@@ -128,3 +128,37 @@ export function stretchSide(
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** The Move bar's Align (several layers to their joint box) and Distribute (`spread-*`: even gaps, the outer two kept). */
+export type Arrange = "left" | "centre" | "right" | "top" | "middle" | "bottom" | "spread-x" | "spread-y";
+
+/** How far each layer moves for `how` (none for fewer than 2 layers, or 3 to distribute). */
+export function arrangeMoves(boxes: (PixelBox & { id: string })[], how: Arrange): Map<string, { dx: number; dy: number }> {
+  const moves = new Map<string, { dx: number; dy: number }>();
+  const spread = how === "spread-x" || how === "spread-y";
+  if (boxes.length < (spread ? 3 : 2)) return moves;
+  const joint = {
+    left: Math.min(...boxes.map((b) => b.left)),
+    top: Math.min(...boxes.map((b) => b.top)),
+    right: Math.max(...boxes.map((b) => b.left + b.width)),
+    bottom: Math.max(...boxes.map((b) => b.top + b.height)),
+  };
+  if (spread) {
+    const [start, size, end] = how === "spread-x" ? (["left", "width", "right"] as const) : (["top", "height", "bottom"] as const);
+    // In order of their middles; the gap shared out is what the joint box has left over (less than 0 when they overlap).
+    const sorted = [...boxes].sort((a, b) => a[start] + a[size] / 2 - (b[start] + b[size] / 2));
+    const gap = (joint[end] - joint[start] - sorted.reduce((sum, b) => sum + b[size], 0)) / (sorted.length - 1);
+    let at = joint[start];
+    for (const b of sorted) {
+      moves.set(b.id, how === "spread-x" ? { dx: at - b.left, dy: 0 } : { dx: 0, dy: at - b.top });
+      at += b[size] + gap;
+    }
+    return moves;
+  }
+  for (const b of boxes) {
+    const dx = how === "left" ? joint.left - b.left : how === "right" ? joint.right - (b.left + b.width) : how === "centre" ? (joint.left + joint.right - b.width) / 2 - b.left : 0;
+    const dy = how === "top" ? joint.top - b.top : how === "bottom" ? joint.bottom - (b.top + b.height) : how === "middle" ? (joint.top + joint.bottom - b.height) / 2 - b.top : 0;
+    moves.set(b.id, { dx, dy });
+  }
+  return moves;
+}

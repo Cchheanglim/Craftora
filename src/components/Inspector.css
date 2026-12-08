@@ -75,6 +75,11 @@
   grid-column: auto;
 }
 
+/* A text has no link (it always keeps its shape): W and H share the row evenly. */
+.insp__pair.insp__size:not(:has(.insp__link)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .insp__link {
   align-self: end;
   display: grid;

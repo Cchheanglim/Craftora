@@ -107,3 +107,28 @@
   width: 22px;
   padding: 0;
 }
+
+/* The Move tool's Auto-select: a checkbox drawn by the app (a small square, a tick when on). */
+.image-options__check {
+  flex: none;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+.image-options__box {
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg-input);
+}
+
+.image-options__check[aria-pressed="true"] .image-options__box {
+  border-color: var(--text-2);
+  background: var(--text);
+  color: var(--bg-canvas);
+}

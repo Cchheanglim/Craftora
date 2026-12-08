@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
-import { Rulers, type GuideLines, type StageBox } from "./Rulers";
+import { RULER, Rulers, type GuideLines, type StageBox } from "./Rulers";
 import { Select } from "./Select";
 import "./ImageWorkspace.css";
 
@@ -15,6 +16,8 @@ export interface ImageTool {
   /** What it does, in its hover tip. */
   hint?: string;
   disabled?: boolean;
+  /** Tools with the same stack share one button, as in Photoshop: the last one used shows; hold or right-click it for the rest. */
+  stack?: string;
 }
 
 function isInputTarget(target: EventTarget | null): boolean {
@@ -215,6 +218,8 @@ export function ImageWorkspace(props: {
   layers: ReactNode;
   /** The foreground/background colour squares, under the tools. */
   colours?: ReactNode;
+  /** The selection's size in picture px, for the status line (null = nothing selected). */
+  selectionSize?: { width: number; height: number } | null;
   /** View > Rulers. */
   rulers?: boolean;
   /** View > Grid. */
@@ -222,14 +227,25 @@ export function ImageWorkspace(props: {
   /** The picture's guides, View > Guides, whether they can be moved, and a drag's result (one change). */
   guides?: { lines: GuideLines; show: boolean; locked: boolean; onChange: (lines: GuideLines) => void };
 }) {
-  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, rulers, grid, guides } = props;
+  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, selectionSize, rulers, grid, guides } = props;
 
   const [panelsVisible, setPanelsVisible] = useState(true);
   const [spaceDown, setSpaceDown] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [layersH, setLayersH] = useState(() => savedLayersHeight() ?? LAYERS_H);
+  // Each stack's tool on its button: the one used last (picked from its list or by its key).
+  const [stackShows, setStackShows] = useState<Record<string, string>>({});
+  const activeStack = tools.find((t) => t.id === activeTool)?.stack;
+  useEffect(() => {
+    if (activeStack) setStackShows((s) => (s[activeStack] === activeTool ? s : { ...s, [activeStack]: activeTool }));
+  }, [activeStack, activeTool]);
+  const [stackMenu, setStackMenu] = useState<{ stack: string; x: number; y: number } | null>(null);
+  const holdTimer = useRef(0);
 
   const workAreaRef = useRef<HTMLElement | null>(null);
+  // The rulers sit over the work area's top and left edges: the picture is centred and fitted in the room past them.
+  const rulerRef = useRef(0);
+  rulerRef.current = rulers ? RULER : 0;
   const dockRef = useRef<HTMLElement | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -318,7 +334,9 @@ export function ImageWorkspace(props: {
         const rect = el.getBoundingClientRect();
         // As far as it scrolled: a mouse notch (100 px) is about 10%, a touchpad pinch's many small events stay small.
         const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-        v.zoomAround(Math.exp(-Math.max(-300, Math.min(300, dy)) / 1000), e.clientX - rect.left, e.clientY - rect.top);
+        // From the room the picture has, which starts after the rulers (the work area's padding).
+        const ruler = rulerRef.current;
+        v.zoomAround(Math.exp(-Math.max(-300, Math.min(300, dy)) / 1000), e.clientX - rect.left - ruler, e.clientY - rect.top - ruler);
       } else {
         const dx = e.shiftKey ? (e.deltaX !== 0 ? e.deltaX : e.deltaY) : e.deltaX;
         const dy = e.shiftKey ? 0 : e.deltaY;
@@ -365,27 +383,77 @@ export function ImageWorkspace(props: {
       <div className="image-ws__options">{options}</div>
 
       <nav className="image-ws__tools" aria-label="Tools">
-        {tools.map((tool, idx) => {
+        {tools.map((member, idx) => {
+          // A stack draws one button, where its first tool is.
+          if (member.stack && tools.findIndex((t) => t.stack === member.stack) !== idx) return null;
+          const stack = member.stack ? tools.filter((t) => t.stack === member.stack) : [];
+          const shown = stack.find((t) => t.id === (stack.some((t) => t.id === activeTool) ? activeTool : stackShows[member.stack!])) ?? member;
+          // A greyed tool doesn't hide the stack: Crop waits for a photo, Canvas size under it doesn't.
+          const tool = shown.disabled ? (stack.find((t) => !t.disabled) ?? shown) : shown;
           const prevTool = tools[idx - 1];
           const isNewGroup = prevTool && prevTool.group !== tool.group;
+          const openList = (button: HTMLElement) => {
+            const box = button.getBoundingClientRect();
+            setStackMenu({ stack: member.stack!, x: box.right + 4, y: box.top });
+          };
           return (
-            <Fragment key={tool.id}>
+            <Fragment key={member.stack ?? tool.id}>
               {isNewGroup && <div className="image-ws__tool-sep" role="separator" />}
               <button
                 type="button"
-                className={`image-ws__tool${tool.id === activeTool ? " is-active" : ""}`}
+                className={`image-ws__tool${tool.id === activeTool ? " is-active" : ""}${stack.length ? " has-stack" : ""}`}
                 aria-label={tool.key ? `${tool.label} (${tool.key})` : tool.label}
                 aria-pressed={tool.id === activeTool}
+                aria-haspopup={stack.length ? "menu" : undefined}
                 title={`${tool.label}${tool.key ? ` (${tool.key})` : ""}${tool.hint ? ` · ${tool.hint}` : ""}`}
                 data-tip-side="right"
                 disabled={tool.disabled}
                 onClick={() => onTool(tool.id)}
+                onContextMenu={
+                  stack.length
+                    ? (e) => {
+                        e.preventDefault();
+                        openList(e.currentTarget);
+                      }
+                    : undefined
+                }
+                onPointerDown={
+                  stack.length
+                    ? (e) => {
+                        if (e.button !== 0) return;
+                        const button = e.currentTarget;
+                        holdTimer.current = window.setTimeout(() => openList(button), 350);
+                      }
+                    : undefined
+                }
+                onPointerUp={() => clearTimeout(holdTimer.current)}
+                onPointerLeave={() => clearTimeout(holdTimer.current)}
+                onKeyDown={
+                  stack.length
+                    ? (e) => {
+                        if (e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        openList(e.currentTarget);
+                      }
+                    : undefined
+                }
               >
                 <Icon name={tool.icon} size={16} />
               </button>
             </Fragment>
           );
         })}
+        {stackMenu && (
+          <ContextMenu
+            x={stackMenu.x}
+            y={stackMenu.y}
+            label="Tools"
+            onClose={() => setStackMenu(null)}
+            items={tools
+              .filter((t) => t.stack === stackMenu.stack && !t.disabled)
+              .map((t) => ({ label: t.label, icon: t.icon, shortcut: t.key, current: t.id === activeTool, onClick: () => onTool(t.id) }))}
+          />
+        )}
         {colours && (
           <>
             <div className="image-ws__tool-sep" role="separator" />
@@ -408,6 +476,7 @@ export function ImageWorkspace(props: {
           view.areaRef(el);
         }}
         className={`image-ws__work${isDragging ? " is-grabbing" : isPanTool ? " is-grab" : ""}`}
+        style={{ "--ruler": `${rulerRef.current}px` } as CSSProperties}
         onPointerDownCapture={(e) => {
           if (isPanTool && e.button === 0) {
             e.stopPropagation();
@@ -443,10 +512,18 @@ export function ImageWorkspace(props: {
           />
         )}
       </main>
+      {/* As photo editors have it: the picture's size, the zoom, the tool, and the selection's size while there is one. */}
       <footer className="image-ws__status mono">
         <span>
-          {doc.width} px × {doc.height} px
+          {doc.width} × {doc.height} px
         </span>
+        <span>{view.pct}%</span>
+        <span>{tools.find((t) => t.id === activeTool)?.label ?? "Move"}</span>
+        {selectionSize && (
+          <span>
+            Selection {Math.round(selectionSize.width)} × {Math.round(selectionSize.height)} px
+          </span>
+        )}
       </footer>
       </div>
 

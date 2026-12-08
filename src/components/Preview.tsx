@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
-import { stretchSide } from "../project/layerBox";
+import { arrangeMoves, stretchSide, type Arrange } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
@@ -80,7 +80,7 @@ interface PreviewProps {
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
-  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean };
+  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean; autoSelect?: boolean };
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
   painting?: Painting;
   /** The Image editor: clip id whose mask is shown alone over a black stage. */
@@ -205,6 +205,49 @@ function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { 
 /** Text's edge (outline or box) as classes; see Preview.css. */
 const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
 
+/**
+ * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
+ * Each change goes to the layer at once; Escape, Ctrl+Enter or a click elsewhere ends it (`onDone` with what's left).
+ */
+function TypeOn({ text, at, onText, onDone }: { text: string; at?: { x: number; y: number }; onText: (text: string) => void; onDone: (text: string) => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  // Filled once: React leaves what's typed alone (no children), so the caret never jumps.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.textContent = text;
+    el.focus();
+    // The cursor where it was clicked, when that's in its letters; else all of them picked.
+    const caret = at && document.caretRangeFromPoint(at.x, at.y);
+    const range = caret && el.contains(caret.startContainer) ? caret : document.createRange();
+    if (range !== caret) range.selectNodeContents(el);
+    getSelection()?.removeAllRanges();
+    getSelection()?.addRange(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <span
+      ref={ref}
+      className="preview__typing"
+      contentEditable="plaintext-only"
+      role="textbox"
+      aria-label="Text"
+      aria-multiline="true"
+      spellCheck={false}
+      onInput={(e) => onText(e.currentTarget.innerText.slice(0, 500))}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" && !(e.key === "Enter" && (e.ctrlKey || e.metaKey))) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.blur();
+      }}
+      onBlur={(e) => onDone(e.currentTarget.innerText)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    />
+  );
+}
+
 /** The clip's font, falling back like the export does for letters it lacks. */
 function textFont(clip: Clip): CSSProperties {
   const font = textFontFace(clip.font);
@@ -277,6 +320,37 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [smartLine, setSmartLine] = useState<{ x?: number; y?: number; px: number } | null>(null);
   // Image editor: a layer being turned from outside a corner: its angle, shown beside the pointer.
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
+  // Image editor: the text being typed on the picture (a Text tool click on it, a new one, or a double-click with Move).
+  const [typing, setTyping] = useState<string | null>(null);
+  // When the Text tool last added a text (0 = not waiting): only that new text, picked within a second, is typed into.
+  const typeNew = useRef(0);
+  // Where the Text tool clicked an existing text: the cursor goes there (else its words are picked to type over).
+  const typeAt = useRef<{ x: number; y: number } | undefined>(undefined);
+  const startTyping = (id: string, at?: { x: number; y: number }) => {
+    if (typing === id) return;
+    typeAt.current = at;
+    api.checkpoint();
+    setTyping(id);
+  };
+  // Picking another layer ends the typing.
+  useEffect(() => {
+    if (typing && typing !== selectedId) setTyping(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+  // The text the Text tool just added is typed into at once (once it's in the drawn project, a moment after it's picked).
+  useEffect(() => {
+    if (!typeNew.current || !selectedId || !project.clips.some((c) => c.id === selectedId && isText(c))) return;
+    const fresh = performance.now() - typeNew.current < 1000;
+    typeNew.current = 0;
+    if (!fresh) return;
+    startTyping(selectedId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, project]);
+  /** Typing over: an emptied text goes, as in photo editors. */
+  const doneTyping = (clip: Clip, text: string) => {
+    setTyping(null);
+    if (!text.trim()) api.editLive({ type: "deleteClip", clipId: clip.id });
+  };
   /** Preview files that failed to load (refused by their server, or unplayable). */
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const fail = useCallback((src: string) => setFailed((all) => (all.has(src) ? all : new Set(all).add(src))), []);
@@ -499,6 +573,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   };
   // A press on a base picks the top layer clipped to it (what shows there, as photo editors' auto-select does); picked
   // in Layers, the base moves itself. Adjustment layers don't move, so they're passed over.
+  const isLocked = (c: Clip) => Boolean(project.tracks.find((t) => t.id === c.trackId)?.locked);
   const pressTarget = (clip: Clip) =>
     clip.id === selectedId || picks.includes(clip.id)
       ? clip
@@ -712,7 +787,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     if (e.button !== 0 || !stageRef.current) return;
     e.stopPropagation();
     e.preventDefault();
-    const clip = still && mode === "move" ? pressTarget(pressed) : pressed;
+    // Auto-select off (Move tool's bar): a drag anywhere moves the picked layer, not the one under the pointer.
+    const kept = still && mode === "move" && still.autoSelect === false && !e.ctrlKey && !e.metaKey ? project.clips.find((c) => c.id === selectedId && !isLocked(c)) : undefined;
+    const clip = kept ?? (still && mode === "move" ? pressTarget(pressed) : pressed);
     // Image editor: Ctrl+click picks the next layer down under the pointer (a click picks the top one).
     if (still && mode === "move" && (e.ctrlKey || e.metaKey)) {
       const under = [...new Set(document.elementsFromPoint(e.clientX, e.clientY).map((el) => stageRef.current!.contains(el) && el.closest<HTMLElement>("[data-clip]")?.dataset.clip).filter(Boolean))] as string[];
@@ -816,6 +893,35 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       if (box) api.editLive({ type: "updateClip", clipId: c.id, patch: { x: along(c.x, stage.width - box.width, dir[0]), y: along(c.y, stage.height - box.height, dir[1]) } });
     }
   };
+  // Image editor: the Move bar's Align (several picked layers, to their joint box) and Distribute (even gaps), on what the
+  // layers show (their outer boxes, as the arrows' nudge measures them); one undo step, locked layers left where they are.
+  const arrange = useRef<(how: Arrange) => void>(() => {});
+  arrange.current = (how) => {
+    if (!still || !stageRef.current) return;
+    const stage = stageRef.current.getBoundingClientRect();
+    const layers = project.clips.flatMap((c) => {
+      if (!picks.includes(c.id) || isLocked(c)) return [];
+      const r = isShape(c) ? shapeBox(c, stage.width, stage.height) : stageRef.current?.querySelector(`[data-clip="${CSS.escape(c.id)}"]`)?.getBoundingClientRect();
+      return r ? [{ c, left: isShape(c) ? r.left : r.left - stage.left, top: isShape(c) ? r.top : r.top - stage.top, width: r.width, height: r.height }] : [];
+    });
+    if (stage.width <= 0) return;
+    const moves = arrangeMoves(layers.map((l) => ({ ...l, id: l.c.id })), how);
+    if (!moves.size) return;
+    api.checkpoint();
+    // As the nudge moves a layer: x and y are shares of the room left beside it.
+    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + d / free);
+    for (const l of layers) {
+      const m = moves.get(l.c.id);
+      if (m && (Math.abs(m.dx) > 0.01 || Math.abs(m.dy) > 0.01))
+        api.editLive({ type: "updateClip", clipId: l.c.id, patch: { x: along(l.c.x, stage.width - l.width, m.dx), y: along(l.c.y, stage.height - l.height, m.dy) } });
+    }
+  };
+  useEffect(() => {
+    const onArrange = (e: Event) => arrange.current((e as CustomEvent<Arrange>).detail);
+    window.addEventListener("craftora:arrange", onArrange);
+    return () => window.removeEventListener("craftora:arrange", onArrange);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => nudge.current(e);
     window.addEventListener("keydown", onKey);
@@ -890,9 +996,20 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => {
                 e.stopPropagation();
-                const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.matches(".preview__text[data-clip]"));
-                if (hit) return onSelect((hit as HTMLElement).dataset.clip ?? null);
+                // A click beside the text being typed only ends the typing (its blur), as in photo editors.
+                if (typing) return;
+                // Else the press would take the focus from the text it starts typing into (TypeOn), ending it at once.
+                e.preventDefault();
+                // Its click lands on the screen when let go over the new text: not a click beside a layer (letting go of it).
+                justDragged.current = true;
+                window.setTimeout(() => (justDragged.current = false), 500);
+                const hit = (document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.matches(".preview__text[data-clip]")) as HTMLElement | undefined)?.dataset.clip;
+                if (hit) {
+                  onSelect(hit);
+                  return startTyping(hit, { x: e.clientX, y: e.clientY });
+                }
                 const r = e.currentTarget.getBoundingClientRect();
+                typeNew.current = performance.now();
                 placeText(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
               }}
             />
@@ -1170,7 +1287,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
-            const bent = still && clip.bend ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
+            const bent = still && clip.bend && typing !== clip.id ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
             const em = (px: number) => `${px / (bent?.size || 1)}em`;
             const words = bent?.pieces
               ? bent.pieces.map((p, i) => (
@@ -1203,7 +1320,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   opacity: viewingMask ? 1 : m.picture * pose.alpha * (clip.opacity ?? 1) * ownFill(clip),
                   // The Image editor's layer blend mode (lib/compose.ts draws the same with globalCompositeOperation).
                   mixBlendMode: viewingMask ? undefined : clip.blend,
-                  zIndex: viewingMask ? 99991 : stack?.get(clip.id),
+                  // Typed into: over the Text tool's surface, so clicks in it move the caret.
+                  zIndex: viewingMask ? 99991 : typing === clip.id ? 100001 : stack?.get(clip.id),
                   pointerEvents: clipped && !isSelected && !picks.includes(clip.id) ? "none" : undefined,
                   filter: viewingMask ? undefined : [!clipped && styled(clip), m.filter].filter(Boolean).join(" ") || undefined,
                   ...revealStyle(m.reveal),
@@ -1216,10 +1334,22 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
                 onClick={(e) => e.stopPropagation()}
+                onDoubleClick={still && !isLocked(clip) ? () => startTyping(clip.id) : undefined}
               >
                 {/* Softness and glow on the letters only: not the box edge or the selection outline; its mask likewise. */}
                 {/* Clipped: its style and letters kept where its base has pixels (compose.ts clips the styled layer too). */}
-                {clipped ? <span style={{ display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) }}>{letters}</span> : letters}
+                {typing === clip.id ? (
+                  <TypeOn
+                    text={clip.text ?? ""}
+                    at={typeAt.current}
+                    onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text } })}
+                    onDone={(text) => doneTyping(clip, text)}
+                  />
+                ) : clipped ? (
+                  <span style={{ display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) }}>{letters}</span>
+                ) : (
+                  letters
+                )}
                 {viewingMask && clip.mask && (
                   <img
                     src={clip.mask}

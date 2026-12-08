@@ -187,8 +187,9 @@ function Preferences() {
     setPreference(name, on);
     setChosen((c) => ({ ...c, [name]: on }));
   };
-  // The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides.
-  const rows: [Exclude<Preference, "imageEnhance" | "imageAi" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides">, string, string, [string, string]][] = [
+  // The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides,
+  // its Move bar Auto-select.
+  const rows: [Exclude<Preference, "imageEnhance" | "imageAi" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect">, string, string, [string, string]][] = [
     ["finishSound", "Sound when a download or export finishes", "Plays whether Craftora is in front or not.", ["On", "Off"]],
     ["importToTimeline", "Files imported from this PC", "Just import: they wait under In this project. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
     ["captionsOnGpu", "Make captions with", "Graphics card: much faster. A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],

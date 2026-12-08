@@ -125,6 +125,7 @@ import {
   layersOf,
   type MediaItem,
   type Project,
+  type TextFont,
   withImported,
   withOrigin,
 } from "./project/model";
@@ -151,6 +152,7 @@ import {
   keepTo,
   selectAll,
   selectionFromAlpha,
+  selectionBounds,
   selectionInLayer,
   selectionMask,
   wandSelection,
@@ -245,10 +247,10 @@ const PANEL_GROUPS: { id: string; label: string; tabs: (typeof PANEL_TABS)[numbe
 const IMAGE_TOOLS: ImageTool[] = [
   { id: "move", label: "Move", icon: "pointer", hint: "Move and resize layers", group: "select", key: "V" },
   { id: "hand", label: "Hand", icon: "hand", hint: "Move around the picture", group: "select", key: "H" },
-  { id: "marquee", label: "Rectangle select", icon: "marquee", hint: "Drag to select a box", group: "select", key: "M" },
-  { id: "ellipse", label: "Ellipse select", icon: "ellipse", hint: "Drag to select an oval", group: "select", key: "Shift+M" },
-  { id: "lasso", label: "Lasso", icon: "lasso", hint: "Draw around what to select", group: "select", key: "L" },
-  { id: "polygon", label: "Polygon lasso", icon: "polygon", hint: "Click corners; double-click to close", group: "select", key: "Shift+L" },
+  { id: "marquee", label: "Rectangle select", icon: "marquee", hint: "Drag to select a box", group: "select", key: "M", stack: "marquee" },
+  { id: "ellipse", label: "Ellipse select", icon: "ellipse", hint: "Drag to select an oval", group: "select", key: "Shift+M", stack: "marquee" },
+  { id: "lasso", label: "Lasso", icon: "lasso", hint: "Draw around what to select", group: "select", key: "L", stack: "lasso" },
+  { id: "polygon", label: "Polygon lasso", icon: "polygon", hint: "Click corners; double-click to close", group: "select", key: "Shift+L", stack: "lasso" },
   { id: "wand", label: "Magic wand", icon: "wand", hint: "Click a colour to select it", group: "select", key: "W" },
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
@@ -256,12 +258,12 @@ const IMAGE_TOOLS: ImageTool[] = [
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
   { id: "eraser", label: "Eraser", icon: "eraser", hint: "Rub out parts of the picked layer", group: "paint", key: "E", disabled: !inDesktopApp },
-  { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp },
-  { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp },
+  { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
+  { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
   { id: "cutout", label: "Cut out", icon: "scissors", hint: "Remove a photo's background", group: "edit" },
-  { id: "crop", label: "Crop", icon: "crop", hint: "Trim the picked photo's edges", group: "edit", key: "C" },
-  { id: "size", label: "Canvas size", icon: "fit", hint: "The picture's size and background", group: "edit" },
+  { id: "crop", label: "Crop", icon: "crop", hint: "Trim the picked photo's edges", group: "edit", key: "C", stack: "crop" },
+  { id: "size", label: "Canvas size", icon: "fit", hint: "The picture's size and background", group: "edit", stack: "crop" },
 ];
 /** The Image editor's Properties tabs: always all six, the ones the picked layer can't use greyed (Enhance heads Adjust). */
 const IMAGE_PANEL_TABS = [
@@ -596,6 +598,8 @@ export default function App() {
   const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
   const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
   const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
+  const [autoSelect, setAutoSelect] = useState(() => preference("imageAutoSelect"));
+  const toggleAutoSelect = () => setAutoSelect((on) => (setPreference("imageAutoSelect", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -650,6 +654,11 @@ export default function App() {
     api.select(next);
   };
   const { project } = api;
+  // The Image editor's status bar: the selection's size (a scan of the whole selection, so only when it changes).
+  const selectionSize = useMemo(
+    () => (selection && project.image ? selectionBounds(selection, project.image.width, project.image.height) : null),
+    [selection, project.image?.width, project.image?.height],
+  );
   // The Image editor is the editor's layout for an image project (Layers instead of the timeline, nothing timed).
   const imageMode = inEditor && Boolean(project.image);
   useEffect(() => {
@@ -2587,6 +2596,10 @@ export default function App() {
     });
   };
 
+  /** The Text tab's font for new text, picked before adding one: one per editor (a picture's may be one a video can't use). */
+  const [newTextFonts, setNewTextFonts] = useState<{ image?: TextFont; video?: TextFont }>({});
+  const newTextFont = newTextFonts[imageMode ? "image" : "video"];
+  const setNewTextFont = (font?: TextFont) => setNewTextFonts((f) => ({ ...f, [imageMode ? "image" : "video"]: font }));
   /** `at`: the Image editor's Text tool, where the picture was clicked (0..1); else a picture's middle. */
   const addText = (size?: number, at?: { x: number; y: number }) => {
     const clipId = crypto.randomUUID();
@@ -2596,6 +2609,8 @@ export default function App() {
     if (imageMode && project.image)
       api.editLive({ type: "updateClip", clipId, patch: { x: at?.x ?? POSITIONS.center.x, y: at?.y ?? POSITIONS.center.y, color: inkOn(project.image.background) } });
     if (size) api.editLive({ type: "updateClip", clipId, patch: { size } });
+    // The font picked in the Text tab before adding.
+    if (newTextFont) api.editLive({ type: "updateClip", clipId, patch: { font: newTextFont } });
     setSelectedId(clipId);
     setView("editor");
   };
@@ -3203,7 +3218,7 @@ export default function App() {
   // The editor's pieces, shared by the video editor's layout and the Image editor's (ImageWorkspace).
   const mediaPanel = (only?: MediaTab) => (
     <MediaPanel
-      still={imageMode ? { text: <AddText onAdd={addText} still />, size: (
+      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, size: (
           <>
             <button type="button" className="btn btn--secondary" onClick={() => void openPhoto()}>
               Open a photo as a new image
@@ -3319,6 +3334,7 @@ export default function App() {
                   }
                 : null,
               smart: snap && smartGuides,
+              autoSelect,
             }
           : undefined
       }
@@ -3338,16 +3354,9 @@ export default function App() {
       placeText={
         imageMode && imageTool === "text"
           ? (x, y) => {
-              // Where the picture was clicked; the Edit tab's text box gets the cursor, its words picked, to type over.
+              // Where the picture was clicked; it's typed into right there (Preview `TypeOn`), its words picked to type over.
               addText(undefined, { x, y });
               pickTab("edit");
-              window.setTimeout(() => {
-                const box = document.getElementById("insp-text");
-                if (box instanceof HTMLTextAreaElement) {
-                  box.focus();
-                  box.select();
-                }
-              }, 60);
             }
           : undefined
       }
@@ -3700,6 +3709,9 @@ export default function App() {
           onChange={(patch, live) => selected && (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
           onCommand={(id) => commands.find((c) => c.id === id && !c.disabled)?.run()}
+          picks={layerPicks.length}
+          autoSelect={autoSelect}
+          onAutoSelect={toggleAutoSelect}
           isOff={(id) => {
             const c = commands.find((x) => x.id === id);
             return !c || Boolean(c.disabled);
@@ -3867,7 +3879,7 @@ export default function App() {
         <aside className="export" aria-label="Clip settings">
           <div className="export__body is-edit">
           {/* The Image editor's Document block says it with nothing picked. */}
-          {!selected && selectedId !== SHOWN_CAPTIONS && (rightTab === "text" ? <AddText onAdd={addText} still={imageMode} /> : !imageMode && (
+          {!selected && selectedId !== SHOWN_CAPTIONS && (rightTab === "text" ? <AddText onAdd={addText} still={imageMode} font={newTextFont} onFont={setNewTextFont} /> : !imageMode && (
             <div className="panel-empty">
               <Icon name="pointer" size={28} />
               <h3>Nothing picked</h3>
@@ -3923,6 +3935,8 @@ export default function App() {
               onRelink={(item) => void relink(item)}
               onPickColour={() => startPick(selected)}
               onAddText={addText}
+              textFont={newTextFont}
+              onTextFont={setNewTextFont}
               still={imageMode}
               imageSize={project.image}
               onCutOut={cutOutOf(selected)}
@@ -4244,6 +4258,7 @@ export default function App() {
             // The Text tool has no panel: a click on the picture types (its styles are in the top bar and the Text tab).
             flyout={imageTool !== "move" && imageTool !== "hand" && imageTool !== "text" && !paintTool && !selectTool ? mediaPanel(imageTool as MediaTab) : null}
             colours={<ColourSquares colours={paintColours} onChange={changeColours} />}
+            selectionSize={selectionSize}
             rulers={rulers}
             grid={grid}
             guides={{

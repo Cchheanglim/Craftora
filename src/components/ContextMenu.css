@@ -45,6 +45,20 @@
   color: var(--danger);
 }
 
+.ctx-menu button.is-current {
+  background: var(--bg-selected);
+}
+
+.ctx-menu__key {
+  margin-left: auto;
+  padding: 0 0 0 var(--space-4);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
 .ctx-menu hr {
   margin: 4px 0;
   border: 0;
@@ -96,4 +110,24 @@
 .ctx-menu__sub.is-left::after {
   left: auto;
   right: 100%;
+}
+
+/* The Image editor's right-click and tool menus, as dense as its menu bar's lists (MenuBar.css): 24px rows, 12px words,
+   square corners. The menus are put in <body>, so the editor is found with :has. */
+body:has(.app--image) .ctx-menu {
+  min-width: 160px;
+  padding: 4px 0;
+  border-radius: 3px;
+}
+
+body:has(.app--image) .ctx-menu button {
+  height: 24px;
+  padding: 0 12px 0 10px;
+  border-radius: 0;
+  font-size: 12px;
+}
+
+body:has(.app--image) .ctx-menu button:hover,
+body:has(.app--image) .ctx-menu button:focus-visible {
+  background: var(--bg-selected);
 }

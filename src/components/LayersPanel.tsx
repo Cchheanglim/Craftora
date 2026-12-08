@@ -130,6 +130,8 @@ export function LayersPanel({
       const [a, b] = [ids.indexOf(selectedId), ids.indexOf(id)].sort((x, y) => x - y);
       return onPick(layers.slice(a, b + 1).filter((l) => !l.track.locked).map((l) => l.clip.id), id);
     }
+    // A plain click picks that layer alone, even one of several picked (as in Photoshop).
+    if (onPick) return onPick([id], id);
     onSelect(id);
   };
   const selectedClip = selectedId ? project.clips.find((c) => c.id === selectedId) ?? null : null;

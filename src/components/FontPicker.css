@@ -5,15 +5,22 @@
   left: anchor(left);
   width: 280px;
   max-width: 90vw;
-  height: min(420px, 70vh);
+  /* --fit-h: the room on the side it opens to (FontPicker.tsx), so it never runs past the window. */
+  height: var(--fit-h, min(420px, 70vh));
   margin: 4px 0 0;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  position-try-fallbacks: flip-inline;
   padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--bg-raised);
   color: var(--text);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+.font-picker[data-up] {
+  top: auto;
+  bottom: anchor(top);
+  margin: 0 0 4px;
 }
 
 .font-picker:popover-open {
