@@ -28,7 +28,7 @@ import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
-import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, adjustMin, blockLabel, keyLine } from "../project/effects";
+import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, blockLabel, keyLine } from "../project/effects";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { LayerPlace } from "./LayerPlace";
@@ -310,7 +310,7 @@ export function Inspector({
             </button>
           )}
         </legend>
-        {ADJUSTMENTS.map(({ id }) => adjustSlider(id))}
+        {VIDEO_ADJUSTMENTS.map(({ id }) => adjustSlider(id))}
       </fieldset>
       )}
       </>
@@ -971,8 +971,8 @@ export const TEXT_ALIGNS = [
 const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.";
 /** The Image editor's Adjust sliders by kind. */
 const ADJUST_GROUPS: [string, (typeof ADJUSTMENTS)[number]["id"][]][] = [
-  ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows"]],
-  ["Colour", ["saturation", "warmth"]],
+  ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows", "whites", "blacks"]],
+  ["Colour", ["saturation", "warmth", "tint", "hue"]],
   ["Detail", ["posterize", "sharpen"]],
 ];
 

@@ -16,7 +16,7 @@ import type { CSSProperties } from "react";
  * preview applies the steps in order; the export draws the same maths (project.rs `look_filter`).
  */
 export type LookStep = readonly [
-  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | ToneOp | "posterize" | "sharpen",
+  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | "tint" | ToneOp | "posterize" | "sharpen",
   number,
 ];
 
@@ -106,7 +106,14 @@ export const ADJUSTMENTS = [
   { id: "warmth", label: "Warmth" },
   { id: "posterize", label: "Posterize" },
   { id: "sharpen", label: "Sharpen" },
+  // The Image editor's own (`still`): its picture is drawn in the page; the video export has no filters for them yet.
+  { id: "whites", label: "Whites", still: true },
+  { id: "blacks", label: "Blacks", still: true },
+  { id: "hue", label: "Hue", still: true },
+  { id: "tint", label: "Tint", still: true },
 ] as const;
+/** The Adjust sliders the video editor shows (the export draws them too). */
+export const VIDEO_ADJUSTMENTS = ADJUSTMENTS.filter((a) => !("still" in a));
 /** `enhance`: 1 = Enhance is on (a checkbox, not a slider). */
 export type Adjust = Partial<Record<(typeof ADJUSTMENTS)[number]["id"] | "enhance", number>>;
 
@@ -124,7 +131,7 @@ export const ENHANCE: LookStep[] = [["shadows", 0.3], ["highlights", -0.2], ["co
 export function stepDefs(steps: LookStep[]): string {
   const used = new Map<string, LookStep>();
   for (const step of steps) {
-    if (["exposure", "highlights", "shadows", "posterize", "sharpen"].includes(step[0])) used.set(`${step[0]}-${Math.round(step[1] * 100)}`, step);
+    if (["exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen"].includes(step[0])) used.set(`${step[0]}-${Math.round(step[1] * 100)}`, step);
   }
   return [...used]
     .map(([id, [op, v]]) => {
@@ -165,25 +172,33 @@ export function adjustSteps(adjust?: Adjust): LookStep[] {
   if (v("shadows")) steps.push(["shadows", v("shadows")]);
   if (v("saturation")) steps.push(["saturate", round4(1 + v("saturation"))]);
   if (v("warmth")) steps.push(["warmth", v("warmth")]);
+  if (v("whites")) steps.push(["whites", v("whites")]);
+  if (v("blacks")) steps.push(["blacks", v("blacks")]);
+  if (v("tint")) steps.push(["tint", v("tint")]);
+  if (v("hue")) steps.push(["hue-rotate", Math.round(v("hue") * 180)]);
   if (v("posterize")) steps.push(["posterize", v("posterize")]);
   if (v("sharpen")) steps.push(["sharpen", v("sharpen")]);
   return steps;
 }
 
 /** Adjust's tone curves, the same on red, green and blue. */
-export type ToneOp = "exposure" | "highlights" | "shadows";
+export type ToneOp = "exposure" | "highlights" | "shadows" | "whites" | "blacks";
 
 /**
  * A tone curve at `v` (-1 to 1) for a value `x` (0 to 1); black and white stay put and it never folds back
  * (project.rs `look_filter` draws the same maths with lutrgb):
  * - Exposure: gain 2^(1.5 v) on the darks that eases off towards white, so brighter never burns the highlights out.
  * - Highlights: moves the bright tones (most at two thirds up); Shadows: the dark ones (most at a third).
+ * - Whites: moves white itself (up to 0.3; raised, the brightest clip to white), the brights most, black not at all;
+ *   Blacks: black itself the same way, the darks most. Kept within 0–1.
  */
 export function toneCurve(op: ToneOp, v: number, x: number): number {
   if (op === "exposure") {
     const g = 2 ** (1.5 * v);
     return (g * x) / (1 + (g - 1) * x);
   }
+  if (op === "whites") return clamp(x + 0.3 * v * x * x, 0, 1);
+  if (op === "blacks") return clamp(x + 0.3 * v * (1 - x) ** 2, 0, 1);
   return op === "highlights" ? x + v * x * x * (1 - x) : x + v * x * (1 - x) ** 2;
 }
 
@@ -232,8 +247,16 @@ export function warmthMatrix(w: number): string {
   return `${round4(1 + WARMTH * w)} 0 0 0 0 0 1 0 0 0 0 0 ${round4(1 - WARMTH * w)} 0 0 0 0 0 1 0`;
 }
 
+/** How much Tint 100 takes from green (towards magenta; -100 adds it, towards green). */
+const TINT = 0.2;
+
+/** Tint's colour matrix, as SVG's feColorMatrix takes it. */
+export function tintMatrix(t: number): string {
+  return `1 0 0 0 0 0 ${round4(1 - TINT * t)} 0 0 0 0 0 1 0 0 0 0 0 1 0`;
+}
+
 /** Adjust's steps that CSS has no function for: the preview draws them as SVG filters with ids `<op>-<slider value>`. */
-export const SVG_STEPS = ["warmth", "exposure", "highlights", "shadows", "posterize", "sharpen"] as const;
+export const SVG_STEPS = ["warmth", "tint", "exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen"] as const;
 const isSvgStep = (op: LookStep[0]): op is (typeof SVG_STEPS)[number] => (SVG_STEPS as readonly string[]).includes(op);
 
 /**

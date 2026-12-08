@@ -11,7 +11,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
+import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, tintMatrix, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -1776,6 +1776,12 @@ const WARMTH_FILTERS = (
     {Array.from({ length: 201 }, (_, i) => i - 100).map((w) => (
       <filter key={w} id={`warmth-${w}`} colorInterpolationFilters="sRGB">
         <feColorMatrix type="matrix" values={warmthMatrix(w / 100)} />
+      </filter>
+    ))}
+    {/* Tint (Image editor, Adjust), green to magenta, the same way. */}
+    {Array.from({ length: 201 }, (_, i) => i - 100).map((t) => (
+      <filter key={`tint-${t}`} id={`tint-${t}`} colorInterpolationFilters="sRGB">
+        <feColorMatrix type="matrix" values={tintMatrix(t / 100)} />
       </filter>
     ))}
     {/* RGB split, by Strength 0–100: red moved left and blue right by a share of the picture's own width (the export's

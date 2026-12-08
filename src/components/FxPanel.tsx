@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
+import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { Icon } from "./Icon";
@@ -344,7 +344,7 @@ export function FxPanel({
             {!inClip &&
               selectedBlock.adjust &&
               !selectedBlock.look &&
-              ADJUSTMENTS.map(({ id, label }) => (
+              VIDEO_ADJUSTMENTS.map(({ id, label }) => (
                 <Slider
                   key={id}
                   id={`fx-adjust-${id}`}
