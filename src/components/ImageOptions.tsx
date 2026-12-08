@@ -4,7 +4,7 @@ import type { Arrange } from "../project/layerBox";
 import type { Clip } from "../project/model";
 import { FontPicker } from "./FontPicker";
 import { Icon } from "./Icon";
-import { TEXT_COLORS } from "./Inspector";
+import { TEXT_ALIGNS, TEXT_COLORS } from "./Inspector";
 import "./ImageOptions.css";
 
 /** Lines several picked layers up, or spaces them evenly: Preview measures them on the picture and moves them. */
@@ -55,6 +55,13 @@ const DISTRIBUTE_ITEMS: { label: string; how: Arrange; path: ReactNode }[] = [
   { label: "Distribute horizontally", how: "spread-x", path: <path d="M2.5 2.5v11M13.5 2.5v11M6.5 5.5h3v5h-3z" /> },
   { label: "Distribute vertically", how: "spread-y", path: <path d="M2.5 2.5h11M2.5 13.5h11M5.5 6.5h5v3h-5z" /> },
 ];
+
+/** Lines of a paragraph, lined up at the left, centred or at the right. */
+const TEXT_ALIGN_PATHS: Record<(typeof TEXT_ALIGNS)[number]["label"], ReactNode> = {
+  Left: <path d="M2.5 4h11M2.5 8h7M2.5 12h9" />,
+  Centre: <path d="M2.5 4h11M4.5 8h7M3.5 12h9" />,
+  Right: <path d="M2.5 4h11M6.5 8h7M4.5 12h9" />,
+};
 
 const icon = (path: ReactNode) => (
   <svg aria-hidden="true" width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
@@ -198,6 +205,15 @@ export function ImageOptions(props: {
           {([[undefined, "Shadow"], ["outline", "Outline"], ["box", "Box"]] as const).map(([edge, label]) => (
             <button key={label} type="button" aria-pressed={clip.edge === edge} onClick={() => onChange({ edge })}>
               {label}
+            </button>
+          ))}
+        </div>
+        <span className="image-ws__opt-sep" />
+        <span className="image-options__label">Align</span>
+        <div className="image-options__group" role="group" aria-label="Align text">
+          {TEXT_ALIGNS.map(({ align, label }) => (
+            <button key={label} type="button" className="btn btn--icon" aria-label={`Align text ${label.toLowerCase()}`} title={`${label}`} aria-pressed={clip.align === align} onClick={() => onChange({ align })}>
+              {icon(TEXT_ALIGN_PATHS[label])}
             </button>
           ))}
         </div>

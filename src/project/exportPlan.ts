@@ -244,7 +244,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       edgeColor: c.edgeColor,
       edgeSize: c.edgeSize,
       ...(role === "text" && c.glow && { glow: c.glow, glowColor: c.glowColor }),
-      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend, wrap: c.wrap }),
+      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend, wrap: c.wrap, align: c.align, leading: c.leading }),
     };
   });
   const plain = used.map((m) => {

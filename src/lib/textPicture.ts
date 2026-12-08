@@ -1,7 +1,7 @@
 import { textFontFace, textLines, wrapWords, type Clip } from "../project/model";
 import type { RenderClip } from "../types";
 
-type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap"> & { rotate?: number };
+type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number };
 
 /** A shadow in shares of the letter height, as CSS `drop-shadow` takes it. */
 export interface TextShadow {
@@ -108,12 +108,12 @@ export function layerText(c: Pick<Clip, "text" | "size" | "font" | "spacing" | "
   return wrapWords(c.text ?? "", c.wrap * W, (run) => ctx.measureText(run).width);
 }
 
-export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
+export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap" | "leading">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
   const size = letters(ctx, c, H);
   const lines = c.text.split("\n");
   const widths = lines.map((line) => ctx.measureText(line).width);
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText(c.text);
-  const lineHeight = 1.15 * size;
+  const lineHeight = (c.leading ?? 1.15) * size;
   // Each line box is 1.15em tall with the letters' own height centred in it (CSS half-leading, floored as Chromium does).
   const baseline = Math.floor((lineHeight - ascent - descent) / 2) + ascent;
   const bent = c.bend ? bentPieces(lines, (run) => ctx.measureText(run).width, lineHeight, baseline, Math.max(-1, Math.min(1, c.bend))) : undefined;
@@ -176,7 +176,9 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
   }
   if (!pieces) {
     lines.forEach((line, i) => {
-      const [lx, ly] = [left + (width - widths[i]) / 2, top + i * lineHeight + baseline];
+      // Lined up as its paragraph says (Preview's text-align): at the left, the right, or centred.
+      const lx = left + (c.align === "left" ? 0 : c.align === "right" ? width - widths[i] : (width - widths[i]) / 2);
+      const ly = top + i * lineHeight + baseline;
       if (c.edge === "outline") ctx.strokeText(line, lx, ly);
       ctx.fillText(line, lx, ly);
     });

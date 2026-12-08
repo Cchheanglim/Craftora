@@ -252,6 +252,33 @@ export function Inspector({
             </>
           )}
           <FontLibrary selected={clip.font} video={!still} onChange={onChange} />
+          {still &&
+            group(
+              "Paragraph",
+              <>
+                <fieldset className="insp__field">
+                  <legend>Align</legend>
+                  <div className="segmented" role="group" aria-label="Align text">
+                    {TEXT_ALIGNS.map(({ align, label }) => (
+                      <button key={label} type="button" aria-pressed={clip.align === align} onClick={() => onChange({ align })}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <Slider
+                  id="insp-text-leading"
+                  label="Line spacing"
+                  min={0.8}
+                  max={2.5}
+                  step={0.05}
+                  value={clip.leading ?? 1.15}
+                  format={(v) => `${v.toFixed(2)}×`}
+                  onCheckpoint={onCheckpoint}
+                  onChange={(leading) => onChange({ leading: leading === 1.15 ? undefined : leading }, true)}
+                />
+              </>,
+            )}
         </>
       )
     ),
@@ -930,6 +957,13 @@ export function DuckOption({ id, clip, onChange, onCheckpoint }: { id: string; c
     </>
   );
 }
+
+/** A text's paragraph alignments (centred is the usual, so it's stored as nothing). */
+export const TEXT_ALIGNS = [
+  { align: "left", label: "Left" },
+  { align: undefined, label: "Centre" },
+  { align: "right", label: "Right" },
+] as const;
 
 const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.";
 /** The Image editor's Adjust sliders by kind. */

@@ -360,8 +360,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const keepBoxTop = (clip: Clip, text: string) => {
     if (!still || !clip.wrap) return {};
     const [W, H] = [frame.width, frame.height];
-    const height = (next: string) => layerText({ ...clip, text: next }, W, H).split("
-").length * 1.15 * clip.size * H;
+    const height = (next: string) => layerText({ ...clip, text: next }, W, H).split("\n").length * (clip.leading ?? 1.15) * clip.size * H;
     const top = (H - height(clip.text ?? "")) * clip.y;
     return { y: share(top, H - height(text), clip.y) };
   };
@@ -752,7 +751,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       const width = clamp(box.width + (g.mode === "w" ? -dx : dx), 0.05 * stage.width, 2 * stage.width);
       const wrap = width / stage.width;
       const lines = layerText({ ...clip, wrap }, frame.width, frame.height).split("\n").length;
-      const height = lines * 1.15 * clip.size * stage.height;
+      const height = lines * (clip.leading ?? 1.15) * clip.size * stage.height;
       const left = g.mode === "w" ? left0 + box.width - width : left0;
       drag(g.clipId, { wrap, x: share(left, stage.width - width, g.x), y: share(top0, stage.height - height, g.y) });
       return;
@@ -1385,6 +1384,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   ...(bent && { width: em(bent.width), height: em(bent.height) }),
                   // A text box: as wide as the box, its lines centred in it (textPicture.ts `textLayout` draws it so).
                   ...(still && clip.wrap && !bent && { width: `${clip.wrap * 100}cqw` }),
+                  // Its paragraph (textPicture.ts lines them up and spaces them the same).
+                  ...(still && { textAlign: clip.align, lineHeight: clip.leading }),
                   ...(viewingMask && { background: "transparent", boxShadow: "none" }),
                 }}
                 onPointerDown={beginGesture(clip, "move")}

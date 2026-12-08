@@ -97,6 +97,8 @@ export type ClipPatch = Partial<
     | "spacing"
     | "bend"
     | "wrap"
+    | "align"
+    | "leading"
     | "anim"
     | "fadeIn"
     | "fadeOut"

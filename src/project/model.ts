@@ -345,6 +345,10 @@ export interface Clip {
   /** Image editor text in a box you drag out with the Text tool: the box's width as a share of the image's, its lines
    * wrapped to it by their measured widths (textPicture.ts `layerText`); one line per Enter when absent. */
   wrap?: number;
+  /** Image editor text: how its lines line up (centred when absent). */
+  align?: "left" | "right";
+  /** Image editor text: line spacing, in letter heights (1.15 when absent, the browser's normal). */
+  leading?: number;
   /** A layer's own name (Image editor); its text, shape or file name when absent. */
   name?: string;
   /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */
