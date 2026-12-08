@@ -209,7 +209,7 @@ const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__
  * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
  * Each change goes to the layer at once; Escape, Ctrl+Enter or a click elsewhere ends it (`onDone` with what's left).
  */
-function TypeOn({ text, onText, onDone }: { text: string; onText: (text: string) => void; onDone: (text: string) => void }) {
+function TypeOn({ text, at, onText, onDone }: { text: string; at?: { x: number; y: number }; onText: (text: string) => void; onDone: (text: string) => void }) {
   const ref = useRef<HTMLSpanElement>(null);
   // Filled once: React leaves what's typed alone (no children), so the caret never jumps.
   useLayoutEffect(() => {
@@ -217,8 +217,10 @@ function TypeOn({ text, onText, onDone }: { text: string; onText: (text: string)
     if (!el) return;
     el.textContent = text;
     el.focus();
-    const range = document.createRange();
-    range.selectNodeContents(el);
+    // The cursor where it was clicked, when that's in its letters; else all of them picked.
+    const caret = at && document.caretRangeFromPoint(at.x, at.y);
+    const range = caret && el.contains(caret.startContainer) ? caret : document.createRange();
+    if (range !== caret) range.selectNodeContents(el);
     getSelection()?.removeAllRanges();
     getSelection()?.addRange(range);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -320,9 +322,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
   // Image editor: the text being typed on the picture (a Text tool click on it, a new one, or a double-click with Move).
   const [typing, setTyping] = useState<string | null>(null);
-  const typeNew = useRef(false);
-  const startTyping = (id: string) => {
+  // When the Text tool last added a text (0 = not waiting): only that new text, picked within a second, is typed into.
+  const typeNew = useRef(0);
+  // Where the Text tool clicked an existing text: the cursor goes there (else its words are picked to type over).
+  const typeAt = useRef<{ x: number; y: number } | undefined>(undefined);
+  const startTyping = (id: string, at?: { x: number; y: number }) => {
     if (typing === id) return;
+    typeAt.current = at;
     api.checkpoint();
     setTyping(id);
   };
@@ -334,7 +340,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   // The text the Text tool just added is typed into at once (once it's in the drawn project, a moment after it's picked).
   useEffect(() => {
     if (!typeNew.current || !selectedId || !project.clips.some((c) => c.id === selectedId && isText(c))) return;
-    typeNew.current = false;
+    const fresh = performance.now() - typeNew.current < 1000;
+    typeNew.current = 0;
+    if (!fresh) return;
     startTyping(selectedId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, project]);
@@ -998,10 +1006,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 const hit = (document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.matches(".preview__text[data-clip]")) as HTMLElement | undefined)?.dataset.clip;
                 if (hit) {
                   onSelect(hit);
-                  return startTyping(hit);
+                  return startTyping(hit, { x: e.clientX, y: e.clientY });
                 }
                 const r = e.currentTarget.getBoundingClientRect();
-                typeNew.current = true;
+                typeNew.current = performance.now();
                 placeText(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
               }}
             />
@@ -1333,6 +1341,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 {typing === clip.id ? (
                   <TypeOn
                     text={clip.text ?? ""}
+                    at={typeAt.current}
                     onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text } })}
                     onDone={(text) => doneTyping(clip, text)}
                   />

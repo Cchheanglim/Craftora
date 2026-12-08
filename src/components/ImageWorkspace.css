@@ -918,3 +918,17 @@ body.is-dragging-media .app--image .preview__stage {
   outline: 2px dashed var(--text);
   outline-offset: 3px;
 }
+
+/* Checkbox rows in the picked layer's settings: a plain line, as photo editors have them (not a bordered card). */
+.image-ws .insp .option,
+.image-ws .insp .option:has(input:checked) {
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+.image-ws .insp .option:hover {
+  color: var(--text);
+}

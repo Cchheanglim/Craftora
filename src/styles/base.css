@@ -86,14 +86,61 @@ textarea {
   outline: none;
 }
 
+/* Every checkbox and radio drawn by the app, never Windows' own (owner: no native Windows UI): a small square or circle,
+   filled with the text colour and a tick or dot when on. Neutral: red is reserved for the cut and the primary action. */
 input[type="radio"],
 input[type="checkbox"] {
-  /* Neutral: red is reserved for the cut and the primary action. */
-  accent-color: var(--text);
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
   width: 15px;
   height: 15px;
   margin: 0;
   flex-shrink: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--bg-input);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="radio"]:hover:not(:disabled),
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--text-3);
+}
+
+input[type="radio"]:checked,
+input[type="checkbox"]:checked {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+input[type="checkbox"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border: solid var(--bg-canvas);
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+  translate: 0 -1px;
+}
+
+input[type="radio"]:checked::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bg-canvas);
+}
+
+input[type="radio"]:disabled,
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Every slider: a thin line and a round white knob, like the timeline's zoom, never Windows' own filled bar. `:where`

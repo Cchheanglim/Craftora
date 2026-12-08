@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { ClipPatch } from "../project/actions";
 import {
   MAX_CROP,
@@ -172,6 +172,20 @@ export function Inspector({
   const sec = (v: number) => `${v.toFixed(1)} s`;
   // Image editor: the Edit tab's settings in fold-away sections, like Photoshop's Properties; the video editor keeps its list.
   const group = (title: string, body: ReactNode, open = true) => (still ? <Section title={title} open={open}>{body}</Section> : body);
+  const adjustSlider = (id: (typeof ADJUSTMENTS)[number]["id"]) => (
+    <Slider
+      key={id}
+      id={`insp-adjust-${id}`}
+      label={ADJUSTMENTS.find((a) => a.id === id)?.label ?? id}
+      min={adjustMin(id)}
+      max={100}
+      step={1}
+      value={clip.adjust?.[id] ?? 0}
+      format={(v) => (v > 0 ? `+${v}` : String(v))}
+      onCheckpoint={onCheckpoint}
+      onChange={(v) => onChange({ adjust: { ...clip.adjust, [id]: v } }, true)}
+    />
+  );
   const cropSliders = CROP_SIDES.map(({ side, label }) => (
     <Slider
       key={side}
@@ -189,11 +203,12 @@ export function Inspector({
   const moving = Boolean(media) && !isImage;
   const enhance = isPicture && (
     <>
-      <label className="option">
+      <label className="option" title={still ? ENHANCE_HINT : undefined}>
         <input type="checkbox" checked={Boolean(clip.adjust?.enhance)} onChange={(e) => onChange({ adjust: { ...clip.adjust, enhance: e.target.checked ? 1 : 0 } })} />
         <span>Enhance</span>
       </label>
-      <p className="insp__hint">Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.</p>
+      {/* The Image editor's dense panel says it on hover instead. */}
+      {!still && <p className="insp__hint">{ENHANCE_HINT}</p>}
     </>
   );
   const ownTab = {
@@ -244,6 +259,17 @@ export function Inspector({
       <>
       {/* The Image editor has no Enhance tab: it heads Adjust. */}
       {still && enhance}
+      {still ? (
+        // The Image editor: in Light, Colour and Detail sections, like its Edit tab.
+        <>
+          {ADJUST_GROUPS.map(([title, ids]) => <Fragment key={title}>{group(title, ids.map((id) => adjustSlider(id)))}</Fragment>)}
+          {ADJUSTMENTS.some(({ id }) => clip.adjust?.[id]) && (
+            <button type="button" className="btn btn--ghost" onClick={() => onChange({ adjust: clip.adjust?.enhance ? { enhance: 1 } : {} })}>
+              Reset adjustments
+            </button>
+          )}
+        </>
+      ) : (
       <fieldset className="insp__group">
         <legend>
           Adjust
@@ -254,21 +280,9 @@ export function Inspector({
             </button>
           )}
         </legend>
-        {ADJUSTMENTS.map(({ id, label }) => (
-          <Slider
-            key={id}
-            id={`insp-adjust-${id}`}
-            label={label}
-            min={adjustMin(id)}
-            max={100}
-            step={1}
-            value={clip.adjust?.[id] ?? 0}
-            format={(v) => (v > 0 ? `+${v}` : String(v))}
-            onCheckpoint={onCheckpoint}
-            onChange={(v) => onChange({ adjust: { ...clip.adjust, [id]: v } }, true)}
-          />
-        ))}
+        {ADJUSTMENTS.map(({ id }) => adjustSlider(id))}
       </fieldset>
+      )}
       </>
     ),
     enhance,
@@ -916,6 +930,14 @@ export function DuckOption({ id, clip, onChange, onCheckpoint }: { id: string; c
     </>
   );
 }
+
+const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.";
+/** The Image editor's Adjust sliders by kind. */
+const ADJUST_GROUPS: [string, (typeof ADJUSTMENTS)[number]["id"][]][] = [
+  ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows"]],
+  ["Colour", ["saturation", "warmth"]],
+  ["Detail", ["posterize", "sharpen"]],
+];
 
 /** Image editor: a fold-away group of settings with its name as the heading (Photoshop's Properties sections). */
 function Section({ title, open, children }: { title: string; open: boolean; children: ReactNode }) {
