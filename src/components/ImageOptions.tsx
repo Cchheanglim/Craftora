@@ -6,38 +6,61 @@ import { Icon } from "./Icon";
 import { TEXT_COLORS } from "./Inspector";
 import "./ImageOptions.css";
 
-const ALIGN_ITEMS: { label: string; patch: ClipPatch; path: ReactNode }[] = [
+/** Lines several picked layers up, or spaces them evenly: Preview measures them on the picture and moves them. */
+export type Arrange = "left" | "centre" | "right" | "top" | "middle" | "bottom" | "spread-x" | "spread-y";
+const arrange = (how: Arrange) => window.dispatchEvent(new CustomEvent<Arrange>("craftora:arrange", { detail: how }));
+
+/** `how`: what several picked layers do instead (they line up with their joint box; Preview `arrange`). */
+const ALIGN_ITEMS: { label: string; patch: ClipPatch; how: Arrange; path: ReactNode }[] = [
   {
     label: "Align left",
+    how: "left",
     patch: { x: 0 },
     path: <path d="M2.5 2.5v11M5.5 5h8M5.5 11h5" />,
   },
   {
     label: "Align centre",
+    how: "centre",
     patch: { x: 0.5 },
     path: <path d="M8 2.5v11M3 5h10M4.5 11h7" />,
   },
   {
     label: "Align right",
+    how: "right",
     patch: { x: 1 },
     path: <path d="M13.5 2.5v11M2.5 5h8M5.5 11h5" />,
   },
   {
     label: "Align top",
+    how: "top",
     patch: { y: 0 },
     path: <path d="M2.5 2.5h11M5 5.5v8M11 5.5v5" />,
   },
   {
     label: "Align middle",
+    how: "middle",
     patch: { y: 0.5 },
     path: <path d="M2.5 8h11M5 3v10M11 4.5v7" />,
   },
   {
     label: "Align bottom",
+    how: "bottom",
     patch: { y: 1 },
     path: <path d="M2.5 13.5h11M5 2.5v8M11 5.5v5" />,
   },
 ];
+
+/** Even gaps between 3 or more picked layers, the outer two staying put. */
+const DISTRIBUTE_ITEMS: { label: string; how: Arrange; path: ReactNode }[] = [
+  { label: "Distribute horizontally", how: "spread-x", path: <path d="M2.5 2.5v11M13.5 2.5v11M6.5 5.5h3v5h-3z" /> },
+  { label: "Distribute vertically", how: "spread-y", path: <path d="M2.5 2.5h11M2.5 13.5h11M5.5 6.5h5v3h-5z" /> },
+];
+
+const icon = (path: ReactNode) => (
+  <svg aria-hidden="true" width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+    {path}
+  </svg>
+);
 
 export function ImageOptions(props: {
   tool: string;
@@ -49,8 +72,23 @@ export function ImageOptions(props: {
   onCommand: (id: string) => void;
   /** A command that can't run now (Remove background on a photo already cut out): its button is greyed. */
   isOff?: (id: string) => boolean;
+  /** How many layers are picked together (Layers panel, Ctrl/Shift+click); 0 or 1 = just the one. */
+  picks?: number;
+  /** The Move tool's Auto-select (a click picks the layer under it). */
+  autoSelect?: boolean;
+  onAutoSelect?: () => void;
 }): JSX.Element {
-  const { tool, clip, kind, name, onChange, onCommand, isOff } = props;
+  const { tool, clip, kind, name, onChange, onCommand, isOff, picks = 0, autoSelect, onAutoSelect } = props;
+  // Photoshop's checkbox, as a toggle button (no Windows checkbox).
+  const autoSelectBox = tool === "move" && onAutoSelect && (
+    <>
+      <button type="button" className="btn btn--ghost image-options__check" aria-pressed={autoSelect} onClick={onAutoSelect}>
+        <span className="image-options__box">{autoSelect && <Icon name="check" size={10} />}</span>
+        Auto-select
+      </button>
+      <span className="image-ws__opt-sep" />
+    </>
+  );
   const [typedSize, setTypedSize] = useState<string | null>(null);
   const skipBlurRef = useRef(false);
 
@@ -69,6 +107,7 @@ export function ImageOptions(props: {
   if (!clip) {
     return (
       <div className="image-options">
+        {autoSelectBox}
         <span className="image-options__hint">Click a layer on the picture to pick it</span>
       </div>
     );
@@ -193,8 +232,9 @@ export function ImageOptions(props: {
 
   return (
     <div className="image-options">
+      {autoSelectBox}
       <span className="image-options__name" title={name}>
-        {name}
+        {picks > 1 ? `${picks} layers` : name}
       </span>
       <span className="image-ws__opt-sep" />
       <span className="image-options__label">Align</span>
@@ -206,21 +246,15 @@ export function ImageOptions(props: {
             className="btn btn--icon"
             aria-label={item.label}
             title={item.label}
-            onClick={() => onChange(item.patch)}
+            // One layer lines up with the picture; several with each other.
+            onClick={() => (picks > 1 ? arrange(item.how) : onChange(item.patch))}
           >
-            <svg
-              aria-hidden="true"
-              width={14}
-              height={14}
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              {item.path}
-            </svg>
+            {icon(item.path)}
+          </button>
+        ))}
+        {DISTRIBUTE_ITEMS.map((item) => (
+          <button key={item.label} type="button" className="btn btn--icon" aria-label={item.label} title={item.label} disabled={picks < 3} onClick={() => arrange(item.how)}>
+            {icon(item.path)}
           </button>
         ))}
       </div>

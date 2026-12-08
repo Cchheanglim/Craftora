@@ -246,10 +246,10 @@ const PANEL_GROUPS: { id: string; label: string; tabs: (typeof PANEL_TABS)[numbe
 const IMAGE_TOOLS: ImageTool[] = [
   { id: "move", label: "Move", icon: "pointer", hint: "Move and resize layers", group: "select", key: "V" },
   { id: "hand", label: "Hand", icon: "hand", hint: "Move around the picture", group: "select", key: "H" },
-  { id: "marquee", label: "Rectangle select", icon: "marquee", hint: "Drag to select a box", group: "select", key: "M" },
-  { id: "ellipse", label: "Ellipse select", icon: "ellipse", hint: "Drag to select an oval", group: "select", key: "Shift+M" },
-  { id: "lasso", label: "Lasso", icon: "lasso", hint: "Draw around what to select", group: "select", key: "L" },
-  { id: "polygon", label: "Polygon lasso", icon: "polygon", hint: "Click corners; double-click to close", group: "select", key: "Shift+L" },
+  { id: "marquee", label: "Rectangle select", icon: "marquee", hint: "Drag to select a box", group: "select", key: "M", stack: "marquee" },
+  { id: "ellipse", label: "Ellipse select", icon: "ellipse", hint: "Drag to select an oval", group: "select", key: "Shift+M", stack: "marquee" },
+  { id: "lasso", label: "Lasso", icon: "lasso", hint: "Draw around what to select", group: "select", key: "L", stack: "lasso" },
+  { id: "polygon", label: "Polygon lasso", icon: "polygon", hint: "Click corners; double-click to close", group: "select", key: "Shift+L", stack: "lasso" },
   { id: "wand", label: "Magic wand", icon: "wand", hint: "Click a colour to select it", group: "select", key: "W" },
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
@@ -257,12 +257,12 @@ const IMAGE_TOOLS: ImageTool[] = [
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
   { id: "eraser", label: "Eraser", icon: "eraser", hint: "Rub out parts of the picked layer", group: "paint", key: "E", disabled: !inDesktopApp },
-  { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp },
-  { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp },
+  { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
+  { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
   { id: "cutout", label: "Cut out", icon: "scissors", hint: "Remove a photo's background", group: "edit" },
-  { id: "crop", label: "Crop", icon: "crop", hint: "Trim the picked photo's edges", group: "edit", key: "C" },
-  { id: "size", label: "Canvas size", icon: "fit", hint: "The picture's size and background", group: "edit" },
+  { id: "crop", label: "Crop", icon: "crop", hint: "Trim the picked photo's edges", group: "edit", key: "C", stack: "crop" },
+  { id: "size", label: "Canvas size", icon: "fit", hint: "The picture's size and background", group: "edit", stack: "crop" },
 ];
 /** The Image editor's Properties tabs: always all six, the ones the picked layer can't use greyed (Enhance heads Adjust). */
 const IMAGE_PANEL_TABS = [
@@ -597,6 +597,8 @@ export default function App() {
   const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
   const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
   const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
+  const [autoSelect, setAutoSelect] = useState(() => preference("imageAutoSelect"));
+  const toggleAutoSelect = () => setAutoSelect((on) => (setPreference("imageAutoSelect", !on), !on));
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -3326,6 +3328,7 @@ export default function App() {
                   }
                 : null,
               smart: snap && smartGuides,
+              autoSelect,
             }
           : undefined
       }
@@ -3707,6 +3710,9 @@ export default function App() {
           onChange={(patch, live) => selected && (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
           onCheckpoint={api.checkpoint}
           onCommand={(id) => commands.find((c) => c.id === id && !c.disabled)?.run()}
+          picks={layerPicks.length}
+          autoSelect={autoSelect}
+          onAutoSelect={toggleAutoSelect}
           isOff={(id) => {
             const c = commands.find((x) => x.id === id);
             return !c || Boolean(c.disabled);

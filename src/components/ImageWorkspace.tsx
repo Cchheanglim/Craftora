@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import { Rulers, type GuideLines, type StageBox } from "./Rulers";
 import { Select } from "./Select";
@@ -15,6 +16,8 @@ export interface ImageTool {
   /** What it does, in its hover tip. */
   hint?: string;
   disabled?: boolean;
+  /** Tools with the same stack share one button, as in Photoshop: the last one used shows; hold or right-click it for the rest. */
+  stack?: string;
 }
 
 function isInputTarget(target: EventTarget | null): boolean {
@@ -228,6 +231,14 @@ export function ImageWorkspace(props: {
   const [spaceDown, setSpaceDown] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [layersH, setLayersH] = useState(() => savedLayersHeight() ?? LAYERS_H);
+  // Each stack's tool on its button: the one used last (picked from its list or by its key).
+  const [stackShows, setStackShows] = useState<Record<string, string>>({});
+  const activeStack = tools.find((t) => t.id === activeTool)?.stack;
+  useEffect(() => {
+    if (activeStack) setStackShows((s) => (s[activeStack] === activeTool ? s : { ...s, [activeStack]: activeTool }));
+  }, [activeStack, activeTool]);
+  const [stackMenu, setStackMenu] = useState<{ stack: string; x: number; y: number } | null>(null);
+  const holdTimer = useRef(0);
 
   const workAreaRef = useRef<HTMLElement | null>(null);
   const dockRef = useRef<HTMLElement | null>(null);
@@ -365,27 +376,75 @@ export function ImageWorkspace(props: {
       <div className="image-ws__options">{options}</div>
 
       <nav className="image-ws__tools" aria-label="Tools">
-        {tools.map((tool, idx) => {
+        {tools.map((member, idx) => {
+          // A stack draws one button, where its first tool is.
+          if (member.stack && tools.findIndex((t) => t.stack === member.stack) !== idx) return null;
+          const stack = member.stack ? tools.filter((t) => t.stack === member.stack) : [];
+          const tool = stack.find((t) => t.id === (stack.some((t) => t.id === activeTool) ? activeTool : stackShows[member.stack!])) ?? member;
           const prevTool = tools[idx - 1];
           const isNewGroup = prevTool && prevTool.group !== tool.group;
+          const openList = (button: HTMLElement) => {
+            const box = button.getBoundingClientRect();
+            setStackMenu({ stack: member.stack!, x: box.right + 4, y: box.top });
+          };
           return (
-            <Fragment key={tool.id}>
+            <Fragment key={member.stack ?? tool.id}>
               {isNewGroup && <div className="image-ws__tool-sep" role="separator" />}
               <button
                 type="button"
-                className={`image-ws__tool${tool.id === activeTool ? " is-active" : ""}`}
+                className={`image-ws__tool${tool.id === activeTool ? " is-active" : ""}${stack.length ? " has-stack" : ""}`}
                 aria-label={tool.key ? `${tool.label} (${tool.key})` : tool.label}
                 aria-pressed={tool.id === activeTool}
+                aria-haspopup={stack.length ? "menu" : undefined}
                 title={`${tool.label}${tool.key ? ` (${tool.key})` : ""}${tool.hint ? ` · ${tool.hint}` : ""}`}
                 data-tip-side="right"
                 disabled={tool.disabled}
                 onClick={() => onTool(tool.id)}
+                onContextMenu={
+                  stack.length
+                    ? (e) => {
+                        e.preventDefault();
+                        openList(e.currentTarget);
+                      }
+                    : undefined
+                }
+                onPointerDown={
+                  stack.length
+                    ? (e) => {
+                        if (e.button !== 0) return;
+                        const button = e.currentTarget;
+                        holdTimer.current = window.setTimeout(() => openList(button), 350);
+                      }
+                    : undefined
+                }
+                onPointerUp={() => clearTimeout(holdTimer.current)}
+                onPointerLeave={() => clearTimeout(holdTimer.current)}
+                onKeyDown={
+                  stack.length
+                    ? (e) => {
+                        if (e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        openList(e.currentTarget);
+                      }
+                    : undefined
+                }
               >
                 <Icon name={tool.icon} size={16} />
               </button>
             </Fragment>
           );
         })}
+        {stackMenu && (
+          <ContextMenu
+            x={stackMenu.x}
+            y={stackMenu.y}
+            label="Tools"
+            onClose={() => setStackMenu(null)}
+            items={tools
+              .filter((t) => t.stack === stackMenu.stack && !t.disabled)
+              .map((t) => ({ label: t.label, icon: t.icon, shortcut: t.key, current: t.id === activeTool, onClick: () => onTool(t.id) }))}
+          />
+        )}
         {colours && (
           <>
             <div className="image-ws__tool-sep" role="separator" />

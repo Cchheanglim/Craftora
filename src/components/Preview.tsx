@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import type { Arrange } from "./ImageOptions";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
@@ -80,7 +81,7 @@ interface PreviewProps {
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
-  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean };
+  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean; autoSelect?: boolean };
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
   painting?: Painting;
   /** The Image editor: clip id whose mask is shown alone over a black stage. */
@@ -499,6 +500,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   };
   // A press on a base picks the top layer clipped to it (what shows there, as photo editors' auto-select does); picked
   // in Layers, the base moves itself. Adjustment layers don't move, so they're passed over.
+  const isLocked = (c: Clip) => Boolean(project.tracks.find((t) => t.id === c.trackId)?.locked);
   const pressTarget = (clip: Clip) =>
     clip.id === selectedId || picks.includes(clip.id)
       ? clip
@@ -712,7 +714,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     if (e.button !== 0 || !stageRef.current) return;
     e.stopPropagation();
     e.preventDefault();
-    const clip = still && mode === "move" ? pressTarget(pressed) : pressed;
+    // Auto-select off (Move tool's bar): a drag anywhere moves the picked layer, not the one under the pointer.
+    const kept = still && mode === "move" && still.autoSelect === false && !e.ctrlKey && !e.metaKey ? project.clips.find((c) => c.id === selectedId && !isLocked(c)) : undefined;
+    const clip = kept ?? (still && mode === "move" ? pressTarget(pressed) : pressed);
     // Image editor: Ctrl+click picks the next layer down under the pointer (a click picks the top one).
     if (still && mode === "move" && (e.ctrlKey || e.metaKey)) {
       const under = [...new Set(document.elementsFromPoint(e.clientX, e.clientY).map((el) => stageRef.current!.contains(el) && el.closest<HTMLElement>("[data-clip]")?.dataset.clip).filter(Boolean))] as string[];
@@ -816,6 +820,57 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       if (box) api.editLive({ type: "updateClip", clipId: c.id, patch: { x: along(c.x, stage.width - box.width, dir[0]), y: along(c.y, stage.height - box.height, dir[1]) } });
     }
   };
+  // Image editor: the Move bar's Align (several picked layers, to their joint box) and Distribute (even gaps), on what the
+  // layers show (their outer boxes, as the arrows' nudge measures them); one undo step, locked layers left where they are.
+  const arrange = useRef<(how: Arrange) => void>(() => {});
+  arrange.current = (how) => {
+    if (!still || !stageRef.current) return;
+    const stage = stageRef.current.getBoundingClientRect();
+    const layers = project.clips.flatMap((c) => {
+      if (!picks.includes(c.id) || isLocked(c)) return [];
+      const r = isShape(c) ? shapeBox(c, stage.width, stage.height) : stageRef.current?.querySelector(`[data-clip="${CSS.escape(c.id)}"]`)?.getBoundingClientRect();
+      return r ? [{ c, left: isShape(c) ? r.left : r.left - stage.left, top: isShape(c) ? r.top : r.top - stage.top, width: r.width, height: r.height }] : [];
+    });
+    if (layers.length < 2 || stage.width <= 0) return;
+    const joint = {
+      left: Math.min(...layers.map((l) => l.left)),
+      top: Math.min(...layers.map((l) => l.top)),
+      right: Math.max(...layers.map((l) => l.left + l.width)),
+      bottom: Math.max(...layers.map((l) => l.top + l.height)),
+    };
+    const moves = new Map<string, { dx: number; dy: number }>();
+    if (how === "spread-x" || how === "spread-y") {
+      const [start, size, end] = how === "spread-x" ? (["left", "width", "right"] as const) : (["top", "height", "bottom"] as const);
+      if (layers.length < 3) return;
+      const sorted = [...layers].sort((a, b) => a[start] + a[size] / 2 - (b[start] + b[size] / 2));
+      const gap = (joint[end] - joint[start] - sorted.reduce((sum, l) => sum + l[size], 0)) / (sorted.length - 1);
+      let at = joint[start];
+      for (const l of sorted) {
+        moves.set(l.c.id, how === "spread-x" ? { dx: at - l.left, dy: 0 } : { dx: 0, dy: at - l.top });
+        at += l[size] + gap;
+      }
+    } else {
+      for (const l of layers) {
+        const dx = how === "left" ? joint.left - l.left : how === "right" ? joint.right - (l.left + l.width) : how === "centre" ? (joint.left + joint.right - l.width) / 2 - l.left : 0;
+        const dy = how === "top" ? joint.top - l.top : how === "bottom" ? joint.bottom - (l.top + l.height) : how === "middle" ? (joint.top + joint.bottom - l.height) / 2 - l.top : 0;
+        moves.set(l.c.id, { dx, dy });
+      }
+    }
+    api.checkpoint();
+    // As the nudge moves a layer: x and y are shares of the room left beside it.
+    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + d / free);
+    for (const l of layers) {
+      const m = moves.get(l.c.id);
+      if (m && (Math.abs(m.dx) > 0.01 || Math.abs(m.dy) > 0.01))
+        api.editLive({ type: "updateClip", clipId: l.c.id, patch: { x: along(l.c.x, stage.width - l.width, m.dx), y: along(l.c.y, stage.height - l.height, m.dy) } });
+    }
+  };
+  useEffect(() => {
+    const onArrange = (e: Event) => arrange.current((e as CustomEvent<Arrange>).detail);
+    window.addEventListener("craftora:arrange", onArrange);
+    return () => window.removeEventListener("craftora:arrange", onArrange);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => nudge.current(e);
     window.addEventListener("keydown", onKey);

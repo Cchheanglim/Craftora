@@ -1,7 +1,7 @@
 import type { SpeechModelId } from "./engine";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
@@ -28,6 +28,8 @@ const DEFAULTS: Record<Preference, boolean> = {
   imageGrid: false,
   // View > Smart guides: dragged layers line up with the other layers too, a magenta line showing where.
   imageSmartGuides: true,
+  // The Move tool's Auto-select: a click on the picture picks the layer under it (off: dragging moves the picked one).
+  imageAutoSelect: true,
 };
 
 export function preference(name: Preference): boolean {
