@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Clip } from "../src/project/model";
 import { NO_CROP } from "../src/project/model";
-import { cropInPlace, layerBox, placeAt } from "../src/project/layerBox";
+import { arrangeMoves, cropInPlace, layerBox, placeAt } from "../src/project/layerBox";
 
 const pic = (more: Partial<Clip> = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, ...more }) as Clip;
 const near = (a: Record<string, number>, b: Record<string, number>) => Object.keys(b).forEach((k) => expect(a[k]).toBeCloseTo(b[k], 6));
@@ -55,4 +55,22 @@ test("cropInPlace keeps what's left where it was, through a quarter turn and an 
   near({ ...after(pic({ size: 0.5, angle: 180 })) }, { left: 250, top: 250, width: 250, height: 500 });
   // Stretched pictures only take the crop.
   expect(cropInPlace(pic({ aspect: 2 }), 1, 1000, 1000, half)).toEqual({ crop: half });
+});
+
+test("Align lines several layers up with their joint box; Distribute shares the gaps evenly", () => {
+  // The three texts of the 12-08 check: 369×99 at (640, 400), (300, 700), (60, 120).
+  const boxes = [
+    { id: "a", left: 640, top: 400, width: 369, height: 99 },
+    { id: "b", left: 300, top: 700, width: 369, height: 99 },
+    { id: "c", left: 60, top: 120, width: 369, height: 99 },
+  ];
+  const left = arrangeMoves(boxes, "left");
+  expect([left.get("a"), left.get("b"), left.get("c")]).toEqual([{ dx: -580, dy: 0 }, { dx: -240, dy: 0 }, { dx: 0, dy: 0 }]);
+  expect(arrangeMoves(boxes, "bottom").get("c")).toEqual({ dx: 0, dy: 580 });
+  // Joint 120..799, 297 of it taken: 191 between each; the outer two stay.
+  const spread = arrangeMoves(boxes, "spread-y");
+  expect([spread.get("c")?.dy, spread.get("a")?.dy, spread.get("b")?.dy]).toEqual([0, 10, 0]);
+  // Distribute needs 3, Align 2.
+  expect(arrangeMoves(boxes.slice(0, 2), "spread-x").size).toBe(0);
+  expect(arrangeMoves(boxes.slice(0, 1), "left").size).toBe(0);
 });

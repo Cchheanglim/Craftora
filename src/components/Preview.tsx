@@ -1,9 +1,8 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
-import type { Arrange } from "./ImageOptions";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
-import { stretchSide } from "../project/layerBox";
+import { arrangeMoves, stretchSide, type Arrange } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
@@ -831,31 +830,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       const r = isShape(c) ? shapeBox(c, stage.width, stage.height) : stageRef.current?.querySelector(`[data-clip="${CSS.escape(c.id)}"]`)?.getBoundingClientRect();
       return r ? [{ c, left: isShape(c) ? r.left : r.left - stage.left, top: isShape(c) ? r.top : r.top - stage.top, width: r.width, height: r.height }] : [];
     });
-    if (layers.length < 2 || stage.width <= 0) return;
-    const joint = {
-      left: Math.min(...layers.map((l) => l.left)),
-      top: Math.min(...layers.map((l) => l.top)),
-      right: Math.max(...layers.map((l) => l.left + l.width)),
-      bottom: Math.max(...layers.map((l) => l.top + l.height)),
-    };
-    const moves = new Map<string, { dx: number; dy: number }>();
-    if (how === "spread-x" || how === "spread-y") {
-      const [start, size, end] = how === "spread-x" ? (["left", "width", "right"] as const) : (["top", "height", "bottom"] as const);
-      if (layers.length < 3) return;
-      const sorted = [...layers].sort((a, b) => a[start] + a[size] / 2 - (b[start] + b[size] / 2));
-      const gap = (joint[end] - joint[start] - sorted.reduce((sum, l) => sum + l[size], 0)) / (sorted.length - 1);
-      let at = joint[start];
-      for (const l of sorted) {
-        moves.set(l.c.id, how === "spread-x" ? { dx: at - l.left, dy: 0 } : { dx: 0, dy: at - l.top });
-        at += l[size] + gap;
-      }
-    } else {
-      for (const l of layers) {
-        const dx = how === "left" ? joint.left - l.left : how === "right" ? joint.right - (l.left + l.width) : how === "centre" ? (joint.left + joint.right - l.width) / 2 - l.left : 0;
-        const dy = how === "top" ? joint.top - l.top : how === "bottom" ? joint.bottom - (l.top + l.height) : how === "middle" ? (joint.top + joint.bottom - l.height) / 2 - l.top : 0;
-        moves.set(l.c.id, { dx, dy });
-      }
-    }
+    if (stage.width <= 0) return;
+    const moves = arrangeMoves(layers.map((l) => ({ ...l, id: l.c.id })), how);
+    if (!moves.size) return;
     api.checkpoint();
     // As the nudge moves a layer: x and y are shares of the room left beside it.
     const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + d / free);

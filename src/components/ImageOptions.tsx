@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import type { ClipPatch } from "../project/actions";
+import type { Arrange } from "../project/layerBox";
 import type { Clip } from "../project/model";
 import { FontPicker } from "./FontPicker";
 import { Icon } from "./Icon";
@@ -7,7 +8,6 @@ import { TEXT_COLORS } from "./Inspector";
 import "./ImageOptions.css";
 
 /** Lines several picked layers up, or spaces them evenly: Preview measures them on the picture and moves them. */
-export type Arrange = "left" | "centre" | "right" | "top" | "middle" | "bottom" | "spread-x" | "spread-y";
 const arrange = (how: Arrange) => window.dispatchEvent(new CustomEvent<Arrange>("craftora:arrange", { detail: how }));
 
 /** `how`: what several picked layers do instead (they line up with their joint box; Preview `arrange`). */
@@ -113,7 +113,8 @@ export function ImageOptions(props: {
     );
   }
 
-  if (tool === "text" || kind === "text") {
+  // The bar follows the tool, as in Photoshop: a text picked with the Move tool gets the Move bar (its font is in Text).
+  if (tool === "text") {
     const sizePct = Math.round(clip.size * 100);
     const commitSize = (raw: string | null) => {
       const trimmed = raw?.replace(/%$/, "").trim();
