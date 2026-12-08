@@ -342,10 +342,18 @@
   color: var(--text-2);
 }
 
+/* A thin line between its parts. */
+.image-ws__status > span + span {
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+
 /* Work area: the owner asked for a grey one so a white picture's edges are easy to see */
 .image-ws__work {
   flex: 1;
   position: relative;
+  /* --ruler: the rulers' room (ImageWorkspace); the view measures the area inside it (its content box). */
+  padding: var(--ruler, 0px) 0 0 var(--ruler, 0px);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -459,7 +467,7 @@
 
 .image-ws__camera {
   position: absolute;
-  inset: 32px;
+  inset: calc(32px + var(--ruler, 0px)) 32px 32px calc(32px + var(--ruler, 0px));
   display: flex;
   align-items: center;
   justify-content: center;

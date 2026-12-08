@@ -562,6 +562,17 @@
 }
 
 /* The Image editor's Text tool: a click on the picture adds text there (Preview.tsx placeText). */
+/* A text typed on the picture (Preview `TypeOn`): its own letters, a caret, no box of its own. */
+.preview__typing {
+  display: inline-block;
+  min-width: 0.3em;
+  outline: none;
+  white-space: pre;
+  cursor: text;
+  user-select: text;
+  caret-color: currentColor;
+}
+
 .preview__placer {
   position: absolute;
   inset: 0;

@@ -152,6 +152,7 @@ import {
   keepTo,
   selectAll,
   selectionFromAlpha,
+  selectionBounds,
   selectionInLayer,
   selectionMask,
   wandSelection,
@@ -653,6 +654,11 @@ export default function App() {
     api.select(next);
   };
   const { project } = api;
+  // The Image editor's status bar: the selection's size (a scan of the whole selection, so only when it changes).
+  const selectionSize = useMemo(
+    () => (selection && project.image ? selectionBounds(selection, project.image.width, project.image.height) : null),
+    [selection, project.image?.width, project.image?.height],
+  );
   // The Image editor is the editor's layout for an image project (Layers instead of the timeline, nothing timed).
   const imageMode = inEditor && Boolean(project.image);
   useEffect(() => {
@@ -3348,16 +3354,9 @@ export default function App() {
       placeText={
         imageMode && imageTool === "text"
           ? (x, y) => {
-              // Where the picture was clicked; the Edit tab's text box gets the cursor, its words picked, to type over.
+              // Where the picture was clicked; it's typed into right there (Preview `TypeOn`), its words picked to type over.
               addText(undefined, { x, y });
               pickTab("edit");
-              window.setTimeout(() => {
-                const box = document.getElementById("insp-text");
-                if (box instanceof HTMLTextAreaElement) {
-                  box.focus();
-                  box.select();
-                }
-              }, 60);
             }
           : undefined
       }
@@ -4259,6 +4258,7 @@ export default function App() {
             // The Text tool has no panel: a click on the picture types (its styles are in the top bar and the Text tab).
             flyout={imageTool !== "move" && imageTool !== "hand" && imageTool !== "text" && !paintTool && !selectTool ? mediaPanel(imageTool as MediaTab) : null}
             colours={<ColourSquares colours={paintColours} onChange={changeColours} />}
+            selectionSize={selectionSize}
             rulers={rulers}
             grid={grid}
             guides={{
