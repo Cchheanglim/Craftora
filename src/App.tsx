@@ -166,7 +166,8 @@ import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
 import { composeCanvas, composeImage, composeThumbnail, photo } from "./lib/compose";
-import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, usedMask } from "./lib/mask";
+import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, shapeMask, usedMask } from "./lib/mask";
+import { SHAPES } from "./project/shapes";
 import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
@@ -2722,7 +2723,7 @@ export default function App() {
     queueExport(planExport(single, { ...effective, name }), single);
   };
   /** The crop window (CropDialog) for a clip: its picture at `time` (the playhead when it's on the clip), upright. */
-  const [cropping, setCropping] = useState<{ clipId: string; frame?: string; failed?: boolean; aspect: number } | null>(null);
+  const [cropping, setCropping] = useState<{ clipId: string; frame?: string; failed?: boolean; aspect: number; pixels?: { width: number; height: number } } | null>(null);
   const openCrop = (clip: Clip, time: number) => {
     const media = project.media.find((m) => m.id === clip.mediaId);
     if (!media) return;
@@ -2737,6 +2738,12 @@ export default function App() {
         img.src = frame;
       },
     );
+    // A photo in the Image editor: its own pixel size, for the window's typed size and shapes.
+    if (imageMode && media.source.image) {
+      const full = new Image();
+      full.onload = () => setCropping((c) => (c?.clipId === clip.id ? { ...c, pixels: { width: full.naturalWidth, height: full.naturalHeight } } : c));
+      full.src = media.source.previewUrl;
+    }
   };
   const croppingClip = cropping && project.clips.find((c) => c.id === cropping.clipId);
   /** Another file from this PC in the clip's place, from that file's start. */
@@ -4444,10 +4451,24 @@ export default function App() {
           failed={cropping.failed}
           aspect={cropping.aspect}
           crop={croppingClip.crop}
-          onDone={(crop) => {
+          pixels={cropping.pixels}
+          onDone={(crop, shape) => {
             // A picture's layer keeps what's left where it was; a video clip refits its crop to the frame.
             const image = imageMode && project.image;
             updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? cropInPlace(c, cropping.aspect, image.width, image.height, crop) : { crop }));
+            // Then cut to a shape: a mask over the cropped layer (after the crop's own mask refit, in the same queue).
+            const path = shape && SHAPES.find((s) => s.id === shape)?.path;
+            if (path && image) {
+              const clipId = croppingClip.id;
+              maskQueue.current = maskQueue.current
+                .then(async () => {
+                  const current = projectRef.current.clips.find((c) => c.id === clipId);
+                  if (!current) return;
+                  const box = clipMaskBox(current, image.width, image.height, await photoAspectOf(current, image.width, image.height));
+                  api.edit({ type: "setMask", clipId, mask: await shapeMask(path, box.width, box.height, current.mask) });
+                })
+                .catch((err) => setError(`Couldn't cut it to that shape: ${errorText(err)}`));
+            }
             setCropping(null);
           }}
           onCancel={() => setCropping(null)}

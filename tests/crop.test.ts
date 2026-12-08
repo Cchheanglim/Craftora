@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MIN_KEEP, boxOf, boxRatio, cropOf, fitRatio, moveBox, resizeBox } from "../src/project/crop";
+import { MIN_KEEP, boxOf, boxRatio, cropOf, fitRatio, moveBox, resizeBox, sizeBox } from "../src/project/crop";
 
 const near = (a: object, b: object) => {
   for (const [k, v] of Object.entries(b)) expect((a as Record<string, number>)[k]).toBeCloseTo(v as number, 6);
@@ -53,4 +53,17 @@ test("a shape button picks the largest box of that shape, centred", () => {
   // "Original": the picture's own shape, the whole picture.
   near(fitRatio({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, boxRatio("picture", 16 / 9)!), { x: 0, y: 0, w: 1, h: 1 });
   expect(boxRatio(null, 1)).toBeNull();
+});
+
+test("a typed size keeps the box's corner, follows a picked ratio and stays inside the picture", () => {
+  const b = { x: 0.1, y: 0.2, w: 0.5, h: 0.5 };
+  // Free: just that side.
+  expect(sizeBox(b, { w: 0.3 })).toEqual({ x: 0.1, y: 0.2, w: 0.3, h: 0.5 });
+  // 2:1 (the box's own w / h): the other side follows.
+  expect(sizeBox(b, { w: 0.4 }, 2)).toEqual({ x: 0.1, y: 0.2, w: 0.4, h: 0.2 });
+  // Wider than the picture: cut to it, ratio kept; the corner moves in to fit.
+  const big = sizeBox(b, { w: 1.6 }, 2);
+  expect(big.w).toBeCloseTo(1, 6);
+  expect(big.h).toBeCloseTo(0.5, 6);
+  expect(big.x).toBe(0);
 });

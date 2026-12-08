@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type Crop } from "../project/model";
-import { boxOf, boxRatio, cropOf, CROP_RATIOS, fitRatio, moveBox, resizeBox, type CropBox, type CropHandle } from "../project/crop";
+import { boxOf, boxRatio, cropOf, CROP_RATIOS, fitRatio, moveBox, resizeBox, sizeBox, type CropBox, type CropHandle } from "../project/crop";
+import { SHAPES, type ShapeId } from "../project/shapes";
 import "./CropDialog.css";
 
 const HANDLES: CropHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+/** The Image editor's crop shapes: the kept part masked to one of the library's shapes (none: the box itself). */
+const CROP_SHAPES: ShapeId[] = ["circle", "rounded-rect", "heart", "star", "hexagon", "diamond", "triangle"];
 const WHOLE: CropBox = { x: 0, y: 0, w: 1, h: 1 };
 
 /** A drag in progress: everything is worked out from where it started, so many small moves don't drift. */
@@ -27,6 +30,7 @@ export function CropDialog({
   failed,
   aspect,
   crop,
+  pixels,
   onDone,
   onCancel,
 }: {
@@ -38,8 +42,10 @@ export function CropDialog({
   aspect: number;
   /** The clip's crop now. */
   crop: Crop;
-  /** Done: the new crop. */
-  onDone: (crop: Crop) => void;
+  /** Image editor: the photo's own size in pixels, for the box's typed size and the shapes (none: neither shows). */
+  pixels?: { width: number; height: number };
+  /** Done: the new crop, and the shape the kept part is masked to (Image editor). */
+  onDone: (crop: Crop, shape?: ShapeId) => void;
   /** Cancel, Escape or a click outside: nothing changes. */
   onCancel: () => void;
 }) {
@@ -48,6 +54,9 @@ export function CropDialog({
   const drag = useRef<Drag | null>(null);
   const [box, setBox] = useState<CropBox>(() => boxOf(crop));
   const [shape, setShape] = useState("free");
+  const [cut, setCut] = useState<ShapeId | null>(null);
+  // A typed size waits for Enter or leaving its box (as the layer's X/Y/W/H do).
+  const [typed, setTyped] = useState<{ w?: string; h?: string }>({});
 
   useEffect(() => {
     const el = ref.current;
@@ -122,6 +131,11 @@ export function CropDialog({
             onPointerCancel={endDrag}
           >
             <div className="crop-dialog__grid" aria-hidden="true" />
+            {cut && (
+              <svg className="crop-dialog__cut" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d={SHAPES.find((s) => s.id === cut)?.path} vectorEffect="non-scaling-stroke" />
+              </svg>
+            )}
             {HANDLES.map((h) => (
               <div key={h} className={`crop-dialog__handle crop-dialog__handle--${h}`} data-handle={h} aria-hidden="true" />
             ))}
@@ -142,6 +156,56 @@ export function CropDialog({
           ))}
         </div>
 
+        {pixels && (
+          <div className="crop-dialog__size" role="group" aria-label="Size in pixels">
+            {(["w", "h"] as const).map((side) => (
+              <label key={side} className="crop-dialog__px">
+                <span>{side === "w" ? "W" : "H"}</span>
+                <input
+                  className="field mono"
+                  inputMode="numeric"
+                  value={typed[side] ?? String(Math.round(box[side] * (side === "w" ? pixels.width : pixels.height)))}
+                  onChange={(e) => setTyped({ [side]: e.target.value })}
+                  onBlur={() => {
+                    const v = Number(typed[side]);
+                    setTyped({});
+                    if (!typed[side]?.trim() || !Number.isFinite(v) || v <= 0) return;
+                    setBox((b) => sizeBox(b, side === "w" ? { w: v / pixels.width } : { h: v / pixels.height }, ratio));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setTyped({});
+                    }
+                  }}
+                />
+              </label>
+            ))}
+            <span className="crop-dialog__unit">px</span>
+          </div>
+        )}
+
+        {pixels && (
+          <div className="crop-dialog__shapes" role="group" aria-label="Cut to a shape">
+            <button type="button" className="btn btn--secondary crop-dialog__shape" aria-pressed={cut === null} onClick={() => setCut(null)}>
+              No shape
+            </button>
+            {CROP_SHAPES.map((id) => {
+              const def = SHAPES.find((s) => s.id === id);
+              return (
+                def && (
+                  <button key={id} type="button" className="btn btn--secondary crop-dialog__shape" aria-pressed={cut === id} aria-label={def.label} title={def.label} onClick={() => setCut(id)}>
+                    <svg viewBox="0 0 100 100" width="14" height="14" aria-hidden="true">
+                      <path d={def.path} fill="currentColor" fillRule="evenodd" />
+                    </svg>
+                  </button>
+                )
+              );
+            })}
+          </div>
+        )}
+
         <div className="crop-dialog__actions">
           <button
             type="button"
@@ -149,6 +213,7 @@ export function CropDialog({
             onClick={() => {
               setBox(WHOLE);
               setShape("free");
+              setCut(null);
             }}
           >
             Reset
@@ -157,7 +222,7 @@ export function CropDialog({
           <button type="button" className="btn btn--secondary" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="btn btn--primary" onClick={() => onDone(cropOf(box))} autoFocus>
+          <button type="button" className="btn btn--primary" onClick={() => onDone(cropOf(box), cut ?? undefined)} autoFocus>
             Done
           </button>
         </div>
