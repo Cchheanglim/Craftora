@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { ClipPatch } from "../project/actions";
 import {
   MAX_CROP,
@@ -86,6 +86,9 @@ interface InspectorProps {
   onPickColour?: () => void;
   /** Text tab with something else picked: a new text at the playhead (its letter height, or the usual). */
   onAddText?: (size?: number) => void;
+  /** The font the next text gets (AddText). */
+  textFont?: TextFont;
+  onTextFont?: (font: TextFont | undefined) => void;
   /** Plays `seconds` of the timeline from `from` once, to show a text animation just picked. */
   onPreview?: (from: number, seconds: number) => void;
   /** Remove background (a photo on this PC): runs the AI, saying what it's doing; Restore brings the photo back. */
@@ -126,6 +129,8 @@ export function Inspector({
   onRelink,
   onPickColour,
   onAddText,
+  textFont,
+  onTextFont,
   onPreview,
   still,
   imageSize,
@@ -165,6 +170,22 @@ export function Inspector({
   const maxFade = Math.min(MAX_FADE, maxSoundFade);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const sec = (v: number) => `${v.toFixed(1)} s`;
+  // Image editor: the Edit tab's settings in fold-away sections, like Photoshop's Properties; the video editor keeps its list.
+  const group = (title: string, body: ReactNode, open = true) => (still ? <Section title={title} open={open}>{body}</Section> : body);
+  const cropSliders = CROP_SIDES.map(({ side, label }) => (
+    <Slider
+      key={side}
+      id={`insp-crop-${side}`}
+      label={label}
+      min={0}
+      max={MAX_CROP}
+      step={0.005}
+      value={clip.crop[side]}
+      format={pct}
+      onCheckpoint={onCheckpoint}
+      onChange={(v) => onChange({ crop: { ...clip.crop, [side]: v } }, true)}
+    />
+  ));
   const moving = Boolean(media) && !isImage;
   const enhance = isPicture && (
     <>
@@ -381,15 +402,19 @@ export function Inspector({
                   ? "Select a text on the timeline to change its font and style, or add one."
                   : "Select a video or picture on the timeline."}
             </p>
-            {section === "text" && onAddText && <AddText onAdd={onAddText} />}
+            {section === "text" && onAddText && <AddText onAdd={onAddText} font={textFont} onFont={onTextFont} />}
           </>
         ))}
       {section === "edit" && (
         <>
           {/* Image editor: every layer's see-through amount (shapes have theirs with their look, below). */}
-          {still && !isShape && !isBlock && (
-            <Slider id="insp-layer-opacity" label="Opacity" min={0} max={1} step={0.05} value={clip.opacity ?? 1} format={pct} onCheckpoint={onCheckpoint} onChange={(opacity) => onChange({ opacity }, true)} />
-          )}
+          {still &&
+            !isShape &&
+            !isBlock &&
+            group(
+              "Appearance",
+              <Slider id="insp-layer-opacity" label="Opacity" min={0} max={1} step={0.05} value={clip.opacity ?? 1} format={pct} onCheckpoint={onCheckpoint} onChange={(opacity) => onChange({ opacity }, true)} />,
+            )}
           {isBlock && (
             <p className="insp__hint">
               It changes the pictures under it while it lasts (not text). Drag it on the timeline to move it, or drag its edges to start or end it
@@ -448,6 +473,9 @@ export function Inspector({
 
           {isShape && (
             <>
+              {group(
+                "Shape",
+                <>
               <ColorField color={clip.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
               {!isLine && (
                 <fieldset className="insp__field">
@@ -482,6 +510,10 @@ export function Inspector({
                   onChange={(outline) => onChange({ outline }, true)}
                 />
               )}
+                </>,
+              )}
+              {group(
+                "Appearance",
               <Slider
                 id="insp-opacity"
                 label="Opacity"
@@ -492,7 +524,11 @@ export function Inspector({
                 format={pct}
                 onCheckpoint={onCheckpoint}
                 onChange={(opacity) => onChange({ opacity }, true)}
-              />
+              />,
+              )}
+              {group(
+                "Transform",
+                <>
               <Slider
                 id="insp-rotate"
                 label="Angle"
@@ -527,13 +563,20 @@ export function Inspector({
                 onChange={(aspect) => onChange({ aspect }, true)}
               />
               {imageSize && <LayerPlace clip={clip} image={imageSize} onChange={onChange} />}
+                </>,
+              )}
             </>
           )}
 
           {isText && (
             <>
+              {group(
+                "Text",
               <div className="insp__field">
-                <label htmlFor="insp-text">Text</label>
+                {/* In the Image editor its section is already called Text. */}
+                <label htmlFor="insp-text" className={still ? "sr-only" : undefined}>
+                  Text
+                </label>
                 <textarea
                   id="insp-text"
                   className="field insp__textarea"
@@ -543,44 +586,79 @@ export function Inspector({
                   onFocus={onCheckpoint}
                   onChange={(e) => onChange({ text: e.target.value }, true)}
                 />
-              </div>
+              </div>,
+              )}
               {/* A caption's size, place and look are set for all captions at once (Captions, above). */}
               {track.name !== "Captions" && (
                 <>
                   {!still && <PositionSelect clip={clip} onChange={onChange} />}
-                  {still && imageSize && <LayerPlace clip={clip} image={imageSize} onChange={onChange} />}
+                  {still && imageSize && group("Transform", <LayerPlace clip={clip} image={imageSize} onChange={onChange} />)}
                 </>
               )}
             </>
           )}
 
-          {isPicture && (
+          {isPicture && still && (
             <>
-              <p className="insp__hint">Drag the picture on the preview to move it; drag a corner to resize.</p>
-              <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
-              {!still && <PositionSelect clip={clip} onChange={onChange} />}
-              {imageSize && <LayerPlace clip={clip} media={media} image={imageSize} onChange={onChange} />}
-              {still && (
+              {group(
+                "Transform",
                 <>
+                  {imageSize && <LayerPlace clip={clip} media={media} image={imageSize} onChange={onChange} />}
+                  <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
                   <Slider id="insp-angle" label="Angle" min={-180} max={180} step={1} value={clip.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle: angle || undefined }, true)} />
+                </>,
+              )}
+              {group(
+                "Image",
+                <>
                   <div className="insp__actions">
-                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 })}>
+                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined })}>
                       <Icon name="rotate" size={13} /> Turn 90°
                     </button>
-                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ mirror: !clip.mirror })}>
+                    <button type="button" className="btn btn--secondary" aria-pressed={clip.mirror} onClick={() => onChange({ mirror: !clip.mirror })}>
                       <Icon name="flip" size={13} /> Mirror
                     </button>
                     {/* Upside down and mirrored is the picture flipped top to bottom. */}
-                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360, mirror: !clip.mirror })}>
+                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360 || undefined, mirror: !clip.mirror })}>
                       <Icon name="flip" size={13} /> Flip vertical
                     </button>
                   </div>
-                </>
+                  <label className="option" title="Cover the whole picture, cutting off the edges">
+                    <input type="checkbox" checked={Boolean(clip.fill)} onChange={(e) => onChange({ fill: e.target.checked })} />
+                    <span>Fill the picture</span>
+                  </label>
+                </>,
+              )}
+              {group(
+                "Crop",
+                <>
+                  {onOpenCrop && (
+                    <button type="button" className="btn btn--secondary" onClick={onOpenCrop}>
+                      <Icon name="crop" size={13} /> Crop on the picture…
+                    </button>
+                  )}
+                  {cropSliders}
+                  {isCropped(clip.crop) && (
+                    <button type="button" className="btn btn--ghost" onClick={() => onChange({ crop: NO_CROP })}>
+                      Reset crop
+                    </button>
+                  )}
+                </>,
+                isCropped(clip.crop),
               )}
             </>
           )}
 
-          {isPicture && (
+          {isPicture && !still && (
+            <>
+              <p className="insp__hint">Drag the picture on the preview to move it; drag a corner to resize.</p>
+              <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
+              <PositionSelect clip={clip} onChange={onChange} />
+              {imageSize && <LayerPlace clip={clip} media={media} image={imageSize} onChange={onChange} />}
+            </>
+          )}
+
+          {isPicture && !still && (
             <fieldset className="insp__group">
               <legend>
                 Crop
@@ -595,24 +673,11 @@ export function Inspector({
                   <Icon name="crop" size={13} /> Crop on the picture…
                 </button>
               )}
-              {CROP_SIDES.map(({ side, label }) => (
-                <Slider
-                  key={side}
-                  id={`insp-crop-${side}`}
-                  label={label}
-                  min={0}
-                  max={MAX_CROP}
-                  step={0.005}
-                  value={clip.crop[side]}
-                  format={pct}
-                  onCheckpoint={onCheckpoint}
-                  onChange={(v) => onChange({ crop: { ...clip.crop, [side]: v } }, true)}
-                />
-              ))}
+              {cropSliders}
             </fieldset>
           )}
 
-          {isPicture && (
+          {isPicture && !still && (
             <div className="insp__pair">
               <label className="option">
                 <input type="checkbox" checked={clip.mirror} onChange={(e) => onChange({ mirror: e.target.checked })} />
@@ -849,6 +914,19 @@ export function DuckOption({ id, clip, onChange, onCheckpoint }: { id: string; c
         <Slider id={id} label="Lower by" min={0.1} max={1} step={0.05} value={clip.duck ?? DUCK_DEFAULT} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(duck) => onChange({ duck }, true)} />
       )}
     </>
+  );
+}
+
+/** Image editor: a fold-away group of settings with its name as the heading (Photoshop's Properties sections). */
+function Section({ title, open, children }: { title: string; open: boolean; children: ReactNode }) {
+  return (
+    <details className="insp__section" open={open}>
+      <summary>
+        <Icon name="chevronDown" size={12} />
+        {title}
+      </summary>
+      <div className="insp__section-body">{children}</div>
+    </details>
   );
 }
 
@@ -1146,7 +1224,19 @@ function TextAnimations({
 }
 
 /** Text tab with no text picked: a new one at the playhead, in three sizes (letter height over the frame's). */
-export function AddText({ onAdd, still }: { onAdd: (size?: number) => void; /** The Image editor: no playhead hint. */ still?: boolean }) {
+export function AddText({
+  onAdd,
+  still,
+  font,
+  onFont,
+}: {
+  onAdd: (size?: number) => void;
+  /** The Image editor: no playhead hint. */
+  still?: boolean;
+  /** The font the next text gets, picked before adding one. */
+  font?: TextFont;
+  onFont?: (font: TextFont | undefined) => void;
+}) {
   return (
     <div className="insp__add-text">
       <button type="button" className="insp__add-title" onClick={() => onAdd(0.12)}>
@@ -1159,6 +1249,12 @@ export function AddText({ onAdd, still }: { onAdd: (size?: number) => void; /** 
         Add body text
       </button>
       {!still && <p className="insp__hint">It goes on the timeline at the red playhead.</p>}
+      {onFont && (
+        <fieldset className="insp__group">
+          <legend>Font</legend>
+          <FontPicker value={font} video={!still} onChange={onFont} />
+        </fieldset>
+      )}
     </div>
   );
 }

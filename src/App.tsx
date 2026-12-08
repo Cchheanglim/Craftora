@@ -125,6 +125,7 @@ import {
   layersOf,
   type MediaItem,
   type Project,
+  type TextFont,
   withImported,
   withOrigin,
 } from "./project/model";
@@ -2587,6 +2588,10 @@ export default function App() {
     });
   };
 
+  /** The Text tab's font for new text, picked before adding one: one per editor (a picture's may be one a video can't use). */
+  const [newTextFonts, setNewTextFonts] = useState<{ image?: TextFont; video?: TextFont }>({});
+  const newTextFont = newTextFonts[imageMode ? "image" : "video"];
+  const setNewTextFont = (font?: TextFont) => setNewTextFonts((f) => ({ ...f, [imageMode ? "image" : "video"]: font }));
   /** `at`: the Image editor's Text tool, where the picture was clicked (0..1); else a picture's middle. */
   const addText = (size?: number, at?: { x: number; y: number }) => {
     const clipId = crypto.randomUUID();
@@ -2596,6 +2601,8 @@ export default function App() {
     if (imageMode && project.image)
       api.editLive({ type: "updateClip", clipId, patch: { x: at?.x ?? POSITIONS.center.x, y: at?.y ?? POSITIONS.center.y, color: inkOn(project.image.background) } });
     if (size) api.editLive({ type: "updateClip", clipId, patch: { size } });
+    // The font picked in the Text tab before adding.
+    if (newTextFont) api.editLive({ type: "updateClip", clipId, patch: { font: newTextFont } });
     setSelectedId(clipId);
     setView("editor");
   };
@@ -3203,7 +3210,7 @@ export default function App() {
   // The editor's pieces, shared by the video editor's layout and the Image editor's (ImageWorkspace).
   const mediaPanel = (only?: MediaTab) => (
     <MediaPanel
-      still={imageMode ? { text: <AddText onAdd={addText} still />, size: (
+      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, size: (
           <>
             <button type="button" className="btn btn--secondary" onClick={() => void openPhoto()}>
               Open a photo as a new image
@@ -3867,7 +3874,7 @@ export default function App() {
         <aside className="export" aria-label="Clip settings">
           <div className="export__body is-edit">
           {/* The Image editor's Document block says it with nothing picked. */}
-          {!selected && selectedId !== SHOWN_CAPTIONS && (rightTab === "text" ? <AddText onAdd={addText} still={imageMode} /> : !imageMode && (
+          {!selected && selectedId !== SHOWN_CAPTIONS && (rightTab === "text" ? <AddText onAdd={addText} still={imageMode} font={newTextFont} onFont={setNewTextFont} /> : !imageMode && (
             <div className="panel-empty">
               <Icon name="pointer" size={28} />
               <h3>Nothing picked</h3>
@@ -3923,6 +3930,8 @@ export default function App() {
               onRelink={(item) => void relink(item)}
               onPickColour={() => startPick(selected)}
               onAddText={addText}
+              textFont={newTextFont}
+              onTextFont={setNewTextFont}
               still={imageMode}
               imageSize={project.image}
               onCutOut={cutOutOf(selected)}

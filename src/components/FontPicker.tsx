@@ -38,6 +38,23 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
       on = false;
     };
   }, []);
+  // Before it opens: as tall as the room under its button allows (up to 420px), or over it when there's more room there,
+  // so the list never runs past the window's bottom.
+  useEffect(() => {
+    const el = pop.current;
+    const fit = (e: Event) => {
+      const button = el?.previousElementSibling;
+      if (!el || !button || (e as ToggleEvent).newState !== "open") return;
+      const box = button.getBoundingClientRect();
+      const below = window.innerHeight - box.bottom - 12;
+      const above = box.top - 12;
+      const up = below < 300 && above > below;
+      el.toggleAttribute("data-up", up);
+      el.style.setProperty("--fit-h", `${Math.max(160, Math.min(420, up ? above : below))}px`);
+    };
+    el?.addEventListener("beforetoggle", fit);
+    return () => el?.removeEventListener("beforetoggle", fit);
+  }, []);
   // Opened: the search box takes the keys, and the font in use shows in the list.
   useEffect(() => {
     if (!open) return;
