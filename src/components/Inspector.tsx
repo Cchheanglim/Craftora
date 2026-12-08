@@ -268,7 +268,7 @@ export function Inspector({
                 </fieldset>
                 <Slider
                   id="insp-text-leading"
-                  label="Line spacing"
+                  label="Leading"
                   min={0.8}
                   max={2.5}
                   step={0.05}

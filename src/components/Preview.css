@@ -571,6 +571,47 @@
   pointer-events: none;
 }
 
+/* Typed into while bent: the typing box sits unseen over the bent letters, which show what's typed (Preview). */
+.preview__typing.is-unseen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  caret-color: transparent;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
+.preview__typing.is-unseen::selection {
+  background: transparent;
+}
+
+/* A bent text's cursor: a thin bar at its letter's left edge (or right, at a line's end), turned with the letter. */
+.preview__caret {
+  position: absolute;
+  pointer-events: none;
+}
+
+.preview__caret::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: currentColor;
+}
+
+.preview__caret.is-after::before {
+  left: auto;
+  right: 0;
+}
+
+/* The picked letters of a bent text being typed into. */
+.preview__piece.is-picked {
+  background: rgb(60 130 255 / 0.45);
+}
+
 /* Typed into a text box: the letters wrap at its width (centred, as its lines are drawn). */
 .preview__typing.is-box {
   display: block;

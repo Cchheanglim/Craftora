@@ -83,11 +83,6 @@ export function bentPieces(lines: string[], measure: (run: string) => number, li
 /** One canvas for measuring text, reused (`textLayout` without its own). */
 let measuring: CanvasRenderingContext2D | undefined;
 
-/**
- * How a text lies on a `W` × `H` image as the preview lays it out (Preview.css `.preview__text`: its font, 1.15em lines
- * centred in the widest, or bent: `bentPieces`): its lines and their widths, and its box in pixels, placed in shares of
- * the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx` is left set to the text's font.
- */
 /** Sets `ctx` to draw and measure `c`'s letters at its size on an `H`-tall image (its px size back). */
 function letters(ctx: CanvasRenderingContext2D, c: Pick<TextLook, "size" | "font" | "spacing">, H: number) {
   const font = textFontFace(c.font);
@@ -108,6 +103,12 @@ export function layerText(c: Pick<Clip, "text" | "size" | "font" | "spacing" | "
   return wrapWords(c.text ?? "", c.wrap * W, (run) => ctx.measureText(run).width);
 }
 
+/**
+ * How a text lies on a `W` × `H` image as the preview lays it out (Preview.css `.preview__text`: its font, its lines spaced
+ * by `leading` and lined up by `align` in the widest or its box, or bent: `bentPieces`): its lines and their widths, and
+ * its box in pixels, placed in shares of the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx`
+ * is left set to the text's font.
+ */
 export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap" | "leading">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
   const size = letters(ctx, c, H);
   const lines = c.text.split("\n");

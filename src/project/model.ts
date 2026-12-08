@@ -1176,6 +1176,24 @@ export function wrapWords(text: string, max: number, measure: (run: string) => n
     .join("\n");
 }
 
+/**
+ * Where the cursor at `k` in what was typed (`typed`) falls among the letters drawn (`shown`: its wrapped lines, where a
+ * space may have become a line break and breaks may have been added): the count of letters before it, line breaks not
+ * counted (a bent text's pieces are its letters in order), and whether it's at a line's end (drawn after the letter
+ * before it, not before the next line's first).
+ */
+export function caretAmong(typed: string, shown: string, k: number): { before: number; lineEnd: boolean } {
+  let [i, j, before] = [0, 0, 0];
+  while (i < k && j < shown.length) {
+    if (typed[i] === shown[j] || (typed[i] === " " && shown[j] === "\n")) {
+      if (shown[j] !== "\n") before++;
+      i++;
+    }
+    j++;
+  }
+  return { before, lineEnd: j >= shown.length || shown[j] === "\n" };
+}
+
 /** A spoken line on the timeline: a caption piece of a clip that plays it. */
 export interface TranscriptLine {
   id: string;
