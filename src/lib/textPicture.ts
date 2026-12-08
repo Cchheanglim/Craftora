@@ -1,7 +1,7 @@
-import { textFontFace } from "../project/model";
+import { textFontFace, textLines, wrapWords, type Clip } from "../project/model";
 import type { RenderClip } from "../types";
 
-type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend"> & { rotate?: number };
+type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number };
 
 /** A shadow in shares of the letter height, as CSS `drop-shadow` takes it. */
 export interface TextShadow {
@@ -88,19 +88,37 @@ let measuring: CanvasRenderingContext2D | undefined;
  * centred in the widest, or bent: `bentPieces`): its lines and their widths, and its box in pixels, placed in shares of
  * the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx` is left set to the text's font.
  */
-export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
+/** Sets `ctx` to draw and measure `c`'s letters at its size on an `H`-tall image (its px size back). */
+function letters(ctx: CanvasRenderingContext2D, c: Pick<TextLook, "size" | "font" | "spacing">, H: number) {
   const font = textFontFace(c.font);
   const size = c.size * H;
   ctx.font = `${font?.weight ?? 700} ${size}px ${font?.family ?? '"Segoe UI", "Geist Variable", system-ui, sans-serif'}`;
   ctx.letterSpacing = `${(c.spacing ?? 0) * size}px`;
+  return size;
+}
+
+/**
+ * A layer's text as its lines on a `W` × `H` image: in its box (`wrap`) wrapped by the letters' real widths, as the
+ * preview's box wraps them while typing; otherwise `textLines` as always (so older pictures keep their lines).
+ */
+export function layerText(c: Pick<Clip, "text" | "size" | "font" | "spacing" | "wrap">, W: number, H: number): string {
+  if (!c.wrap) return textLines(c.text ?? "", c.size, { width: W, height: H }, c.font, c.spacing);
+  const ctx = (measuring ??= document.createElement("canvas").getContext("2d")!);
+  letters(ctx, c, H);
+  return wrapWords(c.text ?? "", c.wrap * W, (run) => ctx.measureText(run).width);
+}
+
+export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap" | "leading">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
+  const size = letters(ctx, c, H);
   const lines = c.text.split("\n");
   const widths = lines.map((line) => ctx.measureText(line).width);
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText(c.text);
-  const lineHeight = 1.15 * size;
+  const lineHeight = (c.leading ?? 1.15) * size;
   // Each line box is 1.15em tall with the letters' own height centred in it (CSS half-leading, floored as Chromium does).
   const baseline = Math.floor((lineHeight - ascent - descent) / 2) + ascent;
   const bent = c.bend ? bentPieces(lines, (run) => ctx.measureText(run).width, lineHeight, baseline, Math.max(-1, Math.min(1, c.bend))) : undefined;
-  const width = bent?.width ?? Math.max(0, ...widths);
+  // In a box: the box's width (its lines centred in it), so the layer keeps its place while lines come and go.
+  const width = bent?.width ?? (c.wrap ? c.wrap * W : Math.max(0, ...widths));
   const height = bent?.height ?? lines.length * lineHeight;
   return { size, lines, widths, ascent, descent, lineHeight, baseline, pieces: bent?.pieces, left: (W - width) * c.x, top: (H - height) * c.y, width, height };
 }
@@ -158,7 +176,9 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
   }
   if (!pieces) {
     lines.forEach((line, i) => {
-      const [lx, ly] = [left + (width - widths[i]) / 2, top + i * lineHeight + baseline];
+      // Lined up as its paragraph says (Preview's text-align): at the left, the right, or centred.
+      const lx = left + (c.align === "left" ? 0 : c.align === "right" ? width - widths[i] : (width - widths[i]) / 2);
+      const ly = top + i * lineHeight + baseline;
       if (c.edge === "outline") ctx.strokeText(line, lx, ly);
       ctx.fillText(line, lx, ly);
     });

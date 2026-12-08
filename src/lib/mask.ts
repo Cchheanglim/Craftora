@@ -4,10 +4,10 @@
  */
 import type { CSSProperties } from "react";
 import { layerBox } from "../project/layerBox";
-import { isShape, isText, textLines, type Clip } from "../project/model";
+import { isShape, isText, type Clip } from "../project/model";
 import { shapeBox } from "../project/shapes";
 import { hexOf, invert, multiply, photoToImage, rgbOf, type Affine, type PaintColours } from "./paint";
-import { textLayout } from "./textPicture";
+import { layerText, textLayout } from "./textPicture";
 
 /** The largest side a mask is made at. */
 const MAX_MASK_SIDE = 4096;
@@ -320,7 +320,7 @@ export const greysOf = (colours: PaintColours): PaintColours => ({ fg: greyHex(c
 export function clipMaskBox(clip: Clip, W: number, H: number, photoAspect = W / H): MaskBox {
   if (isShape(clip)) return { ...shapeBox(clip, W, H), angle: clip.rotate ?? 0 };
   if (isText(clip)) {
-    const look = { ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing), color: clip.color ?? "#ffffff" };
+    const look = { ...clip, text: layerText(clip, W, H), color: clip.color ?? "#ffffff" };
     const { left, top, width, height } = textLayout(look, W, H);
     return { left, top, width, height, angle: clip.rotate ?? 0 };
   }

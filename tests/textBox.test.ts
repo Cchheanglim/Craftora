@@ -1,0 +1,15 @@
+import { expect, test } from "bun:test";
+import { wrapWords } from "../src/project/model";
+
+// Every letter 10 wide (a space too), so a line's width is 10 per character.
+const measure = (run: string) => run.length * 10;
+
+test("a text box fills each line with whole words, up to its width", () => {
+  expect(wrapWords("Big summer sale today", 110, measure)).toBe("Big summer\nsale today");
+  expect(wrapWords("Big summer sale today", 1000, measure)).toBe("Big summer sale today");
+});
+
+test("Enters stay; a word longer than the box keeps its own line whole", () => {
+  expect(wrapWords("One\nTwo three", 60, measure)).toBe("One\nTwo\nthree");
+  expect(wrapWords("Supercalifragilistic is long", 80, measure)).toBe("Supercalifragilistic\nis long");
+});

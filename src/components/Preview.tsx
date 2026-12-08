@@ -2,18 +2,18 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
-import { arrangeMoves, stretchSide, type Arrange } from "../project/layerBox";
+import { arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
 import { fxDrag, mediaDrag } from "./TimelineEditor";
-import { SHOWN_CAPTIONS, withShownCaptions, type ClipPatch } from "../project/actions";
+import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
 import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
-import { textLayout, textShadowFilter } from "../lib/textPicture";
+import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
@@ -59,7 +59,8 @@ interface PreviewProps {
   /** A shape tile let go over the preview, with where its box goes (x/y like a clip's). */
   onDropShape?: (item: FxItem, x: number, y: number) => void;
   /** The Image editor's Text tool: a click on the picture adds text there (x, y: 0..1); a click on a text picks it. */
-  placeText?: (x: number, y: number) => void;
+  /** The Text tool's new text at `x`, `y` (shares of the free room); `wrap`: dragged out as a box that wide (share). */
+  placeText?: (x: number, y: number, wrap?: number) => void;
   /** The Image editor: a photo card from the Photos panel let go on the picture (x, y: 0..1 across it). */
   onDropMedia?: (mediaId: string, x: number, y: number) => void;
   /** How making captions from the sound is going ("making captions, 40%"), while it is. */
@@ -163,6 +164,8 @@ interface Gesture {
   size: number;
   fill: boolean;
   isText: boolean;
+  /** A text box's width (Clip `wrap`) when the gesture began. */
+  wrap?: number;
   isShape: boolean;
   /** A caption: moves and resizes every caption together. */
   captions: boolean;
@@ -209,7 +212,7 @@ const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__
  * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
  * Each change goes to the layer at once; Escape, Ctrl+Enter or a click elsewhere ends it (`onDone` with what's left).
  */
-function TypeOn({ text, at, onText, onDone }: { text: string; at?: { x: number; y: number }; onText: (text: string) => void; onDone: (text: string) => void }) {
+function TypeOn({ text, at, box, onText, onDone }: { text: string; at?: { x: number; y: number }; box?: boolean; onText: (text: string) => void; onDone: (text: string) => void }) {
   const ref = useRef<HTMLSpanElement>(null);
   // Filled once: React leaves what's typed alone (no children), so the caret never jumps.
   useLayoutEffect(() => {
@@ -228,7 +231,8 @@ function TypeOn({ text, at, onText, onDone }: { text: string; at?: { x: number; 
   return (
     <span
       ref={ref}
-      className="preview__typing"
+      // In a text box the browser wraps the letters at its width as they're typed (layerText wraps them the same way).
+      className={box ? "preview__typing is-box" : "preview__typing"}
       contentEditable="plaintext-only"
       role="textbox"
       aria-label="Text"
@@ -326,6 +330,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const typeNew = useRef(0);
   // Where the Text tool clicked an existing text: the cursor goes there (else its words are picked to type over).
   const typeAt = useRef<{ x: number; y: number } | undefined>(undefined);
+  // The Text tool's press on an empty spot: a click makes a text there, a drag a text box (`boxDraft`, shown as it grows).
+  const boxFrom = useRef<{ x: number; y: number } | null>(null);
+  const [boxDraft, setBoxDraft] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const startTyping = (id: string, at?: { x: number; y: number }) => {
     if (typing === id) return;
     typeAt.current = at;
@@ -346,6 +353,17 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     startTyping(selectedId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, project]);
+  /**
+   * A text box keeps its top where it is as its lines come and go (they grow downward, as in photo editors): its `y` is a
+   * share of the room left under it, so each new line would otherwise lift it.
+   */
+  const keepBoxTop = (clip: Clip, text: string) => {
+    if (!still || !clip.wrap) return {};
+    const [W, H] = [frame.width, frame.height];
+    const height = (next: string) => layerText({ ...clip, text: next }, W, H).split("\n").length * (clip.leading ?? 1.15) * clip.size * H;
+    const top = (H - height(clip.text ?? "")) * clip.y;
+    return { y: share(top, H - height(text), clip.y) };
+  };
   /** Typing over: an emptied text goes, as in photo editors. */
   const doneTyping = (clip: Clip, text: string) => {
     setTyping(null);
@@ -726,6 +744,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       return;
     }
     const free = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
+    if (g.isText && (g.mode === "e" || g.mode === "w")) {
+      // A text box's side: its width (the lines wrap to it again), the other side and its top staying where they are.
+      const clip = saved.clips.find((c) => c.id === g.clipId);
+      if (!clip) return;
+      const width = clamp(box.width + (g.mode === "w" ? -dx : dx), 0.05 * stage.width, 2 * stage.width);
+      const wrap = width / stage.width;
+      const lines = layerText({ ...clip, wrap }, frame.width, frame.height).split("\n").length;
+      const height = lines * (clip.leading ?? 1.15) * clip.size * stage.height;
+      const left = g.mode === "w" ? left0 + box.width - width : left0;
+      drag(g.clipId, { wrap, x: share(left, stage.width - width, g.x), y: share(top0, stage.height - height, g.y) });
+      return;
+    }
     if (g.isShape && !(g.linked !== e.shiftKey && g.mode.length === 2)) {
       // Shapes stretch freely: a side handle moves that side, a corner both (linked by the W/H link, or with Shift, a
       // corner keeps the shape below); the opposite stays.
@@ -762,7 +792,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const height = box.height * ratio;
     const left = fromLeft ? left0 + box.width - width : left0;
     const top = fromTop ? top0 + box.height - height : top0;
-    change({ size, x: free(stage.width, width, left), y: free(stage.height, height, top) });
+    change({ size, x: free(stage.width, width, left), y: free(stage.height, height, top), ...(g.isText && g.wrap && { wrap: g.wrap * ratio }) });
   };
 
   /**
@@ -837,6 +867,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       size: clip.size,
       fill: Boolean(clip.fill),
       isText: isText(clip),
+      wrap: clip.wrap,
       isShape: isShape(clip),
       captions,
       moved: false,
@@ -943,7 +974,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           <span key={`turn-${corner}`} className={`preview__turn is-${corner}`} onPointerDown={beginGesture(clip, "turn")} onContextMenu={openItemMenu(clip)} aria-hidden="true" />
         ))
       : []),
-    ...(isText(clip) ? ["nw", "ne", "sw", "se"] : ["nw", "ne", "sw", "se", "n", "s", "e", "w"]).map((corner) => (
+    // A text scales from its corners; a text box also has sides, which set its width.
+    ...(isText(clip) ? ["nw", "ne", "sw", "se", ...(still && clip.wrap ? ["e", "w"] : [])] : ["nw", "ne", "sw", "se", "n", "s", "e", "w"]).map((corner) => (
       <span key={corner} className={`preview__handle is-${corner}`} onPointerDown={beginGesture(clip, corner as Corner | Edge)} onContextMenu={openItemMenu(clip)} aria-hidden="true" />
     )),
   ];
@@ -1008,11 +1040,32 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   onSelect(hit);
                   return startTyping(hit, { x: e.clientX, y: e.clientY });
                 }
+                boxFrom.current = { x: e.clientX, y: e.clientY };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                const from = boxFrom.current;
+                if (!from) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setBoxDraft({ left: Math.min(from.x, e.clientX) - r.left, top: Math.min(from.y, e.clientY) - r.top, width: Math.abs(e.clientX - from.x), height: Math.abs(e.clientY - from.y) });
+              }}
+              onPointerUp={(e) => {
+                const from = boxFrom.current;
+                boxFrom.current = null;
+                setBoxDraft(null);
+                if (!from) return;
                 const r = e.currentTarget.getBoundingClientRect();
                 typeNew.current = performance.now();
-                placeText(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
+                const width = Math.abs(e.clientX - from.x);
+                // A click (or a drag too short for a box): a text centred there, one line per Enter.
+                if (width < 12) return placeText(clamp((from.x - r.left) / r.width, 0, 1), clamp((from.y - r.top) / r.height, 0, 1));
+                // A box: its left and top where the drag began (its first line tall at first), lines wrapped to its width.
+                const [left, top] = [Math.min(from.x, e.clientX) - r.left, Math.min(from.y, e.clientY) - r.top];
+                placeText(share(left, r.width - width, 0.5), share(top, r.height - 1.15 * TEXT_SIZE * r.height, 0.5), width / r.width);
               }}
-            />
+            >
+              {boxDraft && <span className="preview__box-draft" style={{ left: boxDraft.left, top: boxDraft.top, width: boxDraft.width, height: boxDraft.height }} />}
+            </div>
           )}
           {painting && <PaintSurface painting={painting} project={project} width={frame.width} height={frame.height} onLive={setLive} />}
           {selecting ? (
@@ -1283,7 +1336,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             }
             // Its animation at this moment, as the export draws it (textMotion.ts). Picked and paused, it shows as set: a
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
-            const lines = textLines(clip.text ?? "", clip.size, frame, clip.font, clip.spacing);
+            const lines = layerText(clip, frame.width, frame.height);
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
@@ -1329,6 +1382,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   // The Image editor's own (textPicture.ts draws them into the saved picture).
                   ...(still && { textShadow: shadows || viewingMask ? "none" : undefined, letterSpacing: clip.spacing ? `${clip.spacing}em` : undefined, rotate: clip.rotate ? `${clip.rotate}deg` : undefined }),
                   ...(bent && { width: em(bent.width), height: em(bent.height) }),
+                  // A text box: as wide as the box, its lines centred in it (textPicture.ts `textLayout` draws it so).
+                  ...(still && clip.wrap && !bent && { width: `${clip.wrap * 100}cqw` }),
+                  // Its paragraph (textPicture.ts lines them up and spaces them the same).
+                  ...(still && { textAlign: clip.align, lineHeight: clip.leading }),
                   ...(viewingMask && { background: "transparent", boxShadow: "none" }),
                 }}
                 onPointerDown={beginGesture(clip, "move")}
@@ -1342,7 +1399,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   <TypeOn
                     text={clip.text ?? ""}
                     at={typeAt.current}
-                    onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text } })}
+                    box={Boolean(clip.wrap)}
+                    onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text, ...keepBoxTop(clip, text) } })}
                     onDone={(text) => doneTyping(clip, text)}
                   />
                 ) : clipped ? (

@@ -932,3 +932,10 @@ body.is-dragging-media .app--image .preview__stage {
 .image-ws .insp .option:hover {
   color: var(--text);
 }
+
+/* Too little room in the options bar (ImageWorkspace `fit`): its action buttons as icons only, as Photoshop's bar. */
+.image-ws__options.is-tight .image-options .btn--ghost:not(.image-options__check) {
+  gap: 0;
+  padding: 0 5px;
+  font-size: 0;
+}

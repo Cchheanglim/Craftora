@@ -41,6 +41,9 @@ import type { Adjustment } from "./adjustments";
 import { newShapeClip, type ShapeId } from "./shapes";
 import type { CaptionLook } from "../types";
 
+/** A new text's letter height, as a share of the frame's. */
+export const TEXT_SIZE = 0.08;
+
 export type ClipPatch = Partial<
   Pick<
     Clip,
@@ -93,6 +96,9 @@ export type ClipPatch = Partial<
     | "glowColor"
     | "spacing"
     | "bend"
+    | "wrap"
+    | "align"
+    | "leading"
     | "anim"
     | "fadeIn"
     | "fadeOut"
@@ -581,7 +587,7 @@ function edit(p: Project, action: EditAction): Project {
         out: DEFAULT_TEXT_LENGTH,
         text: action.text ?? "Your text",
         color: "#ffffff",
-        size: 0.08,
+        size: TEXT_SIZE,
         x: bottom.x,
         y: bottom.y,
       });

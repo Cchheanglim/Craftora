@@ -562,6 +562,21 @@
 }
 
 /* The Image editor's Text tool: a click on the picture adds text there (Preview.tsx placeText). */
+/* The Text tool's box as it's dragged out. */
+.preview__box-draft {
+  position: absolute;
+  border: 1px dashed currentColor;
+  color: var(--text);
+  mix-blend-mode: difference;
+  pointer-events: none;
+}
+
+/* Typed into a text box: the letters wrap at its width (centred, as its lines are drawn). */
+.preview__typing.is-box {
+  display: block;
+  white-space: pre-wrap;
+}
+
 /* A text typed on the picture (Preview `TypeOn`): its own letters, a caret, no box of its own. */
 .preview__typing {
   display: inline-block;

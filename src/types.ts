@@ -200,6 +200,11 @@ export type TransitionKind =
   | "spin";
 
 export interface RenderClip {
+  /** Image editor text in a box: its width as a share of the image's (model.ts `Clip.wrap`). */
+  wrap?: number;
+  /** Image editor text's paragraph (model.ts `Clip.align`, `Clip.leading`). */
+  align?: "left" | "right";
+  leading?: number;
   /** "effect": a filter or effect block, which changes the pictures under it while it lasts. "shape": a drawn shape. */
   role: "video" | "audio" | "text" | "effect" | "shape";
   /** Drawing order for pictures and text: higher is on top. */

@@ -342,6 +342,13 @@ export interface Clip {
   /** Image editor text bent round a circle (textPicture.ts `bentPieces`), -1 to 1: the share of a full circle its widest
    * line makes, arching up when positive and hanging down when negative; straight when absent. */
   bend?: number;
+  /** Image editor text in a box you drag out with the Text tool: the box's width as a share of the image's, its lines
+   * wrapped to it by their measured widths (textPicture.ts `layerText`); one line per Enter when absent. */
+  wrap?: number;
+  /** Image editor text: how its lines line up (centred when absent). */
+  align?: "left" | "right";
+  /** Image editor text: line spacing, in letter heights (1.15 when absent, the browser's normal). */
+  leading?: number;
   /** A layer's own name (Image editor); its text, shape or file name when absent. */
   name?: string;
   /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */
@@ -1145,6 +1152,28 @@ export function textLines(text: string, size: number, frame: { width: number; he
   // library font is that much wider or narrower than the default (Windows' own fonts wrap as they always have).
   const letter = 0.6 * ((libraryFont(font)?.width ?? 0.473) / 0.473) + spacing;
   return wrapText(text, Math.max(8, Math.floor((0.92 * frame.width) / (letter * size * frame.height))));
+}
+
+/**
+ * Words wrapped to lines no wider than `max` by `measure` (a text box's own, as the browser wraps a `pre-wrap` box): each
+ * paragraph (its Enters kept) filled greedily; a word longer than the box stays whole on its own line.
+ */
+export function wrapWords(text: string, max: number, measure: (run: string) => number): string {
+  return text
+    .split("\n")
+    .map((paragraph) => {
+      const lines: string[] = [];
+      let line = "";
+      for (const word of paragraph.split(" ")) {
+        const next = line ? `${line} ${word}` : word;
+        if (line && measure(next) > max) {
+          lines.push(line);
+          line = word;
+        } else line = next;
+      }
+      return [...lines, line].join("\n");
+    })
+    .join("\n");
 }
 
 /** A spoken line on the timeline: a caption piece of a clip that plays it. */

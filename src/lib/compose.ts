@@ -7,12 +7,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { adjustmentFilter } from "../project/adjustments";
-import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, textLines, trackOrder, type Clip, type Project } from "../project/model";
+import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
 import { allowLocal } from "./engine";
 import { hasStyle, styleFilter } from "./layerStyle";
 import { applyMaskTo, maskOn, usedMask, type MaskBox } from "./mask";
-import { textCanvas, textLayout } from "./textPicture";
+import { layerText, textCanvas, textLayout } from "./textPicture";
 
 /** How to save: the picture's size, see-through or on its background colour, and the file type. */
 export interface ComposeOptions {
@@ -391,7 +391,7 @@ async function drawLayer(project: Project, ctx: CanvasRenderingContext2D, tag: s
     await masked(sctx, clip, { ...shapeBox(clip, W, H), angle: clip.rotate ?? 0 });
     return mixed(ctx, tag, clip, 1, () => ctx.drawImage(shape, 0, 0));
   }
-  const look = { ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing), color: clip.color ?? "#ffffff" };
+  const look = { ...clip, text: layerText(clip, W, H), color: clip.color ?? "#ffffff" };
   const text = textCanvas(look, W, H);
   if (maskOn(clip)) {
     // The preview masks the letters' own box (with what their edge and shadows reach inside it), turned with them.

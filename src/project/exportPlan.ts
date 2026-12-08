@@ -4,6 +4,7 @@
  * preview the Export panel shows.
  */
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
+import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { adjustSteps, effectSpeed, effectStrength, keyLine, lookSteps } from "./effects";
 import { textMotion } from "./textMotion";
@@ -234,7 +235,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       opacity: c.shape ? undefined : c.opacity,
       x: c.x,
       y: c.y,
-      text: textLines(c.text ?? "", c.size, frame, c.font, c.spacing),
+      text: layerText(c, frame.width, frame.height),
       motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : undefined,
       shape: c.shape ? { shape: c.shape, color: c.color, size: c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
@@ -243,7 +244,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       edgeColor: c.edgeColor,
       edgeSize: c.edgeSize,
       ...(role === "text" && c.glow && { glow: c.glow, glowColor: c.glowColor }),
-      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend }),
+      ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend, wrap: c.wrap, align: c.align, leading: c.leading }),
     };
   });
   const plain = used.map((m) => {
