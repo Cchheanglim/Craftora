@@ -213,8 +213,14 @@
   background: var(--bg-raised);
 }
 
+/* The picked layer(s): plainly marked, a bar at the left edge and the name in bold (it was only a shade lighter). */
 .layers-panel__row.is-selected {
   background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--text-2);
+}
+
+.layers-panel__row.is-selected .layers-panel__name {
+  font-weight: 600;
 }
 
 .layers-panel__row.is-locked {

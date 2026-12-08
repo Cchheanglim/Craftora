@@ -49,6 +49,8 @@
 /* The step the picture shows now. */
 .history-panel__step.is-now {
   background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--text-2);
+  font-weight: 600;
 }
 
 /* Undone steps, still there to redo until the next change. */

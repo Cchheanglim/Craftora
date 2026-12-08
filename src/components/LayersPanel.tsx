@@ -421,9 +421,6 @@ export function LayersPanel({
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest("button") || target.closest("input")) return;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
     const list = listRef.current;
     const listRect = list?.getBoundingClientRect();
     const startScrollTop = list?.scrollTop ?? 0;
@@ -461,6 +458,10 @@ export function LayersPanel({
     if (!cur.isDragging) {
       if (Math.abs(deltaY) < 3) return;
       cur.isDragging = true;
+      // Held only once it's a drag: held from the press, a double-click went to the row, not the name (no rename).
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
     }
     cur.currentY = e.clientY;
     updateDrag(cur);
