@@ -634,7 +634,7 @@ export function Inspector({
                     </button>
                     {/* Upside down and mirrored is the picture flipped top to bottom. */}
                     <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360 || undefined, mirror: !clip.mirror })}>
-                      <Icon name="flip" size={13} /> Flip vertical
+                      <Icon name="flip" size={13} className="is-vertical" /> Flip vertical
                     </button>
                   </div>
                   <label className="option" title="Cover the whole picture, cutting off the edges">

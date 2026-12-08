@@ -243,6 +243,31 @@ export function ImageWorkspace(props: {
   const holdTimer = useRef(0);
 
   const workAreaRef = useRef<HTMLElement | null>(null);
+  // The options bar with too little room for every button's name: its action buttons show just their icons, their names
+  // as hover tips (and still read out). Checked when the window resizes or the bar's buttons change, not every drawing.
+  const optionsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const bar = optionsRef.current;
+    if (!bar) return;
+    const fit = () => {
+      const row = bar.querySelector<HTMLElement>(".image-options");
+      bar.classList.remove("is-tight");
+      const tight = Boolean(row && row.scrollWidth > row.clientWidth + 1);
+      bar.classList.toggle("is-tight", tight);
+      for (const b of bar.querySelectorAll<HTMLButtonElement>(".image-options .btn--ghost:not(.image-options__check)"))
+        if (tight) b.title = b.textContent?.trim() ?? "";
+        else b.removeAttribute("title");
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    sizes.observe(bar);
+    const buttons = new MutationObserver(fit);
+    buttons.observe(bar, { childList: true, subtree: true });
+    return () => {
+      sizes.disconnect();
+      buttons.disconnect();
+    };
+  }, []);
   // The rulers sit over the work area's top and left edges: the picture is centred and fitted in the room past them.
   const rulerRef = useRef(0);
   rulerRef.current = rulers ? RULER : 0;
@@ -380,7 +405,9 @@ export function ImageWorkspace(props: {
 
   return (
     <div className={`image-ws${panelsVisible ? "" : " image-ws--immersive"}${flyout !== null ? " has-flyout" : ""}`}>
-      <div className="image-ws__options">{options}</div>
+      <div ref={optionsRef} className="image-ws__options">
+        {options}
+      </div>
 
       <nav className="image-ws__tools" aria-label="Tools">
         {tools.map((member, idx) => {

@@ -10,6 +10,8 @@
 }
 
 .image-options__name {
+  /* Shrinks last: with a full bar it was cut to "fr…". */
+  min-width: 72px;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;

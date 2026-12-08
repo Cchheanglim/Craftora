@@ -249,3 +249,8 @@ select.field {
 .option--top input {
   margin-top: 2px;
 }
+
+/* Flip vertical: the flip icon on its side, so it isn't the same picture as Mirror / Flip horizontal. */
+svg.is-vertical {
+  rotate: 90deg;
+}

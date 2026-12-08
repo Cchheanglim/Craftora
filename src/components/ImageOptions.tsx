@@ -269,7 +269,7 @@ export function ImageOptions(props: {
         Flip horizontal
       </button>
       <button type="button" className="btn btn--ghost" disabled={isOff?.("flipv")} onClick={() => onCommand("flipv")}>
-        <Icon name="flip" size={13} />
+        <Icon name="flip" size={13} className="is-vertical" />
         Flip vertical
       </button>
       {kind === "photo" && (

@@ -242,7 +242,15 @@ export function AssistantPanel({ api, current, playhead, seek, request, onReques
       </section>
     );
   }
-  if (!keys || !found) return <section className="asst" aria-label="Assistant" />;
+  // The scan takes a second or two: said, so the tab doesn't look broken (it showed nothing at all).
+  if (!keys || !found)
+    return (
+      <section className="asst" aria-label="Assistant">
+        <p className="asst__note" role="status">
+          Looking for AI programs on this PC…
+        </p>
+      </section>
+    );
   if (!ready || connecting)
     return (
       <Setup
