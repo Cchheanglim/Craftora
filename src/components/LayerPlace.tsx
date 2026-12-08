@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { layerBox, placeAt, share, type PixelBox } from "../project/layerBox";
-import { textLayout } from "../lib/textPicture";
+import { layerText, textLayout } from "../lib/textPicture";
 import type { ClipPatch } from "../project/actions";
-import { isText, keepsShape, textLines, type Clip, type MediaItem } from "../project/model";
+import { isText, keepsShape, type Clip, type MediaItem } from "../project/model";
 import { Icon } from "./Icon";
 
 const SIDES = [
@@ -27,7 +27,7 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
   const text = isText(clip);
   // A text's box as the preview lays it out (its lines depend on its size).
   const textBox = (c: Clip): PixelBox => {
-    const { left, top, width, height } = textLayout({ ...c, text: textLines(c.text ?? "", c.size, image, c.font, c.spacing) }, image.width, image.height);
+    const { left, top, width, height } = textLayout({ ...c, text: layerText(c, image.width, image.height) }, image.width, image.height);
     return { left, top, width, height };
   };
   const ready = clip.shape || picture || text;

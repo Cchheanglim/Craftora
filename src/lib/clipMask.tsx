@@ -6,9 +6,9 @@
  */
 import { useEffect, useReducer, useRef, type CSSProperties } from "react";
 import { layerBox } from "../project/layerBox";
-import { isText, textLines, type Clip, type Project } from "../project/model";
+import { isText, type Clip, type Project } from "../project/model";
 import { layerAlpha } from "./compose";
-import { textLayout } from "./textPicture";
+import { layerText, textLayout } from "./textPicture";
 
 /** Maps a box's own pixels (0..width, 0..height) to where it sits: placed, then turned `angle` about its middle. */
 export const boxFrame = (left: number, top: number, width: number, height: number, angle: number) =>
@@ -17,7 +17,7 @@ export const boxFrame = (left: number, top: number, width: number, height: numbe
 /** A layer's box on the picture (`aspect` = its photo's width / height) and its turn, as the preview places it. */
 export function layerPlace(clip: Clip, W: number, H: number, aspect: number) {
   const box = isText(clip)
-    ? textLayout({ ...clip, text: textLines(clip.text ?? "", clip.size, { width: W, height: H }, clip.font, clip.spacing) }, W, H)
+    ? textLayout({ ...clip, text: layerText(clip, W, H) }, W, H)
     : layerBox(clip, aspect, W, H);
   return { left: box.left, top: box.top, width: box.width, height: box.height, angle: (clip.mediaId ? clip.angle : clip.rotate) ?? 0 };
 }
