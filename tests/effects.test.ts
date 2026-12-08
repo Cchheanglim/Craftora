@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { ENHANCE, adjustSteps, blockLabel, blocksStyle, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
+import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -373,4 +373,41 @@ test("every filter and Image editor preset stays within what the export draws (p
       }
   // Every preset tile names a look that exists.
   for (const tab of PRESET_TABS) for (const id of tab.looks) expect(LOOKS.some((l) => l.id === id)).toBe(true);
+});
+
+test("Whites and Blacks move white and black themselves, never folding a tone back", () => {
+  for (const op of ["whites", "blacks"] as const) {
+    for (const v of [-1, -0.5, 0.5, 1]) {
+      let last = -1;
+      for (let i = 0; i <= 32; i++) {
+        const y = toneCurve(op, v, i / 32);
+        expect(y).toBeGreaterThanOrEqual(last);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(1);
+        last = y;
+      }
+    }
+  }
+  // Whites leaves black alone and pulls white down; Blacks leaves white alone and lifts black.
+  expect(toneCurve("whites", -1, 0)).toBe(0);
+  expect(toneCurve("whites", -1, 1)).toBeCloseTo(0.7, 6);
+  expect(toneCurve("blacks", 1, 1)).toBe(1);
+  expect(toneCurve("blacks", 1, 0)).toBeCloseTo(0.3, 6);
+});
+
+test("the Image editor's Hue and Tint become a hue turn and the tint filter", () => {
+  expect(adjustSteps({ hue: 50 })).toEqual([["hue-rotate", 90]]);
+  expect(stepsFilter(adjustSteps({ tint: -40, whites: 20 }))).toBe("url(#whites-20) url(#tint--40)");
+});
+
+test("Auto stretches a flat photo to black and white and leaves a full-range one alone", () => {
+  // Greys from 0.2 to 0.8, dull: Blacks and Whites take its ends to black and white, a little colour.
+  const flat = autoAdjust({ dark: 0.2, bright: 0.8, mean: 0.5, colour: 0.1 });
+  expect(flat.saturation).toBe(15);
+  expect(toneCurve("blacks", flat.blacks! / 100, 0.2)).toBeLessThan(0.03);
+  expect(toneCurve("whites", flat.whites! / 100, 0.8)).toBeGreaterThan(0.97);
+  expect(flat.exposure).toBeUndefined();
+  // A dark photo is brightened; a full-range, colourful one needs nothing.
+  expect(autoAdjust({ dark: 0, bright: 1, mean: 0.25, colour: 0.4 }).exposure).toBeGreaterThan(0);
+  expect(autoAdjust({ dark: 0.01, bright: 0.99, mean: 0.5, colour: 0.3 })).toEqual({});
 });

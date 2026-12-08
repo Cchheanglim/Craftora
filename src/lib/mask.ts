@@ -34,6 +34,30 @@ export function blankMask(width: number, height: number, fill: "white" | "black"
   return canvas.toDataURL("image/png");
 }
 
+/**
+ * A layer's mask cut to a shape (the crop window's Shape): `path` in a 100 × 100 box stretched over the whole layer, white
+ * inside and black outside, on `under` (the mask it had, kept inside the shape) or all white.
+ */
+export async function shapeMask(path: string, width: number, height: number, under?: string): Promise<string> {
+  const [canvas, ctx] = maskCanvas(width, height);
+  const load = async (src: string) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    return img;
+  };
+  if (under) ctx.drawImage(await load(under), 0, 0, canvas.width, canvas.height);
+  else {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 100 100" preserveAspectRatio="none"><rect width="100" height="100" fill="#000"/><path d="${path}" fill="#fff" fill-rule="evenodd"/></svg>`;
+  // Multiplied: what the old mask hid stays hidden, and everything outside the shape goes.
+  ctx.globalCompositeOperation = "multiply";
+  ctx.drawImage(await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`), 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
 /** The layer's mask is used: it has one and it isn't switched off. */
 export const maskOn = (clip: Pick<Clip, "mask" | "maskOff">): clip is Pick<Clip, "maskOff"> & { mask: string } => Boolean(clip.mask && !clip.maskOff);
 

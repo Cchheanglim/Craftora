@@ -13,6 +13,7 @@ import {
   isShape as shapeClip,
   isText as textClip,
   presetAt,
+  textFontFace,
   type Clip,
   type Crop,
   type MediaItem,
@@ -27,13 +28,15 @@ import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
-import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, adjustMin, blockLabel, keyLine } from "../project/effects";
+import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, autoAdjust, blockLabel, keyLine } from "../project/effects";
+import { photoTones } from "../lib/tones";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { LayerPlace } from "./LayerPlace";
 import { VOICES, useVoiceTracks } from "../lib/voiceFx";
 import { useSteadyCopies } from "../lib/steady";
 import { SpeedCurve } from "./SpeedCurve";
+import { LOOK_KEYS, keepStyles, lookOf, savedStyles, type SavedStyle } from "../lib/textStyles";
 import "./Inspector.css";
 
 export const TEXT_COLORS = [
@@ -218,6 +221,7 @@ export function Inspector({
       ) : (
         <>
           <TextStyles clip={clip} onChange={onChange} glow />
+          {still && <MyTextStyles clip={clip} onChange={onChange} />}
           {!still && <TextAnimations clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPreview={onPreview} />}
           <Slider id="insp-text-size" label="Size" min={0.02} max={0.3} step={0.005} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
           <ColorField color={clip.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
@@ -284,8 +288,21 @@ export function Inspector({
     ),
     adjust: isPicture && (
       <>
-      {/* The Image editor has no Enhance tab: it heads Adjust. */}
+      {/* The Image editor has no Enhance tab: it heads Adjust, with Auto. */}
       {still && enhance}
+      {still && media?.source.previewUrl && (
+        <button
+          type="button"
+          className="btn btn--secondary"
+          title="Sets Blacks, Whites and Exposure so the photo uses the whole range, and a little colour if it's dull"
+          onClick={() => {
+            const url = media.source.previewUrl;
+            void photoTones(url).then((tones) => onChange({ adjust: { ...clip.adjust, ...autoAdjust(tones) } }), () => {});
+          }}
+        >
+          <Icon name="wand" size={13} /> Auto
+        </button>
+      )}
       {still ? (
         // The Image editor: in Light, Colour and Detail sections, like its Edit tab.
         <>
@@ -307,7 +324,7 @@ export function Inspector({
             </button>
           )}
         </legend>
-        {ADJUSTMENTS.map(({ id }) => adjustSlider(id))}
+        {VIDEO_ADJUSTMENTS.map(({ id }) => adjustSlider(id))}
       </fieldset>
       )}
       </>
@@ -968,8 +985,8 @@ export const TEXT_ALIGNS = [
 const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.";
 /** The Image editor's Adjust sliders by kind. */
 const ADJUST_GROUPS: [string, (typeof ADJUSTMENTS)[number]["id"][]][] = [
-  ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows"]],
-  ["Colour", ["saturation", "warmth"]],
+  ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows", "whites", "blacks"]],
+  ["Colour", ["saturation", "warmth", "tint", "hue"]],
   ["Detail", ["posterize", "sharpen"]],
 ];
 
@@ -1201,6 +1218,61 @@ export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, 
             <span>{label}</span>
           </button>
         ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/**
+ * Image editor, Text tab: text looks saved on this PC (font, colour, edge, glow, letter and line spacing, alignment), put
+ * on the picked text in one click. "Save style" keeps the picked text's look; × forgets one.
+ */
+function MyTextStyles({ clip, onChange }: { clip: Clip; onChange: (patch: ClipPatch) => void }) {
+  const [styles, setStyles] = useState(savedStyles);
+  const change = (next: SavedStyle[]) => {
+    setStyles(next);
+    keepStyles(next);
+  };
+  const same = (s: SavedStyle) => LOOK_KEYS.every((k) => (clip[k] ?? undefined) === (s.look[k] ?? undefined));
+  return (
+    <fieldset className="insp__group">
+      <legend>My styles</legend>
+      <div className="insp__styles">
+        {styles.map((s) => {
+          const face = textFontFace(s.look.font);
+          return (
+            <span key={s.id} className="insp__mystyle">
+              <button type="button" className="insp__style" aria-pressed={same(s)} onClick={() => onChange(lookOf(s.look))}>
+                <span
+                  className={`insp__style-sample${s.look.edge ? ` is-${s.look.edge}` : ""}`}
+                  style={
+                    {
+                      color: s.look.color ?? "#ffffff",
+                      ...(face && { fontFamily: face.family, fontWeight: face.weight }),
+                      ...(s.look.edgeColor && { "--edge-color": s.look.edgeColor }),
+                      ...(s.look.edgeSize && { "--edge-k": s.look.edgeSize }),
+                      ...(s.look.glow && { filter: `drop-shadow(0 0 ${s.look.glow}em ${s.look.glowColor ?? "#ffffff"})` }),
+                    } as CSSProperties
+                  }
+                >
+                  Aa
+                </span>
+                <span className="truncate">{s.name}</span>
+              </button>
+              <button type="button" className="insp__mystyle-forget" aria-label={`Delete style ${s.name}`} onClick={() => change(styles.filter((x) => x.id !== s.id))}>
+                <Icon name="x" size={10} />
+              </button>
+            </span>
+          );
+        })}
+        <button
+          type="button"
+          className="insp__style insp__style-save"
+          onClick={() => change([...styles, { id: crypto.randomUUID(), name: `Style ${styles.length + 1}`, look: lookOf(clip) }])}
+        >
+          <Icon name="plus" size={16} />
+          <span>Save style</span>
+        </button>
       </div>
     </fieldset>
   );

@@ -300,6 +300,46 @@
 }
 
 /* Text → Style: presets as tiles; the sample draws its edge as the preview does (Preview.css .preview__text). */
+/* A saved text style (Image editor, My styles): its tile, and a small × on hover to delete it. */
+.insp__mystyle {
+  position: relative;
+  display: flex;
+}
+
+.insp__mystyle > .insp__style {
+  flex: 1;
+  min-width: 0;
+}
+
+.insp__mystyle-forget {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.insp__mystyle:hover .insp__mystyle-forget,
+.insp__mystyle-forget:focus-visible {
+  display: grid;
+}
+
+.insp__mystyle-forget:hover {
+  color: var(--text);
+}
+
+.insp__style-save {
+  justify-content: center;
+}
+
 .insp__styles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

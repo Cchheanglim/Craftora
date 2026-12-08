@@ -54,6 +54,26 @@ export function boxRatio(ratio: number | "picture" | null, picture: number): num
   return ratio === "picture" ? 1 : ratio / picture;
 }
 
+/**
+ * `b` at a typed size (fractions of the picture: `w`, `h`, either left as it is when undefined), its top-left corner kept
+ * where it can be: with `ratio` (the box's own w / h) the other side follows the typed one. Always inside the picture
+ * and at least `MIN_KEEP` each way (a size past the picture is cut to it, the ratio kept).
+ */
+export function sizeBox(b: CropBox, size: { w?: number; h?: number }, ratio: number | null = null): CropBox {
+  let w = size.w ?? b.w;
+  let h = size.h ?? b.h;
+  if (ratio !== null) {
+    if (size.w !== undefined) h = w / ratio;
+    else if (size.h !== undefined) w = h * ratio;
+    // Too big either way: shrunk to fit, keeping the ratio.
+    const k = Math.min(1, 1 / w, 1 / h);
+    [w, h] = [w * k, h * k];
+  }
+  w = clamp(w, MIN_KEEP, 1);
+  h = clamp(h, MIN_KEEP, 1);
+  return { x: clamp(b.x, 0, 1 - w), y: clamp(b.y, 0, 1 - h), w, h };
+}
+
 /** `b` moved by `dx`, `dy` (fractions), stopping at the picture's edges. */
 export function moveBox(b: CropBox, dx: number, dy: number): CropBox {
   return { ...b, x: clamp(b.x + dx, 0, 1 - b.w), y: clamp(b.y + dy, 0, 1 - b.h) };
