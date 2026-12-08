@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { ENHANCE, adjustSteps, blockLabel, blocksStyle, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
+import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -398,4 +398,16 @@ test("Whites and Blacks move white and black themselves, never folding a tone ba
 test("the Image editor's Hue and Tint become a hue turn and the tint filter", () => {
   expect(adjustSteps({ hue: 50 })).toEqual([["hue-rotate", 90]]);
   expect(stepsFilter(adjustSteps({ tint: -40, whites: 20 }))).toBe("url(#whites-20) url(#tint--40)");
+});
+
+test("Auto stretches a flat photo to black and white and leaves a full-range one alone", () => {
+  // Greys from 0.2 to 0.8, dull: Blacks and Whites take its ends to black and white, a little colour.
+  const flat = autoAdjust({ dark: 0.2, bright: 0.8, mean: 0.5, colour: 0.1 });
+  expect(flat.saturation).toBe(15);
+  expect(toneCurve("blacks", flat.blacks! / 100, 0.2)).toBeLessThan(0.03);
+  expect(toneCurve("whites", flat.whites! / 100, 0.8)).toBeGreaterThan(0.97);
+  expect(flat.exposure).toBeUndefined();
+  // A dark photo is brightened; a full-range, colourful one needs nothing.
+  expect(autoAdjust({ dark: 0, bright: 1, mean: 0.25, colour: 0.4 }).exposure).toBeGreaterThan(0);
+  expect(autoAdjust({ dark: 0.01, bright: 0.99, mean: 0.5, colour: 0.3 })).toEqual({});
 });

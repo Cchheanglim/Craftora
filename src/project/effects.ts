@@ -181,6 +181,34 @@ export function adjustSteps(adjust?: Adjust): LookStep[] {
   return steps;
 }
 
+/** A photo's tones, for Auto: its darkest and brightest (the 0.5% and 99.5% points), average brightness and colour, 0–1. */
+export interface Tones {
+  dark: number;
+  bright: number;
+  mean: number;
+  colour: number;
+}
+
+/**
+ * Adjust → Auto, as Photoshop's Auto Tone: Blacks and Whites so the photo's darkest and brightest reach black and white
+ * (their `toneCurve`s solved for it), Exposure towards a middle average, a little Saturation for a dull photo. Only those
+ * sliders, rounded; a photo that already uses the whole range stays as it is.
+ */
+export function autoAdjust({ dark, bright, mean, colour }: Tones): Adjust {
+  const slider = (v: number) => Math.round(clamp(v, -1, 1) * 100);
+  const auto: Adjust = {};
+  // Blacks moves black by 0.3·v·(1 − x)² at x; brought to 0 at the darkest.
+  if (dark > 0.02) auto.blacks = slider(-dark / (0.3 * (1 - dark) ** 2));
+  // Whites by 0.3·v·x²: brought to 1 at the brightest.
+  if (bright < 0.98) auto.whites = slider((1 - bright) / (0.3 * bright * bright));
+  // Exposure's gain g = 2^(1.5 v) takes the average to g·m / (1 + (g − 1)·m); aimed at 0.45 to 0.55, from the nearer end.
+  const target = clamp(mean, 0.45, 0.55);
+  if (Math.abs(target - mean) > 0.02 && mean > 0 && mean < 1) auto.exposure = slider(Math.log2((target * (1 - mean)) / (mean * (1 - target))) / 1.5);
+  if (colour < 0.2) auto.saturation = 15;
+  for (const k of Object.keys(auto) as (keyof Adjust)[]) if (!auto[k]) delete auto[k];
+  return auto;
+}
+
 /** Adjust's tone curves, the same on red, green and blue. */
 export type ToneOp = "exposure" | "highlights" | "shadows" | "whites" | "blacks";
 

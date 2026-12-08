@@ -28,7 +28,8 @@ import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
-import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, blockLabel, keyLine } from "../project/effects";
+import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, autoAdjust, blockLabel, keyLine } from "../project/effects";
+import { photoTones } from "../lib/tones";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { LayerPlace } from "./LayerPlace";
@@ -287,8 +288,21 @@ export function Inspector({
     ),
     adjust: isPicture && (
       <>
-      {/* The Image editor has no Enhance tab: it heads Adjust. */}
+      {/* The Image editor has no Enhance tab: it heads Adjust, with Auto. */}
       {still && enhance}
+      {still && media?.source.previewUrl && (
+        <button
+          type="button"
+          className="btn btn--secondary"
+          title="Sets Blacks, Whites and Exposure so the photo uses the whole range, and a little colour if it's dull"
+          onClick={() => {
+            const url = media.source.previewUrl;
+            void photoTones(url).then((tones) => onChange({ adjust: { ...clip.adjust, ...autoAdjust(tones) } }), () => {});
+          }}
+        >
+          <Icon name="wand" size={13} /> Auto
+        </button>
+      )}
       {still ? (
         // The Image editor: in Light, Colour and Detail sections, like its Edit tab.
         <>
