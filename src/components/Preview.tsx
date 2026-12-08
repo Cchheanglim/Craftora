@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
 import { arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -212,8 +212,46 @@ const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__
  * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
  * Each change goes to the layer at once; Escape, Ctrl+Enter or a click elsewhere ends it (`onDone` with what's left).
  */
-function TypeOn({ text, at, box, onText, onDone }: { text: string; at?: { x: number; y: number }; box?: boolean; onText: (text: string) => void; onDone: (text: string) => void }) {
+function TypeOn({
+  text,
+  at,
+  box,
+  bent,
+  onText,
+  onDone,
+  onCaret,
+}: {
+  text: string;
+  at?: { x: number; y: number };
+  box?: boolean;
+  /** A bent text: typed into unseen, over its bent letters (Preview draws the cursor and picked letters on them). */
+  bent?: boolean;
+  onText: (text: string) => void;
+  onDone: (text: string) => void;
+  /** Where the cursor or the picked letters are, as offsets in what's typed. */
+  onCaret?: (start: number, end: number) => void;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
+  // The cursor's place in the typed letters, told whenever it moves.
+  useEffect(() => {
+    if (!onCaret) return;
+    const told = () => {
+      const el = ref.current;
+      const range = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
+      if (!el || !range || !el.contains(range.startContainer)) return;
+      const upTo = (node: Node, offset: number) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        r.setEnd(node, offset);
+        return r.toString().length;
+      };
+      onCaret(upTo(range.startContainer, range.startOffset), upTo(range.endContainer, range.endOffset));
+    };
+    told();
+    document.addEventListener("selectionchange", told);
+    return () => document.removeEventListener("selectionchange", told);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Filled once: React leaves what's typed alone (no children), so the caret never jumps.
   useLayoutEffect(() => {
     const el = ref.current;
@@ -221,7 +259,7 @@ function TypeOn({ text, at, box, onText, onDone }: { text: string; at?: { x: num
     el.textContent = text;
     el.focus();
     // The cursor where it was clicked, when that's in its letters; else all of them picked.
-    const caret = at && document.caretRangeFromPoint(at.x, at.y);
+    const caret = at && !bent && document.caretRangeFromPoint(at.x, at.y);
     const range = caret && el.contains(caret.startContainer) ? caret : document.createRange();
     if (range !== caret) range.selectNodeContents(el);
     getSelection()?.removeAllRanges();
@@ -232,7 +270,7 @@ function TypeOn({ text, at, box, onText, onDone }: { text: string; at?: { x: num
     <span
       ref={ref}
       // In a text box the browser wraps the letters at its width as they're typed (layerText wraps them the same way).
-      className={box ? "preview__typing is-box" : "preview__typing"}
+      className={bent ? "preview__typing is-unseen" : box ? "preview__typing is-box" : "preview__typing"}
       contentEditable="plaintext-only"
       role="textbox"
       aria-label="Text"
@@ -326,6 +364,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
   // Image editor: the text being typed on the picture (a Text tool click on it, a new one, or a double-click with Move).
   const [typing, setTyping] = useState<string | null>(null);
+  // Where the cursor is in the text being typed (start, end of the picked letters), for a bent text's own cursor.
+  const [typeSel, setTypeSel] = useState<[number, number]>([0, 0]);
   // When the Text tool last added a text (0 = not waiting): only that new text, picked within a second, is typed into.
   const typeNew = useRef(0);
   // Where the Text tool clicked an existing text: the cursor goes there (else its words are picked to type over).
@@ -1340,14 +1380,28 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
-            const bent = still && clip.bend && typing !== clip.id ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
+            const bent = still && clip.bend ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
             const em = (px: number) => `${px / (bent?.size || 1)}em`;
+            // Typed into while bent: the picked letters tinted and the cursor on the curve, turned with its letter.
+            const typedOn = typing === clip.id && bent?.pieces ? [caretAmong(clip.text ?? "", pose.text, typeSel[0]), caretAmong(clip.text ?? "", pose.text, typeSel[1])] : null;
+            const piece = (p: { x: number; width: number; y: number; angle: number }) => ({ left: em(p.x - p.width / 2), top: em(p.y - bent!.baseline), transformOrigin: `${em(p.width / 2)} ${em(bent!.baseline)}`, rotate: `${p.angle}rad` });
+            const caret = (() => {
+              if (!bent?.pieces || !typedOn || typedOn[0].before !== typedOn[1].before) return null;
+              // At a line's end (or the text's): after the letter before it; else before the next one.
+              const { before, lineEnd } = typedOn[0];
+              const after = lineEnd || before >= bent.pieces.length;
+              const p = bent.pieces[after ? before - 1 : before];
+              return p ? <span key="caret" className={after ? "preview__caret is-after" : "preview__caret"} style={{ ...piece(p), width: em(p.width), height: em(bent.lineHeight) }} aria-hidden="true" /> : null;
+            })();
             const words = bent?.pieces
-              ? bent.pieces.map((p, i) => (
-                  <span key={i} className="preview__piece" style={{ left: em(p.x - p.width / 2), top: em(p.y - bent.baseline), transformOrigin: `${em(p.width / 2)} ${em(bent.baseline)}`, rotate: `${p.angle}rad` }}>
-                    {p.text}
-                  </span>
-                ))
+              ? [
+                  ...bent.pieces.map((p, i) => (
+                    <span key={i} className={typedOn && i >= typedOn[0].before && i < typedOn[1].before ? "preview__piece is-picked" : "preview__piece"} style={piece(p)}>
+                      {p.text}
+                    </span>
+                  )),
+                  caret,
+                ]
               : pose.text;
             const shadows = still ? textShadowFilter(clip, Boolean(bent)) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
@@ -1395,15 +1449,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               >
                 {/* Softness and glow on the letters only: not the box edge or the selection outline; its mask likewise. */}
                 {/* Clipped: its style and letters kept where its base has pixels (compose.ts clips the styled layer too). */}
-                {typing === clip.id ? (
+                {typing === clip.id && (
                   <TypeOn
                     text={clip.text ?? ""}
                     at={typeAt.current}
                     box={Boolean(clip.wrap)}
+                    bent={Boolean(bent)}
                     onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text, ...keepBoxTop(clip, text) } })}
                     onDone={(text) => doneTyping(clip, text)}
+                    onCaret={(start, end) => setTypeSel((s) => (s[0] === start && s[1] === end ? s : [start, end]))}
                   />
-                ) : clipped ? (
+                )}
+                {typing === clip.id && !bent ? null : clipped ? (
                   <span style={{ display: "block", filter: styled(clip), ...clipMaskStyle(`clip-${clip.id}`) }}>{letters}</span>
                 ) : (
                   letters
