@@ -7,7 +7,7 @@ import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
 import { fxDrag, mediaDrag } from "./TimelineEditor";
-import { SHOWN_CAPTIONS, withShownCaptions, type ClipPatch } from "../project/actions";
+import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
@@ -59,7 +59,8 @@ interface PreviewProps {
   /** A shape tile let go over the preview, with where its box goes (x/y like a clip's). */
   onDropShape?: (item: FxItem, x: number, y: number) => void;
   /** The Image editor's Text tool: a click on the picture adds text there (x, y: 0..1); a click on a text picks it. */
-  placeText?: (x: number, y: number) => void;
+  /** The Text tool's new text at `x`, `y` (shares of the free room); `wrap`: dragged out as a box that wide (share). */
+  placeText?: (x: number, y: number, wrap?: number) => void;
   /** The Image editor: a photo card from the Photos panel let go on the picture (x, y: 0..1 across it). */
   onDropMedia?: (mediaId: string, x: number, y: number) => void;
   /** How making captions from the sound is going ("making captions, 40%"), while it is. */
@@ -329,6 +330,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const typeNew = useRef(0);
   // Where the Text tool clicked an existing text: the cursor goes there (else its words are picked to type over).
   const typeAt = useRef<{ x: number; y: number } | undefined>(undefined);
+  // The Text tool's press on an empty spot: a click makes a text there, a drag a text box (`boxDraft`, shown as it grows).
+  const boxFrom = useRef<{ x: number; y: number } | null>(null);
+  const [boxDraft, setBoxDraft] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const startTyping = (id: string, at?: { x: number; y: number }) => {
     if (typing === id) return;
     typeAt.current = at;
@@ -349,6 +353,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     startTyping(selectedId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, project]);
+  /**
+   * A text box keeps its top where it is as its lines come and go (they grow downward, as in photo editors): its `y` is a
+   * share of the room left under it, so each new line would otherwise lift it.
+   */
+  const keepBoxTop = (clip: Clip, text: string) => {
+    if (!still || !clip.wrap) return {};
+    const [W, H] = [frame.width, frame.height];
+    const height = (next: string) => layerText({ ...clip, text: next }, W, H).split("
+").length * 1.15 * clip.size * H;
+    const top = (H - height(clip.text ?? "")) * clip.y;
+    return { y: share(top, H - height(text), clip.y) };
+  };
   /** Typing over: an emptied text goes, as in photo editors. */
   const doneTyping = (clip: Clip, text: string) => {
     setTyping(null);
@@ -1025,11 +1041,32 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   onSelect(hit);
                   return startTyping(hit, { x: e.clientX, y: e.clientY });
                 }
+                boxFrom.current = { x: e.clientX, y: e.clientY };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                const from = boxFrom.current;
+                if (!from) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setBoxDraft({ left: Math.min(from.x, e.clientX) - r.left, top: Math.min(from.y, e.clientY) - r.top, width: Math.abs(e.clientX - from.x), height: Math.abs(e.clientY - from.y) });
+              }}
+              onPointerUp={(e) => {
+                const from = boxFrom.current;
+                boxFrom.current = null;
+                setBoxDraft(null);
+                if (!from) return;
                 const r = e.currentTarget.getBoundingClientRect();
                 typeNew.current = performance.now();
-                placeText(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
+                const width = Math.abs(e.clientX - from.x);
+                // A click (or a drag too short for a box): a text centred there, one line per Enter.
+                if (width < 12) return placeText(clamp((from.x - r.left) / r.width, 0, 1), clamp((from.y - r.top) / r.height, 0, 1));
+                // A box: its left and top where the drag began (its first line tall at first), lines wrapped to its width.
+                const [left, top] = [Math.min(from.x, e.clientX) - r.left, Math.min(from.y, e.clientY) - r.top];
+                placeText(share(left, r.width - width, 0.5), share(top, r.height - 1.15 * TEXT_SIZE * r.height, 0.5), width / r.width);
               }}
-            />
+            >
+              {boxDraft && <span className="preview__box-draft" style={{ left: boxDraft.left, top: boxDraft.top, width: boxDraft.width, height: boxDraft.height }} />}
+            </div>
           )}
           {painting && <PaintSurface painting={painting} project={project} width={frame.width} height={frame.height} onLive={setLive} />}
           {selecting ? (
@@ -1362,7 +1399,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                     text={clip.text ?? ""}
                     at={typeAt.current}
                     box={Boolean(clip.wrap)}
-                    onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text } })}
+                    onText={(text) => api.editLive({ type: "updateClip", clipId: clip.id, patch: { text, ...keepBoxTop(clip, text) } })}
                     onDone={(text) => doneTyping(clip, text)}
                   />
                 ) : clipped ? (

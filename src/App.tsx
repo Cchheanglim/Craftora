@@ -2601,7 +2601,7 @@ export default function App() {
   const newTextFont = newTextFonts[imageMode ? "image" : "video"];
   const setNewTextFont = (font?: TextFont) => setNewTextFonts((f) => ({ ...f, [imageMode ? "image" : "video"]: font }));
   /** `at`: the Image editor's Text tool, where the picture was clicked (0..1); else a picture's middle. */
-  const addText = (size?: number, at?: { x: number; y: number }) => {
+  const addText = (size?: number, at?: { x: number; y: number }, wrap?: number) => {
     const clipId = crypto.randomUUID();
     api.checkpoint();
     api.editLive({ type: "addText", clipId, at: playback.time });
@@ -2609,6 +2609,8 @@ export default function App() {
     if (imageMode && project.image)
       api.editLive({ type: "updateClip", clipId, patch: { x: at?.x ?? POSITIONS.center.x, y: at?.y ?? POSITIONS.center.y, color: inkOn(project.image.background) } });
     if (size) api.editLive({ type: "updateClip", clipId, patch: { size } });
+    // The Text tool's box, its lines wrapped to it.
+    if (wrap) api.editLive({ type: "updateClip", clipId, patch: { wrap } });
     // The font picked in the Text tab before adding.
     if (newTextFont) api.editLive({ type: "updateClip", clipId, patch: { font: newTextFont } });
     setSelectedId(clipId);
@@ -3353,9 +3355,9 @@ export default function App() {
       }}
       placeText={
         imageMode && imageTool === "text"
-          ? (x, y) => {
+          ? (x, y, wrap) => {
               // Where the picture was clicked; it's typed into right there (Preview `TypeOn`), its words picked to type over.
-              addText(undefined, { x, y });
+              addText(undefined, { x, y }, wrap);
               pickTab("edit");
             }
           : undefined

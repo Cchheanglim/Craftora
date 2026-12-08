@@ -41,6 +41,11 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
     setTyped({});
     if (cancelled.current) return void (cancelled.current = false);
     if (!box || !typed[side]?.trim() || !Number.isFinite(value)) return;
+    // A text box's W is the box's width (its lines wrap to it), its left edge staying put.
+    if (text && clip.wrap && side === "width") {
+      const width = Math.max(8, value);
+      return onChange({ wrap: width / image.width, x: share(box.left, image.width - width, clip.x) });
+    }
     if (text) {
       // A text keeps its shape too: W or H scale its letters (as far as the Size slider goes), its corner stays put.
       const size = side === "width" || side === "height" ? Math.min(0.3, Math.max(0.02, (clip.size * value) / Math.max(1, box[side]))) : clip.size;
