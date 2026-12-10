@@ -47,7 +47,12 @@
   Right and the line spacing, and My styles saves a text's look (font, colour, edge, glow, spacing) to put on another
   text with one click. Fonts installed on this PC are in the font list too, in both editors.
 - **More Adjust sliders for photos**: Whites, Blacks, Tint and Hue in the Image editor's Adjust tab, and Auto, which sets
-  the darkest and brightest parts and the brightness for you (a dull photo gets a little more colour).
+  the darkest and brightest parts and the brightness for you (a dull photo gets a little more colour). Vibrance adds
+  colour where a photo has little and leaves the already colourful parts nearly alone; Clarity brings out (or softens)
+  the detail in the middle tones without making edges crunchy like Sharpen.
+- **Adjust presets**: the Image editor's Adjust tab starts with Bright, Moody, Warm, Cool, Punchy, Faded, Soft and
+  Crisp, each tile showing your own photo with that look. One click sets the sliders (change them from there); Save keeps
+  your own slider settings as a preset on this PC, for every picture.
 - **Crop window in the Image editor**: type the size you want in pixels, cut the photo to a shape (circle, rounded
   square, heart, star, hexagon, diamond, triangle), and straighten it: drag the Straighten slider (up to 45° either
   way) or pick Level line and drag along something that should be level, like a horizon, or upright, like a wall. The

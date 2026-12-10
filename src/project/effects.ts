@@ -114,6 +114,21 @@ export const ADJUSTMENTS = [
   { id: "vibrance", label: "Vibrance", still: true },
   { id: "clarity", label: "Clarity", still: true },
 ] as const;
+/**
+ * The Image editor's Adjust presets: slider settings to start from (Lightroom's and Picsart's presets), each replacing
+ * the sliders (Enhance stays as it is).
+ */
+export const ADJUST_PRESETS: { id: string; label: string; adjust: Adjust }[] = [
+  { id: "bright", label: "Bright", adjust: { exposure: 15, shadows: 30, highlights: -15, vibrance: 20 } },
+  { id: "moody", label: "Moody", adjust: { exposure: -10, contrast: 20, blacks: -25, saturation: -25, clarity: 15, warmth: -10 } },
+  { id: "warm", label: "Warm", adjust: { warmth: 40, tint: 5, vibrance: 15 } },
+  { id: "cool", label: "Cool", adjust: { warmth: -40, vibrance: 10 } },
+  { id: "punchy", label: "Punchy", adjust: { contrast: 25, blacks: -15, vibrance: 40, clarity: 30 } },
+  { id: "faded", label: "Faded", adjust: { contrast: -25, whites: -10, blacks: 40, saturation: -20 } },
+  { id: "soft", label: "Soft", adjust: { contrast: -10, highlights: -20, clarity: -40 } },
+  { id: "crisp", label: "Crisp", adjust: { contrast: 10, clarity: 40, sharpen: 30 } },
+];
+
 /** The Adjust sliders the video editor shows (the export draws them too). */
 export const VIDEO_ADJUSTMENTS = ADJUSTMENTS.filter((a) => !("still" in a));
 /** `enhance`: 1 = Enhance is on (a checkbox, not a slider). */

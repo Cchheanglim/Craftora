@@ -28,7 +28,8 @@ import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
-import { ADJUSTMENTS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, autoAdjust, blockLabel, keyLine } from "../project/effects";
+import { ADJUSTMENTS, ADJUST_PRESETS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, adjustSteps, autoAdjust, blockLabel, clarityDefs, keyLine, stepDefs, stepsFilter, type Adjust } from "../project/effects";
+import { keepPresets, savedPresets, type SavedPreset } from "../lib/adjustPresets";
 import { photoTones } from "../lib/tones";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
@@ -304,8 +305,9 @@ export function Inspector({
         </button>
       )}
       {still ? (
-        // The Image editor: in Light, Colour and Detail sections, like its Edit tab.
+        // The Image editor: presets, then Light, Colour and Detail sections, like its Edit tab.
         <>
+          {media?.source.previewUrl && group("Presets", <AdjustPresets clip={clip} photo={media.source.previewUrl} onChange={onChange} />)}
           {ADJUST_GROUPS.map(([title, ids]) => <Fragment key={title}>{group(title, ids.map((id) => adjustSlider(id)))}</Fragment>)}
           {ADJUSTMENTS.some(({ id }) => clip.adjust?.[id]) && (
             <button type="button" className="btn btn--ghost" onClick={() => onChange({ adjust: clip.adjust?.enhance ? { enhance: 1 } : {} })}>
@@ -1220,6 +1222,61 @@ export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, 
         ))}
       </div>
     </fieldset>
+  );
+}
+
+/** The tiles' photo width, in px (Clarity's blur is sized to it). */
+const PRESET_TILE = 56;
+
+/**
+ * Image editor, Adjust tab: presets to start from, each tile the picked photo with that look, then the ones saved on this
+ * PC. A preset replaces the sliders (Enhance stays); "Save" keeps the sliders as they are; × forgets a saved one.
+ */
+function AdjustPresets({ clip, photo, onChange }: { clip: Clip; photo: string; onChange: (patch: ClipPatch) => void }) {
+  const [mine, setMine] = useState(savedPresets);
+  const change = (next: SavedPreset[]) => {
+    setMine(next);
+    keepPresets(next);
+  };
+  const sliders = (a?: Adjust): Adjust => Object.fromEntries(ADJUSTMENTS.flatMap(({ id }) => (a?.[id] ? [[id, a[id]]] : [])));
+  const now = JSON.stringify(sliders(clip.adjust));
+  const all = [...ADJUST_PRESETS.map((p) => ({ ...p, saved: false })), ...mine.map((p) => ({ id: p.id, label: p.name, adjust: p.adjust, saved: true }))];
+  const filters = all.map((p) => stepsFilter(adjustSteps(p.adjust), PRESET_TILE));
+  // The tiles' own SVG filters (the page draws only the ones the layers use).
+  const defs = stepDefs(all.flatMap((p) => adjustSteps(p.adjust))) + clarityDefs(filters.join(" "));
+  const tile = (p: (typeof all)[number], i: number) => (
+    <button type="button" className="insp__style insp__preset" aria-pressed={JSON.stringify(sliders(p.adjust)) === now} onClick={() => onChange({ adjust: { ...sliders(p.adjust), ...(clip.adjust?.enhance && { enhance: 1 }) } })}>
+      <img src={photo} alt="" draggable={false} style={{ filter: filters[i] }} />
+      <span className="truncate">{p.label}</span>
+    </button>
+  );
+  return (
+    <>
+      <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: defs }} />
+      <div className="insp__styles insp__presets">
+        {all.map((p, i) =>
+          p.saved ? (
+            <span key={p.id} className="insp__mystyle">
+              {tile(p, i)}
+              <button type="button" className="insp__mystyle-forget" aria-label={`Delete preset ${p.label}`} onClick={() => change(mine.filter((x) => x.id !== p.id))}>
+                <Icon name="x" size={10} />
+              </button>
+            </span>
+          ) : (
+            <Fragment key={p.id}>{tile(p, i)}</Fragment>
+          ),
+        )}
+        <button
+          type="button"
+          className="insp__style insp__style-save"
+          disabled={now === "{}"}
+          onClick={() => change([...mine, { id: crypto.randomUUID(), name: `My preset ${mine.length + 1}`, adjust: sliders(clip.adjust) }])}
+        >
+          <Icon name="plus" size={16} />
+          <span>Save</span>
+        </button>
+      </div>
+    </>
   );
 }
 
