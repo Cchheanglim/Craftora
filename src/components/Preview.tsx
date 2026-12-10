@@ -4,6 +4,8 @@ import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
+import { fxFilter } from "../project/layerFx";
+import { lightPicture } from "../lib/lightOverlay";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
@@ -83,6 +85,8 @@ interface PreviewProps {
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
   still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean; autoSelect?: boolean };
+  /** The Image editor: a light effect's dot on its layer (layerFx.ts `x`, `y`), dragged to move the light. */
+  light?: LightHandle;
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
   painting?: Painting;
   /** The Image editor: clip id whose mask is shown alone over a black stage. */
@@ -302,7 +306,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -1507,6 +1511,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
         {frameOn && selected && (
           <div ref={frameRef} className={frameOn.outlined ? "preview__frame is-outlined" : "preview__frame"}>
             {handles(selected)}
+            {/* Over the grab spots: a light on the layer's edge is still caught. */}
+            {light?.clipId === selected.id &&
+              (() => {
+                const f = selected.fx?.find((x) => x.id === light.fxId);
+                // Moved here as a layer is dragged (`drag`): only the picture redraws until the pointer pauses or lets go.
+                return f && <LightDot x={f.x ?? 0.5} y={f.y ?? 0.5} rotate={selected.rotate ?? 0} onStart={api.checkpoint} onMove={(x, y) => drag(selected.id, { fx: selected.fx!.map((g) => (g.id === f.id ? { ...g, x, y } : g)) })} onEnd={settle} />;
+              })()}
           </div>
         )}
         {nothingHere && duration > 0 && !still && <p className="preview__note">Nothing on the timeline here</p>}
@@ -1997,7 +2008,11 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], time, boxWidth, boxWidth / aspect) : undefined;
   // A removed colour goes first, from the picture as it comes (the export keys before the colour steps too).
   const key = clip.chroma && keyLine(clip.chroma) ? `url(#key-${clip.id})` : undefined;
-  const fx = key ? { mirror: false, bars: 0, layers: [], ...own, filter: [key, own?.filter].filter(Boolean).join(" ") } : own;
+  // The Image editor's effect stack after the rest, sized to the crop window on screen (layerFx.ts; compose.ts the same).
+  const [fw, fh] = sideways ? [boxWidth / aspect, boxWidth] : [boxWidth, boxWidth / aspect];
+  const stack = useMemo(() => fxFilter(clip.fx, fw, fh, lightPicture), [clip.fx, fw, fh]);
+  const extra = [key, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
+  const fx = key || stack ? { mirror: false, bars: 0, layers: [], ...own, filter: extra } : own;
   // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
   // still resize it.
   const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001;
@@ -2057,7 +2072,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
       <div style={mask?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...mask } : { display: "contents" }}>
       {/* Clarity's filters, sized to this layer on screen (effects.ts `clarityDefs`). */}
-      {fx?.filter?.includes("clarity-") && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: clarityDefs(fx.filter) }} />}
+      {(fx?.filter?.includes("clarity-") || stack) && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: clarityDefs(fx?.filter) + (stack?.markup ?? "") }} />}
       <div className="preview__crop" style={turned}>
         <div
           className="preview__clip-fx"
@@ -2119,6 +2134,57 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       )}
       {visible && !ready && !poster && <span className="preview__loading">Loading video…</span>}
       {handles}
+    </div>
+  );
+}
+
+/** The Image editor's light effect whose dot shows: on layer `clipId`, effect `fxId` (layerFx.ts). */
+export interface LightHandle {
+  clipId: string;
+  fxId: string;
+}
+
+/**
+ * The light's dot in the picked layer's frame, in its crop window's place (a quarter turn swaps the window's sides, as
+ * `.preview__crop` turns), not cut to it: a light may sit past the edges. A drag maps the pointer back through every
+ * turn by the space's screen matrix.
+ */
+function LightDot({ x, y, rotate, onStart, onMove, onEnd }: { x: number; y: number; rotate: number; onStart: () => void; onMove: (x: number, y: number) => void; onEnd: () => void }) {
+  const turned: CSSProperties | undefined = rotate
+    ? { inset: "auto", left: "50%", top: "50%", width: rotate % 180 ? "100cqh" : "100%", height: rotate % 180 ? "100cqw" : "100%", transform: `translate(-50%, -50%) rotate(${rotate}deg)` }
+    : undefined;
+  const space = useRef<SVGSVGElement>(null);
+  const toShare = (e: ReactPointerEvent) => {
+    const m = space.current?.getScreenCTM();
+    if (!m) return null;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return [p.x, p.y] as const;
+  };
+  return (
+    <div className="preview__light" style={turned}>
+      <svg ref={space} className="preview__light-space" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" />
+      <span
+        className="preview__light-dot"
+        style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+        role="slider"
+        aria-label="Where the light is"
+        aria-valuetext={`${Math.round(x * 100)}% across, ${Math.round(y * 100)}% down`}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onStart();
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const at = toShare(e);
+          if (at) onMove(Math.min(2, Math.max(-1, at[0])), Math.min(2, Math.max(-1, at[1])));
+        }}
+        onPointerUp={onEnd}
+        onPointerCancel={onEnd}
+        onClick={(e) => e.stopPropagation()}
+      />
     </div>
   );
 }

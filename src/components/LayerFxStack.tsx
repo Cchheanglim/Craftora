@@ -1,0 +1,72 @@
+import { LAYER_FX, isLight, type LayerFx } from "../project/layerFx";
+import { Icon } from "./Icon";
+import { Slider } from "./Inspector";
+import "./LayerFxStack.css";
+
+/**
+ * Image editor, Effects tab: the picked photo's effect stack (layerFx.ts), the last added on top as photo editors list
+ * smart filters: the eye switches one off, the arrows move it, the bin takes it away; the open one shows its settings.
+ */
+export function LayerFxStack({
+  stack,
+  open,
+  onOpen,
+  onChange,
+  onCheckpoint,
+}: {
+  stack: LayerFx[];
+  /** The effect whose settings show (its light's handle shows on the picture). */
+  open: string | null;
+  onOpen: (id: string | null) => void;
+  onChange: (stack: LayerFx[], live?: boolean) => void;
+  onCheckpoint: () => void;
+}) {
+  const set = (id: string, patch: Partial<LayerFx>, live?: boolean) => onChange(stack.map((f) => (f.id === id ? { ...f, ...patch } : f)), live);
+  // Up the list = later in the stack (drawn over the others).
+  const move = (i: number, by: number) => {
+    const next = [...stack];
+    next.splice(i + by, 0, ...next.splice(i, 1));
+    onChange(next);
+  };
+  return (
+    <fieldset className="insp__group">
+      <legend>Layer effects</legend>
+      <ul className="fx-stack">
+        {stack
+          .map((f, i) => ({ f, i }))
+          .reverse()
+          .map(({ f, i }) => {
+            const label = LAYER_FX.find((l) => l.kind === f.kind)?.label ?? f.kind;
+            return (
+              <li key={f.id} className={open === f.id ? "fx-stack__item is-open" : "fx-stack__item"}>
+                <div className="fx-stack__row">
+                  <button type="button" className="fx-stack__icon" aria-label={f.off ? `Show ${label}` : `Hide ${label}`} aria-pressed={!f.off} onClick={() => set(f.id, { off: !f.off })}>
+                    <Icon name={f.off ? "eyeOff" : "eye"} size={13} />
+                  </button>
+                  <button type="button" className={f.off ? "fx-stack__name is-off" : "fx-stack__name"} aria-expanded={open === f.id} onClick={() => onOpen(open === f.id ? null : f.id)}>
+                    {label}
+                  </button>
+                  <button type="button" className="fx-stack__icon" aria-label={`Move ${label} up`} disabled={i === stack.length - 1} onClick={() => move(i, 1)}>
+                    <Icon name="chevronUp" size={13} />
+                  </button>
+                  <button type="button" className="fx-stack__icon" aria-label={`Move ${label} down`} disabled={i === 0} onClick={() => move(i, -1)}>
+                    <Icon name="chevronDown" size={13} />
+                  </button>
+                  <button type="button" className="fx-stack__icon" aria-label={`Delete ${label}`} onClick={() => onChange(stack.filter((x) => x.id !== f.id))}>
+                    <Icon name="trash" size={13} />
+                  </button>
+                </div>
+                {open === f.id && (
+                  <div className="fx-stack__settings">
+                    <Slider id={`fx-${f.id}-amount`} label="Amount" min={0} max={1} step={0.01} value={f.amount} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(amount) => set(f.id, { amount }, true)} />
+                    <Slider id={`fx-${f.id}-size`} label="Size" min={0} max={1} step={0.01} value={f.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => set(f.id, { size }, true)} />
+                    {isLight(f.kind) && <p className="fx-stack__hint">Drag the light's dot on the picture to move it.</p>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+      </ul>
+    </fieldset>
+  );
+}

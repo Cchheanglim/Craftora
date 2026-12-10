@@ -174,6 +174,8 @@ import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
 import { NewImageDialog } from "./components/NewImageDialog";
 import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
+import { LayerFxStack } from "./components/LayerFxStack";
+import { LAYER_FX, isLight, newLayerFx, type LayerFxKind } from "./project/layerFx";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -2728,6 +2730,19 @@ export default function App() {
   const [cropping, setCropping] = useState<{ clipId: string; frame?: string; failed?: boolean; aspect: number; pixels?: { width: number; height: number } } | null>(null);
   // Image > Image size / Canvas size: which window is open.
   const [sizing, setSizing] = useState<"image" | "canvas" | null>(null);
+  // The Image editor's layer effect whose settings show in the Effects tab (and whose light's dot is on the picture).
+  const [shownFx, setShownFx] = useState<string | null>(null);
+  // Image editor: effects stack on a photo layer (layerFx.ts); the new one opens, its settings in the Effects tab.
+  const fxLayer = imageMode && selected?.mediaId && showsPicture(project, selected) ? selected : undefined;
+  const addLayerFx = (kind: LayerFxKind) => {
+    if (!fxLayer) return;
+    const fx = newLayerFx(kind, crypto.randomUUID());
+    api.edit({ type: "updateClip", clipId: fxLayer.id, patch: { fx: [...(fxLayer.fx ?? []), fx] } });
+    setShownFx(fx.id);
+    pickTab("effects");
+  };
+  const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && isLight(f.kind) && !f.off);
+
   /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
   const resizeImage = (width: number, height: number) => {
     const image = projectRef.current.image;
@@ -3114,6 +3129,7 @@ export default function App() {
     <FxPanel
       tab={tab}
       still={imageMode}
+      onAddFx={fxLayer ? addLayerFx : undefined}
       project={project}
       time={playback.time}
       playing={playback.playing}
@@ -3345,6 +3361,7 @@ export default function App() {
   const preview = (
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
+      light={fxLayer && openLight && rightTab === "effects" ? { clipId: fxLayer.id, fxId: openLight.id } : undefined}
       silent={voiceSilent}
       painting={painting}
       picking={picking ? { clipId: picking.clipId, onPicked: (color) => endPick(color), onCancel: (unreadable) => endPick(undefined, unreadable) } : undefined}
@@ -3694,6 +3711,8 @@ export default function App() {
             "sep",
             ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect) => ({ ...menuItem(`effect-${effect.id}`, effect.label), checked: selected?.effect === effect.id })),
             menuItem("noeffect", "Remove the effect"),
+            "sep",
+            { id: "lightfx", label: "Light and texture", run: () => {}, items: LAYER_FX.map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => addLayerFx(l.kind) })) },
           ],
         },
         {
@@ -3867,6 +3886,15 @@ export default function App() {
                 </button>
               </fieldset>
             )}
+            {rightTab === "effects" && fxLayer?.fx?.length ? (
+              <LayerFxStack
+                stack={fxLayer.fx}
+                open={shownFx}
+                onOpen={setShownFx}
+                onCheckpoint={api.checkpoint}
+                onChange={(fx, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: fxLayer.id, patch: { fx } })}
+              />
+            ) : null}
             {fxPanel(rightTab, false)}
           </div>
         </aside>
