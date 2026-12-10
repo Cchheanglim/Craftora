@@ -1516,7 +1516,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               (() => {
                 const f = selected.fx?.find((x) => x.id === light.fxId);
                 // Moved here as a layer is dragged (`drag`): only the picture redraws until the pointer pauses or lets go.
-                return f && <LightDot x={f.x ?? 0.5} y={f.y ?? 0.5} rotate={selected.rotate ?? 0} onStart={api.checkpoint} onMove={(x, y) => drag(selected.id, { fx: selected.fx!.map((g) => (g.id === f.id ? { ...g, x, y } : g)) })} onEnd={settle} />;
+                return f && <LightDot x={f.x ?? 0.5} y={f.y ?? 0.5} rotate={selected.rotate ?? 0} onStart={light.joined ? () => {} : api.checkpoint} onMove={(x, y) => drag(selected.id, { fx: selected.fx!.map((g) => (g.id === f.id ? { ...g, x, y } : g)) })} onEnd={settle} />;
               })()}
           </div>
         )}
@@ -2142,6 +2142,8 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
 export interface LightHandle {
   clipId: string;
   fxId: string;
+  /** Its moves join the undo step that's open (the Filter menu's window), rather than making their own. */
+  joined?: boolean;
 }
 
 /**

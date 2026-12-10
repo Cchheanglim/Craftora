@@ -911,14 +911,14 @@ export function Inspector({
 
 /** A labelled range with its value; one undo step per drag. */
 /** A few quick colours, and any colour on the wheel (open already when the colour is none of the quick ones). */
-export function ColorField({ color, onChange, onCheckpoint, label = "Color" }: { color?: string; onChange: (color: string, live?: boolean) => void; onCheckpoint?: () => void; label?: string }) {
+export function ColorField({ color, onChange, onCheckpoint, label = "Color", swatches = TEXT_COLORS }: { color?: string; onChange: (color: string, live?: boolean) => void; onCheckpoint?: () => void; label?: string; swatches?: readonly { label: string; value: string }[] }) {
   const current = color ?? "#ffffff";
-  const [wheel, setWheel] = useState(() => !TEXT_COLORS.some((c) => c.value === current));
+  const [wheel, setWheel] = useState(() => !swatches.some((c) => c.value === current));
   return (
     <fieldset className="insp__field">
       <legend>{label}</legend>
       <div className="insp__swatches">
-        {TEXT_COLORS.map((c) => (
+        {swatches.map((c) => (
           <button
             key={c.value}
             type="button"

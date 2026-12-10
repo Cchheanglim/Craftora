@@ -1,7 +1,7 @@
-/* The Filter menu's effect window: small, at the top right of the work area, the picture left in view and in reach. */
+/* The Filter menu's effect window: small, over the right panel, the picture left in view and in reach. */
 .fx-window {
   position: fixed;
-  inset: 96px 360px auto auto;
+  inset: 96px 12px auto auto;
   z-index: 100001;
   width: 280px;
   margin: 0;
