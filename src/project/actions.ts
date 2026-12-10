@@ -190,7 +190,8 @@ export type EditAction =
   /** Several tracks at once, one undo step (a group's eye and lock). */
   | { type: "updateTracks"; trackIds: string[]; patch: Partial<Pick<Track, "locked" | "hidden">> }
   /** Image editor: the picture's size (pixels) or background colour (#rrggbb). */
-  | { type: "setImage"; patch: Partial<NonNullable<Project["image"]>> }
+  /** `name`: the History panel's name for it when the patch doesn't tell (Image size). */
+  | { type: "setImage"; patch: Partial<NonNullable<Project["image"]>>; name?: string }
   /** Magnet on: the track's clips close up and stay back to back. */
   | { type: "setMagnetic"; trackId: string; magnetic: boolean }
   /** Silences or restores a track's clips in both the preview and the export. */

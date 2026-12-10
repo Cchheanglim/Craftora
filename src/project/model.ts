@@ -943,7 +943,15 @@ export const IMAGE_SIZES = [
   { id: "story", label: "Story", width: 1080, height: 1920 },
   { id: "landscape", label: "Landscape", width: 1920, height: 1080 },
   { id: "thumbnail", label: "Video thumbnail", width: 1280, height: 720 },
+  { id: "youtube-banner", label: "YouTube banner", width: 2560, height: 1440 },
+  { id: "facebook-cover", label: "Facebook cover", width: 1640, height: 624 },
+  { id: "x-header", label: "X header", width: 1500, height: 500 },
+  { id: "pinterest", label: "Pinterest pin", width: 1000, height: 1500 },
+  // Print at 300 pixels an inch.
   { id: "a4", label: "A4 print", width: 2480, height: 3508 },
+  { id: "a5", label: "A5 flyer", width: 1748, height: 2480 },
+  { id: "letter", label: "US Letter", width: 2550, height: 3300 },
+  { id: "card", label: "Business card", width: 1050, height: 600 },
 ] as const;
 /** The largest side an image may have (project.rs `validate`). */
 export const MAX_IMAGE_SIDE = 8192;

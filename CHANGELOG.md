@@ -41,6 +41,19 @@
   back or forward to it.
 - **Curved text**: in the Image editor, Text tab > Curve bends a text round a circle, up into an arch or down into a
   smile (100% makes a whole circle). The saved picture matches the screen, Khmer and other scripts included.
+- **Typing on the picture, text boxes and paragraphs**: in the Image editor, click with the Text tool to type straight
+  onto the picture (a click on a text puts the cursor there; with Move, double-click a text). Drag with the Text tool
+  to draw a box: the words wrap inside it and rewrap as you drag its sides. Text tab > Paragraph sets Left, Centre or
+  Right and the line spacing, and My styles saves a text's look (font, colour, edge, glow, spacing) to put on another
+  text with one click. Fonts installed on this PC are in the font list too, in both editors.
+- **More Adjust sliders for photos**: Whites, Blacks, Tint and Hue in the Image editor's Adjust tab, and Auto, which sets
+  the darkest and brightest parts and the brightness for you (a dull photo gets a little more colour).
+- **Crop window in the Image editor**: type the size you want in pixels, cut the photo to a shape (circle, rounded
+  square, heart, star, hexagon, diamond, triangle), and straighten it: drag the Straighten slider (up to 45° either
+  way) or pick Level line and drag along something that should be level, like a horizon, or upright, like a wall. The
+  photo grows just enough that no empty corners show, as phone editors do, and it stays changeable: open Crop again
+  and the angle is still there, with the photo's own pixels kept. Painting and masks follow the turned photo, and the
+  saved picture matches the screen.
 - **Ctrl+N and Ctrl+O in the Image editor**: Ctrl+N opens the New image window, Ctrl+O opens a photo as a new picture.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.

@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
-import { arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -827,7 +827,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const fromLeft = g.mode === "nw" || g.mode === "sw";
     const fromTop = g.mode === "nw" || g.mode === "ne";
     const scale = (box.width + (fromLeft ? -dx : dx)) / box.width;
-    const size = g.isText ? clamp(g.size * scale, MIN_TEXT, MAX_TEXT) : g.isShape ? clamp(g.size * scale, MIN_SHAPE, MAX_SHAPE) : clamp(g.size * scale, MIN_PICTURE, 1);
+    const size = g.isText ? clamp(g.size * scale, MIN_TEXT, MAX_TEXT) : g.isShape ? clamp(g.size * scale, MIN_SHAPE, MAX_SHAPE) : clamp(g.size * scale, MIN_PICTURE, still ? MAX_STILL_PICTURE : 1);
     const ratio = size / g.size;
     const width = box.width * ratio;
     const height = box.height * ratio;

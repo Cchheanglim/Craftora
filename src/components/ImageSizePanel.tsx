@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { IMAGE_SIZES, MAX_IMAGE_SIDE, type Project } from "../project/model";
+import { IMAGE_SIZES, type Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import { ColorField } from "./Inspector";
 import "./ImageSizePanel.css";
@@ -7,6 +6,8 @@ import "./ImageSizePanel.css";
 interface ImageSizePanelProps {
   project: Project;
   api: ProjectApi;
+  /** Opens Image > Image size or Canvas size. */
+  onSize: (mode: "image" | "canvas") => void;
 }
 
 /** Draws a rectangle in the item's proportions up to 36px. */
@@ -24,31 +25,11 @@ function rectDims(width: number, height: number): { width: number; height: numbe
   };
 }
 
-export function ImageSizePanel({ project, api }: ImageSizePanelProps) {
+export function ImageSizePanel({ project, api, onSize }: ImageSizePanelProps) {
   if (!project.image) return null;
 
   const currentW = project.image.width;
   const currentH = project.image.height;
-  const [wText, setWText] = useState(() => String(currentW));
-  const [hText, setHText] = useState(() => String(currentH));
-
-  useEffect(() => {
-    setWText(String(currentW));
-    setHText(String(currentH));
-  }, [currentW, currentH]);
-
-  const applyCustom = () => {
-    if (!project.image) return;
-    const w = Math.min(MAX_IMAGE_SIDE, Math.max(16, parseInt(wText, 10) || currentW));
-    const h = Math.min(MAX_IMAGE_SIDE, Math.max(16, parseInt(hText, 10) || currentH));
-    if (w !== currentW || h !== currentH) {
-      api.edit({ type: "setImage", patch: { width: w, height: h } });
-    } else {
-      setWText(String(w));
-      setHText(String(h));
-    }
-  };
-
   const handleSwap = () => {
     if (!project.image) return;
     api.edit({
@@ -91,49 +72,15 @@ export function ImageSizePanel({ project, api }: ImageSizePanelProps) {
       </fieldset>
 
       <fieldset className="insp__group">
-        <legend>Custom</legend>
+        <legend>Your own size</legend>
         <div className="image-size-custom">
           <div className="image-size-custom__row">
-            <div className="insp__field">
-              <label htmlFor="image-size-width">Width</label>
-              <input
-                id="image-size-width"
-                type="number"
-                className="field mono"
-                min={16}
-                max={MAX_IMAGE_SIDE}
-                step={1}
-                value={wText}
-                onChange={(e) => setWText(e.target.value)}
-                onBlur={applyCustom}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    applyCustom();
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-              />
-            </div>
-            <div className="insp__field">
-              <label htmlFor="image-size-height">Height</label>
-              <input
-                id="image-size-height"
-                type="number"
-                className="field mono"
-                min={16}
-                max={MAX_IMAGE_SIDE}
-                step={1}
-                value={hText}
-                onChange={(e) => setHText(e.target.value)}
-                onBlur={applyCustom}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    applyCustom();
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-              />
-            </div>
+            <button type="button" className="btn btn--secondary" onClick={() => onSize("image")}>
+              Image size…
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => onSize("canvas")}>
+              Canvas size…
+            </button>
           </div>
           <button type="button" className="btn btn--secondary image-size-custom__swap" onClick={handleSwap}>
             Swap
@@ -163,10 +110,10 @@ export function ImageSizePanel({ project, api }: ImageSizePanelProps) {
 }
 
 /**
- * Properties with nothing picked: one short Document block (size, background) instead of every size preset; the full
- * controls are in the Canvas size panel (`onCanvasSize`, also Image > Canvas size).
+ * Properties with nothing picked: one short Document block (size, background) instead of every size preset; Image size
+ * and Canvas size open their windows (`onSize`, also in the Image menu).
  */
-export function DocumentSummary({ project, api, onCanvasSize }: ImageSizePanelProps & { onCanvasSize: () => void }) {
+export function DocumentSummary({ project, api, onSize }: ImageSizePanelProps) {
   if (!project.image) return null;
   const { width, height, background } = project.image;
   const preset = IMAGE_SIZES.find((s) => s.width === width && s.height === height);
@@ -178,7 +125,12 @@ export function DocumentSummary({ project, api, onCanvasSize }: ImageSizePanelPr
           {width} × {height} px
         </span>
         {preset && <span className="doc-summary__muted">{preset.label}</span>}
-        <button type="button" className="btn btn--secondary doc-summary__end" onClick={onCanvasSize}>
+      </div>
+      <div className="doc-summary__row">
+        <button type="button" className="btn btn--secondary" onClick={() => onSize("image")}>
+          Image size…
+        </button>
+        <button type="button" className="btn btn--secondary" onClick={() => onSize("canvas")}>
           Canvas size…
         </button>
       </div>
