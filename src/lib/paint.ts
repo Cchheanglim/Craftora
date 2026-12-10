@@ -1,5 +1,6 @@
 import type { Clip } from "../project/model";
 import { layerBox } from "../project/layerBox";
+import { straightenZoom } from "../project/crop";
 
 /** The Image editor's painting tools: Brush (B), Eraser (E), Paint bucket and Gradient (G / Shift+G), Eyedropper (I). */
 export type PaintTool = "brush" | "eraser" | "bucket" | "gradient" | "eyedropper";
@@ -93,7 +94,7 @@ export function apply(m: Affine, [x, y]: Point): [number, number] {
 /** How many of the picture's pixels one pixel of the mapped thing covers (the map's scale, same both ways). */
 export const scaleOf = (m: Affine) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 
-type Placed = Pick<Clip, "size" | "x" | "y" | "crop" | "rotate" | "fill" | "shape" | "aspect" | "mirror" | "angle">;
+type Placed = Pick<Clip, "size" | "x" | "y" | "crop" | "straighten" | "rotate" | "fill" | "shape" | "aspect" | "mirror" | "angle">;
 
 /**
  * A photo layer's own pixel → the picture's pixel (`W` × `H`), as compose.ts `drawPicture` draws it and the preview
@@ -110,6 +111,10 @@ export function photoToImage(clip: Placed, natural: { width: number; height: num
   const [px, py] = [(-left / (1 - left - right)) * iw, (-top / (1 - top - bottom)) * ih];
   // The photo in its crop window (iw × ih), mirrored as a whole picture, then the window mirrored by the effect.
   let m = chain(translate(px, py), scale(pw / natural.width, ph / natural.height));
+  if (clip.straighten) {
+    const k = straightenZoom(clip.straighten, pw / ph);
+    m = chain(translate(px + pw / 2, py + ph / 2), rotate(clip.straighten), scale(k, k), translate(-px - pw / 2, -py - ph / 2), m);
+  }
   if (clip.mirror) m = multiply(mirrorX(px + pw / 2), m);
   if (effectMirror) m = multiply(mirrorX(iw / 2), m);
   // The window turned a quarter in the box, then the box placed and turned about its middle.

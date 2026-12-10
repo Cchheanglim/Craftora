@@ -36,6 +36,17 @@ test("a crop keeps the window's part of the photo in the box", () => {
   near(apply(m, [200, 100]), [300, 200]);
 });
 
+test("straighten turns the photo about its middle and grows it to fill the box", () => {
+  const sq = { width: 100, height: 100 };
+  // Square, 45 degrees: grown by the diagonal, so a side's middle lands on the box's corner.
+  const m = photoToImage(layer({ straighten: 45 }), sq, 300, 300);
+  near(apply(m, [50, 50]), [150, 150]);
+  near(apply(m, [50, 0]), [300, 0]);
+  expect(scaleOf(m)).toBeCloseTo(3 * Math.SQRT2, 6);
+  // Mirrored afterwards, as the preview draws it: the same side's middle on the other corner.
+  near(apply(photoToImage(layer({ straighten: 45, mirror: true }), sq, 300, 300), [50, 0]), [0, 0]);
+});
+
 test("picture pixel → photo pixel undoes every step", () => {
   for (const rotate of [0, 90, 180, 270])
     for (const mirror of [false, true]) {

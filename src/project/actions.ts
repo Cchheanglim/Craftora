@@ -36,7 +36,7 @@ import {
   type Track,
   type Transition,
 } from "./model";
-import { boxOf, cropOf } from "./crop";
+import { STRAIGHTEN_MAX, boxOf, cropOf } from "./crop";
 import type { Adjustment } from "./adjustments";
 import { newShapeClip, type ShapeId } from "./shapes";
 import type { CaptionLook } from "../types";
@@ -105,6 +105,7 @@ export type ClipPatch = Partial<
     | "soundFadeIn"
     | "soundFadeOut"
     | "crop"
+    | "straighten"
   >
 >;
 
@@ -804,6 +805,7 @@ function edit(p: Project, action: EditAction): Project {
         // Inside the picture, keeping at least 5% of it each way (a side pushed past the other gives way).
         patch.crop = cropOf(boxOf({ left: clamp(c.left, 0, MAX_CROP), top: clamp(c.top, 0, MAX_CROP), right: clamp(c.right, 0, MAX_CROP), bottom: clamp(c.bottom, 0, MAX_CROP) }));
       }
+      if (patch.straighten !== undefined) patch.straighten = clamp(patch.straighten, -STRAIGHTEN_MAX, STRAIGHTEN_MAX) || undefined;
       // An Image editor layer may sit partly or wholly past the picture's edges, as in photo editors; a video stays in.
       const [lo, hi] = p.image ? [-5, 6] : [0, 1];
       if (patch.x !== undefined) patch.x = clamp(patch.x, lo, hi);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MIN_KEEP, boxOf, boxRatio, cropOf, fitRatio, moveBox, resizeBox, sizeBox } from "../src/project/crop";
+import { MIN_KEEP, boxOf, boxRatio, cropOf, fitRatio, levelTurn, moveBox, resizeBox, sizeBox, straightenZoom } from "../src/project/crop";
 
 const near = (a: object, b: object) => {
   for (const [k, v] of Object.entries(b)) expect((a as Record<string, number>)[k]).toBeCloseTo(v as number, 6);
@@ -66,4 +66,33 @@ test("a typed size keeps the box's corner, follows a picked ratio and stays insi
   expect(big.w).toBeCloseTo(1, 6);
   expect(big.h).toBeCloseTo(0.5, 6);
   expect(big.x).toBe(0);
+});
+
+test("straighten grows the picture just enough to fill its frame", () => {
+  expect(straightenZoom(0, 1.5)).toBe(1);
+  // Square, 45 degrees: the diagonal.
+  expect(straightenZoom(45, 1)).toBeCloseTo(Math.SQRT2, 9);
+  // Same either way, and a tall picture like a wide one.
+  expect(straightenZoom(-10, 4 / 3)).toBeCloseTo(straightenZoom(10, 3 / 4), 9);
+  // The frame's corners land inside the turned picture, one exactly on its edge.
+  const [W, H, deg] = [400, 300, 12];
+  const k = straightenZoom(deg, W / H);
+  const r = (deg * Math.PI) / 180;
+  const inside = [[W / 2, H / 2], [W / 2, -H / 2]].map(([x, y]) => {
+    // The corner in the turned picture's own axes.
+    const [u, v] = [x * Math.cos(r) + y * Math.sin(r), -x * Math.sin(r) + y * Math.cos(r)];
+    return Math.max(Math.abs(u) / (k * W / 2), Math.abs(v) / (k * H / 2));
+  });
+  expect(Math.max(...inside)).toBeCloseTo(1, 9);
+});
+
+test("a drawn line turns to level, or upright when it's nearer upright", () => {
+  expect(levelTurn(100, 10)).toBeCloseTo(-5.71, 2);
+  // Drawn right to left: the same line.
+  expect(levelTurn(-100, -10)).toBeCloseTo(-5.71, 2);
+  expect(levelTurn(100, -10)).toBeCloseTo(5.71, 2);
+  // Nearly upright: leaned 5.7 degrees one way or the other.
+  expect(levelTurn(10, 100)).toBeCloseTo(5.71, 2);
+  expect(levelTurn(-10, 100)).toBeCloseTo(-5.71, 2);
+  expect(levelTurn(100, 0)).toBeCloseTo(0, 9);
 });

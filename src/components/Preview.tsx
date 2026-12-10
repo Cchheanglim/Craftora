@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
 import { arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
+import { straightenZoom } from "../project/crop";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import type { FxItem } from "../project/effects";
@@ -2008,14 +2009,18 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
     transform: shift !== 0 || lift !== 0 ? `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)` : undefined,
     ...revealStyle(reveal),
   };
+  // Straightened: turned and grown about the frame's middle (compose.ts), then mirrored, so a mirror turns it back.
+  const straighten = clip.straighten ?? 0;
+  const zoomed = straighten ? straightenZoom(straighten, ((sideways ? 1 / aspect : aspect) * keptH) / keptW) : 1;
   const video = useMemo<CSSProperties>(
     () => ({
       width: `${100 / keptW}%`,
       height: `${100 / keptH}%`,
       left: `${(-left / keptW) * 100}%`,
       top: `${(-top / keptH) * 100}%`,
+      ...(straighten && { rotate: `${clip.mirror ? -straighten : straighten}deg`, scale: `${clip.mirror ? -zoomed : zoomed} ${zoomed}` }),
     }),
-    [keptW, keptH, left, top],
+    [keptW, keptH, left, top, straighten, zoomed, clip.mirror],
   );
   // Clipped: its base's pixels in this box's own pixels (the box placed as `box` does, turned by `rotate` below).
   const clipped = viewingMask ? undefined : clipTo;

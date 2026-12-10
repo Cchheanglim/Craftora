@@ -4451,11 +4451,12 @@ export default function App() {
           failed={cropping.failed}
           aspect={cropping.aspect}
           crop={croppingClip.crop}
+          straighten={croppingClip.straighten}
           pixels={cropping.pixels}
-          onDone={(crop, shape) => {
+          onDone={(crop, shape, straighten) => {
             // A picture's layer keeps what's left where it was; a video clip refits its crop to the frame.
             const image = imageMode && project.image;
-            updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? cropInPlace(c, cropping.aspect, image.width, image.height, crop) : { crop }));
+            updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? { ...cropInPlace(c, cropping.aspect, image.width, image.height, crop), straighten } : { crop }));
             // Then cut to a shape: a mask over the cropped layer (after the crop's own mask refit, in the same queue).
             const path = shape && SHAPES.find((s) => s.id === shape)?.path;
             if (path && image) {

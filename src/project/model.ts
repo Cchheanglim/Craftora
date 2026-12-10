@@ -308,6 +308,11 @@ export interface Clip {
    */
   curve?: [number, number][];
   crop: Crop;
+  /**
+   * Image editor: the photo turned this many degrees clockwise (-45 to 45) in its own frame and grown to fill it (crop.ts
+   * `straightenZoom`), so no corner shows; the crop then cuts that frame. Level when absent.
+   */
+  straighten?: number;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;
   /**

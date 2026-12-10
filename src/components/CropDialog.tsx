@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type Crop } from "../project/model";
-import { boxOf, boxRatio, cropOf, CROP_RATIOS, fitRatio, moveBox, resizeBox, sizeBox, type CropBox, type CropHandle } from "../project/crop";
+import { boxOf, boxRatio, cropOf, CROP_RATIOS, fitRatio, levelTurn, moveBox, resizeBox, sizeBox, straightenZoom, STRAIGHTEN_MAX, type CropBox, type CropHandle } from "../project/crop";
 import { SHAPES, type ShapeId } from "../project/shapes";
+import { Icon } from "./Icon";
+import { Slider } from "./Inspector";
 import "./CropDialog.css";
 
 const HANDLES: CropHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -21,6 +23,15 @@ interface Drag {
   ratio: number | null;
 }
 
+/** A level line being drawn, in the stage's pixels. */
+interface Line {
+  pointer: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 /**
  * The crop window: the clip's upright picture with a box to drag and resize, shape buttons, Reset, Cancel and Done.
  * Escape, clicking outside or Cancel change nothing.
@@ -30,6 +41,7 @@ export function CropDialog({
   failed,
   aspect,
   crop,
+  straighten,
   pixels,
   onDone,
   onCancel,
@@ -42,10 +54,12 @@ export function CropDialog({
   aspect: number;
   /** The clip's crop now. */
   crop: Crop;
+  /** Image editor: the photo's turn now (Clip.straighten). */
+  straighten?: number;
   /** Image editor: the photo's own size in pixels, for the box's typed size and the shapes (none: neither shows). */
   pixels?: { width: number; height: number };
-  /** Done: the new crop, and the shape the kept part is masked to (Image editor). */
-  onDone: (crop: Crop, shape?: ShapeId) => void;
+  /** Done: the new crop, the shape the kept part is masked to and the photo's turn (Image editor). */
+  onDone: (crop: Crop, shape?: ShapeId, straighten?: number) => void;
   /** Cancel, Escape or a click outside: nothing changes. */
   onCancel: () => void;
 }) {
@@ -57,6 +71,11 @@ export function CropDialog({
   const [cut, setCut] = useState<ShapeId | null>(null);
   // A typed size waits for Enter or leaving its box (as the layer's X/Y/W/H do).
   const [typed, setTyped] = useState<{ w?: string; h?: string }>({});
+  const [angle, setAngle] = useState(straighten ?? 0);
+  // The level line tool: on, and the line while it's drawn.
+  const [levelling, setLevelling] = useState(false);
+  const [line, setLine] = useState<Line | null>(null);
+  const zoom = straightenZoom(angle, aspect);
 
   useEffect(() => {
     const el = ref.current;
@@ -87,6 +106,32 @@ export function CropDialog({
     drag.current = null;
   };
 
+  const stagePoint = (e: ReactPointerEvent) => {
+    const rect = stageRef.current!.getBoundingClientRect();
+    return [e.clientX - rect.left, e.clientY - rect.top];
+  };
+  const startLine = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const [x, y] = stagePoint(e);
+    setLine({ pointer: e.pointerId, x1: x, y1: y, x2: x, y2: y });
+  };
+  const moveLine = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (line?.pointer !== e.pointerId) return;
+    const [x2, y2] = stagePoint(e);
+    setLine({ ...line, x2, y2 });
+  };
+  // The photo on the stage is already turned by `angle`: the line's own lean comes on top.
+  const endLine = () => {
+    if (line && Math.hypot(line.x2 - line.x1, line.y2 - line.y1) >= 8) {
+      const next = angle + levelTurn(line.x2 - line.x1, line.y2 - line.y1);
+      setAngle(Math.round(Math.max(-STRAIGHTEN_MAX, Math.min(STRAIGHTEN_MAX, next)) * 10) / 10);
+      setLevelling(false);
+    }
+    setLine(null);
+  };
+
   const pickShape = (id: string, r: number | "picture" | null) => {
     setShape(id);
     const fit = boxRatio(r, aspect);
@@ -101,7 +146,9 @@ export function CropDialog({
       // Escape closes a modal dialog by itself; treat it as Cancel.
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        // Escape while drawing a level line only puts the tool down.
+        if (levelling) setLevelling(false);
+        else onCancel();
       }}
       onClick={(e) => {
         // A click on the backdrop (the dialog element itself, outside its box) cancels.
@@ -114,7 +161,7 @@ export function CropDialog({
         {/* Sized to the picture's own shape, so the box's fractions are fractions of the picture. */}
         <div ref={stageRef} className="crop-dialog__stage" style={{ aspectRatio: String(aspect), width: `min(100%, calc(60vh * ${aspect}))` }}>
           {frame && !failed ? (
-            <img className="crop-dialog__frame" src={frame} alt="" draggable={false} />
+            <img className="crop-dialog__frame" src={frame} alt="" draggable={false} style={angle ? { rotate: `${angle}deg`, scale: String(zoom) } : undefined} />
           ) : (
             <div className="crop-dialog__empty">
               {failed ? "Couldn't read this picture. You can still crop: the box is the whole picture." : "Getting the picture…"}
@@ -140,6 +187,15 @@ export function CropDialog({
               <div key={h} className={`crop-dialog__handle crop-dialog__handle--${h}`} data-handle={h} aria-hidden="true" />
             ))}
           </div>
+          {levelling && (
+            <div className="crop-dialog__level" onPointerDown={startLine} onPointerMove={moveLine} onPointerUp={endLine} onPointerCancel={() => setLine(null)}>
+              {line && (
+                <svg aria-hidden="true">
+                  <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
+                </svg>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="crop-dialog__shapes" role="group" aria-label="Shape">
@@ -187,6 +243,20 @@ export function CropDialog({
         )}
 
         {pixels && (
+          <div className="crop-dialog__straighten">
+            <button type="button" className="btn btn--secondary crop-dialog__shape" aria-pressed={levelling} onClick={() => setLevelling((on) => !on)}>
+              <Icon name="level" size={14} />
+              Level line
+            </button>
+            {levelling ? (
+              <span className="crop-dialog__hint">Drag along something that should be level or upright.</span>
+            ) : (
+              <Slider id="crop-straighten" label="Straighten" min={-STRAIGHTEN_MAX} max={STRAIGHTEN_MAX} step={0.1} value={angle} format={(v) => `${v.toFixed(1)}°`} onCheckpoint={() => {}} onChange={setAngle} />
+            )}
+          </div>
+        )}
+
+        {pixels && (
           <div className="crop-dialog__shapes" role="group" aria-label="Cut to a shape">
             <button type="button" className="btn btn--secondary crop-dialog__shape" aria-pressed={cut === null} onClick={() => setCut(null)}>
               No shape
@@ -214,6 +284,8 @@ export function CropDialog({
               setBox(WHOLE);
               setShape("free");
               setCut(null);
+              setAngle(0);
+              setLevelling(false);
             }}
           >
             Reset
@@ -222,7 +294,7 @@ export function CropDialog({
           <button type="button" className="btn btn--secondary" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="btn btn--primary" onClick={() => onDone(cropOf(box), cut ?? undefined)} autoFocus>
+          <button type="button" className="btn btn--primary" onClick={() => onDone(cropOf(box), cut ?? undefined, angle)} autoFocus>
             Done
           </button>
         </div>

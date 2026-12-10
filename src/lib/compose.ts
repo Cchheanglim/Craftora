@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
+import { straightenZoom } from "../project/crop";
 import { adjustmentFilter } from "../project/adjustments";
 import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
@@ -105,6 +106,14 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
     pctx.translate(px + pw / 2, 0);
     pctx.scale(-1, 1);
     pctx.translate(-(px + pw / 2), 0);
+  }
+  if (clip.straighten) {
+    // Turned and grown about the frame's middle, before the mirror (as `.preview__video`'s rotate and scale).
+    const k = straightenZoom(clip.straighten, pw / ph);
+    pctx.translate(px + pw / 2, py + ph / 2);
+    pctx.rotate((clip.straighten * Math.PI) / 180);
+    pctx.scale(k, k);
+    pctx.translate(-(px + pw / 2), -(py + ph / 2));
   }
   pctx.drawImage(img, px, py, pw, ph);
 
