@@ -33,12 +33,15 @@ export function layerBox(clip: Placed, picture: number, W: number, H: number): P
   return { left: (W - width) * clip.x, top: (H - height) * clip.y, width, height };
 }
 
+/** Image editor: the most a photo may grow, as a share of fitting the picture (photo editors let a layer outgrow it). */
+export const MAX_STILL_PICTURE = 10;
+
 // x/y are shares of the free space; with none (exactly as wide as the image) any x draws the same, so keep the old one.
 export const share = (offset: number, free: number, old: number) => (Math.abs(free) < 1e-9 ? old : offset / free);
 
 /**
- * The clip fields that put a layer at `box`, within what the Edit sliders allow (the export refuses a picture bigger than
- * the image fits). Pictures keep their current shape (the height follows the width); shapes take both sides.
+ * The clip fields that put an Image editor layer at `box` (a photo up to `MAX_STILL_PICTURE`). Pictures keep their
+ * current shape (the height follows the width); shapes take both sides.
  */
 export function placeAt(clip: Placed, picture: number, W: number, H: number, box: PixelBox): Partial<Clip> {
   if (clip.shape) {
@@ -49,9 +52,21 @@ export function placeAt(clip: Placed, picture: number, W: number, H: number, box
   }
   const aspect = clip.aspect ? 1 / clip.aspect : shownAspect(clip, picture);
   const fit = W * fitWidth(clip, aspect, W, H);
-  const size = clamp(box.width / fit, 0.01, 1);
+  const size = clamp(box.width / fit, 0.01, MAX_STILL_PICTURE);
   const [width, height] = [size * fit, (size * fit) / aspect];
   return { size, x: share(box.left, W - width, clip.x), y: share(box.top, H - height, clip.y) };
+}
+
+/**
+ * Canvas size (Image > Canvas size): what keeps a layer at its pixel box `box` on the `W` × `H` picture when the picture
+ * becomes `W2` × `H2`, the old one sitting at `anchor` in it (0, 0.5 or 1 each way: left/top, middle, right/bottom), as
+ * photo editors add or cut room round the layers. A text's letters keep their pixel height (`size` is a share of the
+ * picture's height) and its box its pixel width; `picture` = a photo's own width / height.
+ */
+export function canvasPatch(clip: Placed & Pick<Clip, "wrap">, text: boolean, box: PixelBox, picture: number, W: number, H: number, W2: number, H2: number, anchor: readonly [number, number]): Partial<Clip> {
+  const moved = { ...box, left: box.left + (W2 - W) * anchor[0], top: box.top + (H2 - H) * anchor[1] };
+  if (!text) return placeAt(clip, picture, W2, H2, moved);
+  return { size: (clip.size * H) / H2, ...(clip.wrap && { wrap: (clip.wrap * W) / W2 }), x: share(moved.left, W2 - box.width, clip.x), y: share(moved.top, H2 - box.height, clip.y) };
 }
 
 /**
@@ -101,12 +116,12 @@ export function stretchSide(
   let width = box.width;
   let height = box.height;
   if (side === "e" || side === "w") {
-    const room = freeEdges ? W : side === "w" ? box.left + box.width : W - box.left;
+    const room = freeEdges ? Infinity : side === "w" ? box.left + box.width : W - box.left;
     const maxW = Math.min(height / minAspect, !clip.fill || height > H ? room : Infinity);
     const minW = Math.min(maxW, Math.max(height / maxAspect, clip.fill || height / H < MIN_PICTURE ? MIN_PICTURE * W : 0));
     width = clamp(box.width + (side === "w" ? -delta : delta), minW, maxW);
   } else {
-    const room = freeEdges ? H : side === "n" ? box.top + box.height : H - box.top;
+    const room = freeEdges ? Infinity : side === "n" ? box.top + box.height : H - box.top;
     const maxH = Math.min(width * maxAspect, !clip.fill || width > W ? room : Infinity);
     const minH = Math.min(maxH, Math.max(width * minAspect, clip.fill || width / W < MIN_PICTURE ? MIN_PICTURE * H : 0));
     height = clamp(box.height + (side === "n" ? -delta : delta), minH, maxH);
@@ -114,7 +129,7 @@ export function stretchSide(
 
   const aspect = clamp(height / Math.max(1, width), minAspect, maxAspect);
   const fit = W * fitWidth(clip, 1 / aspect, W, H);
-  const size = clamp(width / fit, MIN_PICTURE, 1);
+  const size = clamp(width / fit, MIN_PICTURE, freeEdges ? MAX_STILL_PICTURE : 1);
   const actualW = fit * size;
   const actualH = actualW * aspect;
   const left = side === "w" ? box.left + box.width - actualW : box.left;

@@ -4,8 +4,9 @@
  * Every layer feature is drawn here and in the preview, nowhere else.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { ENHANCE, adjustSteps, blocksStyle, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
+import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
+import { straightenZoom } from "../project/crop";
 import { adjustmentFilter } from "../project/adjustments";
 import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
@@ -44,6 +45,18 @@ function sheet(width: number, height: number) {
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
   return [canvas, ctx] as const;
+}
+
+/** SVG filter markup put on the page for one drawing (remove it after); none for no markup. */
+function addDefs(markup: string) {
+  if (!markup) return undefined;
+  const defs = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  defs.setAttribute("width", "0");
+  defs.setAttribute("height", "0");
+  defs.style.position = "absolute";
+  defs.innerHTML = markup;
+  document.body.append(defs);
+  return defs;
 }
 
 /** The SVG filters a CSS filter string points at (the preview's AdjustFilters, KeyFilters, warmth and RGB split). */
@@ -106,6 +119,14 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
     pctx.scale(-1, 1);
     pctx.translate(-(px + pw / 2), 0);
   }
+  if (clip.straighten) {
+    // Turned and grown about the frame's middle, before the mirror (as `.preview__video`'s rotate and scale).
+    const k = straightenZoom(clip.straighten, pw / ph);
+    pctx.translate(px + pw / 2, py + ph / 2);
+    pctx.rotate((clip.straighten * Math.PI) / 180);
+    pctx.scale(k, k);
+    pctx.translate(-(px + pw / 2), -(py + ph / 2));
+  }
   pctx.drawImage(img, px, py, pw, ph);
 
   // `.preview__clip-fx`: its filter, then its mirror (CSS filters before transforms).
@@ -114,15 +135,21 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
   const filter = [key, own?.filter].filter(Boolean).join(" ");
   let inner = picture;
   if (filter || own?.mirror) {
-    checkFilters(filter);
-    const [fx, fctx] = sheet(iw, ih);
-    if (own?.mirror) {
-      fctx.translate(iw, 0);
-      fctx.scale(-1, 1);
+    // Clarity's blur is sized to the layer, so the saved picture has filters of its own for it.
+    const sized = addDefs(clarityDefs(filter));
+    try {
+      checkFilters(filter);
+      const [fx, fctx] = sheet(iw, ih);
+      if (own?.mirror) {
+        fctx.translate(iw, 0);
+        fctx.scale(-1, 1);
+      }
+      fctx.filter = filter || "none";
+      fctx.drawImage(picture, 0, 0);
+      inner = fx;
+    } finally {
+      sized?.remove();
     }
-    fctx.filter = filter || "none";
-    fctx.drawImage(picture, 0, 0);
-    inner = fx;
   }
 
   // `.preview__picture`: the crop box turned in it, then the effect's colour layers and cinema bars over the box.
@@ -205,12 +232,7 @@ export const sharpenFactor = (scale: number) => (scale >= 3 ? 4 : scale >= 1.5 ?
 
 /** Enhance colours (Adjust's Enhance on the whole picture, through the same filters): a new canvas. */
 export function enhanceColours(picture: HTMLCanvasElement): HTMLCanvasElement {
-  const defs = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  defs.setAttribute("width", "0");
-  defs.setAttribute("height", "0");
-  defs.style.position = "absolute";
-  defs.innerHTML = stepDefs(ENHANCE);
-  document.body.append(defs);
+  const defs = addDefs(stepDefs(ENHANCE))!;
   try {
     const [canvas, ctx] = sheet(picture.width, picture.height);
     ctx.filter = stepsFilter(ENHANCE)!;

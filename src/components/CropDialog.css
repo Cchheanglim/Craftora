@@ -189,12 +189,18 @@
   flex: 1;
 }
 
-/* Image editor: the box's size in the photo's own pixels. */
+/* Image editor: the box's size in the photo's own pixels, then Straighten, on one line. */
+.crop-dialog__row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 10px;
+}
+
 .crop-dialog__size {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
 }
 
 .crop-dialog__px {
@@ -228,4 +234,54 @@
   stroke: #ffffff;
   stroke-width: 2;
   stroke-dasharray: 6 4;
+}
+
+/* Image editor: the Level line button and the Straighten slider (or the line tool's hint). */
+.crop-dialog__straighten {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.crop-dialog__straighten .crop-dialog__shape {
+  gap: 6px;
+}
+
+.crop-dialog__straighten .insp__slider {
+  flex: 1;
+}
+
+.crop-dialog__hint {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* The level line tool: over the whole stage, the box can't be dragged meanwhile. */
+.crop-dialog__level {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.crop-dialog__level svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.crop-dialog__level line {
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.crop-dialog__level line.is-under {
+  stroke: rgb(0 0 0 / 0.7);
+  stroke-width: 3.5;
+  stroke-dasharray: none;
 }

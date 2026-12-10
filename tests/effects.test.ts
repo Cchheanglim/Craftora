@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
+import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, clarityDefs, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepDefs, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -410,4 +410,24 @@ test("Auto stretches a flat photo to black and white and leaves a full-range one
   // A dark photo is brightened; a full-range, colourful one needs nothing.
   expect(autoAdjust({ dark: 0, bright: 1, mean: 0.25, colour: 0.4 }).exposure).toBeGreaterThan(0);
   expect(autoAdjust({ dark: 0.01, bright: 0.99, mean: 0.5, colour: 0.3 })).toEqual({});
+});
+
+test("vibrance and clarity: steps, their filters, clarity's blur sized to the layer", () => {
+  // Clarity with the tones (before the colours), Vibrance after Saturation.
+  expect(adjustSteps({ vibrance: 40, clarity: -20, saturation: 10 })).toEqual([["clarity", -0.2], ["saturate", 1.1], ["vibrance", 0.4]]);
+  // The blur is 2% of the layer's width: the screen's box and the saved picture's each get their own filter.
+  expect(stepsFilter(adjustSteps({ clarity: 50 }), 800)).toBe("url(#clarity-50-16.0)");
+  expect(stepsFilter(adjustSteps({ clarity: 50 }), 3200)).toBe("url(#clarity-50-64.0)");
+  expect(blocksStyle([{ adjust: { clarity: 50 } } as never], 0, 400).filter).toBe("url(#clarity-50-8.0)");
+  const defs = clarityDefs("url(#clarity-50-16.0) url(#vibrance-20) url(#clarity-50-16.0) url(#clarity--30-4.5)");
+  expect(defs.match(/<filter /g)).toHaveLength(2);
+  expect(defs).toContain('id="clarity-50-16.0"');
+  expect(defs).toContain('stdDeviation="16.0"');
+  expect(defs).toContain('k2="1.3" k3="-0.3"');
+  expect(defs).toContain('k2="0.82" k3="0.18"');
+  expect(clarityDefs(undefined)).toBe("");
+  // Vibrance: drawn by the page's Adjust filters, a saturated copy weighed in.
+  const vib = stepDefs(adjustSteps({ vibrance: 40 }));
+  expect(vib).toContain('id="vibrance-40"');
+  expect(vib).toContain('type="saturate" values="1.4"');
 });

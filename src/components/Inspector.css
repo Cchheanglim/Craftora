@@ -340,6 +340,22 @@
   justify-content: center;
 }
 
+/* Adjust presets: the picked photo with each look, name under it; five a row. */
+.insp__styles.insp__presets {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.insp__preset {
+  padding: 4px 4px 6px;
+}
+
+.insp__preset img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 2px;
+}
+
 .insp__styles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

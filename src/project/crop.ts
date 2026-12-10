@@ -140,3 +140,27 @@ export function fitRatio(b: CropBox, ratio: number): CropBox {
   const cy = b.y + b.h / 2;
   return { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h };
 }
+
+/** Straighten's reach each way, in degrees (Lightroom's and Canva's too). */
+export const STRAIGHTEN_MAX = 45;
+
+/**
+ * How much a picture `aspect` wide per unit high grows when turned `deg` so it still covers its own level frame (the
+ * frame's corners stay inside the turned picture): no empty corners, as Canva, Picsart and phone editors straighten.
+ */
+export function straightenZoom(deg: number, aspect: number): number {
+  const t = (Math.abs(deg) * Math.PI) / 180;
+  return Math.cos(t) + Math.max(aspect, 1 / aspect) * Math.sin(t);
+}
+
+/**
+ * The turn (degrees, clockwise on screen) that makes a line drawn `dx`, `dy` (screen pixels, y down) level, or upright
+ * when it's nearer upright (Lightroom's level tool).
+ */
+export function levelTurn(dx: number, dy: number): number {
+  let a = (Math.atan2(dy, dx) * 180) / Math.PI;
+  // The same line drawn the other way.
+  if (a > 90) a -= 180;
+  if (a <= -90) a += 180;
+  return Math.abs(a) <= 45 ? -a : a > 0 ? 90 - a : -90 - a;
+}

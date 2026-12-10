@@ -6,7 +6,7 @@ import "./HistoryPanel.css";
 const ICONS: [RegExp, IconName][] = [
   [/^Open$/, "image"],
   [/^Move$/, "pointer"],
-  [/^(Free transform|Canvas size)$/, "fit"],
+  [/^(Free transform|Canvas size|Image size)$/, "fit"],
   [/^Rotate$/, "rotate"],
   [/^Crop$/, "crop"],
   [/^Flip$/, "flip"],

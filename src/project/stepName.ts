@@ -38,8 +38,10 @@ export function stepName(edit: EditAction): string {
     }
     case "setImage": {
       const keys = Object.keys(edit.patch);
-      if (keys.includes("guides")) return "Guides";
+      if (edit.name) return edit.name;
+      // Before guides: Canvas size moves the guides with the picture.
       if (keys.includes("width") || keys.includes("height")) return "Canvas size";
+      if (keys.includes("guides")) return "Guides";
       return keys.includes("background") ? "Background colour" : "Picture change";
     }
     case "updateTrack": {

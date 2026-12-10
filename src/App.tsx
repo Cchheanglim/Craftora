@@ -129,7 +129,8 @@ import {
   withImported,
   withOrigin,
 } from "./project/model";
-import { cropInPlace, layerBox } from "./project/layerBox";
+import { canvasPatch, cropInPlace, layerBox } from "./project/layerBox";
+import { layerText, textLayout } from "./lib/textPicture";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
 import { MediaPanel, type Tab as MediaTab } from "./components/MediaPanel";
@@ -172,6 +173,7 @@ import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
 import { NewImageDialog } from "./components/NewImageDialog";
+import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -264,7 +266,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
   { id: "cutout", label: "Cut out", icon: "scissors", hint: "Remove a photo's background", group: "edit" },
   { id: "crop", label: "Crop", icon: "crop", hint: "Trim the picked photo's edges", group: "edit", key: "C", stack: "crop" },
-  { id: "size", label: "Canvas size", icon: "fit", hint: "The picture's size and background", group: "edit", stack: "crop" },
+  { id: "size", label: "Picture size", icon: "fit", hint: "Size presets and the background", group: "edit", stack: "crop" },
 ];
 /** The Image editor's Properties tabs: always all six, the ones the picked layer can't use greyed (Enhance heads Adjust). */
 const IMAGE_PANEL_TABS = [
@@ -2724,6 +2726,41 @@ export default function App() {
   };
   /** The crop window (CropDialog) for a clip: its picture at `time` (the playhead when it's on the clip), upright. */
   const [cropping, setCropping] = useState<{ clipId: string; frame?: string; failed?: boolean; aspect: number; pixels?: { width: number; height: number } } | null>(null);
+  // Image > Image size / Canvas size: which window is open.
+  const [sizing, setSizing] = useState<"image" | "canvas" | null>(null);
+  /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
+  const resizeImage = (width: number, height: number) => {
+    const image = projectRef.current.image;
+    if (!image || (width === image.width && height === image.height)) return;
+    const [kx, ky] = [width / image.width, height / image.height];
+    const guides = image.guides && { x: image.guides.x.map((v) => v * kx), y: image.guides.y.map((v) => v * ky) };
+    api.edit({ type: "setImage", patch: { width, height, ...(guides && { guides }) }, name: "Image size" });
+  };
+  /** Canvas size: room added or cut round the layers from `anchor`, each layer keeping its pixel size and place. */
+  const resizeCanvas = async (width: number, height: number, anchor: Anchor, background: string) => {
+    const p = projectRef.current;
+    const image = p.image;
+    if (!image) return;
+    const { width: W, height: H } = image;
+    const patches: [string, ClipPatch][] = [];
+    for (const c of p.clips) {
+      // An adjustment layer always covers the whole picture.
+      if (isAdjustment(c)) continue;
+      if (isText(c)) {
+        const { left, top, width: tw, height: th } = textLayout({ ...c, text: layerText(c, W, H) }, W, H);
+        patches.push([c.id, canvasPatch(c, true, { left, top, width: tw, height: th }, 1, W, H, width, height, anchor)]);
+        continue;
+      }
+      const picture = c.shape ? 1 : await photoAspectOf(c, W, H);
+      patches.push([c.id, canvasPatch(c, false, layerBox(c, picture, W, H), picture, W, H, width, height, anchor)]);
+    }
+    const [dx, dy] = [(width - W) * anchor[0], (height - H) * anchor[1]];
+    const guides = image.guides && { x: image.guides.x.map((v) => v + dx), y: image.guides.y.map((v) => v + dy) };
+    // One undo step.
+    api.checkpoint();
+    api.editLive({ type: "setImage", patch: { width, height, background, ...(guides && { guides }) } });
+    for (const [clipId, patch] of patches) api.editLive({ type: "updateClip", clipId, patch });
+  };
   const openCrop = (clip: Clip, time: number) => {
     const media = project.media.find((m) => m.id === clip.mediaId);
     if (!media) return;
@@ -2921,6 +2958,8 @@ export default function App() {
     if (ctrl && key === "d") return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
     if (ctrl && imageMode && key === "j") return (e.preventDefault(), duplicate());
+    // Image size (Ctrl+Alt+I) and Canvas size (Ctrl+Alt+C), as in photo editors.
+    if (ctrl && e.altKey && imageMode && (key === "i" || key === "c")) return (e.preventDefault(), setSizing(key === "i" ? "image" : "canvas"));
     if (ctrl && imageMode && key === "e") {
       e.preventDefault();
       const merge = commands.find((c) => c.id === (e.shiftKey ? "mergevisible" : "mergedown"));
@@ -3232,7 +3271,7 @@ export default function App() {
             <button type="button" className="btn btn--secondary" onClick={() => void openPhoto()}>
               Open a photo as a new image
             </button>
-            <ImageSizePanel project={project} api={api} />
+            <ImageSizePanel project={project} api={api} onSize={setSizing} />
           </>
         ) } : undefined}
       media={project.media}
@@ -3507,6 +3546,8 @@ export default function App() {
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
         { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged") },
         // Every layer into one on the background colour; hidden layers go (they aren't in the picture).
+        { id: "imagesize", label: "Image size…", detail: "everything grows or shrinks", keys: "Ctrl Alt I", icon: "fit", group: "Picture", run: () => setSizing("image") },
+        { id: "canvassize", label: "Canvas size…", detail: "room round the layers", keys: "Ctrl Alt C", icon: "fit", group: "Picture", run: () => setSizing("canvas") },
         { id: "flatten", label: "Flatten image", detail: "every layer into one", icon: "copy", group: "Picture", disabled: !layerList.length || !inDesktopApp, run: () => runMerge(layerList.map((l) => l.clip.id), "Flattened", true) },
         ...ADJUSTMENT_KINDS.map((k): Command => ({ id: `adj-${k.kind}`, label: `${k.label} adjustment layer`, detail: "changes the layers under it", icon: "adjustment", group: "Add", run: () => addAdjustment(k.kind) })),
         ...layersOf(project).map((l): Command => ({ id: `layer-${l.clip.id}`, label: `Pick “${layerName(l.clip, project)}”`, icon: "eye", group: "Layers", run: () => setSelectedId(l.clip.id) })),
@@ -3549,7 +3590,9 @@ export default function App() {
         {
           label: "Image",
           items: [
-            { id: "canvas", label: "Canvas size and background…", run: () => setImageTool("size") },
+            menuItem("imagesize", "Image size…"),
+            menuItem("canvassize", "Canvas size…"),
+            { id: "canvas", label: "Size presets and background…", run: () => setImageTool("size") },
             // One sub-menu instead of a row per size (critique: 7 near-identical rows); the current size ticked.
             {
               id: "resize",
@@ -3904,7 +3947,7 @@ export default function App() {
             </div>
           ))}
           {/* Nothing picked in the Image editor: the picture's own size and background. */}
-          {imageMode && !selected && rightTab !== "text" && <DocumentSummary project={project} api={api} onCanvasSize={() => setImageTool("size")} />}
+          {imageMode && !selected && rightTab !== "text" && <DocumentSummary project={project} api={api} onSize={setSizing} />}
           {rightTab === "edit" && selected && isBlock(selected) && (
             <p className="export__hint">
               {selected.effect ? "Effects" : "Filters"} have their own settings.{" "}
@@ -4445,17 +4488,32 @@ export default function App() {
           return <ContextMenu x={itemMenu.x} y={itemMenu.y} label="Clip" items={items} onClose={() => setItemMenu(null)} />;
         })()}
       {closeDialog}
+      {sizing && project.image && (
+        <PictureSizeDialog
+          mode={sizing}
+          width={project.image.width}
+          height={project.image.height}
+          background={project.image.background}
+          onDone={(width, height, anchor, background) => {
+            setSizing(null);
+            if (sizing === "image") resizeImage(width, height);
+            else void resizeCanvas(width, height, anchor, background).catch((err) => setError(`Couldn't change the canvas size: ${errorText(err)}`));
+          }}
+          onCancel={() => setSizing(null)}
+        />
+      )}
       {croppingClip && (
         <CropDialog
           frame={cropping.frame}
           failed={cropping.failed}
           aspect={cropping.aspect}
           crop={croppingClip.crop}
+          straighten={croppingClip.straighten}
           pixels={cropping.pixels}
-          onDone={(crop, shape) => {
+          onDone={(crop, shape, straighten) => {
             // A picture's layer keeps what's left where it was; a video clip refits its crop to the frame.
             const image = imageMode && project.image;
-            updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? cropInPlace(c, cropping.aspect, image.width, image.height, crop) : { crop }));
+            updatePhotoClip(croppingClip, (c) => (image && cropping.frame ? { ...cropInPlace(c, cropping.aspect, image.width, image.height, crop), straighten } : { crop }));
             // Then cut to a shape: a mask over the cropped layer (after the crop's own mask refit, in the same queue).
             const path = shape && SHAPES.find((s) => s.id === shape)?.path;
             if (path && image) {

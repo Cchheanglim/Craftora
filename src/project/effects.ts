@@ -16,7 +16,7 @@ import type { CSSProperties } from "react";
  * preview applies the steps in order; the export draws the same maths (project.rs `look_filter`).
  */
 export type LookStep = readonly [
-  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | "tint" | ToneOp | "posterize" | "sharpen",
+  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | "tint" | ToneOp | "posterize" | "sharpen" | "vibrance" | "clarity",
   number,
 ];
 
@@ -111,7 +111,24 @@ export const ADJUSTMENTS = [
   { id: "blacks", label: "Blacks", still: true },
   { id: "hue", label: "Hue", still: true },
   { id: "tint", label: "Tint", still: true },
+  { id: "vibrance", label: "Vibrance", still: true },
+  { id: "clarity", label: "Clarity", still: true },
 ] as const;
+/**
+ * The Image editor's Adjust presets: slider settings to start from (Lightroom's and Picsart's presets), each replacing
+ * the sliders (Enhance stays as it is).
+ */
+export const ADJUST_PRESETS: { id: string; label: string; adjust: Adjust }[] = [
+  { id: "bright", label: "Bright", adjust: { exposure: 15, shadows: 30, highlights: -15, vibrance: 20 } },
+  { id: "moody", label: "Moody", adjust: { exposure: -10, contrast: 20, blacks: -25, saturation: -25, clarity: 15, warmth: -10 } },
+  { id: "warm", label: "Warm", adjust: { warmth: 40, tint: 5, vibrance: 15 } },
+  { id: "cool", label: "Cool", adjust: { warmth: -40, vibrance: 10 } },
+  { id: "punchy", label: "Punchy", adjust: { contrast: 25, blacks: -15, vibrance: 40, clarity: 30 } },
+  { id: "faded", label: "Faded", adjust: { contrast: -25, whites: -10, blacks: 40, saturation: -20 } },
+  { id: "soft", label: "Soft", adjust: { contrast: -10, highlights: -20, clarity: -40 } },
+  { id: "crisp", label: "Crisp", adjust: { contrast: 10, clarity: 40, sharpen: 30 } },
+];
+
 /** The Adjust sliders the video editor shows (the export draws them too). */
 export const VIDEO_ADJUSTMENTS = ADJUSTMENTS.filter((a) => !("still" in a));
 /** `enhance`: 1 = Enhance is on (a checkbox, not a slider). */
@@ -131,10 +148,11 @@ export const ENHANCE: LookStep[] = [["shadows", 0.3], ["highlights", -0.2], ["co
 export function stepDefs(steps: LookStep[]): string {
   const used = new Map<string, LookStep>();
   for (const step of steps) {
-    if (["exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen"].includes(step[0])) used.set(`${step[0]}-${Math.round(step[1] * 100)}`, step);
+    if (["exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen", "vibrance"].includes(step[0])) used.set(`${step[0]}-${Math.round(step[1] * 100)}`, step);
   }
   return [...used]
     .map(([id, [op, v]]) => {
+      if (op === "vibrance") return vibranceDef(id, v);
       if (op === "sharpen") {
         const a = sharpenWeight(v);
         return `<filter id="${id}" color-interpolation-filters="sRGB"><feConvolveMatrix order="3" kernelMatrix="0 ${-a} 0 ${-a} ${1 + 4 * a} ${-a} 0 ${-a} 0" divisor="1" preserveAlpha="true" edgeMode="duplicate"/></filter>`;
@@ -170,7 +188,9 @@ export function adjustSteps(adjust?: Adjust): LookStep[] {
   if (v("contrast")) steps.push(["contrast", round4(1 + v("contrast") / 2)]);
   if (v("highlights")) steps.push(["highlights", v("highlights")]);
   if (v("shadows")) steps.push(["shadows", v("shadows")]);
+  if (v("clarity")) steps.push(["clarity", v("clarity")]);
   if (v("saturation")) steps.push(["saturate", round4(1 + v("saturation"))]);
+  if (v("vibrance")) steps.push(["vibrance", v("vibrance")]);
   if (v("warmth")) steps.push(["warmth", v("warmth")]);
   if (v("whites")) steps.push(["whites", v("whites")]);
   if (v("blacks")) steps.push(["blacks", v("blacks")]);
@@ -284,16 +304,71 @@ export function tintMatrix(t: number): string {
 }
 
 /** Adjust's steps that CSS has no function for: the preview draws them as SVG filters with ids `<op>-<slider value>`. */
-export const SVG_STEPS = ["warmth", "tint", "exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen"] as const;
+export const SVG_STEPS = ["warmth", "tint", "exposure", "highlights", "shadows", "whites", "blacks", "posterize", "sharpen", "vibrance"] as const;
 const isSvgStep = (op: LookStep[0]): op is (typeof SVG_STEPS)[number] => (SVG_STEPS as readonly string[]).includes(op);
 
 /**
  * Colour steps as CSS, for the preview; undefined for none. Warmth, the tone curves and Sharpen point at the SVG
- * filter the preview draws for their value (Preview.tsx `WARMTH_FILTERS`, `AdjustFilters`).
+ * filter the preview draws for their value (Preview.tsx `WARMTH_FILTERS`, `AdjustFilters`); Clarity at one sized to the
+ * layer, `width` px wide (`clarityDefs`).
  */
-export function stepsFilter(steps: LookStep[]): string | undefined {
-  const css = ([op, a]: LookStep) => (isSvgStep(op) ? `url(#${op}-${Math.round(a * 100)})` : `${op}(${op === "hue-rotate" ? `${a}deg` : a})`);
+export function stepsFilter(steps: LookStep[], width = 0): string | undefined {
+  const css = ([op, a]: LookStep) =>
+    op === "clarity"
+      ? `url(#clarity-${Math.round(a * 100)}-${Math.max(0.5, CLARITY_SHARE * width).toFixed(1)})`
+      : isSvgStep(op)
+        ? `url(#${op}-${Math.round(a * 100)})`
+        : `${op}(${op === "hue-rotate" ? `${a}deg` : a})`;
   return steps.length ? steps.map(css).join(" ") : undefined;
+}
+
+/**
+ * Vibrance (Image editor): more colour where there's little, the already colourful left nearly as it was. Each pixel's
+ * colour (how far red, green and blue sit from its grey) weighs a saturated copy against the original: out = c + v·w·(c
+ * − grey), w = 1 − 0.8 × the colour. Per pixel only, so the screen and the saved picture match at any size.
+ */
+function vibranceDef(id: string, v: number): string {
+  // Each channel's distance from the pixel's grey (saturate's weights), as 0.5 + d / 2, then |d| by a V-shaped table.
+  const [r, g, b] = [0.213, 0.715, 0.072];
+  const row = (i: number) => [r, g, b].map((k, j) => round4(0.5 * ((i === j ? 1 : 0) - k))).join(" ") + " 0 0.5";
+  const abs = (c: string) => `<feFunc${c} type="table" tableValues="1 0 1"/>`;
+  return (
+    `<filter id="${id}" color-interpolation-filters="sRGB">` +
+    `<feColorMatrix in="SourceGraphic" values="${row(0)} ${row(1)} ${row(2)} 0 0 0 1 0" result="d"/>` +
+    `<feComponentTransfer in="d" result="abs">${abs("R")}${abs("G")}${abs("B")}</feComponentTransfer>` +
+    // The weight in the alpha: 1 for grey, near 0 for a full colour.
+    `<feColorMatrix in="abs" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -0.8 -0.8 -0.8 0 1" result="w"/>` +
+    `<feColorMatrix in="SourceGraphic" type="saturate" values="${round4(Math.max(0, 1 + v))}" result="sat"/>` +
+    `<feComposite in="sat" in2="w" operator="in" result="part"/>` +
+    `<feComposite in="part" in2="SourceGraphic" operator="over"/>` +
+    `</filter>`
+  );
+}
+
+/** Clarity's blur, as a share of the layer's width: local contrast at about the size of a face in a portrait. */
+const CLARITY_SHARE = 0.02;
+
+/**
+ * The Clarity filters a CSS filter string points at (`clarity-<value>-<blur px>`): the picture against a blurred copy
+ * of itself (more of the difference for +, less for −), the blur's edges kept from fading. The preview's layer and the
+ * saved picture each draw their own, sized to the layer there.
+ */
+export function clarityDefs(filter?: string): string {
+  return [...new Set(filter?.match(/clarity-(-?\d+)-([\d.]+)/g) ?? [])]
+    .map((id) => {
+      const [, value, blur] = id.match(/clarity-(-?\d+)-([\d.]+)/)!;
+      const a = round4((0.6 * Number(value)) / 100);
+      return (
+        `<filter id="${id}" color-interpolation-filters="sRGB">` +
+        `<feGaussianBlur in="SourceGraphic" stdDeviation="${blur}" result="b0"/>` +
+        // Unpremultiplied and made solid: at the layer's edges the blur averages only what's there.
+        `<feColorMatrix in="b0" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 1" result="b"/>` +
+        `<feComposite in="SourceGraphic" in2="b" operator="arithmetic" k2="${round4(1 + a)}" k3="${-a}" result="c"/>` +
+        `<feComposite in="c" in2="SourceGraphic" operator="in"/>` +
+        `</filter>`
+      );
+    })
+    .join("");
 }
 
 /** A filter's CSS, for the preview; undefined for none. */
@@ -587,7 +662,7 @@ export function blocksStyle(
   let mirror = false;
   let bars = 0;
   for (const b of blocks) {
-    const look = stepsFilter([...lookSteps(b.look, b.lookAmount), ...adjustSteps(b.adjust)]);
+    const look = stepsFilter([...lookSteps(b.look, b.lookAmount), ...adjustSteps(b.adjust)], width);
     if (look) filters.push(look);
     const u = Math.max(0, time - b.start);
     const d = Math.max(0.001, clipEnd(b) - b.start);

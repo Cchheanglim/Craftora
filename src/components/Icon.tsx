@@ -138,6 +138,12 @@ const paths = {
       <path d="M12 8v4M12 16h.01" />
     </>
   ),
+  level: (
+    <>
+      <path d="M2 16h20" />
+      <path d="M4 14 20 6" strokeDasharray="2.5 2.5" />
+    </>
+  ),
   rotate: (
     <>
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
