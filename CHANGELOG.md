@@ -59,6 +59,11 @@
   photo grows just enough that no empty corners show, as phone editors do, and it stays changeable: open Crop again
   and the angle is still there, with the photo's own pixels kept. Painting and masks follow the turned photo, and the
   saved picture matches the screen.
+- **Light and texture effects, stacked on a photo**: Film grain, Paper, Canvas, Light rays and Lens flare, from the
+  Image editor's Effects tab (Light) or Filter > Light and texture. Each one goes into the photo's own list of effects,
+  where it can be changed any time (Amount, Size), switched off with its eye, moved up or down, or deleted; the photo
+  itself never changes. Light rays and a lens flare come from a light you drag around on the picture. The saved picture
+  matches the screen.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and

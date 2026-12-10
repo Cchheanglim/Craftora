@@ -5,6 +5,8 @@ import type { ClipPatch } from "../project/actions";
 import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
+import { LAYER_FX, fxFilter, newLayerFx, type LayerFxKind } from "../project/layerFx";
+import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
 import { Slider } from "./Inspector";
 import { PanelHead } from "./SoundPanel";
@@ -15,6 +17,8 @@ import "./FxPanel.css";
 export type FxTab = "filters" | "effects" | "transitions" | "shapes";
 
 const TILE_WIDTH = 160;
+/** A Light & texture tile's photo (16:9, as the tiles show the picture), in px: the effects are sized to it. */
+const LIGHT_TILE = [80, 45] as const;
 // Short: the frame usually comes straight from the preview's player, which is cheap.
 const SETTLE_MS = 150;
 
@@ -68,6 +72,7 @@ export function FxPanel({
   onBack,
   onClose,
   still,
+  onAddFx,
 }: {
   tab: FxTab;
   project?: Project;
@@ -92,10 +97,14 @@ export function FxPanel({
   onClose?: () => void;
   /** The Image editor: a click adds the tile; no timeline words. */
   still?: boolean;
+  /** The Image editor's Light & texture tiles: adds that effect to the picked photo's stack (none: no photo picked). */
+  onAddFx?: (kind: LayerFxKind) => void;
 }) {
   const [frame, setFrame] = useState<string>();
   /** The Image editor's Effects tab: which presets show (Simple, Fx, B&W). */
-  const [presetTab, setPresetTab] = useState<PresetTab>("simple");
+  const [presetTab, setPresetTab] = useState<PresetTab | "light">("simple");
+  // Light & texture tiles: each effect on a tile-sized photo (its own SVG filter, as layerFx.ts sizes one).
+  const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, lightPicture) })), []);
   // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.
   const presetDefs = useMemo(() => stepDefs(PRESET_TABS.flatMap((t) => t.looks.flatMap((id) => lookSteps(id)))), []);
   const [queries, setQueries] = useState<Record<FxTab, string>>({
@@ -438,14 +447,32 @@ export function FxPanel({
         <>
           <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />
           <div className="segmented fx-panel__presets" role="group" aria-label="Kind of effect">
-            {PRESET_TABS.map((t) => (
+            {[...PRESET_TABS, { id: "light" as const, label: "Light" }].map((t) => (
               <button key={t.id} type="button" aria-pressed={t.id === presetTab} onClick={() => setPresetTab(t.id)}>
                 {t.label}
               </button>
             ))}
           </div>
           {searchBox}
-          {presetTab === "simple" || presets.length || (presetTab === "fx" && stillEffects.length) ? (
+          {presetTab === "light" ? (
+            // Light & texture: they stack on the picked photo (the list above the tiles), each one changeable later.
+            <div className="fx__grid">
+              <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: lightTiles.map((t) => t.filter?.markup ?? "").join("") }} />
+              {lightTiles
+                .filter((t) => matches(t.label, t.kind))
+                .map((t) => (
+                  <button key={t.kind} type="button" className="fx-tile is-filter" disabled={!onAddFx} onClick={() => onAddFx?.(t.kind)}>
+                    <span className="fx-tile__stage">
+                      <img src={frame || "/craftora.svg"} className={frame ? "is-frame" : undefined} alt="" draggable={false} style={t.filter ? { filter: `url(#${t.filter.id})` } : undefined} />
+                    </span>
+                    <span className="fx-tile__name">{t.label}</span>
+                    <span className="fx-tile__add" aria-hidden="true">
+                      <Icon name="plus" size={14} />
+                    </span>
+                  </button>
+                ))}
+            </div>
+          ) : presetTab === "simple" || presets.length || (presetTab === "fx" && stillEffects.length) ? (
             <div className="fx__grid">
               {/* Takes the picked layer's look off. */}
               {presetTab === "simple" && !query && (

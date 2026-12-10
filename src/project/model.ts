@@ -9,6 +9,7 @@ import type { LibraryEntry } from "../lib/storage";
 import type { Adjust, LookId, PictureEffectId } from "./effects";
 import type { Adjustment } from "./adjustments";
 import type { ShapeId } from "./shapes";
+import type { LayerFx } from "./layerFx";
 
 /**
  * A row on the timeline. Every track works the same way: it holds videos, pictures, sound, text
@@ -313,6 +314,8 @@ export interface Clip {
    * `straightenZoom`), so no corner shows; the crop then cuts that frame. Level when absent.
    */
   straighten?: number;
+  /** Image editor: the photo's effect stack (layerFx.ts), drawn over it in order after its Adjust. */
+  fx?: LayerFx[];
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;
   /**

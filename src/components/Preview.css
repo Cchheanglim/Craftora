@@ -699,3 +699,38 @@
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* A light effect's dot (Image editor): in the picked layer's frame (sized as a container, for a quarter turn's sides), in
+   the crop window's place, not cut to it; only the dot takes presses. */
+.preview__frame:has(.preview__light) {
+  container-type: size;
+}
+
+.preview__frame .preview__light {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.preview__light-space {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.preview__light-dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.35);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+}

@@ -7,6 +7,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
+import { fxFilter } from "../project/layerFx";
+import { lightPicture } from "./lightOverlay";
 import { adjustmentFilter } from "../project/adjustments";
 import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
 import { shapeBox, shapeSvg } from "../project/shapes";
@@ -132,11 +134,13 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
   // `.preview__clip-fx`: its filter, then its mirror (CSS filters before transforms).
   const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], 0, bw, bh) : undefined;
   const key = clip.chroma && keyLine(clip.chroma) ? `url(#key-${clip.id})` : undefined;
-  const filter = [key, own?.filter].filter(Boolean).join(" ");
+  // The effect stack after the rest, sized to this drawing (layerFx.ts).
+  const stack = fxFilter(clip.fx, iw, ih, lightPicture);
+  const filter = [key, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
   let inner = picture;
   if (filter || own?.mirror) {
-    // Clarity's blur is sized to the layer, so the saved picture has filters of its own for it.
-    const sized = addDefs(clarityDefs(filter));
+    // Clarity's blur and the effect stack are sized to the layer, so the saved picture has filters of its own for them.
+    const sized = addDefs(clarityDefs(filter) + (stack?.markup ?? ""));
     try {
       checkFilters(filter);
       const [fx, fctx] = sheet(iw, ih);
