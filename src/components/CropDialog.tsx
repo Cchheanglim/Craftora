@@ -191,6 +191,8 @@ export function CropDialog({
             <div className="crop-dialog__level" onPointerDown={startLine} onPointerMove={moveLine} onPointerUp={endLine} onPointerCancel={() => setLine(null)}>
               {line && (
                 <svg aria-hidden="true">
+                  {/* Dark under light, so it shows on any photo. */}
+                  <line className="is-under" x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
                   <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
                 </svg>
               )}
@@ -213,6 +215,7 @@ export function CropDialog({
         </div>
 
         {pixels && (
+          <div className="crop-dialog__row">
           <div className="crop-dialog__size" role="group" aria-label="Size in pixels">
             {(["w", "h"] as const).map((side) => (
               <label key={side} className="crop-dialog__px">
@@ -240,9 +243,6 @@ export function CropDialog({
             ))}
             <span className="crop-dialog__unit">px</span>
           </div>
-        )}
-
-        {pixels && (
           <div className="crop-dialog__straighten">
             <button type="button" className="btn btn--secondary crop-dialog__shape" aria-pressed={levelling} onClick={() => setLevelling((on) => !on)}>
               <Icon name="level" size={14} />
@@ -253,6 +253,7 @@ export function CropDialog({
             ) : (
               <Slider id="crop-straighten" label="Straighten" min={-STRAIGHTEN_MAX} max={STRAIGHTEN_MAX} step={0.1} value={angle} format={(v) => `${v.toFixed(1)}°`} onCheckpoint={() => {}} onChange={setAngle} />
             )}
+          </div>
           </div>
         )}
 

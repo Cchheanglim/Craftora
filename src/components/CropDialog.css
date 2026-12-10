@@ -189,12 +189,18 @@
   flex: 1;
 }
 
-/* Image editor: the box's size in the photo's own pixels. */
+/* Image editor: the box's size in the photo's own pixels, then Straighten, on one line. */
+.crop-dialog__row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 10px;
+}
+
 .crop-dialog__size {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
 }
 
 .crop-dialog__px {
@@ -232,10 +238,11 @@
 
 /* Image editor: the Level line button and the Straighten slider (or the line tool's hint). */
 .crop-dialog__straighten {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
+  min-width: 0;
 }
 
 .crop-dialog__straighten .crop-dialog__shape {
@@ -269,6 +276,12 @@
 
 .crop-dialog__level line {
   stroke: #fff;
-  stroke-width: 2;
+  stroke-width: 1.5;
   stroke-dasharray: 6 4;
+}
+
+.crop-dialog__level line.is-under {
+  stroke: rgb(0 0 0 / 0.7);
+  stroke-width: 3.5;
+  stroke-dasharray: none;
 }
