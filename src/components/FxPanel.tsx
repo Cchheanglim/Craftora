@@ -102,7 +102,7 @@ export function FxPanel({
 }) {
   const [frame, setFrame] = useState<string>();
   /** The Image editor's Effects tab: which presets show (Simple, Fx, B&W). */
-  const [presetTab, setPresetTab] = useState<PresetTab | "light">("simple");
+  const [presetTab, setPresetTab] = useState<PresetTab | "light" | "blur">("simple");
   // Light & texture tiles: each effect on a tile-sized photo (its own SVG filter, as layerFx.ts sizes one).
   const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, lightPicture) })), []);
   // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.
@@ -447,19 +447,19 @@ export function FxPanel({
         <>
           <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />
           <div className="segmented fx-panel__presets" role="group" aria-label="Kind of effect">
-            {[...PRESET_TABS, { id: "light" as const, label: "Light" }].map((t) => (
+            {[...PRESET_TABS, { id: "light" as const, label: "Light" }, { id: "blur" as const, label: "Blur" }].map((t) => (
               <button key={t.id} type="button" aria-pressed={t.id === presetTab} onClick={() => setPresetTab(t.id)}>
                 {t.label}
               </button>
             ))}
           </div>
           {searchBox}
-          {presetTab === "light" ? (
-            // Light & texture: they stack on the picked photo (the list above the tiles), each one changeable later.
+          {presetTab === "light" || presetTab === "blur" ? (
+            // Light & texture and blurs: they stack on the picked photo (the list above the tiles), each one changeable later.
             <div className="fx__grid">
               <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: lightTiles.map((t) => t.filter?.markup ?? "").join("") }} />
               {lightTiles
-                .filter((t) => matches(t.label, t.kind))
+                .filter((t) => t.group === presetTab && matches(t.label, t.kind))
                 .map((t) => (
                   <button key={t.kind} type="button" className="fx-tile is-filter" disabled={!onAddFx} onClick={() => onAddFx?.(t.kind)}>
                     <span className="fx-tile__stage">

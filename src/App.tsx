@@ -175,7 +175,8 @@ import { ImageOptions } from "./components/ImageOptions";
 import { NewImageDialog } from "./components/NewImageDialog";
 import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
 import { LayerFxStack } from "./components/LayerFxStack";
-import { LAYER_FX, isLight, newLayerFx, type LayerFxKind } from "./project/layerFx";
+import { FxWindow } from "./components/FxWindow";
+import { FX_GROUPS, LAYER_FX, hasPoint, newLayerFx, type LayerFxKind } from "./project/layerFx";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -2741,7 +2742,18 @@ export default function App() {
     setShownFx(fx.id);
     pickTab("effects");
   };
-  const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && isLight(f.kind) && !f.off);
+  // Filter > Light and texture > …: the new effect in a small window (FxWindow), one undo step for all of it.
+  const [fxWindow, setFxWindow] = useState<{ clipId: string; fxId: string } | null>(null);
+  const openFxWindow = (kind: LayerFxKind) => {
+    if (!fxLayer) return;
+    const fx = newLayerFx(kind, crypto.randomUUID());
+    api.checkpoint();
+    api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx: [...(fxLayer.fx ?? []), fx] } });
+    setFxWindow({ clipId: fxLayer.id, fxId: fx.id });
+    setShownFx(fx.id);
+  };
+  const windowFx = fxWindow && project.clips.find((c) => c.id === fxWindow.clipId)?.fx?.find((f) => f.id === fxWindow.fxId);
+  const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
   /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
   const resizeImage = (width: number, height: number) => {
@@ -3361,7 +3373,13 @@ export default function App() {
   const preview = (
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
-      light={fxLayer && openLight && rightTab === "effects" ? { clipId: fxLayer.id, fxId: openLight.id } : undefined}
+      light={
+        fxWindow && windowFx && hasPoint(windowFx.kind)
+          ? { ...fxWindow, joined: true }
+          : fxLayer && openLight && rightTab === "effects"
+            ? { clipId: fxLayer.id, fxId: openLight.id }
+            : undefined
+      }
       silent={voiceSilent}
       painting={painting}
       picking={picking ? { clipId: picking.clipId, onPicked: (color) => endPick(color), onCancel: (unreadable) => endPick(undefined, unreadable) } : undefined}
@@ -3712,7 +3730,12 @@ export default function App() {
             ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect) => ({ ...menuItem(`effect-${effect.id}`, effect.label), checked: selected?.effect === effect.id })),
             menuItem("noeffect", "Remove the effect"),
             "sep",
-            { id: "lightfx", label: "Light and texture", run: () => {}, items: LAYER_FX.map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => addLayerFx(l.kind) })) },
+            ...FX_GROUPS.map((g) => ({
+              id: `fx-${g.id}`,
+              label: g.label,
+              run: () => {},
+              items: LAYER_FX.filter((l) => l.group === g.id).map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => openFxWindow(l.kind) })),
+            })),
           ],
         },
         {
@@ -4516,6 +4539,21 @@ export default function App() {
           return <ContextMenu x={itemMenu.x} y={itemMenu.y} label="Clip" items={items} onClose={() => setItemMenu(null)} />;
         })()}
       {closeDialog}
+      {fxWindow && windowFx && (
+        <FxWindow
+          key={fxWindow.fxId}
+          fx={windowFx}
+          onChange={(patch) => {
+            const clip = projectRef.current.clips.find((c) => c.id === fxWindow.clipId);
+            if (clip?.fx) api.editLive({ type: "updateClip", clipId: clip.id, patch: { fx: clip.fx.map((f) => (f.id === fxWindow.fxId ? { ...f, ...patch } : f)) } });
+          }}
+          onOk={() => setFxWindow(null)}
+          onCancel={() => {
+            api.undo();
+            setFxWindow(null);
+          }}
+        />
+      )}
       {sizing && project.image && (
         <PictureSizeDialog
           mode={sizing}

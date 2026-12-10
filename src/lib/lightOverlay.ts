@@ -22,6 +22,7 @@ function random(seed: number) {
 export function lightPicture(piece: LightPiece): string {
   const kept = made.get(piece);
   if (kept) return kept;
+  if (piece === "spot" || piece.startsWith("band:")) return keep(piece, sharpPart(piece));
   const [W, H] = piece === "rays" ? [1536, 1536] : piece === "streak" ? [SIDE, 16] : [SIDE, SIDE];
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [W, H];
@@ -74,7 +75,49 @@ export function lightPicture(piece: LightPiece): string {
     const rgb = GHOSTS[Number(piece.slice(6))]?.[2] ?? "255, 255, 255";
     glow(ctx, cx, [[0, `rgba(${rgb}, 0.05)`], [0.75, `rgba(${rgb}, 0.12)`], [0.9, `rgba(${rgb}, 0.2)`], [1, `rgba(${rgb}, 0)`]]);
   }
-  const url = canvas.toDataURL("image/webp", 0.92);
+  return keep(piece, canvas.toDataURL("image/webp", 0.92));
+}
+
+/** Pieces kept: the lights' few, and the bands a tilt-shift's angle and width made lately. */
+function keep(piece: LightPiece, url: string) {
   made.set(piece, url);
+  for (const old of made.keys()) {
+    if (made.size <= 48) break;
+    if (old.startsWith("band:") && old !== piece) made.delete(old);
+  }
   return url;
+}
+
+/**
+ * The part a blur leaves sharp, solid white where sharp and fading out (project/layerFx.ts `keepSharp`): a round spot
+ * (lens blur), or a band across at `angle` degrees, `width` of the piece's height wide plus its soft edges (tilt-shift).
+ */
+function sharpPart(piece: LightPiece): string {
+  const S = 512;
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [S, S];
+  const ctx = canvas.getContext("2d")!;
+  if (piece === "spot") {
+    const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, "#fff");
+    g.addColorStop(0.55, "#fff");
+    g.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+  } else {
+    const [, angle, width] = piece.split(":").map(Number);
+    const core = width * S;
+    const soft = Math.max(2, core * 0.8);
+    ctx.translate(S / 2, S / 2);
+    ctx.rotate((angle * Math.PI) / 180);
+    const g = ctx.createLinearGradient(0, -core / 2 - soft, 0, core / 2 + soft);
+    const edge = soft / (core + 2 * soft);
+    g.addColorStop(0, "rgba(255, 255, 255, 0)");
+    g.addColorStop(edge, "#fff");
+    g.addColorStop(1 - edge, "#fff");
+    g.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(-S, -core / 2 - soft, 2 * S, core + 2 * soft);
+  }
+  return canvas.toDataURL("image/webp", 0.92);
 }

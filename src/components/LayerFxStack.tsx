@@ -1,4 +1,4 @@
-import { LAYER_FX, LIGHT_COLOUR, isLight, type LayerFx } from "../project/layerFx";
+import { LAYER_FX, LIGHT_COLOUR, hasAngle, hasPoint, isLight, sizeLabel, type LayerFx } from "../project/layerFx";
 import { Icon } from "./Icon";
 import { ColorField, Slider } from "./Inspector";
 import "./LayerFxStack.css";
@@ -69,18 +69,30 @@ export function LayerFxStack({
   );
 }
 
+/** Lights' own colours, warm sunlight first. */
+const LIGHT_SWATCHES = [
+  { label: "Warm", value: LIGHT_COLOUR },
+  { label: "White", value: "#ffffff" },
+  { label: "Gold", value: "#ffd27a" },
+  { label: "Sunset", value: "#ff9a5a" },
+  { label: "Pink", value: "#ff8fc8" },
+  { label: "Cool blue", value: "#9fc8ff" },
+  { label: "Green", value: "#a8ffb0" },
+];
+
 /** One layer effect's settings: Amount and Size, and a light's colour (the stack's open row, and the Filter menu's window). */
 export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChange: (patch: Partial<LayerFx>, live?: boolean) => void; onCheckpoint: () => void }) {
   return (
     <>
       <Slider id={`fx-${fx.id}-amount`} label="Amount" min={0} max={1} step={0.01} value={fx.amount} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(amount) => onChange({ amount }, true)} />
-      <Slider id={`fx-${fx.id}-size`} label="Size" min={0} max={1} step={0.01} value={fx.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
-      {isLight(fx.kind) && (
-        <>
-          <ColorField label="Light colour" color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />
-          <p className="fx-stack__hint">Drag the light's dot on the picture to move it.</p>
-        </>
+      {sizeLabel(fx.kind) && (
+        <Slider id={`fx-${fx.id}-size`} label={sizeLabel(fx.kind)!} min={0} max={1} step={0.01} value={fx.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
       )}
+      {hasAngle(fx.kind) && (
+        <Slider id={`fx-${fx.id}-angle`} label="Angle" min={-180} max={180} step={1} value={fx.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle }, true)} />
+      )}
+      {isLight(fx.kind) && <ColorField label="Light colour" swatches={LIGHT_SWATCHES} color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
+      {hasPoint(fx.kind) && <p className="fx-stack__hint">{isLight(fx.kind) ? "Drag the light's dot on the picture to move it." : "Drag the dot on the picture to move the sharp part."}</p>}
     </>
   );
 }
