@@ -1,6 +1,6 @@
-import { LAYER_FX, isLight, type LayerFx } from "../project/layerFx";
+import { LAYER_FX, LIGHT_COLOUR, isLight, type LayerFx } from "../project/layerFx";
 import { Icon } from "./Icon";
-import { Slider } from "./Inspector";
+import { ColorField, Slider } from "./Inspector";
 import "./LayerFxStack.css";
 
 /**
@@ -58,9 +58,7 @@ export function LayerFxStack({
                 </div>
                 {open === f.id && (
                   <div className="fx-stack__settings">
-                    <Slider id={`fx-${f.id}-amount`} label="Amount" min={0} max={1} step={0.01} value={f.amount} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(amount) => set(f.id, { amount }, true)} />
-                    <Slider id={`fx-${f.id}-size`} label="Size" min={0} max={1} step={0.01} value={f.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => set(f.id, { size }, true)} />
-                    {isLight(f.kind) && <p className="fx-stack__hint">Drag the light's dot on the picture to move it.</p>}
+                    <FxSettings fx={f} onCheckpoint={onCheckpoint} onChange={(patch, live) => set(f.id, patch, live)} />
                   </div>
                 )}
               </li>
@@ -68,5 +66,21 @@ export function LayerFxStack({
           })}
       </ul>
     </fieldset>
+  );
+}
+
+/** One layer effect's settings: Amount and Size, and a light's colour (the stack's open row, and the Filter menu's window). */
+export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChange: (patch: Partial<LayerFx>, live?: boolean) => void; onCheckpoint: () => void }) {
+  return (
+    <>
+      <Slider id={`fx-${fx.id}-amount`} label="Amount" min={0} max={1} step={0.01} value={fx.amount} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(amount) => onChange({ amount }, true)} />
+      <Slider id={`fx-${fx.id}-size`} label="Size" min={0} max={1} step={0.01} value={fx.size} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
+      {isLight(fx.kind) && (
+        <>
+          <ColorField label="Light colour" color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />
+          <p className="fx-stack__hint">Drag the light's dot on the picture to move it.</p>
+        </>
+      )}
+    </>
   );
 }

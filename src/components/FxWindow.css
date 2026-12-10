@@ -1,0 +1,33 @@
+/* The Filter menu's effect window: small, at the top right of the work area, the picture left in view and in reach. */
+.fx-window {
+  position: fixed;
+  inset: 96px 360px auto auto;
+  z-index: 100001;
+  width: 280px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+
+.fx-window[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fx-window h2 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fx-window__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: 4px;
+}

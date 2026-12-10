@@ -16,7 +16,8 @@ function random(seed: number) {
 /**
  * One piece of a light effect, light on see-through, drawn to fill its own box (project/layerFx.ts `lightPieces` places
  * and sizes it): a WebP data: URL, drawn once. Rays: thin beams all round from the middle, softened, with a glow there;
- * a flare: its warm light, its thin blue streak, and coloured rings for its ghosts.
+ * a flare: its light, its thin blue streak, and coloured rings for its ghosts. The rays and the light are white: the
+ * filter gives them the light's colour.
  */
 export function lightPicture(piece: LightPiece): string {
   const kept = made.get(piece);
@@ -44,8 +45,8 @@ export function lightPicture(piece: LightPiece): string {
       const reach = cx * (0.45 + rand() * 0.55);
       const g = b.createRadialGradient(cx, cy, 0, cx, cy, reach);
       const strength = 0.08 + rand() * 0.22;
-      g.addColorStop(0, `rgba(255, 244, 214, ${strength})`);
-      g.addColorStop(1, "rgba(255, 244, 214, 0)");
+      g.addColorStop(0, `rgba(255, 255, 255, ${strength})`);
+      g.addColorStop(1, "rgba(255, 255, 255, 0)");
       b.fillStyle = g;
       b.beginPath();
       b.moveTo(cx, cy);
@@ -57,9 +58,9 @@ export function lightPicture(piece: LightPiece): string {
     ctx.drawImage(beams, 0, 0);
     ctx.filter = "none";
     ctx.globalCompositeOperation = "lighter";
-    glow(ctx, cx * 0.25, [[0, "rgba(255, 246, 225, 0.9)"], [0.3, "rgba(255, 230, 180, 0.35)"], [1, "rgba(255, 220, 160, 0)"]]);
+    glow(ctx, cx * 0.25, [[0, "rgba(255, 255, 255, 0.9)"], [0.3, "rgba(255, 255, 255, 0.35)"], [1, "rgba(255, 255, 255, 0)"]]);
   } else if (piece === "glow") {
-    glow(ctx, cx, [[0, "rgba(255, 250, 235, 1)"], [0.12, "rgba(255, 225, 170, 0.7)"], [0.4, "rgba(255, 160, 80, 0.18)"], [1, "rgba(255, 140, 60, 0)"]]);
+    glow(ctx, cx, [[0, "rgba(255, 255, 255, 1)"], [0.12, "rgba(255, 255, 255, 0.7)"], [0.4, "rgba(255, 235, 215, 0.18)"], [1, "rgba(255, 230, 205, 0)"]]);
   } else if (piece === "streak") {
     // A radial glow squashed into the wide, thin box.
     ctx.translate(cx, cy);

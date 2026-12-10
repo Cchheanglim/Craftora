@@ -26,9 +26,14 @@ export interface LayerFx {
   /** Rays and flare: where the light is, in shares of the layer (it may sit past its edges). */
   x?: number;
   y?: number;
+  /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent). */
+  colour?: string;
   /** Switched off (the eye in the stack). */
   off?: boolean;
 }
+
+/** Light's own colour: warm sunlight. */
+export const LIGHT_COLOUR = "#fff0d2";
 
 /** Where the light starts: rays from the top left, a flare's light up and to the right. */
 const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
@@ -61,6 +66,7 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         amount: round3(clamp(f.amount, 0, 1)),
         size: round3(clamp(f.size, 0, 1)),
         ...(light && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
+        ...(light && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
         ...(f.off && { off: true }),
       },
     ];
@@ -145,15 +151,18 @@ export function fxFilter(stack: LayerFx[] | undefined, w: number, h: number, lig
         `<feComposite in="${out}a" in2="${out}b" operator="arithmetic" k2="0.5" k3="0.5" result="${out}n"/>` +
         grey(`${out}n`, 2.6, "overlay");
     } else {
-      // Each piece in its place, faded to the amount, laid on with Screen one after another.
+      // Each piece in its place, in the light's colour (the rays and the light itself; the streak and ghosts keep
+      // theirs), faded to the amount, laid on with Screen one after another.
       const pieces = lightPieces(f, w / h);
+      const hex = f.colour ?? LIGHT_COLOUR;
+      const [r, g, b] = [1, 3, 5].map((k) => round3(parseInt(hex.slice(k, k + 2), 16) / 255));
       markup = pieces
         .map((p, j) => {
           const into = j === 0 ? input : `${out}s${j - 1}`;
           const result = j === pieces.length - 1 ? out : `${out}s${j}`;
           return (
             `<feImage href="${light(p.piece)}" x="${round3(p.x * w)}" y="${round3(p.y * h)}" width="${round3(p.w * w)}" height="${round3(p.h * h)}" preserveAspectRatio="none" result="${out}i${j}"/>` +
-            `<feColorMatrix in="${out}i${j}" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 ${a} 0" result="${out}g${j}"/>` +
+            `<feColorMatrix in="${out}i${j}" values="${p.piece === "rays" || p.piece === "glow" ? `${r} 0 0 0 0 0 ${g} 0 0 0 0 0 ${b} 0 0` : "1 0 0 0 0 0 1 0 0 0 0 0 1 0 0"} 0 0 0 ${a} 0" result="${out}g${j}"/>` +
             `<feBlend in="${out}g${j}" in2="${into}" mode="screen" result="${result}"/>`
           );
         })

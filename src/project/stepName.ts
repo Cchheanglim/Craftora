@@ -26,6 +26,7 @@ const FIELD_NAMES: [string, string][] = [
   ["maskDensity", "Mask density"],
   ["maskFeather", "Mask feather"],
   ["name", "Rename layer"],
+  ["fx", "Layer effect"],
 ];
 
 /** The History panel's name for the step `edit` makes. */
