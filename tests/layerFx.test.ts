@@ -50,3 +50,30 @@ test("a flare's pieces: its light where it is, the ghosts on the line through th
   expect(ghost[0]).toBeCloseTo(0.25 + (0.5 - 0.25) * 1.2, 9);
   expect(ghost[1]).toBeCloseTo(0.25 + (0.5 - 0.25) * 1.2, 9);
 });
+
+test("blurs: sized to the layer, motion along its angle, tilt-shift and lens keep a sharp part", () => {
+  const pieces: string[] = [];
+  const light = (p: string) => (pieces.push(p), "data:image/webp;base64,AAAA");
+  // Gaussian: 3% of the width at full Amount.
+  const g = fxFilter([{ ...newLayerFx("blur", "b"), amount: 1 }], 1000, 500, light)!;
+  expect(g.markup).toContain('stdDeviation="30"');
+  // Motion: 25 copies along 12% of the width, at the angle (90 degrees: straight down).
+  const m = fxFilter([{ ...newLayerFx("motion", "m"), amount: 1, angle: 90 }], 1000, 500, light)!;
+  expect(m.markup.match(/<feOffset /g)).toHaveLength(25);
+  expect(m.markup).toContain('dx="0" dy="-60"');
+  // Tilt-shift: its band piece at the angle, centred on the dot.
+  fxFilter([{ ...newLayerFx("tiltshift", "t"), angle: 15.4 }], 1000, 500, light);
+  expect(pieces.at(-1)).toMatch(/^band:15:0\.0\d+$/);
+  // Lens: bokeh from 19 spots, and the round focus only with an In focus size.
+  const lens = fxFilter([newLayerFx("lens", "l")], 1000, 500, light)!;
+  expect(lens.markup.match(/<feOffset /g)).toHaveLength(19);
+  expect(pieces.at(-1)).toBe("spot");
+  pieces.length = 0;
+  fxFilter([{ ...newLayerFx("lens", "l"), size: 0 }], 1000, 500, light);
+  expect(pieces).toEqual([]);
+  // Kept clean: an angle only where it means something, and in range.
+  expect(cleanFx([{ id: "m", kind: "motion", amount: 0.5, size: 0, angle: 400 }, { id: "g", kind: "blur", amount: 0.5, size: 0, angle: 30 }])).toEqual([
+    { id: "m", kind: "motion", amount: 0.5, size: 0, angle: 180 },
+    { id: "g", kind: "blur", amount: 0.5, size: 0 },
+  ]);
+});

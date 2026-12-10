@@ -7,11 +7,20 @@
  */
 
 export const LAYER_FX = [
-  { kind: "grain", label: "Film grain" },
-  { kind: "paper", label: "Paper" },
-  { kind: "canvas", label: "Canvas" },
-  { kind: "rays", label: "Light rays" },
-  { kind: "flare", label: "Lens flare" },
+  { kind: "grain", label: "Film grain", group: "light" },
+  { kind: "paper", label: "Paper", group: "light" },
+  { kind: "canvas", label: "Canvas", group: "light" },
+  { kind: "rays", label: "Light rays", group: "light" },
+  { kind: "flare", label: "Lens flare", group: "light" },
+  { kind: "blur", label: "Gaussian blur", group: "blur" },
+  { kind: "motion", label: "Motion blur", group: "blur" },
+  { kind: "tiltshift", label: "Tilt-shift", group: "blur" },
+  { kind: "lens", label: "Lens blur", group: "blur" },
+] as const;
+/** The Effects tab's and the Filter menu's groups of them. */
+export const FX_GROUPS = [
+  { id: "light", label: "Light and texture" },
+  { id: "blur", label: "Blur" },
 ] as const;
 export type LayerFxKind = (typeof LAYER_FX)[number]["kind"];
 
@@ -23,9 +32,12 @@ export interface LayerFx {
   amount: number;
   /** The grain or texture's size, or the light's, 0–1. */
   size: number;
-  /** Rays and flare: where the light is, in shares of the layer (it may sit past its edges). */
+  /** Rays, flare, tilt-shift and lens blur: where the light or the sharp part is, in shares of the layer (it may sit past
+   *  its edges). */
   x?: number;
   y?: number;
+  /** Motion blur and tilt-shift: the streaks' or the sharp band's direction, degrees clockwise from across. */
+  angle?: number;
   /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent). */
   colour?: string;
   /** Switched off (the eye in the stack). */
@@ -42,11 +54,20 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   canvas: { amount: 0.5, size: 0.5 },
   rays: { amount: 0.7, size: 0.6, x: 0.2, y: 0 },
   flare: { amount: 0.8, size: 0.5, x: 0.75, y: 0.25 },
+  blur: { amount: 0.3, size: 0 },
+  motion: { amount: 0.4, size: 0, angle: 0 },
+  tiltshift: { amount: 0.5, size: 0.3, x: 0.5, y: 0.5, angle: 0 },
+  lens: { amount: 0.4, size: 0.3, x: 0.5, y: 0.5 },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
 
 export const isLight = (kind: LayerFxKind) => kind === "rays" || kind === "flare";
+/** Has a dot on the picture (`x`, `y`). */
+export const hasPoint = (kind: LayerFxKind) => isLight(kind) || kind === "tiltshift" || kind === "lens";
+export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
+/** What its Size slider is called; none: it has no Size. */
+export const sizeLabel = (kind: LayerFxKind) => (kind === "blur" || kind === "motion" ? undefined : kind === "tiltshift" ? "Band" : kind === "lens" ? "Focus" : "Size");
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -59,13 +80,15 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
     if (!f || typeof f.id !== "string" || seen.has(f.id) || !LAYER_FX.some((l) => l.kind === f.kind)) return [];
     seen.add(f.id);
     const light = isLight(f.kind);
+    const point = hasPoint(f.kind);
     return [
       {
         id: f.id,
         kind: f.kind,
         amount: round3(clamp(f.amount, 0, 1)),
         size: round3(clamp(f.size, 0, 1)),
-        ...(light && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
+        ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
+        ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
         ...(light && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
         ...(f.off && { off: true }),
       },
@@ -81,8 +104,11 @@ function hash(text: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** The pictures a light is made of (lib/lightOverlay.ts `lightPicture` draws each once, light on see-through). */
-export type LightPiece = "rays" | "glow" | "streak" | `ghost-${number}`;
+/**
+ * The pictures a light is made of (lib/lightOverlay.ts `lightPicture` draws each once, light on see-through), and the
+ * sharp parts' shapes: a round spot (lens blur) and a band at an angle, a share of the piece's height wide (tilt-shift).
+ */
+export type LightPiece = "rays" | "glow" | "streak" | `ghost-${number}` | "spot" | `band:${number}:${number}`;
 
 /** A flare's ghosts along the line from the light through the middle and past it: [how far, size, colour]. */
 export const GHOSTS: [number, number, string][] = [
@@ -111,6 +137,65 @@ export function lightPieces(f: LayerFx, aspect: number): { piece: LightPiece; x:
     box("streak", cx, cy, r * 7, r * 0.18),
     ...GHOSTS.map(([t, size], i) => box(`ghost-${i}`, cx + (mx - cx) * t * 2, cy + (my - cy) * t * 2, r * size * 3)),
   ];
+}
+
+/** A blurred copy made solid: unpremultiplied, so at the layer's edges it averages only what's there. */
+const solid = (from: string, result: string) => `<feColorMatrix in="${from}" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 1" result="${result}"/>`;
+
+/** `sharp` (the effect's input) kept where `piece` is, in the box `x`, `y`, `size` px square, over `blurred`. */
+const keepSharp = (sharp: string, blurred: string, out: string, href: string, x: number, y: number, size: number) =>
+  `<feImage href="${href}" x="${round3(x - size / 2)}" y="${round3(y - size / 2)}" width="${round3(size)}" height="${round3(size)}" preserveAspectRatio="none" result="${out}m"/>` +
+  `<feComposite in="${sharp}" in2="${out}m" operator="in" result="${out}k"/>` +
+  `<feComposite in="${out}k" in2="${blurred}" operator="over" result="${out}"/>`;
+
+/**
+ * A blur's markup from `input` to `out` on a `w` × `h` drawing, every length a share of the layer so it looks the same
+ * at any size. Motion: copies along the streak, averaged one by one, softened so the steps don't show. Tilt-shift: a
+ * sharp band (a piece drawn at the angle) over a blurred copy. Lens: a soft blur with its bright spots spread into
+ * discs (the brightest kept, Lighten) and laid on with Screen, and a round part in focus.
+ */
+function blurMarkup(f: LayerFx, input: string, out: string, w: number, h: number, light: (piece: LightPiece) => string): string {
+  const [cx, cy] = [(f.x ?? 0.5) * w, (f.y ?? 0.5) * h];
+  const diagonal = Math.hypot(w, h);
+  const gaussian = (sd: number, result: string) => `<feGaussianBlur in="${input}" stdDeviation="${round3(sd)}" result="${result}0"/>` + solid(`${result}0`, result);
+  if (f.kind === "blur") return gaussian(f.amount * 0.03 * w, out);
+  if (f.kind === "motion") {
+    const length = f.amount * 0.12 * w;
+    const t = ((f.angle ?? 0) * Math.PI) / 180;
+    const K = 24;
+    let m = "";
+    for (let i = 0; i <= K; i++) {
+      const s = (i / K - 0.5) * length;
+      m += `<feOffset in="${input}" dx="${round3(s * Math.cos(t))}" dy="${round3(s * Math.sin(t))}" result="${out}o${i}"/>`;
+      if (i > 0) m += `<feComposite in="${i === 1 ? `${out}o0` : `${out}a${i - 1}`}" in2="${out}o${i}" operator="arithmetic" k2="${round3(i / (i + 1))}" k3="${round3(1 / (i + 1))}" result="${out}a${i}"/>`;
+    }
+    return m + `<feGaussianBlur in="${out}a${K}" stdDeviation="${round3(length / K)}" result="${out}b0"/>` + solid(`${out}b0`, out);
+  }
+  if (f.kind === "tiltshift") {
+    const side = 2.5 * diagonal;
+    const band = Math.round(((0.04 + 0.5 * f.size) * h * 200) / side) / 200;
+    return gaussian(f.amount * 0.025 * w, `${out}b`) + keepSharp(input, `${out}b`, out, light(`band:${Math.round(f.angle ?? 0)}:${band}`), cx, cy, side);
+  }
+  // Lens: bokeh from the brightest parts only (by their brightness, in their own colour), spread over a disc of radius r
+  // (the middle, 6 at r/2, 12 at r).
+  const r = f.amount * 0.04 * w;
+  const luma = "0.2126 0.7152 0.0722 0 0";
+  const bright = (c: string) => `<feFunc${c} type="table" tableValues="0 0 0 0 0 0 0 0.2 1"/>`;
+  let m =
+    gaussian(r / 2, `${out}b`) +
+    `<feColorMatrix in="${input}" values="${luma} ${luma} ${luma} 0 0 0 1 0" result="${out}y"/>` +
+    `<feComponentTransfer in="${out}y" result="${out}t">${bright("R")}${bright("G")}${bright("B")}</feComponentTransfer>` +
+    `<feComposite in="${input}" in2="${out}t" operator="arithmetic" k1="1" result="${out}h"/>`;
+  const spots = [[0, 0], ...Array.from({ length: 6 }, (_, i) => [0.5, (i / 6) * Math.PI * 2]), ...Array.from({ length: 12 }, (_, i) => [1, (i / 12) * Math.PI * 2 + 0.26])];
+  spots.forEach(([d, t], i) => {
+    m += `<feOffset in="${out}h" dx="${round3(d * r * Math.cos(t))}" dy="${round3(d * r * Math.sin(t))}" result="${out}o${i}"/>`;
+    if (i > 0) m += `<feBlend in="${out}o${i}" in2="${i === 1 ? `${out}o0` : `${out}d${i - 1}`}" mode="lighten" result="${out}d${i}"/>`;
+  });
+  m +=
+    `<feGaussianBlur in="${out}d${spots.length - 1}" stdDeviation="${round3(r / 8)}" result="${out}e"/>` +
+    `<feColorMatrix in="${out}e" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.8 0" result="${out}f"/>` +
+    `<feBlend in="${out}f" in2="${out}b" mode="screen" result="${f.size > 0 ? `${out}l` : out}"/>`;
+  return f.size > 0 ? m + keepSharp(input, `${out}l`, out, light("spot"), cx, cy, 2 * f.size * 0.6 * diagonal) : m;
 }
 
 /**
@@ -150,6 +235,8 @@ export function fxFilter(stack: LayerFx[] | undefined, w: number, h: number, lig
         `<feTurbulence type="fractalNoise" baseFrequency="${freq.toFixed(5)} ${(freq * 0.08).toFixed(5)}" numOctaves="2" seed="13" result="${out}b"/>` +
         `<feComposite in="${out}a" in2="${out}b" operator="arithmetic" k2="0.5" k3="0.5" result="${out}n"/>` +
         grey(`${out}n`, 2.6, "overlay");
+    } else if (!isLight(f.kind)) {
+      markup = blurMarkup(f, input, out, w, h, light);
     } else {
       // Each piece in its place, in the light's colour (the rays and the light itself; the streak and ghosts keep
       // theirs), faded to the amount, laid on with Screen one after another.

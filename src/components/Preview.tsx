@@ -2169,7 +2169,7 @@ function LightDot({ x, y, rotate, onStart, onMove, onEnd }: { x: number; y: numb
         className="preview__light-dot"
         style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
         role="slider"
-        aria-label="Where the light is"
+        aria-label="Where it's centred"
         aria-valuetext={`${Math.round(x * 100)}% across, ${Math.round(y * 100)}% down`}
         onPointerDown={(e) => {
           if (e.button !== 0) return;

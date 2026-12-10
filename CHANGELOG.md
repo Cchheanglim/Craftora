@@ -62,8 +62,13 @@
 - **Light and texture effects, stacked on a photo**: Film grain, Paper, Canvas, Light rays and Lens flare, from the
   Image editor's Effects tab (Light) or Filter > Light and texture. Each one goes into the photo's own list of effects,
   where it can be changed any time (Amount, Size), switched off with its eye, moved up or down, or deleted; the photo
-  itself never changes. Light rays and a lens flare come from a light you drag around on the picture. The saved picture
-  matches the screen.
+  itself never changes. Light rays and a lens flare come from a light you drag around on the picture, in warm sunlight
+  or a colour you pick. From the Filter menu each one opens in a small window beside the picture (OK keeps it, Cancel
+  takes it away). The saved picture matches the screen.
+- **Blurs, stacked the same way**: Gaussian blur, Motion blur (with its angle), Tilt-shift (a sharp band you move on the
+  picture and turn with Angle, everything above and below blurred, like a miniature) and Lens blur (a soft background
+  where the brightest spots bloom into discs, with a round part kept in focus where you put it). In the Effects tab
+  (Blur) and Filter > Blur.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and

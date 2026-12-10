@@ -176,7 +176,7 @@ import { NewImageDialog } from "./components/NewImageDialog";
 import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
 import { LayerFxStack } from "./components/LayerFxStack";
 import { FxWindow } from "./components/FxWindow";
-import { LAYER_FX, isLight, newLayerFx, type LayerFxKind } from "./project/layerFx";
+import { FX_GROUPS, LAYER_FX, hasPoint, newLayerFx, type LayerFxKind } from "./project/layerFx";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -2753,7 +2753,7 @@ export default function App() {
     setShownFx(fx.id);
   };
   const windowFx = fxWindow && project.clips.find((c) => c.id === fxWindow.clipId)?.fx?.find((f) => f.id === fxWindow.fxId);
-  const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && isLight(f.kind) && !f.off);
+  const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
   /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
   const resizeImage = (width: number, height: number) => {
@@ -3374,7 +3374,7 @@ export default function App() {
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
       light={
-        fxWindow && windowFx && isLight(windowFx.kind)
+        fxWindow && windowFx && hasPoint(windowFx.kind)
           ? { ...fxWindow, joined: true }
           : fxLayer && openLight && rightTab === "effects"
             ? { clipId: fxLayer.id, fxId: openLight.id }
@@ -3730,7 +3730,12 @@ export default function App() {
             ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect) => ({ ...menuItem(`effect-${effect.id}`, effect.label), checked: selected?.effect === effect.id })),
             menuItem("noeffect", "Remove the effect"),
             "sep",
-            { id: "lightfx", label: "Light and texture", run: () => {}, items: LAYER_FX.map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => openFxWindow(l.kind) })) },
+            ...FX_GROUPS.map((g) => ({
+              id: `fx-${g.id}`,
+              label: g.label,
+              run: () => {},
+              items: LAYER_FX.filter((l) => l.group === g.id).map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => openFxWindow(l.kind) })),
+            })),
           ],
         },
         {
