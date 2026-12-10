@@ -986,8 +986,8 @@ const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts 
 /** The Image editor's Adjust sliders by kind. */
 const ADJUST_GROUPS: [string, (typeof ADJUSTMENTS)[number]["id"][]][] = [
   ["Light", ["brightness", "contrast", "exposure", "highlights", "shadows", "whites", "blacks"]],
-  ["Colour", ["saturation", "warmth", "tint", "hue"]],
-  ["Detail", ["posterize", "sharpen"]],
+  ["Colour", ["saturation", "vibrance", "warmth", "tint", "hue"]],
+  ["Detail", ["clarity", "posterize", "sharpen"]],
 ];
 
 /** Image editor: a fold-away group of settings with its name as the heading (Photoshop's Properties sections). */

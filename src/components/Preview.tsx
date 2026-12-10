@@ -12,7 +12,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, lookSteps, duotoneMatrix, keyLine, stepDefs, tintMatrix, warmthMatrix } from "../project/effects";
+import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, lookSteps, duotoneMatrix, keyLine, stepDefs, tintMatrix, warmthMatrix } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -784,7 +784,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       }
       return;
     }
-    const free = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
+    // The Image editor lets a layer sit past the picture's edges or outgrow it (as a move does); a video stays inside.
+    const free = (total: number, used: number, offset: number, old: number) => (still ? share(offset, total - used, old) : total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
     if (g.isText && (g.mode === "e" || g.mode === "w")) {
       // A text box's side: its width (the lines wrap to it again), the other side and its top staying where they are.
       const clip = saved.clips.find((c) => c.id === g.clipId);
@@ -805,7 +806,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       const height = clamp(box.height + (has("n") ? -dy : has("s") ? dy : 0), width * MIN_ASPECT, width * MAX_ASPECT);
       const left = has("w") ? left0 + box.width - width : left0;
       const top = has("n") ? top0 + box.height - height : top0;
-      change({ size: width / stage.width, aspect: height / width, x: free(stage.width, width, left), y: free(stage.height, height, top) });
+      change({ size: width / stage.width, aspect: height / width, x: free(stage.width, width, left, g.x), y: free(stage.height, height, top, g.y) });
       return;
     }
     if (g.mode.length === 1) {
@@ -833,7 +834,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const height = box.height * ratio;
     const left = fromLeft ? left0 + box.width - width : left0;
     const top = fromTop ? top0 + box.height - height : top0;
-    change({ size, x: free(stage.width, width, left), y: free(stage.height, height, top), ...(g.isText && g.wrap && { wrap: g.wrap * ratio }) });
+    change({ size, x: free(stage.width, width, left, g.x), y: free(stage.height, height, top, g.y), ...(g.isText && g.wrap && { wrap: g.wrap * ratio }) });
   };
 
   /**
@@ -2055,6 +2056,8 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       <div style={clipped ? { position: "absolute", inset: 0, filter: styled(clip), ...clipMaskStyle(clipped.id) } : { display: "contents" }}>
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
       <div style={mask?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...mask } : { display: "contents" }}>
+      {/* Clarity's filters, sized to this layer on screen (effects.ts `clarityDefs`). */}
+      {fx?.filter?.includes("clarity-") && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: clarityDefs(fx.filter) }} />}
       <div className="preview__crop" style={turned}>
         <div
           className="preview__clip-fx"

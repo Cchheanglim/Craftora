@@ -54,6 +54,13 @@
   photo grows just enough that no empty corners show, as phone editors do, and it stays changeable: open Crop again
   and the angle is still there, with the photo's own pixels kept. Painting and masks follow the turned photo, and the
   saved picture matches the screen.
+- **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
+  (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
+  size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
+  every layer keeps its size and place; the new room shows the background colour you pick, or see-through. Each is
+  one undo step, and guides move with the picture. A photo may now be bigger than the picture (part of it hangs past the
+  edges), and dragging a corner of a layer that sits past the edges no longer pulls it back inside. More sizes to start
+  from: YouTube banner, Facebook cover, X header, Pinterest pin, A5 flyer, US Letter and business card.
 - **Ctrl+N and Ctrl+O in the Image editor**: Ctrl+N opens the New image window, Ctrl+O opens a photo as a new picture.
 - **Effect tiles show your picture**: Blur, Mirror, Cinema bars, Vignette and the other effect tiles now preview on the
   picked photo (or the video frame under the playhead), like the filter tiles, instead of the Craftora cat.
