@@ -89,6 +89,14 @@
   the patch doesn't show. A small cross shows where it's copying from. Aligned keeps the same distance between strokes,
   Sample all layers copies what the whole picture shows (onto an empty layer if you like), and each stroke is one undo
   step.
+- **A new Settings page**: tabs for General, Appearance, Files, Video editor, Image editor, Captions, Notifications,
+  Assistant, Privacy, Network and About, with a search box that finds any setting by a word in its name or what it
+  does. Each tab can go back to how Craftora comes with Reset to defaults (projects, media and files are never touched).
+  New in it: Windows notifications can be turned off, the welcome guide can be switched on again, and the Image
+  editor's rulers, guides, grid, snapping, smart guides and Auto-select can be set there too (the editor follows at
+  once). The brush, eraser and retouch tools now keep their size and other options between starts.
+- **Every keyboard shortcut in one place**: Settings > Shortcuts lists them all by where they work (everywhere, the
+  video editor, the Image editor's tools and commands), and the settings search finds them too ("rulers" shows Ctrl+R).
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting

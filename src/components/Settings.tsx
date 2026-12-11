@@ -12,6 +12,8 @@ import { captionsModel, preference, resetPreference, setCaptionsModel, setPrefer
 import { Select } from "./Select";
 import { useConfirm } from "./ConfirmDialog";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
+import { setWelcomeHidden, welcomeHidden } from "./WelcomeDialog";
+import { SHORTCUTS } from "../lib/shortcuts";
 import "./Settings.css";
 
 const COLOURS: [Colour, string][] = [
@@ -37,7 +39,7 @@ interface SettingsProps {
   updates: Updates;
 }
 
-type Category = "general" | "look" | "files" | "editor" | "captions" | "notifications" | "assistant" | "privacy" | "network" | "about";
+type Category = "general" | "look" | "files" | "editor" | "image" | "captions" | "notifications" | "assistant" | "privacy" | "network" | "shortcuts" | "about";
 
 /** The tabs, in order; `intro` heads the category. */
 const CATEGORIES: { id: Category; label: string; intro: string }[] = [
@@ -45,11 +47,13 @@ const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "look", label: "Appearance", intro: "Colours and the see-through glass look." },
   { id: "files", label: "Files", intro: "Where exports and downloads are saved, and how many run at once." },
   { id: "editor", label: "Video editor", intro: "Importing files and the editor's GIFs and Sound FX tabs." },
+  { id: "image", label: "Image editor", intro: "What the Image editor shows over the picture and how layers move. The View menu changes the same choices." },
   { id: "captions", label: "Captions", intro: "How captions are made from the sound." },
   { id: "notifications", label: "Notifications", intro: "What Craftora tells you when something finishes." },
   { id: "assistant", label: "Assistant", intro: "The AIs the assistant can use. Switch one off to leave it out of the assistant's list; its key stays saved." },
   { id: "privacy", label: "Privacy", intro: "Hidden items, blocking ads and trackers, and the websites you're signed in to." },
   { id: "network", label: "Network", intro: "A proxy for every connection Craftora makes." },
+  { id: "shortcuts", label: "Shortcuts", intro: "Every keyboard shortcut, by where it works. Shortcuts don't act while you type in a box." },
   { id: "about", label: "About", intro: "This copy of Craftora, its updates and its licences." },
 ];
 
@@ -126,6 +130,13 @@ function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Prefer
 // its Move bar Auto-select.
 const PREFERENCES: [Category, Preference, string, string, [string, string]][] = [
   ["notifications", "finishSound", "Sound when a download or export finishes", "Plays whether Craftora is in front or not.", ["On", "Off"]],
+  ["notifications", "notifyWindows", "Windows notifications", "When a download or export finishes or fails while you're in another program. Click one to open Downloads or Exports.", ["On", "Off"]],
+  ["image", "imageRulers", "Rulers", "Picture pixels along the top and left of the work area (View > Rulers, Ctrl+R).", ["Show", "Hide"]],
+  ["image", "imageGuides", "Guides", "The lines you drag out of the rulers (View > Guides, Ctrl+;).", ["Show", "Hide"]],
+  ["image", "imageGrid", "Grid", "A line every 100 px, fainter ones every 25 px (View > Grid, Ctrl+').", ["Show", "Hide"]],
+  ["image", "imageSnap", "Snap", "A dragged layer snaps to the picture's edges and middle, the guides and the grid (View > Snap, Ctrl+Shift+;).", ["On", "Off"]],
+  ["image", "imageSmartGuides", "Smart guides", "A dragged layer lines up with the other layers, a line showing where (View > Smart guides).", ["On", "Off"]],
+  ["image", "imageAutoSelect", "Move tool picks the layer you click", "Off: a click anywhere moves the layer picked in Layers (the Move bar's Auto-select).", ["On", "Off"]],
   ["editor", "importToTimeline", "Files imported from this PC", "Just import: they wait under In this project. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
   ["captions", "captionsOnGpu", "Make captions with", "Graphics card: much faster. A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],
   ["editor", "showCat", "The cat in the GIFs tab", "Off: no cat and no speech bubble; an empty GIFs tab just says so.", ["Show", "Hide"]],
@@ -150,6 +161,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
   const { ask, dialog } = useConfirm();
 
   const items: Item[] = [
+    {
+      category: "general",
+      label: "Welcome guide",
+      hint: "The short guide that opens with Craftora: importing files, pasting a link, what's where.",
+      words: "start startup tips intro",
+      show: () => <WelcomeRow />,
+      reset: () => setWelcomeHidden(false),
+    },
     {
       category: "general",
       label: "Check for updates",
@@ -260,6 +279,12 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
         ] satisfies Item[]
       : []),
     ...(links ? [{ category: "privacy", label: "Websites", hint: "The websites you're signed in to.", words: "links sign in signed cookies login logins sites", show: () => <Links links={links} /> } satisfies Item] : []),
+    {
+      category: "shortcuts",
+      label: "Keyboard shortcuts",
+      words: `keys keyboard ${SHORTCUTS.map((k) => `${k.label} ${k.keys.join(" ")}`).join(" ")}`,
+      show: () => <ShortcutList query={query} />,
+    },
     {
       category: "about",
       label: "Licences and privacy",
@@ -422,6 +447,64 @@ function CaptionsModelRow() {
         {message && <p className="set-row__hint">{message}</p>}
       </div>
       {dialog}
+    </Row>
+  );
+}
+
+/** The shortcuts by where they work; while searching, only those with every word typed. */
+function ShortcutList({ query }: { query: string }) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = SHORTCUTS.filter((k) => {
+    const text = `${k.group} ${k.label} ${k.when ?? ""} ${k.keys.join(" ")}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  // While searching for a word in another setting's name, the whole list matched only through its own words.
+  const list = shown.length ? shown : SHORTCUTS;
+  return (
+    <div className="set-keys">
+      {[...new Set(list.map((k) => k.group))].map((group) => (
+        <section key={group}>
+          <h3>{group}</h3>
+          {list
+            .filter((k) => k.group === group)
+            .map((k) => (
+              <div key={k.label + k.keys.join()} className="set-keys__row">
+                <span>
+                  {k.label}
+                  {k.when && <span className="set-keys__when"> ({k.when})</span>}
+                </span>
+                <span className="set-keys__keys">
+                  {k.keys.map((key, i) => (
+                    <Fragment key={key}>
+                      {i > 0 && " or "}
+                      <kbd>{key}</kbd>
+                    </Fragment>
+                  ))}
+                </span>
+              </div>
+            ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function WelcomeRow() {
+  const [shown, setShown] = useState(() => !welcomeHidden());
+  return (
+    <Row label="Welcome guide" hint="The short guide that opens with Craftora: importing files, pasting a link, what's where.">
+      <Choice
+        label="Welcome guide"
+        options={[
+          [true, "Show"],
+          [false, "Don't show"],
+        ]}
+        value={shown}
+        onChange={(on) => {
+          setWelcomeHidden(!on);
+          setShown(on);
+        }}
+      />
     </Row>
   );
 }

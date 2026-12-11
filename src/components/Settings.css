@@ -122,3 +122,37 @@
   display: flex;
   gap: 4px;
 }
+
+/* Shortcuts: two columns of groups, each a list of name and keys. */
+.set-keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 8px 40px;
+}
+
+.set-keys h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.set-keys__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 30px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.set-keys__when {
+  color: var(--text-3);
+}
+
+.set-keys__keys {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
