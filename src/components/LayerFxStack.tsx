@@ -80,7 +80,7 @@ const LIGHT_SWATCHES = [
   { label: "Green", value: "#a8ffb0" },
 ];
 
-/** One layer effect's settings: Amount and Size, and a light's colour (the stack's open row, and the Filter menu's window). */
+/** One layer effect's settings: Amount and Size, a light's colour, Sketch's Colour (the stack's open row, and the Filter menu's window). */
 export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChange: (patch: Partial<LayerFx>, live?: boolean) => void; onCheckpoint: () => void }) {
   return (
     <>
@@ -90,6 +90,9 @@ export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChan
       )}
       {hasAngle(fx.kind) && (
         <Slider id={`fx-${fx.id}-angle`} label="Angle" min={-180} max={180} step={1} value={fx.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle }, true)} />
+      )}
+      {fx.kind === "sketch" && (
+        <Slider id={`fx-${fx.id}-tint`} label="Colour" min={0} max={1} step={0.01} value={fx.tint ?? 0} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(tint) => onChange({ tint }, true)} />
       )}
       {isLight(fx.kind) && <ColorField label="Light colour" swatches={LIGHT_SWATCHES} color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
       {hasPoint(fx.kind) && <p className="fx-stack__hint">{isLight(fx.kind) ? "Drag the light's dot on the picture to move it." : isDrawn(fx.kind) ? "Drag the dot on the picture to move its middle." : "Drag the dot on the picture to move the sharp part."}</p>}
