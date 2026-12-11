@@ -3,7 +3,8 @@
  * over its pixels in order after its Adjust, each one changeable, switched off or taken away later (photo editors' smart
  * filters). Drawn as one SVG filter sized to the layer, so the screen and the saved picture match: noise (grain, paper,
  * canvas) by feTurbulence, light (rays, flare) as pieces lib/lightOverlay.ts draws once (`LightPiece`), placed and
- * sized here and laid on with Screen, so moving a light or changing its size draws nothing new.
+ * sized here and laid on with Screen, so moving a light or changing its size draws nothing new. Radial and zoom blur turn
+ * or grow the picture, which an SVG filter can't: they're drawn on a canvas between the filter's parts (`fxRuns`).
  */
 
 export const LAYER_FX = [
@@ -16,6 +17,8 @@ export const LAYER_FX = [
   { kind: "motion", label: "Motion blur", group: "blur" },
   { kind: "tiltshift", label: "Tilt-shift", group: "blur" },
   { kind: "lens", label: "Lens blur", group: "blur" },
+  { kind: "radial", label: "Radial blur", group: "blur" },
+  { kind: "zoom", label: "Zoom blur", group: "blur" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -32,7 +35,7 @@ export interface LayerFx {
   amount: number;
   /** The grain or texture's size, or the light's, 0–1. */
   size: number;
-  /** Rays, flare, tilt-shift and lens blur: where the light or the sharp part is, in shares of the layer (it may sit past
+  /** Rays, flare, tilt-shift, lens, radial and zoom blur: where the light, the sharp part or the middle is, in shares of the layer (it may sit past
    *  its edges). */
   x?: number;
   y?: number;
@@ -58,16 +61,20 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   motion: { amount: 0.4, size: 0, angle: 0 },
   tiltshift: { amount: 0.5, size: 0.3, x: 0.5, y: 0.5, angle: 0 },
   lens: { amount: 0.4, size: 0.3, x: 0.5, y: 0.5 },
+  radial: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
+  zoom: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
 
 export const isLight = (kind: LayerFxKind) => kind === "rays" || kind === "flare";
 /** Has a dot on the picture (`x`, `y`). */
-export const hasPoint = (kind: LayerFxKind) => isLight(kind) || kind === "tiltshift" || kind === "lens";
+export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isDrawn(kind) || kind === "tiltshift" || kind === "lens";
+/** Turns or grows the picture: drawn on a canvas (lib/compose.ts `drawnBlur`), not by the SVG filter. */
+export const isDrawn = (kind: LayerFxKind) => kind === "radial" || kind === "zoom";
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
 /** What its Size slider is called; none: it has no Size. */
-export const sizeLabel = (kind: LayerFxKind) => (kind === "blur" || kind === "motion" ? undefined : kind === "tiltshift" ? "Band" : kind === "lens" ? "Focus" : "Size");
+export const sizeLabel = (kind: LayerFxKind) => (kind === "blur" || kind === "motion" ? undefined : kind === "tiltshift" ? "Band" : kind === "lens" || isDrawn(kind) ? "Focus" : "Size");
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -95,6 +102,18 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
     ];
   });
   return out.length ? out : undefined;
+}
+
+/** What's on in the stack, in the order it's drawn: the SVG filter's runs, and each drawn effect on its own. */
+export function fxRuns(stack: LayerFx[] | undefined): LayerFx[][] {
+  const runs: LayerFx[][] = [];
+  for (const f of stack ?? []) {
+    if (f.off || f.amount <= 0) continue;
+    const last = runs[runs.length - 1];
+    if (last && !isDrawn(f.kind) && !isDrawn(last[0].kind)) last.push(f);
+    else runs.push([f]);
+  }
+  return runs;
 }
 
 /** A short stable name for a string (the filter's id). */
@@ -200,10 +219,10 @@ function blurMarkup(f: LayerFx, input: string, out: string, w: number, h: number
 
 /**
  * The stack's SVG filter for a `w` × `h` drawing of the layer (the preview's box, or the saved picture's pixels): its
- * id and markup, or none with nothing on. `light` gives a light piece's picture (a data: URL).
+ * id and markup, or none with nothing on. `light` gives a light piece's picture (a data: URL). Drawn effects are left out.
  */
 export function fxFilter(stack: LayerFx[] | undefined, w: number, h: number, light: (piece: LightPiece) => string): { id: string; markup: string } | undefined {
-  const on = (stack ?? []).filter((f) => !f.off && f.amount > 0);
+  const on = fxRuns(stack).flat().filter((f) => !isDrawn(f.kind));
   if (!on.length || w < 1 || h < 1) return undefined;
   const id = `lfx-${hash(JSON.stringify([on, Math.round(w * 10), Math.round(h * 10)]))}`;
   let input = "SourceGraphic";

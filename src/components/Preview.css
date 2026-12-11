@@ -176,6 +176,15 @@
   transform-origin: 50% 50%;
 }
 
+/* The Image editor's crop window drawn by the page (a radial or zoom blur): over the plain one, the same size. */
+.preview__drawn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .preview__loading {
   position: absolute;
   inset: 0;

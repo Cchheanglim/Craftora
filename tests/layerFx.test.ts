@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cleanFx, fxFilter, lightPieces, newLayerFx } from "../src/project/layerFx";
+import { cleanFx, fxFilter, fxRuns, lightPieces, newLayerFx } from "../src/project/layerFx";
 
 test("a stack is kept clean: known kinds, numbers in range, ids once, none when empty", () => {
   expect(cleanFx([])).toBeUndefined();
@@ -76,4 +76,15 @@ test("blurs: sized to the layer, motion along its angle, tilt-shift and lens kee
     { id: "m", kind: "motion", amount: 0.5, size: 0, angle: 180 },
     { id: "g", kind: "blur", amount: 0.5, size: 0 },
   ]);
+});
+
+test("radial and zoom blur are drawn between the SVG filter's runs, which leave them out", () => {
+  const light = () => "data:image/webp;base64,AAAA";
+  const [grain, radial, rays, zoom] = [newLayerFx("grain", "g"), newLayerFx("radial", "r"), newLayerFx("rays", "y"), newLayerFx("zoom", "z")];
+  expect(fxRuns([grain, { ...rays, off: true }, radial, rays, zoom]).map((r) => r.map((f) => f.id))).toEqual([["g"], ["r"], ["y"], ["z"]]);
+  expect(fxRuns([grain, rays, { ...zoom, amount: 0 }]).map((r) => r.map((f) => f.id))).toEqual([["g", "y"]]);
+  expect(fxFilter([radial, zoom], 100, 100, light)).toBeUndefined();
+  expect(fxFilter([grain, radial], 100, 100, light)!.markup).not.toContain("radial");
+  // A dot for the middle, and Focus.
+  expect(cleanFx([{ id: "r", kind: "radial", amount: 0.3, size: 0.2, x: 5, angle: 10 }])).toEqual([{ id: "r", kind: "radial", amount: 0.3, size: 0.2, x: 2, y: 0.5 }]);
 });

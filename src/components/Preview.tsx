@@ -4,7 +4,8 @@ import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter } from "../project/layerFx";
+import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
+import { filteredPicture, photo } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -1186,6 +1187,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 mask={still ? maskStyle(clip) : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
                 clipTo={clipTo(clip)}
+                drawnFrom={still && media.source.image && media.source.local ? media.source.url : undefined}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
                 handles={isSelected && !still ? handles(clip) : null}
@@ -1955,6 +1957,8 @@ interface PictureLayerProps {
   viewingMask?: boolean;
   /** The Image editor: clipped to its base (lib/clipMask.tsx): its mask's id and the base's pixels on a W × H picture. */
   clipTo?: { id: string; alpha?: ClipAlpha; W: number; H: number };
+  /** The Image editor: the photo's file on this PC, for an effect stack the page draws itself (`DrawnPicture`). */
+  drawnFrom?: string;
   onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
   handles: ReactNode;
@@ -1968,7 +1972,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, drawnFrom, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2011,6 +2015,10 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   // The Image editor's effect stack after the rest, sized to the crop window on screen (layerFx.ts; compose.ts the same).
   const [fw, fh] = sideways ? [boxWidth / aspect, boxWidth] : [boxWidth, boxWidth / aspect];
   const stack = useMemo(() => fxFilter(clip.fx, fw, fh, lightPicture), [clip.fx, fw, fh]);
+  // A radial or zoom blur in it: the page draws the crop window as the saved picture will be (the SVG part shows till then).
+  const drawn = Boolean(drawnFrom) && fxRuns(clip.fx).some((r) => isDrawn(r[0].kind));
+  const [drawnIn, setDrawnIn] = useState(false);
+  if (!drawn && drawnIn) setDrawnIn(false);
   const extra = [key, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
   const fx = key || stack ? { mirror: false, bars: 0, layers: [], ...own, filter: extra } : own;
   // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
@@ -2077,7 +2085,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
         <div
           className="preview__clip-fx"
           style={
-            fx || zoom !== 1 || turn !== 0 || scaleX !== 1 || transFilter
+            drawn && drawnIn
+              ? { visibility: "hidden" }
+              : fx || zoom !== 1 || turn !== 0 || scaleX !== 1 || transFilter
               ? {
                   filter: [fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
                   transform:
@@ -2110,6 +2120,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
           )}
           {children(onShape, video, onReady, onLoadedMetadata)}
         </div>
+        {drawn && <DrawnPicture clip={clip} path={drawnFrom!} width={boxWidth} height={boxWidth / aspect} onDrawn={setDrawnIn} />}
       </div>
       {/* A flash transition whitens the clip itself (the export fades its picture to white). */}
       {white > 0 && <span className="preview__fx-layer" style={{ background: "#fff", opacity: white }} aria-hidden="true" />}
@@ -2136,6 +2147,52 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       {handles}
     </div>
   );
+}
+
+/** Photos read for `DrawnPicture`, by path: the last few (a slider's drag draws again and again). */
+const drawnPhotos = new Map<string, Promise<HTMLImageElement>>();
+function drawnPhoto(path: string) {
+  let read = drawnPhotos.get(path);
+  if (!read) {
+    read = photo(path);
+    drawnPhotos.set(path, read);
+    read.catch(() => drawnPhotos.delete(path));
+    if (drawnPhotos.size > 4) drawnPhotos.delete(drawnPhotos.keys().next().value!);
+  }
+  return read;
+}
+
+/** What only places, blends or masks the box: changing it doesn't draw the crop window again. */
+const PLACE_ONLY = new Set(["x", "y", "angle", "opacity", "fillOpacity", "blend", "mask", "maskOff", "maskDensity", "maskFeather", "style", "clipped", "start"]);
+
+/**
+ * The Image editor: a photo whose effect stack turns or grows it (radial and zoom blur), its crop window drawn by
+ * compose.ts `filteredPicture` as the saved picture will be, at the screen's pixels, over the plain one.
+ */
+function DrawnPicture({ clip, path, width, height, onDrawn }: { clip: Clip; path: string; width: number; height: number; onDrawn: (shown: boolean) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const key = JSON.stringify(clip, (k, v) => (PLACE_ONLY.has(k) ? undefined : v));
+  const scale = Math.min(window.devicePixelRatio || 1, 2048 / Math.max(width, height, 1));
+  const [bw, bh] = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+  const latest = useRef(clip);
+  latest.current = clip;
+  useEffect(() => {
+    let stop = false;
+    drawnPhoto(path)
+      .then((img) => {
+        const c = canvas.current;
+        if (stop || !c) return;
+        const { inner } = filteredPicture(latest.current, img, bw, bh);
+        [c.width, c.height] = [inner.width, inner.height];
+        c.getContext("2d")!.drawImage(inner, 0, 0);
+        onDrawn(true);
+      })
+      .catch(() => {});
+    return () => {
+      stop = true;
+    };
+  }, [key, path, bw, bh, onDrawn]);
+  return <canvas ref={canvas} className="preview__drawn" aria-hidden="true" />;
 }
 
 /** The Image editor's light effect whose dot shows: on layer `clipId`, effect `fxId` (layerFx.ts). */
