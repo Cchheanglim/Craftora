@@ -58,7 +58,7 @@ export function PaintOptions(props: {
 }): JSX.Element {
   const { tool, settings, onChange } = props;
 
-  if (tool === "brush" || tool === "eraser") {
+  if (tool === "brush" || tool === "eraser" || tool === "heal") {
     const tip = settings[tool];
     const curPos = sizeToPos(tip.size);
     const patch = (next: Partial<BrushSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
@@ -90,6 +90,9 @@ export function PaintOptions(props: {
           display={pct(tip.hardness)}
           onChange={(v) => patch({ hardness: v / 100 })}
         />
+        {/* Spot healing always heals fully. */}
+        {tool !== "heal" && (
+          <>
         <PaintSlider
           id={`paint-opts-${tool}-opacity`}
           label="Opacity"
@@ -108,6 +111,8 @@ export function PaintOptions(props: {
           display={pct(tip.flow)}
           onChange={(v) => patch({ flow: v / 100 })}
         />
+          </>
+        )}
       </>
     );
   }

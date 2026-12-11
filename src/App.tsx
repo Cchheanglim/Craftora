@@ -140,7 +140,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, invert, multiply, photoToImage, type PaintColours, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, invert, multiply, photoToImage, strokes, type PaintColours, type PaintTool } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -264,6 +264,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
   { id: "eraser", label: "Eraser", icon: "eraser", hint: "Rub out parts of the picked layer", group: "paint", key: "E", disabled: !inDesktopApp },
+  { id: "heal", label: "Spot healing brush", icon: "heal", hint: "Paint over a spot or speck to remove it", group: "paint", key: "J", disabled: !inDesktopApp },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
@@ -2595,7 +2596,7 @@ export default function App() {
       .catch((err) => setError(`Couldn't update the layer mask: ${errorText(err)}`));
   };
   const resizeBrush = (grow: boolean) => {
-    const tool = imageTool === "eraser" ? "eraser" : "brush";
+    const tool = imageTool === "eraser" || imageTool === "heal" ? imageTool : "brush";
     setPaintSettings((s) => {
       const size = Math.round(Math.min(BRUSH_MAX, Math.max(BRUSH_MIN, grow ? s[tool].size * 1.2 + 1 : s[tool].size / 1.2 - 1)));
       return { ...s, [tool]: { ...s[tool], size } };
@@ -3041,11 +3042,12 @@ export default function App() {
       // The painting tools and their colours, with photo editors' keys.
       b: () => imageMode && inDesktopApp && setImageTool("brush"),
       e: () => imageMode && inDesktopApp && setImageTool("eraser"),
+      j: () => imageMode && inDesktopApp && setImageTool("heal"),
       g: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "gradient" : "bucket"),
       x: () => imageMode && changeColours((c) => ({ fg: c.bg, bg: c.fg })),
       d: () => imageMode && changeColours(COLOURS_START),
-      "[": () => imageMode && (imageTool === "brush" || imageTool === "eraser") && resizeBrush(false),
-      "]": () => imageMode && (imageTool === "brush" || imageTool === "eraser") && resizeBrush(true),
+      "[": () => imageMode && paintTool !== null && strokes(paintTool) && resizeBrush(false),
+      "]": () => imageMode && paintTool !== null && strokes(paintTool) && resizeBrush(true),
       c: () => imageMode && selected && showsPicture(project, selected) && openCrop(selected, 0),
       f: () => window.dispatchEvent(new Event("craftora:toggle-fullscreen")),
       // As in video players: 5 s; Shift steps one frame for exact edits.
