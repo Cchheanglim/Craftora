@@ -7,7 +7,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter, fxRuns, isDrawn, type LayerFx } from "../project/layerFx";
+import { fxFilter, fxRuns, isArt, isDrawn, type LayerFx } from "../project/layerFx";
+import { artPicture } from "./artFx";
 import { lightPicture } from "./lightOverlay";
 import { adjustmentFilter } from "../project/adjustments";
 import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
@@ -160,7 +161,7 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
   // Then the stack's drawn effects, each one's following SVG run after it.
   for (const run of runs) {
     if (isDrawn(run[0].kind)) {
-      inner = drawnBlur(inner, run[0]);
+      inner = drawnFx(inner, run[0]);
       continue;
     }
     const after = fxFilter(run, iw, ih, lightPicture)!;
@@ -178,13 +179,40 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
 }
 
 /**
+ * A drawn effect (layerFx.ts `isDrawn`) on `input`: an artistic one's look (lib/artFx.ts) mixed in by its Amount, or a
+ * radial or zoom blur (`spinZoom`). Then made solid and kept on the layer's own pixels, as the SVG blurs are, so a
+ * see-through edge stays as see-through.
+ */
+export function drawnFx(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+  const { width: w, height: h } = input;
+  let look: HTMLCanvasElement;
+  if (isArt(f.kind)) {
+    const [mix, mctx] = sheet(w, h);
+    mctx.drawImage(input, 0, 0);
+    mctx.globalAlpha = f.amount;
+    mctx.drawImage(artPicture(input, f), 0, 0);
+    look = mix;
+  } else look = spinZoom(input, f);
+  const [out, octx] = sheet(w, h);
+  const defs = addDefs(`<filter id="drawn-solid" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 1"/></filter>`)!;
+  try {
+    octx.filter = "url(#drawn-solid)";
+    octx.drawImage(look, 0, 0);
+    octx.filter = "none";
+  } finally {
+    defs.remove();
+  }
+  keepWhere(octx, input);
+  return out;
+}
+
+/**
  * Radial (spin) or zoom blur: copies of `input` turned or grown about the dot, averaged. Each pass lays the picture so
  * far at half over itself moved by half the last move, so n passes make 2^n evenly spaced copies: as many as it takes
  * for the farthest pixel to move under one pixel from copy to copy. A copy laid over keeps what's under it where it
- * has no pixels, so the edges average only what's there. Focus keeps a round part sharp (as lens blur's); only the
- * layer's own pixels are kept, as the SVG blurs do.
+ * has no pixels, so the edges average only what's there. Focus keeps a round part sharp (as lens blur's).
  */
-export function drawnBlur(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+function spinZoom(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
   const { width: w, height: h } = input;
   const [cx, cy] = [(f.x ?? 0.5) * w, (f.y ?? 0.5) * h];
   const reach = Math.max(...[[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
@@ -230,7 +258,6 @@ export function drawnBlur(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasEleme
     sctx.fillRect(0, 0, w, h);
     actx.drawImage(sharp, 0, 0);
   }
-  keepWhere(actx, input);
   return a;
 }
 

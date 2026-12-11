@@ -4,7 +4,8 @@
  * filters). Drawn as one SVG filter sized to the layer, so the screen and the saved picture match: noise (grain, paper,
  * canvas) by feTurbulence, light (rays, flare) as pieces lib/lightOverlay.ts draws once (`LightPiece`), placed and
  * sized here and laid on with Screen, so moving a light or changing its size draws nothing new. Radial and zoom blur turn
- * or grow the picture, which an SVG filter can't: they're drawn on a canvas between the filter's parts (`fxRuns`).
+ * or grow the picture, which an SVG filter can't, and the artistic effects are drawn by the graphics card (lib/artFx.ts):
+ * they're drawn on a canvas between the filter's parts (`fxRuns`).
  */
 
 export const LAYER_FX = [
@@ -19,11 +20,18 @@ export const LAYER_FX = [
   { kind: "lens", label: "Lens blur", group: "blur" },
   { kind: "radial", label: "Radial blur", group: "blur" },
   { kind: "zoom", label: "Zoom blur", group: "blur" },
+  { kind: "sketch", label: "Sketch", group: "art" },
+  { kind: "cartoon", label: "Cartoon", group: "art" },
+  { kind: "oil", label: "Oil paint", group: "art" },
+  { kind: "watercolour", label: "Watercolour", group: "art" },
+  { kind: "comic", label: "Comic print", group: "art" },
+  { kind: "popart", label: "Pop art", group: "art" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
   { id: "light", label: "Light and texture" },
   { id: "blur", label: "Blur" },
+  { id: "art", label: "Artistic" },
 ] as const;
 export type LayerFxKind = (typeof LAYER_FX)[number]["kind"];
 
@@ -43,6 +51,8 @@ export interface LayerFx {
   angle?: number;
   /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent). */
   colour?: string;
+  /** Sketch: how much of the photo's colour, 0 (grey pencil) to 1 (coloured pencil). */
+  tint?: number;
   /** Switched off (the eye in the stack). */
   off?: boolean;
 }
@@ -63,18 +73,31 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   lens: { amount: 0.4, size: 0.3, x: 0.5, y: 0.5 },
   radial: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
   zoom: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
+  sketch: { amount: 1, size: 0.3, tint: 0 },
+  cartoon: { amount: 1, size: 0.3 },
+  oil: { amount: 1, size: 0.3 },
+  watercolour: { amount: 1, size: 0.3 },
+  comic: { amount: 1, size: 0.3 },
+  popart: { amount: 1, size: 0 },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
 
 export const isLight = (kind: LayerFxKind) => kind === "rays" || kind === "flare";
 /** Has a dot on the picture (`x`, `y`). */
-export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isDrawn(kind) || kind === "tiltshift" || kind === "lens";
-/** Turns or grows the picture: drawn on a canvas (lib/compose.ts `drawnBlur`), not by the SVG filter. */
-export const isDrawn = (kind: LayerFxKind) => kind === "radial" || kind === "zoom";
+export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isSpin(kind) || kind === "tiltshift" || kind === "lens";
+/** Radial and zoom blur: copies turned or grown about the dot. */
+export const isSpin = (kind: LayerFxKind) => kind === "radial" || kind === "zoom";
+/** Drawn by the graphics card (lib/artFx.ts). */
+export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "art");
+/** Turns or grows the picture, or is artistic: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
+export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
 /** What its Size slider is called; none: it has no Size. */
-export const sizeLabel = (kind: LayerFxKind) => (kind === "blur" || kind === "motion" ? undefined : kind === "tiltshift" ? "Band" : kind === "lens" || isDrawn(kind) ? "Focus" : "Size");
+export const sizeLabel = (kind: LayerFxKind) =>
+  kind === "blur" || kind === "motion" || kind === "popart"
+    ? undefined
+    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -97,6 +120,7 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
         ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
         ...(light && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
+        ...(f.kind === "sketch" && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
         ...(f.off && { off: true }),
       },
     ];

@@ -6,7 +6,7 @@ import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
-import { drawnBlur } from "../lib/compose";
+import { drawnFx } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
 import { Slider } from "./Inspector";
@@ -103,10 +103,10 @@ export function FxPanel({
 }) {
   const [frame, setFrame] = useState<string>();
   /** The Image editor's Effects tab: which presets show (Simple, Fx, B&W). */
-  const [presetTab, setPresetTab] = useState<PresetTab | "light" | "blur">("simple");
+  const [presetTab, setPresetTab] = useState<PresetTab | "light" | "blur" | "art">("simple");
   // Light & texture tiles: each effect on a tile-sized photo (its own SVG filter, as layerFx.ts sizes one).
   const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, lightPicture) })), []);
-  // Radial and zoom blur turn or grow the picture, which a filter can't: their tiles are the photo drawn with them.
+  // Radial and zoom blur and the artistic effects are drawn, not filtered: their tiles are the photo drawn with them.
   const [drawnTiles, setDrawnTiles] = useState<Partial<Record<LayerFxKind, string>>>({});
   // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.
   const presetDefs = useMemo(() => stepDefs(PRESET_TABS.flatMap((t) => t.looks.flatMap((id) => lookSteps(id)))), []);
@@ -144,7 +144,7 @@ export function FxPanel({
   const shapes = SHAPES.filter((s) => showing(Boolean(SHAPE_TABS.find((t) => t.id === sub)?.shapes.includes(s.id)), s.label, s.id));
   const shownRef = useRef(false);
   useEffect(() => {
-    if (!still || presetTab !== "blur") return;
+    if (!still || (presetTab !== "blur" && presetTab !== "art")) return;
     let stop = false;
     const img = new Image();
     img.onload = () => {
@@ -153,7 +153,8 @@ export function FxPanel({
       [source.width, source.height] = [img.naturalWidth || 160, img.naturalHeight || 90];
       source.getContext("2d")!.drawImage(img, 0, 0, source.width, source.height);
       try {
-        setDrawnTiles(Object.fromEntries(LAYER_FX.filter((l) => isDrawn(l.kind)).map((l) => [l.kind, drawnBlur(source, newLayerFx(l.kind, "tile")).toDataURL()])));
+        const tiles = LAYER_FX.filter((l) => l.group === presetTab && isDrawn(l.kind)).map((l) => [l.kind, drawnFx(source, newLayerFx(l.kind, "tile")).toDataURL()]);
+        setDrawnTiles((old) => ({ ...old, ...Object.fromEntries(tiles) }));
       } catch {
         // A picture from another site can't be read back: those tiles show it plain.
       }
@@ -470,14 +471,14 @@ export function FxPanel({
         <>
           <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />
           <div className="segmented fx-panel__presets" role="group" aria-label="Kind of effect">
-            {[...PRESET_TABS, { id: "light" as const, label: "Light" }, { id: "blur" as const, label: "Blur" }].map((t) => (
+            {[...PRESET_TABS, { id: "light" as const, label: "Light" }, { id: "blur" as const, label: "Blur" }, { id: "art" as const, label: "Art" }].map((t) => (
               <button key={t.id} type="button" aria-pressed={t.id === presetTab} onClick={() => setPresetTab(t.id)}>
                 {t.label}
               </button>
             ))}
           </div>
           {searchBox}
-          {presetTab === "light" || presetTab === "blur" ? (
+          {presetTab === "light" || presetTab === "blur" || presetTab === "art" ? (
             // Light & texture and blurs: they stack on the picked photo (the list above the tiles), each one changeable later.
             <div className="fx__grid">
               <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: lightTiles.map((t) => t.filter?.markup ?? "").join("") }} />
