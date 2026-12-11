@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { store, stored } from "../lib/stored";
 import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import { RULER, Rulers, type GuideLines, type StageBox } from "./Rulers";
@@ -189,7 +190,7 @@ const LAYERS_KEY = "craftora.imageLayersHeight";
 /** The height the user dragged the line to; null when they never did (then Layers take half the column). */
 function savedLayersHeight(): number | null {
   try {
-    const n = Number(localStorage.getItem(LAYERS_KEY));
+    const n = Number(stored(LAYERS_KEY));
     return n >= 96 ? n : null;
   } catch {
     return null;
@@ -385,7 +386,7 @@ export function ImageWorkspace(props: {
     const next = Math.round(Math.max(96, Math.min(room, h)));
     setLayersH(next);
     try {
-      localStorage.setItem(LAYERS_KEY, String(next));
+      store(LAYERS_KEY, String(next));
     } catch {
       // Not remembered this time.
     }

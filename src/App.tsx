@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { store, stored } from "./lib/stored";
 import type { Caption, ExportSettings, Job, MediaSource } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
@@ -211,6 +212,7 @@ import { Downloads } from "./components/Downloads";
 import { History } from "./components/History";
 import { Transcript } from "./components/Transcript";
 import { Settings } from "./components/Settings";
+import { CrashGuard } from "./components/CrashGuard";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { TextMenu } from "./components/TextMenu";
 import { WelcomeDialog, welcomeHidden } from "./components/WelcomeDialog";
@@ -344,7 +346,7 @@ const DEFAULT_SETTINGS: ExportSettings = {
 /** A Settings page number (1–4), remembered per machine; storage may be unavailable. */
 function rememberedCount(key: string, fallback: number): number {
   try {
-    const v = Number(localStorage.getItem(key));
+    const v = Number(stored(key));
     return Number.isInteger(v) && v >= 1 && v <= 4 ? v : fallback;
   } catch {
     return fallback;
@@ -352,7 +354,7 @@ function rememberedCount(key: string, fallback: number): number {
 }
 function rememberText(key: string, value: string) {
   try {
-    localStorage.setItem(key, value);
+    store(key, value);
   } catch {
     /* not essential */
   }
@@ -361,7 +363,7 @@ function rememberText(key: string, value: string) {
 /** Panel open/closed is remembered per machine; storage may be unavailable. */
 function remembered(key: string, fallback: boolean): boolean {
   try {
-    const v = localStorage.getItem(key);
+    const v = stored(key);
     return v === null ? fallback : v === "1";
   } catch {
     return fallback;
@@ -370,14 +372,14 @@ function remembered(key: string, fallback: boolean): boolean {
 /** A size (px) the user dragged something to, if they did; storage may be unavailable. */
 function rememberedSize(key: string): number | null {
   try {
-    return Number(localStorage.getItem(key)) || null;
+    return Number(stored(key)) || null;
   } catch {
     return null;
   }
 }
 function remember(key: string, value: boolean) {
   try {
-    localStorage.setItem(key, value ? "1" : "0");
+    store(key, value ? "1" : "0");
   } catch {
     /* not essential */
   }
@@ -763,7 +765,7 @@ export default function App() {
   }, []);
 
   // Save the project a moment after each change. Empty projects aren't worth keeping.
-  const pendingSave = useRef<(() => void) | undefined>(undefined);
+  const pendingSave = useRef<(() => Promise<void>) | undefined>(undefined);
   useEffect(() => {
     if (project.media.length === 0 && project.clips.length === 0) return;
     const save = async () => {
@@ -771,7 +773,7 @@ export default function App() {
       const base = projectEntry(projectId, project);
       const thumbnail = project.image && !project.cover ? (await composeThumbnail(project)) ?? base.thumbnail : base.thumbnail;
       const entry = { ...base, thumbnail };
-      saveProject({ ...entry, version: 1, project })
+      return saveProject({ ...entry, version: 1, project })
         .then(() => setProjects((list) => [entry, ...list.filter((p) => p.id !== entry.id)]))
         .catch((err) => setError(`Couldn't save the project: ${errorText(err)}`));
     };
@@ -849,14 +851,14 @@ export default function App() {
   // Captions on (CC in the preview): shown there and burned into the export alike.
   const [showCaptions, setShowCaptions] = useState(() => {
     try {
-      return localStorage.getItem("craftora.captions") !== "off";
+      return stored("craftora.captions") !== "off";
     } catch {
       return true;
     }
   });
   const toggleCaptions = () => {
     try {
-      localStorage.setItem("craftora.captions", showCaptions ? "off" : "on");
+      store("craftora.captions", showCaptions ? "off" : "on");
     } catch {
       /* not remembered */
     }
@@ -1149,6 +1151,8 @@ export default function App() {
       });
       if (!ok) return false;
     }
+    // The last change, if autosave hasn't saved it yet.
+    await pendingSave.current?.();
     if (downloads.length) await handOver(downloads).catch(() => {});
     await getCurrentWindow().destroy();
     return true;
@@ -1156,7 +1160,7 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const stop = getCurrentWindow().onCloseRequested(async (event) => {
-      if (runningRef.current === 0 && handedRef.current.length === 0) return;
+      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current) return;
       event.preventDefault();
       await closeWindow();
     });
@@ -1780,7 +1784,7 @@ export default function App() {
     try {
       const saved = await loadProject(id);
       const opened = upgradeProject(saved.project);
-      pendingSave.current?.();
+      void pendingSave.current?.();
       api.reset(opened);
       setProjectId(id);
       setSelectedId(null);
@@ -1794,7 +1798,7 @@ export default function App() {
   };
 
   const startProject = (next: Project) => {
-    pendingSave.current?.();
+    void pendingSave.current?.();
     api.reset(next);
     setProjectId(crypto.randomUUID());
     setSelectedId(null);
@@ -3239,7 +3243,7 @@ export default function App() {
               setExportOpen(true);
             },
             onClose: () => {
-              pendingSave.current?.();
+              void pendingSave.current?.();
               api.reset(emptyProject());
               setProjectId(crypto.randomUUID());
               setSelectedId(null);
@@ -4258,6 +4262,7 @@ export default function App() {
       {!inEditor && mainMenu(true)}
 
       <main className="app__work">
+        <CrashGuard place={view}>
         {view === "home" && (
           <Home
             onImport={inDesktopApp ? () => void importFiles() : undefined}
@@ -4512,6 +4517,7 @@ export default function App() {
             />
           </div>
         )}
+        </CrashGuard>
       </main>
 
 

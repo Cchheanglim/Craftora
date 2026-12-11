@@ -192,6 +192,8 @@ pub fn run() {
             store::set_proxy,
             store::get_ad_block,
             store::set_ad_block,
+            store::load_prefs,
+            store::save_prefs,
             privacy::check_address,
             jobs::rename_download,
             captions::load_captions,

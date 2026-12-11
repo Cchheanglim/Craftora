@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { store, stored } from "../lib/stored";
 import type { Job } from "../types";
 import type { Queue } from "../state/useQueue";
 import { formatSize } from "../project/exportPlan";
@@ -71,7 +72,7 @@ export function Library({ jobs, queue, outputDir, onChooseOutputDir, onOpenWorks
   // The list can be folded away, so its pictures don't show; remembered.
   const [open, setOpen] = useState(() => {
     try {
-      return localStorage.getItem(HIDDEN_KEY) !== "1";
+      return stored(HIDDEN_KEY) !== "1";
     } catch {
       return true;
     }
@@ -79,7 +80,7 @@ export function Library({ jobs, queue, outputDir, onChooseOutputDir, onOpenWorks
   const toggle = () => {
     setOpen(!open);
     try {
-      localStorage.setItem(HIDDEN_KEY, open ? "1" : "0");
+      store(HIDDEN_KEY, open ? "1" : "0");
     } catch {
       /* not essential */
     }

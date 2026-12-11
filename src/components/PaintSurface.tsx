@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { composeCanvas, photo } from "../lib/compose";
+import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { apply, copies, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
@@ -182,7 +183,8 @@ async function dataUrlOf(canvas: HTMLCanvasElement): Promise<string> {
   });
 }
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+// Craftora's own wording for a programming error, never its raw text.
+const message = errorText;
 
 /**
  * The painting tools over the Image editor's stage: Brush and Eraser strokes, Paint bucket and Gradient on the picked

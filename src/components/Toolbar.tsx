@@ -66,6 +66,8 @@ export function Toolbar({
   const navRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Opened by the pointer arriving: the click that usually follows keeps it open instead of closing it again.
+  const byHover = useRef(false);
 
   const clearTimer = () => {
     if (closeTimer.current !== null) {
@@ -76,6 +78,7 @@ export function Toolbar({
 
   const handleMouseEnter = () => {
     clearTimer();
+    if (!open) byHover.current = true;
     setOpen(true);
   };
 
@@ -101,7 +104,10 @@ export function Toolbar({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      byHover.current = false;
+      return;
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         clearTimer();
@@ -116,6 +122,10 @@ export function Toolbar({
 
   const handleButtonClick = () => {
     clearTimer();
+    if (byHover.current) {
+      byHover.current = false;
+      return setOpen(true);
+    }
     setOpen((prev) => !prev);
   };
 

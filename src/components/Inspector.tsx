@@ -22,6 +22,7 @@ import {
   type TextFont,
   type Track,
 } from "../project/model";
+import { errorText } from "../lib/engine";
 import { formatClock } from "../lib/timecode";
 import { formatSize } from "../project/exportPlan";
 import { FontPicker } from "./FontPicker";
@@ -1078,7 +1079,7 @@ function RemoveBackground({
     setFailed(null);
     setStatus("Getting ready…");
     onCutOut?.(setStatus)
-      .catch((err) => setFailed(err instanceof Error ? err.message : String(err)))
+      .catch((err) => setFailed(errorText(err)))
       .finally(() => setStatus(null));
   };
   // Once per request: React's development mode runs this twice on mount, which would cut the photo twice at once.

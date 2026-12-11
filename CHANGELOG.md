@@ -143,6 +143,17 @@
 
 **Fixed**
 
+- **Your settings are kept safely**: most of them lived in the window's own storage, where a reset or a clean-up of
+  Edge's data wiped them. They're now in Craftora's settings file with your other settings (moved over by themselves the
+  first time), and a settings file that can't be read is kept aside instead of being replaced.
+- **Craftora no longer fills your disk with old previews**: the previews of links you fetched were kept forever (one PC
+  had 1.5 GB of them). They're cleared each time Craftora starts, along with working files left by captions that were
+  stopped by closing, and preview copies of your own files not used for a week (made again when needed).
+- **A part of Craftora that breaks no longer blanks the whole window**: it shows what happened, with Try again and
+  Reload, while the menu and your saved project stay as they were.
+- **The Menu button in the editors** opened when you pointed at it, so the click that followed closed it again. It
+  now stays open.
+- **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.
 - **History in the Image editor kept forgetting step names**: after painting or opening a photo, older steps showed as
   "Change". They keep their names now, and New layer and Merge down, Merge visible and Flatten image show as such
   instead of "Import media".

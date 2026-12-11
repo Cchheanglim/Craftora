@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { store, stored } from "../lib/stored";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { errorText, inDesktopApp } from "../lib/engine";
 import type { Project } from "../project/model";
@@ -61,14 +62,14 @@ interface AssistantPanelProps {
 
 function remembered(key: string): string | null {
   try {
-    return localStorage.getItem(key);
+    return stored(key);
   } catch {
     return null;
   }
 }
 function remember(key: string, value: string) {
   try {
-    localStorage.setItem(key, value);
+    store(key, value);
   } catch {
     /* not essential */
   }
