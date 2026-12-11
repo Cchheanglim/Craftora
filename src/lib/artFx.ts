@@ -40,18 +40,20 @@ float noise(vec2 q) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
-// Edge-keeping smoothing (Papari's generalised Kuwahara): 8 sectors round p within r px, each one's mean colour,
-// weighted towards the evenest; samples taken from the picture averaged to their spacing, so any size looks alike.
-vec3 kuwahara(sampler2D t, vec2 p, float r) {
+// Edge-keeping smoothing (Papari's generalised Kuwahara): 8 sectors of an ellipse round p, \`a\` px along \`dir\` and
+// \`b\` across, each one's mean colour, weighted towards the evenest; samples taken from the picture averaged to their
+// spacing, so any size looks alike.
+vec3 kuwahara(sampler2D t, vec2 p, vec2 dir, float a, float b) {
   const int N = 6;
-  float lod = max(0.0, log2(r / float(N)));
+  float lod = max(0.0, log2(min(a, b) / float(N)));
+  vec2 across = vec2(-dir.y, dir.x);
   vec3 m[8]; vec3 s[8]; float w[8];
   for (int k = 0; k < 8; k++) { m[k] = vec3(0); s[k] = vec3(0); w[k] = 0.0; }
   for (int j = -N; j <= N; j++) for (int i = -N; i <= N; i++) {
     vec2 v = vec2(float(i), float(j)) / float(N);
     float d2 = dot(v, v);
     if (d2 > 1.0) continue;
-    vec3 c = at(t, p + v * r, lod);
+    vec3 c = at(t, p + dir * v.x * a + across * v.y * b, lod);
     float g = exp(-2.0 * d2);
     float a = atan(v.y, v.x);
     for (int k = 0; k < 8; k++) {
@@ -72,25 +74,46 @@ vec3 kuwahara(sampler2D t, vec2 p, float r) {
 }
 `;
 
-/** Oil paint, then its paint's relief: the smoothed colours lit from the top left by how their brightness slopes. */
+/**
+ * Oil paint (Kyprianidis' anisotropic Kuwahara): the way shapes run round each pixel (the smoothed structure tensor's
+ * soft direction), the colours smoothed in an ellipse stretched along it, so strokes follow the forms; then bristle
+ * streaks (noise smeared along the stroke) lit from the top left, like thick paint.
+ */
 const OIL = `uniform float u_r;
-void main() { o = vec4(kuwahara(u_img, here(), u_r), 1.0); }`;
-const RELIEF = `uniform float u_r;
 void main() {
   vec2 p = here();
-  float e = max(1.0, u_r * 0.35), lod = max(0.0, log2(e));
-  float dx = luma(at(u_img, p + vec2(e, 0), lod)) - luma(at(u_img, p - vec2(e, 0), lod));
-  float dy = luma(at(u_img, p + vec2(0, e), lod)) - luma(at(u_img, p - vec2(0, e), lod));
-  vec3 n = normalize(vec3(-dx, -dy, 0.25));
-  vec3 l = normalize(vec3(-1.0, -1.0, 1.4));
-  float shade = dot(n, l) - l.z;
-  float shine = pow(max(0.0, dot(reflect(-l, n), vec3(0, 0, 1))), 24.0);
-  o = vec4(clamp(at(u_img, p, 0.0) * (1.0 + 0.9 * shade) + 0.18 * shine, 0.0, 1.0), 1.0);
+  float r = u_r;
+  float s = max(1.0, r * 0.25), lod = max(0.0, log2(s));
+  float E = 0.0, F = 0.0, G = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 q = p + vec2(float(i), float(j)) * r * 0.4;
+    float gx = luma(at(u_img, q + vec2(s, 0), lod)) - luma(at(u_img, q - vec2(s, 0), lod));
+    float gy = luma(at(u_img, q + vec2(0, s), lod)) - luma(at(u_img, q - vec2(0, s), lod));
+    float w = exp(-0.25 * float(i * i + j * j));
+    E += w * gx * gx; F += w * gx * gy; G += w * gy * gy;
+  }
+  float d = sqrt((E - G) * (E - G) + 4.0 * F * F);
+  float l1 = 0.5 * (E + G + d), l2 = 0.5 * (E + G - d);
+  vec2 t = vec2(l1 - E, -F);
+  t = dot(t, t) > 1e-14 ? normalize(t) : vec2(1.0, 0.0);
+  float an = l1 + l2 > 1e-9 ? (l1 - l2) / (l1 + l2) : 0.0;
+  vec3 c = kuwahara(u_img, p, t, r * (1.0 + an), r / (1.0 + an));
+  // Bristles: noise in cells a quarter of the brush wide, averaged along the stroke; its slope across lights it.
+  vec2 n = vec2(-t.y, t.x);
+  float bristle = r * 0.22;
+  float s0 = 0.0, s1 = 0.0, s2 = 0.0;
+  for (int k = -6; k <= 6; k++) {
+    vec2 q = (p + t * float(k) * r * 0.25) / bristle;
+    s0 += noise(q); s1 += noise(q + n * 0.5); s2 += noise(q - n * 0.5);
+  }
+  float shade = (s1 - s2) / 13.0 * dot(n, normalize(vec2(-1.0, -1.0)));
+  c = c * (0.94 + 0.12 * s0 / 13.0) + 0.35 * shade;
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
 /** Watercolour: smoothed washes, wobbly edges where the paint ran, darker where it pooled, lighter overall, on rough paper. */
 const WASH = `uniform float u_r;
-void main() { o = vec4(kuwahara(u_img, here(), u_r), 1.0); }`;
+void main() { o = vec4(kuwahara(u_img, here(), vec2(1.0, 0.0), u_r, u_r), 1.0); }`;
 const PAPER = `uniform float u_r;
 void main() {
   vec2 p = here();
@@ -283,7 +306,7 @@ export function artPicture(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElem
   const size = f.size;
   if (f.kind === "oil") {
     const r = (0.003 + 0.012 * size) * w;
-    return run(RELIEF, run(OIL, input, { u_r: r }), { u_r: r });
+    return run(OIL, input, { u_r: r });
   }
   if (f.kind === "watercolour") {
     const r = (0.003 + 0.01 * size) * w;

@@ -85,11 +85,13 @@ export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kin
 
 export const isLight = (kind: LayerFxKind) => kind === "rays" || kind === "flare";
 /** Has a dot on the picture (`x`, `y`). */
-export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isDrawn(kind) || kind === "tiltshift" || kind === "lens";
+export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isSpin(kind) || kind === "tiltshift" || kind === "lens";
+/** Radial and zoom blur: copies turned or grown about the dot. */
+export const isSpin = (kind: LayerFxKind) => kind === "radial" || kind === "zoom";
 /** Drawn by the graphics card (lib/artFx.ts). */
 export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "art");
 /** Turns or grows the picture, or is artistic: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
-export const isDrawn = (kind: LayerFxKind) => kind === "radial" || kind === "zoom" || isArt(kind);
+export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
 /** What its Size slider is called; none: it has no Size. */
 export const sizeLabel = (kind: LayerFxKind) =>

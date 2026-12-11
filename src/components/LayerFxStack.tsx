@@ -1,4 +1,4 @@
-import { LAYER_FX, LIGHT_COLOUR, hasAngle, hasPoint, isDrawn, isLight, sizeLabel, type LayerFx } from "../project/layerFx";
+import { LAYER_FX, LIGHT_COLOUR, hasAngle, hasPoint, isLight, isSpin, sizeLabel, type LayerFx } from "../project/layerFx";
 import { Icon } from "./Icon";
 import { ColorField, Slider } from "./Inspector";
 import "./LayerFxStack.css";
@@ -95,7 +95,7 @@ export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChan
         <Slider id={`fx-${fx.id}-tint`} label="Colour" min={0} max={1} step={0.01} value={fx.tint ?? 0} format={(v) => `${Math.round(v * 100)}%`} onCheckpoint={onCheckpoint} onChange={(tint) => onChange({ tint }, true)} />
       )}
       {isLight(fx.kind) && <ColorField label="Light colour" swatches={LIGHT_SWATCHES} color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
-      {hasPoint(fx.kind) && <p className="fx-stack__hint">{isLight(fx.kind) ? "Drag the light's dot on the picture to move it." : isDrawn(fx.kind) ? "Drag the dot on the picture to move its middle." : "Drag the dot on the picture to move the sharp part."}</p>}
+      {hasPoint(fx.kind) && <p className="fx-stack__hint">{isLight(fx.kind) ? "Drag the light's dot on the picture to move it." : isSpin(fx.kind) ? "Drag the dot on the picture to move its middle." : "Drag the dot on the picture to move the sharp part."}</p>}
     </>
   );
 }
