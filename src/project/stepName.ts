@@ -56,7 +56,7 @@ export function stepName(edit: EditAction): string {
     case "maskOff":
       return edit.off ? "Disable layer mask" : "Enable layer mask";
     case "paint":
-      return edit.by ? { heal: "Spot healing", healbrush: "Healing brush", clone: "Clone stamp" }[edit.by] : "Paint";
+      return edit.by ? { heal: "Spot healing", healbrush: "Healing brush", clone: "Clone stamp", blur: "Blur", sharpen: "Sharpen", smudge: "Smudge" }[edit.by] : "Paint";
     case "cutOut":
       return "Remove background";
     case "applyMask":

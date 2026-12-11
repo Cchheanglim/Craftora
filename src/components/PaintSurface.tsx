@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { composeCanvas, photo } from "../lib/compose";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { apply, copies, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool, type StrokeTool } from "../lib/paint";
+import { apply, copies, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -72,6 +72,13 @@ interface Session {
   /** The selection in the layer's pixels, and a canvas to keep the brush's dabs to it. */
   keep?: HTMLCanvasElement;
   kept?: HTMLCanvasElement;
+  /** Blur, Sharpen and Smudge: the pixels each dab changes in turn (the layer's own = `live`, or with Sample all layers
+   *  the whole picture in the layer's pixels), Smudge's carried pixels, and one dab's scratch canvases. */
+  retouch?: (typeof RETOUCH_TOOLS)[number];
+  work?: HTMLCanvasElement;
+  finger?: HTMLCanvasElement;
+  fx?: HTMLCanvasElement;
+  mark?: HTMLCanvasElement;
 }
 
 interface Op {
@@ -93,6 +100,9 @@ function canvasOf(width: number, height: number) {
   // On the graphics card (strokes redraw often); the bucket reads its layer back once.
   return [canvas, canvas.getContext("2d")!] as const;
 }
+
+/** Blur's softening per dab for a tip `width` px across (its blur radius, px). */
+const blurOf = (width: number) => Math.max(0.6, width / 24);
 
 function copyOf(source: HTMLCanvasElement) {
   const [canvas, ctx] = canvasOf(source.width, source.height);
@@ -128,6 +138,19 @@ export function pngOf(canvas: HTMLCanvasElement) {
   const copy = new OffscreenCanvas(canvas.width, canvas.height);
   copy.getContext("2d")!.drawImage(canvas, 0, 0);
   return copy.convertToBlob({ type: "image/png" });
+}
+
+/** Sharpen's filter: a 3 × 3 sharpening of the colours by `amount` (alpha kept, edges repeated), put on the page once. */
+function sharpenFilter(amount: number) {
+  const id = `paint-sharpen-${Math.round(amount * 1000)}`;
+  if (!document.getElementById(id)) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    Object.assign(svg.style, { position: "absolute", width: "0", height: "0" });
+    const a = amount;
+    svg.innerHTML = `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feConvolveMatrix order="3" kernelMatrix="0 ${-a} 0 ${-a} ${1 + 4 * a} ${-a} 0 ${-a} 0" edgeMode="duplicate" preserveAlpha="true" /></filter>`;
+    document.body.append(svg);
+  }
+  return `url(#${id})`;
 }
 
 const LIVE_MASK_MS = 70;
@@ -282,6 +305,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const { painting: p, project: proj } = now.current;
     const samples = p.tool === "heal" || copies(p.tool);
     if (p.mask && samples) throw new Error("This tool works on a layer's pixels: click its thumbnail in Layers first.");
+    const reads = samples || retouches(p.tool);
     if (p.mask) {
       const clip = p.clipId ? proj.clips.find((c) => c.id === p.clipId) : undefined;
       if (!clip?.mask) throw new Error("No layer mask to paint on.");
@@ -293,7 +317,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     const clip = p.clipId ? proj.clips.find((c) => c.id === p.clipId) : undefined;
     const media = proj.media.find((m) => m.id === clip?.mediaId);
-    if ((!clip || !media) && samples && !p.settings[p.tool as "heal"].allLayers) throw new Error("Pick a photo layer, or turn on Sample all layers.");
+    if ((!clip || !media) && reads && !p.settings[p.tool as "heal"].allLayers) throw new Error("Pick a photo layer, or turn on Sample all layers.");
     if (!clip || !media) {
       // A new layer, or the one the last stroke is still making (it isn't picked yet).
       const base = fresh.current?.canvas ?? canvasOf(W, H)[0];
@@ -376,6 +400,71 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       d ? [Math.min(d[0], x - h), Math.min(d[1], y - h), Math.max(d[2], x + h), Math.max(d[3], y + h)] : [x - h, y - h, x + h, y + h];
     s.dirty = grow(s.dirty);
     s.covered = grow(s.covered);
+    if (s.work) touch(s, x, y);
+  };
+
+  /** Blur, Sharpen or Smudge at one dab (layer px): changes `s.work` under the tip, from what it shows now. */
+  const touch = (s: Session, x: number, y: number) => {
+    const { tip, work, retouch } = s as Required<Session>;
+    const { settings, colours } = now.current.painting;
+    const { strength, mode, finger } = settings[retouch];
+    const n = tip.width;
+    // Whole pixels: a dab drawn between them would soften what it copies a little every time.
+    const [x0, y0] = [Math.round(x - n / 2), Math.round(y - n / 2)];
+    let mask: HTMLCanvasElement = tip;
+    if (s.keep) {
+      mask = s.mark ??= canvasOf(n, n)[0];
+      const m = mask.getContext("2d")!;
+      m.globalCompositeOperation = "copy";
+      m.drawImage(tip, 0, 0);
+      m.globalCompositeOperation = "destination-in";
+      m.drawImage(s.keep, x0, y0, n, n, 0, 0, n, n);
+      m.globalCompositeOperation = "source-over";
+    }
+    let alpha = strength;
+    // What the dab lays down, `pad` px round the tip so a blur or sharpen sees the real pixels at its edge.
+    let pad = 0;
+    if (retouch === "smudge") {
+      if (!s.finger) {
+        // The first dab only picks up what's under it (Finger painting: the foreground colour).
+        const f = canvasOf(n, n)[1];
+        s.finger = f.canvas;
+        if (finger) {
+          f.fillStyle = s.mask ? greyHex(colours.fg) : colours.fg;
+          f.fillRect(0, 0, n, n);
+        } else f.drawImage(work, x0, y0, n, n, 0, 0, n, n);
+        return;
+      }
+      // The finger keeps `strength` of what it carries and takes up the rest from here (as premultiplied pixels, so
+      // see-through ones mix in too), then lays it down in the tip's shape.
+      const f = s.finger.getContext("2d")!;
+      f.globalAlpha = 1 - strength;
+      f.globalCompositeOperation = "destination-out";
+      f.fillRect(0, 0, n, n);
+      f.globalCompositeOperation = "lighter";
+      f.drawImage(work, x0, y0, n, n, 0, 0, n, n);
+      f.globalAlpha = 1;
+      f.globalCompositeOperation = "source-over";
+      alpha = 1;
+    } else pad = retouch === "blur" ? Math.ceil(3 * blurOf(n)) : 2;
+    const size = n + 2 * pad;
+    const fx = (s.fx ??= canvasOf(size, size)[0]).getContext("2d")!;
+    fx.globalCompositeOperation = "copy";
+    if (s.finger) fx.drawImage(s.finger, 0, 0);
+    else {
+      fx.filter = retouch === "blur" ? `blur(${blurOf(n)}px)` : sharpenFilter(0.5);
+      fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
+      fx.filter = "none";
+    }
+    fx.globalCompositeOperation = "destination-in";
+    fx.drawImage(mask, pad, pad);
+    fx.globalCompositeOperation = "source-over";
+    const w = work.getContext("2d")!;
+    w.globalAlpha = alpha;
+    w.globalCompositeOperation = mode;
+    w.drawImage(fx.canvas, x0 - pad, y0 - pad);
+    w.globalAlpha = 1;
+    w.globalCompositeOperation = "source-over";
   };
   const stroke = (s: Session, points: Pt[]) => {
     for (const p of points) {
@@ -392,8 +481,14 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   /** Draws the stroke so far into the shown pixels, only where it changed. */
   const redraw = (s: Session, tool: StrokeTool) => {
     if (!s.dirty) return;
+    // Blur, Sharpen and Smudge on the layer's own pixels changed them dab by dab already (touch).
+    if (s.work === s.live) {
+      s.dirty = undefined;
+      if (s.mask) pushLiveMask(s);
+      return;
+    }
     // Spot healing shows where it will heal as dark see-through paint, as photo editors do; the Healing brush copies fully.
-    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" ? 1 : now.current.painting.settings[tool].opacity;
+    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" || retouches(tool) ? 1 : now.current.painting.settings[tool].opacity;
     const [x0, y0] = [Math.max(0, Math.floor(s.dirty[0])), Math.max(0, Math.floor(s.dirty[1]))];
     const [x1, y1] = [Math.min(s.live.width, Math.ceil(s.dirty[2])), Math.min(s.live.height, Math.ceil(s.dirty[3]))];
     s.dirty = undefined;
@@ -412,12 +507,13 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       k.drawImage(s.keep, x0, y0, w, h, x0, y0, w, h);
       k.globalCompositeOperation = "source-over";
     }
-    if (copies(tool)) {
-      // What's `shift` away, kept to the stroke.
+    if (copies(tool) || s.work) {
+      // What's `shift` away (Blur, Sharpen and Smudge with Sample all layers: the changed picture), kept to the stroke.
+      const [dx, dy] = s.shift ?? [0, 0];
       const copy = (s.copy ??= canvasOf(s.base.width, s.base.height)[0]);
       const c = copy.getContext("2d")!;
       c.clearRect(x0, y0, w, h);
-      c.drawImage(s.from ?? s.base, x0 + s.shift![0], y0 + s.shift![1], w, h, x0, y0, w, h);
+      c.drawImage(s.work ?? s.from ?? s.base, x0 + dx, y0 + dy, w, h, x0, y0, w, h);
       c.globalCompositeOperation = "destination-in";
       c.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
       c.globalCompositeOperation = "source-over";
@@ -557,7 +653,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const mctx = canvasOf(rw, rh)[1];
     mctx.drawImage(s.from ?? s.base, x0 + s.shift[0], y0 + s.shift[1], rw, rh, 0, 0, rw, rh);
     const covered = keepTo(copyOf(s.dabs!), s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
-    const healed = blendIn(s.base.getContext("2d")!.getImageData(x0, y0, rw, rh).data, mctx.getImageData(0, 0, rw, rh).data, covered, rw, rh);
+    // Matched to what shows round the stroke (Sample all layers: the picture, as the picked layer may be empty there).
+    const healed = blendIn((s.from ?? s.base).getContext("2d")!.getImageData(x0, y0, rw, rh).data, mctx.getImageData(0, 0, rw, rh).data, covered, rw, rh);
     const patch = new ImageData(rw, rh);
     for (let i = 0; i < rw * rh; i++) {
       for (let c = 0; c < 3; c++) patch.data[i * 4 + c] = healed[i * 4 + c];
@@ -676,6 +773,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
           // The distance in the layer's own pixels (it may be turned or scaled).
           const [a, b] = [apply(s.toLayer, o.start), apply(s.toLayer, [o.start[0] + o.shift![0], o.start[1] + o.shift![1]])];
           s.shift = [b[0] - a[0], b[1] - a[1]];
+        }
+        if (retouches(o.tool)) {
+          s.retouch = o.tool;
+          // A layer mask always changes itself.
+          s.work = !s.mask && now.current.painting.settings[o.tool].allLayers ? await shownIn(s) : s.live;
         }
         ready(o, s);
       },

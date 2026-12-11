@@ -4,16 +4,18 @@ import { straightenZoom } from "../project/crop";
 
 /**
  * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush and Healing brush (J / Shift+J), Clone
- * stamp (S), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
+ * stamp (S), Blur, Sharpen and Smudge (R), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
  */
-export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "bucket" | "gradient" | "eyedropper";
-export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "bucket" | "gradient" | "eyedropper";
+export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge";
 /** Painted in strokes with a round tip. */
-export const strokes = (tool: PaintTool): tool is "brush" | "eraser" | "heal" | "healbrush" | "clone" =>
-  tool === "brush" || tool === "eraser" || tool === "heal" || tool === "healbrush" || tool === "clone";
-export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone";
+export const strokes = (tool: PaintTool): tool is StrokeTool => tool !== "bucket" && tool !== "gradient" && tool !== "eyedropper";
 /** Copies from a spot Alt-clicked first (Clone stamp, Healing brush). */
 export const copies = (tool: PaintTool): tool is "healbrush" | "clone" => tool === "healbrush" || tool === "clone";
+/** Change the pixels under each dab from what's there (Blur, Sharpen, Smudge), so each dab sees the ones before it. */
+export const RETOUCH_TOOLS = ["blur", "sharpen", "smudge"] as const;
+export const retouches = (tool: PaintTool): tool is (typeof RETOUCH_TOOLS)[number] => tool === "blur" || tool === "sharpen" || tool === "smudge";
 
 /** Brush and Eraser: `size` is the tip's width in the picture's pixels; the rest go 0..1. */
 export interface BrushSettings {
@@ -35,6 +37,26 @@ export interface CloneSettings extends HealSettings {
   /** The spot copied from moves with the strokes and keeps its distance between them; off: each stroke starts again
    *  from the Alt-clicked spot. */
   aligned: boolean;
+}
+
+/** How Blur, Sharpen and Smudge lay their change over the pixels (canvas globalCompositeOperation names). */
+export const RETOUCH_MODES = [
+  ["source-over", "Normal"],
+  ["darken", "Darken"],
+  ["lighten", "Lighten"],
+  ["hue", "Hue"],
+  ["saturation", "Saturation"],
+  ["color", "Colour"],
+  ["luminosity", "Luminosity"],
+] as const;
+export type RetouchMode = (typeof RETOUCH_MODES)[number][0];
+
+export interface RetouchSettings extends HealSettings {
+  /** How much each dab blurs, sharpens or drags the pixels (0..1). */
+  strength: number;
+  mode: RetouchMode;
+  /** Smudge: each stroke starts with the foreground colour instead of what's under its first dab. */
+  finger: boolean;
 }
 
 export interface BucketSettings {
@@ -60,6 +82,9 @@ export interface PaintSettings {
   /** Healing brush: the copy's light and colour are matched to where it's painted (always fully). */
   healbrush: CloneSettings;
   clone: CloneSettings;
+  blur: RetouchSettings;
+  sharpen: RetouchSettings;
+  smudge: RetouchSettings;
   bucket: BucketSettings;
   gradient: GradientSettings;
 }
@@ -70,6 +95,9 @@ export const PAINT_START: PaintSettings = {
   heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1, allLayers: false },
   healbrush: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
   clone: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
+  blur: { size: 60, hardness: 0, opacity: 1, flow: 1, allLayers: false, strength: 0.5, mode: "source-over", finger: false },
+  sharpen: { size: 60, hardness: 0, opacity: 1, flow: 1, allLayers: false, strength: 0.5, mode: "source-over", finger: false },
+  smudge: { size: 40, hardness: 0, opacity: 1, flow: 1, allLayers: false, strength: 0.5, mode: "source-over", finger: false },
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
 };
