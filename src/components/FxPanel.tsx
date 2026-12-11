@@ -5,7 +5,8 @@ import type { ClipPatch } from "../project/actions";
 import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
-import { LAYER_FX, fxFilter, newLayerFx, type LayerFxKind } from "../project/layerFx";
+import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
+import { drawnBlur } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
 import { Slider } from "./Inspector";
@@ -105,6 +106,8 @@ export function FxPanel({
   const [presetTab, setPresetTab] = useState<PresetTab | "light" | "blur">("simple");
   // Light & texture tiles: each effect on a tile-sized photo (its own SVG filter, as layerFx.ts sizes one).
   const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, lightPicture) })), []);
+  // Radial and zoom blur turn or grow the picture, which a filter can't: their tiles are the photo drawn with them.
+  const [drawnTiles, setDrawnTiles] = useState<Partial<Record<LayerFxKind, string>>>({});
   // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.
   const presetDefs = useMemo(() => stepDefs(PRESET_TABS.flatMap((t) => t.looks.flatMap((id) => lookSteps(id)))), []);
   const [queries, setQueries] = useState<Record<FxTab, string>>({
@@ -140,6 +143,26 @@ export function FxPanel({
   ).filter((f) => showing(sub === "fade", f.label, f.id));
   const shapes = SHAPES.filter((s) => showing(Boolean(SHAPE_TABS.find((t) => t.id === sub)?.shapes.includes(s.id)), s.label, s.id));
   const shownRef = useRef(false);
+  useEffect(() => {
+    if (!still || presetTab !== "blur") return;
+    let stop = false;
+    const img = new Image();
+    img.onload = () => {
+      if (stop) return;
+      const source = document.createElement("canvas");
+      [source.width, source.height] = [img.naturalWidth || 160, img.naturalHeight || 90];
+      source.getContext("2d")!.drawImage(img, 0, 0, source.width, source.height);
+      try {
+        setDrawnTiles(Object.fromEntries(LAYER_FX.filter((l) => isDrawn(l.kind)).map((l) => [l.kind, drawnBlur(source, newLayerFx(l.kind, "tile")).toDataURL()])));
+      } catch {
+        // A picture from another site can't be read back: those tiles show it plain.
+      }
+    };
+    img.src = frame || "/craftora.svg";
+    return () => {
+      stop = true;
+    };
+  }, [still, presetTab, frame]);
   const capturedKey = useRef("");
 
   // Grab one small frame when Filters is opened and when the playhead settles; never while playing.
@@ -463,7 +486,7 @@ export function FxPanel({
                 .map((t) => (
                   <button key={t.kind} type="button" className="fx-tile is-filter" disabled={!onAddFx} onClick={() => onAddFx?.(t.kind)}>
                     <span className="fx-tile__stage">
-                      <img src={frame || "/craftora.svg"} className={frame ? "is-frame" : undefined} alt="" draggable={false} style={t.filter ? { filter: `url(#${t.filter.id})` } : undefined} />
+                      <img src={drawnTiles[t.kind] ?? (frame || "/craftora.svg")} className={frame ? "is-frame" : undefined} alt="" draggable={false} style={t.filter ? { filter: `url(#${t.filter.id})` } : undefined} />
                     </span>
                     <span className="fx-tile__name">{t.label}</span>
                     <span className="fx-tile__add" aria-hidden="true">
