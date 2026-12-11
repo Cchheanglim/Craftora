@@ -764,7 +764,7 @@ export default function App() {
   }, []);
 
   // Save the project a moment after each change. Empty projects aren't worth keeping.
-  const pendingSave = useRef<(() => void) | undefined>(undefined);
+  const pendingSave = useRef<(() => Promise<void>) | undefined>(undefined);
   useEffect(() => {
     if (project.media.length === 0 && project.clips.length === 0) return;
     const save = async () => {
@@ -772,7 +772,7 @@ export default function App() {
       const base = projectEntry(projectId, project);
       const thumbnail = project.image && !project.cover ? (await composeThumbnail(project)) ?? base.thumbnail : base.thumbnail;
       const entry = { ...base, thumbnail };
-      saveProject({ ...entry, version: 1, project })
+      return saveProject({ ...entry, version: 1, project })
         .then(() => setProjects((list) => [entry, ...list.filter((p) => p.id !== entry.id)]))
         .catch((err) => setError(`Couldn't save the project: ${errorText(err)}`));
     };
@@ -1150,6 +1150,8 @@ export default function App() {
       });
       if (!ok) return false;
     }
+    // The last change, if autosave hasn't saved it yet.
+    await pendingSave.current?.();
     if (downloads.length) await handOver(downloads).catch(() => {});
     await getCurrentWindow().destroy();
     return true;
@@ -1157,7 +1159,7 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const stop = getCurrentWindow().onCloseRequested(async (event) => {
-      if (runningRef.current === 0 && handedRef.current.length === 0) return;
+      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current) return;
       event.preventDefault();
       await closeWindow();
     });
@@ -1781,7 +1783,7 @@ export default function App() {
     try {
       const saved = await loadProject(id);
       const opened = upgradeProject(saved.project);
-      pendingSave.current?.();
+      void pendingSave.current?.();
       api.reset(opened);
       setProjectId(id);
       setSelectedId(null);
@@ -1795,7 +1797,7 @@ export default function App() {
   };
 
   const startProject = (next: Project) => {
-    pendingSave.current?.();
+    void pendingSave.current?.();
     api.reset(next);
     setProjectId(crypto.randomUUID());
     setSelectedId(null);
@@ -3240,7 +3242,7 @@ export default function App() {
               setExportOpen(true);
             },
             onClose: () => {
-              pendingSave.current?.();
+              void pendingSave.current?.();
               api.reset(emptyProject());
               setProjectId(crypto.randomUUID());
               setSelectedId(null);

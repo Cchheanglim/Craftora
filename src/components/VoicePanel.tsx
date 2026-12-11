@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../lib/engine";
 import { listMicrophones, openMicrophone, startRecording, type Microphone } from "../lib/voice";
 import { PanelHead } from "./SoundPanel";
 import { Select } from "./Select";
@@ -6,7 +7,8 @@ import "./VoicePanel.css";
 
 type Phase = "ready" | "countdown" | "recording" | "saving" | "testing" | "playing";
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+// Craftora's own wording for a programming error, never its raw text.
+const message = errorText;
 
 /** Seconds of the take per `onLevel` call. */
 export const LEVEL_STEP = 0.1;
