@@ -55,6 +55,7 @@
 
 .side__item:active {
   transform: scale(0.97);
+  transition-duration: 0.08s;
 }
 
 .side__item svg {

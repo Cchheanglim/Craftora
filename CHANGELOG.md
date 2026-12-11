@@ -89,6 +89,17 @@
   the patch doesn't show. A small cross shows where it's copying from. Aligned keeps the same distance between strokes,
   Sample all layers copies what the whole picture shows (onto an empty layer if you like), and each stroke is one undo
   step.
+- **A new Settings page**: tabs for General, Appearance, Files, Video editor, Image editor, Captions, Notifications,
+  Assistant, Privacy, Network and About, with a search box that finds any setting by a word in its name or what it
+  does. Each tab can go back to how Craftora comes with Reset to defaults (projects, media and files are never touched).
+  New in it: Windows notifications can be turned off, the welcome guide can be switched on again, and the Image
+  editor's rulers, guides, grid, snapping, smart guides and Auto-select can be set there too (the editor follows at
+  once). The brush, eraser and retouch tools now keep their size and other options between starts.
+- **Every keyboard shortcut in one place, and yours to change**: Settings > Shortcuts lists them all by where they work
+  (everywhere, the video editor, the Image editor's tools and commands), and the settings search finds them too
+  ("rulers" shows Ctrl+R). Click a key and press new ones: menus and tool tips show the new keys, and keys another
+  shortcut already uses, or that Windows keeps, are refused with a note saying which. Reset puts one back, Reset to
+  defaults all of them.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting
@@ -151,6 +162,7 @@
   stopped by closing, and preview copies of your own files not used for a week (made again when needed).
 - **A part of Craftora that breaks no longer blanks the whole window**: it shows what happened, with Try again and
   Reload, while the menu and your saved project stay as they were.
+- **Ctrl+R, Ctrl+' and the Image editor's other View keys** sometimes turned their choice off and straight back on.
 - **The Menu button in the editors** opened when you pointed at it, so the click that followed closed it again. It
   now stays open.
 - **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.

@@ -6,6 +6,8 @@
 }
 
 .icon-tabs {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: repeat(var(--narrow), minmax(0, 1fr));
   gap: 4px;
@@ -38,6 +40,23 @@
   }
 }
 
+/* The picked tab's highlight: one box that slides (with a little spring) to the tab picked. */
+.icon-tabs__glow {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: var(--w);
+  height: var(--h);
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+  transform: translate(var(--x), var(--y));
+}
+
+.icon-tabs__glow.is-live {
+  transition: transform 0.42s var(--spring), width 0.3s var(--ease-out), height 0.3s var(--ease-out);
+}
+
 .icon-tabs__tab {
   min-width: 0;
   height: 44px;
@@ -63,10 +82,22 @@
 
 .icon-tabs__tab:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-hover);
+  color: var(--text-2);
 }
 
+/* A press sinks the tab a little; it springs back on letting go. */
+.icon-tabs__tab {
+  transition: transform 0.35s var(--spring), color var(--dur-fast) linear, background-color var(--dur-fast) linear;
+}
+
+.icon-tabs__tab:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.94);
+  transition-duration: 0.08s;
+}
+
+/* The highlight (above) is the picked tab's background; its icon pops as it's picked. */
 .icon-tabs__tab[aria-selected="true"] {
-  background: var(--bg-selected);
+  background: transparent;
   color: var(--text);
 }
 
@@ -74,4 +105,14 @@
 .icon-tabs__tab[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.icon-tabs__tab[aria-selected="true"] svg {
+  animation: icon-tab-pop 0.45s var(--spring);
+}
+
+@keyframes icon-tab-pop {
+  from {
+    transform: scale(0.78);
+  }
 }

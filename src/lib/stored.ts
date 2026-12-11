@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { inDesktopApp } from "./engine";
 
 /**
  * Craftora's remembered choices (`craftora.<name>` to text, as localStorage kept them): in the desktop app they live in
@@ -8,6 +7,9 @@ import { inDesktopApp } from "./engine";
  * Craftora still reads.
  */
 
+// Not engine.ts's: this is read by modules the tests load, where there's no window.
+const inDesktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 /** The layout of `prefs`; a newer one moves older choices over in `loadStored`. */
 const VERSION = 1;
 /** Data, not choices: kept by lib/storage.ts in localStorage. */
@@ -15,8 +17,9 @@ const DATA = new Set(["craftora.projects", "craftora.history", "craftora.fetchHi
 
 /** Null until loaded (or in the browser preview): localStorage answers. */
 let prefs: Record<string, string> | null = null;
-/** Saves land in order. */
+/** Saves land in order; changes close together (a slider dragged) are kept as one, a moment after the last. */
 let saving = Promise.resolve();
+let waiting = 0;
 
 function fromPage(): Record<string, string> {
   const found: Record<string, string> = {};
@@ -33,8 +36,21 @@ function fromPage(): Record<string, string> {
 }
 
 function save() {
+  window.clearTimeout(waiting);
+  waiting = window.setTimeout(() => void flushStored(), 400);
+}
+
+/** Whether a change is waiting to be kept (closing waits for it: `flushStored`). */
+export const storedWaiting = () => waiting !== 0;
+
+/** Keeps a waiting change now. */
+export function flushStored(): Promise<void> {
+  if (!waiting) return saving;
+  window.clearTimeout(waiting);
+  waiting = 0;
   const copy = { ...prefs };
   saving = saving.then(() => invoke<void>("save_prefs", { version: VERSION, prefs: copy })).catch((err) => console.error("Couldn't keep the settings", err));
+  return saving;
 }
 
 export async function loadStored(): Promise<void> {
