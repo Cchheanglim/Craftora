@@ -13,7 +13,7 @@ import { Select } from "./Select";
 import { useConfirm } from "./ConfirmDialog";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
 import { setWelcomeHidden, welcomeHidden } from "./WelcomeDialog";
-import { SHORTCUTS } from "../lib/shortcuts";
+import { SHORTCUTS, comboOf, keysOf, refusal, resetKeys, setKeys, shortcutsNow } from "../lib/shortcuts";
 import "./Settings.css";
 
 const COLOURS: [Colour, string][] = [
@@ -53,7 +53,7 @@ const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "assistant", label: "Assistant", intro: "The AIs the assistant can use. Switch one off to leave it out of the assistant's list; its key stays saved." },
   { id: "privacy", label: "Privacy", intro: "Hidden items, blocking ads and trackers, and the websites you're signed in to." },
   { id: "network", label: "Network", intro: "A proxy for every connection Craftora makes." },
-  { id: "shortcuts", label: "Shortcuts", intro: "Every keyboard shortcut, by where it works. Shortcuts don't act while you type in a box." },
+  { id: "shortcuts", label: "Shortcuts", intro: "Every keyboard shortcut, by where it works. Click a key to change it, then press the new keys. Shortcuts don't act while you type in a box." },
   { id: "about", label: "About", intro: "This copy of Craftora, its updates and its licences." },
 ];
 
@@ -284,6 +284,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       label: "Keyboard shortcuts",
       words: `keys keyboard ${SHORTCUTS.map((k) => `${k.label} ${k.keys.join(" ")}`).join(" ")}`,
       show: () => <ShortcutList query={query} />,
+      reset: resetKeys,
     },
     {
       category: "about",
@@ -451,15 +452,42 @@ function CaptionsModelRow() {
   );
 }
 
-/** The shortcuts by where they work; while searching, only those with every word typed. */
+/** The shortcuts by where they work; while searching, only those with every word typed. A click on a key catches the
+ *  next keys pressed as its new ones, unless they clash. */
 function ShortcutList({ query }: { query: string }) {
+  const [, setRound] = useState(0);
+  const [catching, setCatching] = useState<{ id: string; at: number } | null>(null);
+  const [refused, setRefused] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!catching) return;
+    // Ahead of every other key handler, so the keys pressed change the shortcut instead of doing it.
+    const caught = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") return setCatching(null);
+      const keys = comboOf(e);
+      // A modifier on its own: wait for the rest.
+      if (!keys) return;
+      setCatching(null);
+      const why = refusal(catching.id, catching.at, keys);
+      if (why) return setRefused({ id: catching.id, text: why });
+      const own = SHORTCUTS.find((k) => k.id === catching.id)!.keys;
+      const next = keysOf(catching.id).map((old, i) => (i === catching.at ? keys : old));
+      setKeys(catching.id, next.join() === own.join() ? null : next);
+      setRefused(null);
+      setRound((n) => n + 1);
+    };
+    window.addEventListener("keydown", caught, true);
+    return () => window.removeEventListener("keydown", caught, true);
+  }, [catching]);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = SHORTCUTS.filter((k) => {
+  const now = shortcutsNow();
+  const shown = now.filter((k) => {
     const text = `${k.group} ${k.label} ${k.when ?? ""} ${k.keys.join(" ")}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
   // While searching for a word in another setting's name, the whole list matched only through its own words.
-  const list = shown.length ? shown : SHORTCUTS;
+  const list = shown.length ? shown : now;
   return (
     <div className="set-keys">
       {[...new Set(list.map((k) => k.group))].map((group) => (
@@ -467,22 +495,46 @@ function ShortcutList({ query }: { query: string }) {
           <h3>{group}</h3>
           {list
             .filter((k) => k.group === group)
-            .map((k) => (
-              <div key={k.label + k.keys.join()} className="set-keys__row">
-                <span>
-                  {k.label}
-                  {k.when && <span className="set-keys__when"> ({k.when})</span>}
-                </span>
-                <span className="set-keys__keys">
-                  {k.keys.map((key, i) => (
-                    <Fragment key={key}>
-                      {i > 0 && " or "}
-                      <kbd>{key}</kbd>
-                    </Fragment>
-                  ))}
-                </span>
-              </div>
-            ))}
+            .map((k) => {
+              const own = SHORTCUTS.find((s) => s.id === k.id)!.keys;
+              const changed = k.keys.join() !== own.join();
+              return (
+                <div key={k.id} className="set-keys__item">
+                  <div className="set-keys__row">
+                    <span>
+                      {k.label}
+                      {k.when && <span className="set-keys__when"> ({k.when})</span>}
+                    </span>
+                    <span className="set-keys__keys">
+                      {changed && (
+                        <button type="button" className="set-keys__reset" onClick={() => (setKeys(k.id, null), setRefused(null), setRound((n) => n + 1))}>
+                          Reset
+                        </button>
+                      )}
+                      {k.keys.map((key, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && " or "}
+                          {k.fixed ? (
+                            <kbd title="Set by its own part of Craftora">{key}</kbd>
+                          ) : (
+                            <button
+                              type="button"
+                              className="set-key"
+                              aria-label={`${k.label}: ${key}. Change`}
+                              aria-pressed={catching?.id === k.id && catching.at === i}
+                              onClick={() => (setRefused(null), setCatching({ id: k.id, at: i }))}
+                            >
+                              <kbd>{catching?.id === k.id && catching.at === i ? "Press keys…" : key}</kbd>
+                            </button>
+                          )}
+                        </Fragment>
+                      ))}
+                    </span>
+                  </div>
+                  {refused?.id === k.id && <p className="set-keys__refused">{refused.text} Pick other keys.</p>}
+                </div>
+              );
+            })}
         </section>
       ))}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import { Icon } from "./Icon";
+import { shownKeys } from "../lib/shortcuts";
 import "./MenuBar.css";
 
 export interface MenuItem {
@@ -330,7 +331,7 @@ export function MenuBar({ menus }: { menus: Menu[] }): JSX.Element {
                               >
                                 {sub.checked && <Icon name="check" size={12} />}
                                 <span>{sub.label}</span>
-                                {sub.keys && <span className="menubar__keys">{sub.keys}</span>}
+                                {sub.keys && <span className="menubar__keys">{shownKeys(sub.keys)}</span>}
                               </button>
                             ))}
                           </div>
@@ -363,7 +364,7 @@ export function MenuBar({ menus }: { menus: Menu[] }): JSX.Element {
                     >
                       {item.checked && <Icon name="check" size={12} />}
                       <span>{item.label}</span>
-                      {item.keys && <span className="menubar__keys">{item.keys}</span>}
+                      {item.keys && <span className="menubar__keys">{shownKeys(item.keys)}</span>}
                     </button>
                   );
                 })}

@@ -221,3 +221,35 @@ export function pressedIndex(e: KeyboardEvent, id: string): number {
 }
 
 export const pressed = (e: KeyboardEvent, id: string) => pressedIndex(e, id) >= 0;
+
+/**
+ * A key as a menu or tool tip writes it ("Ctrl E", "Ctrl+Shift+N"), as it is now: the changed key of the shortcut that
+ * comes with it. shortcut: the first shortcut with that key wins (Ctrl+V is the video and the Image editor's Paste);
+ * give menus ids when two of them change differently.
+ */
+export function shownKeys(keys: string, scope?: ShortcutScope): string {
+  const own = keys.trim().replace(/ +/g, "+").toLowerCase();
+  // In one editor, its own shortcuts first (T is the video editor's Add text and the Image editor's Text tool).
+  const order = scope ? [...SHORTCUTS.filter((k) => k.scope === scope), ...SHORTCUTS.filter((k) => k.scope !== scope)] : SHORTCUTS;
+  for (const k of order) {
+    const at = k.keys.findIndex((key) => key.toLowerCase() === own);
+    if (at >= 0) return keysOf(k.id)[at];
+  }
+  return keys;
+}
+
+/** Keys Windows or the window keep for themselves: never given to a shortcut. */
+export const RESERVED = new Set(["Alt+F4", "F5", "Ctrl+F5", "Ctrl+Shift+R", "Escape", "Tab", "Alt+Tab", "Ctrl+Alt+Delete"]);
+
+/**
+ * Why `keys` can't be slot `at` of shortcut `id` (null: it can): kept by Windows, or already another shortcut's where
+ * both work.
+ */
+export function refusal(id: string, at: number, keys: string): string | null {
+  if (RESERVED.has(keys)) return `${keys} is kept by Windows or Craftora's window.`;
+  const list = shortcutsNow().map((k) => (k.id === id ? { ...k, keys: k.keys.map((old, i) => (i === at ? keys : old)) } : k));
+  const clash = clashes(list).find(([a, b]) => a.id === id || b.id === id);
+  if (!clash) return null;
+  const other = clash[0].id === id ? clash[1] : clash[0];
+  return `${keys} is already ${other.label} (${other.group}).`;
+}

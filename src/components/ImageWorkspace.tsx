@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { store, stored } from "../lib/stored";
+import { shownKeys } from "../lib/shortcuts";
 import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import { RULER, Rulers, type GuideLines, type StageBox } from "./Rulers";
@@ -430,10 +431,10 @@ export function ImageWorkspace(props: {
               <button
                 type="button"
                 className={`image-ws__tool${tool.id === activeTool ? " is-active" : ""}${stack.length ? " has-stack" : ""}`}
-                aria-label={tool.key ? `${tool.label} (${tool.key})` : tool.label}
+                aria-label={tool.key ? `${tool.label} (${shownKeys(tool.key, "image")})` : tool.label}
                 aria-pressed={tool.id === activeTool}
                 aria-haspopup={stack.length ? "menu" : undefined}
-                title={`${tool.label}${tool.key ? ` (${tool.key})` : ""}${tool.hint ? ` · ${tool.hint}` : ""}`}
+                title={`${tool.label}${tool.key ? ` (${shownKeys(tool.key, "image")})` : ""}${tool.hint ? ` · ${tool.hint}` : ""}`}
                 data-tip-side="right"
                 disabled={tool.disabled}
                 onClick={() => onTool(tool.id)}
@@ -479,7 +480,7 @@ export function ImageWorkspace(props: {
             onClose={() => setStackMenu(null)}
             items={tools
               .filter((t) => t.stack === stackMenu.stack && !t.disabled)
-              .map((t) => ({ label: t.label, icon: t.icon, shortcut: t.key, current: t.id === activeTool, onClick: () => onTool(t.id) }))}
+              .map((t) => ({ label: t.label, icon: t.icon, shortcut: t.key && shownKeys(t.key, "image"), current: t.id === activeTool, onClick: () => onTool(t.id) }))}
           />
         )}
         {colours && (

@@ -156,3 +156,45 @@
   flex-shrink: 0;
   color: var(--text-3);
 }
+
+.set-keys__item {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.set-keys__item .set-keys__row {
+  border-bottom: 0;
+}
+
+/* A key that can change: the key itself is the button. */
+.set-key {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.set-key:hover kbd,
+.set-key[aria-pressed="true"] kbd {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.set-keys__reset {
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.set-keys__reset:hover {
+  color: var(--text);
+}
+
+.set-keys__refused {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--danger);
+}
