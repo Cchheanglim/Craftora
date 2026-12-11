@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter } from "../project/layerFx";
+import { fxFilter, fxRuns, isDrawn, type LayerFx } from "../project/layerFx";
 import { lightPicture } from "./lightOverlay";
 import { adjustmentFilter } from "../project/adjustments";
 import { clipBase, clipEnd, isAdjustment, isShape, isText, showsPicture, trackOrder, type Clip, type Project } from "../project/model";
@@ -100,11 +100,12 @@ async function masked(ctx: CanvasRenderingContext2D, clip: Clip, box: MaskBox) {
   if (maskOn(clip)) applyMaskTo(ctx, await load(await usedMask(clip)), box);
 }
 
-/** One photo layer as `PictureLayer` draws it: crop window, mirror, filter and effects, quarter turn, then its box. */
-async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Clip, path: string, W: number, H: number) {
-  const img = await photo(path);
-  const box = layerBox(clip, img.naturalWidth / img.naturalHeight, W, H);
-  const [bw, bh] = [Math.round(box.width), Math.round(box.height)];
+/**
+ * The photo in its crop window after its filters and effect stack (`.preview__clip-fx`'s pixels; the preview draws this
+ * itself when the stack has a drawn effect), for a `bw` × `bh` box: the crop window (its sides swapped by a quarter
+ * turn), and the look whose colour layers and bars go over the box.
+ */
+export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, bh: number) {
   const rotate = clip.rotate ?? 0;
   const sideways = rotate === 90 || rotate === 270;
   // The crop box: the box itself, or turned a quarter inside it.
@@ -134,8 +135,9 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
   // `.preview__clip-fx`: its filter, then its mirror (CSS filters before transforms).
   const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], 0, bw, bh) : undefined;
   const key = clip.chroma && keyLine(clip.chroma) ? `url(#key-${clip.id})` : undefined;
-  // The effect stack after the rest, sized to this drawing (layerFx.ts).
-  const stack = fxFilter(clip.fx, iw, ih, lightPicture);
+  // The effect stack after the rest, sized to this drawing (layerFx.ts): its first SVG run with the rest of the filter.
+  const runs = fxRuns(clip.fx);
+  const stack = runs[0] && !isDrawn(runs[0][0].kind) ? fxFilter(runs.shift(), iw, ih, lightPicture) : undefined;
   const filter = [key, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
   let inner = picture;
   if (filter || own?.mirror) {
@@ -155,12 +157,96 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
       sized?.remove();
     }
   }
+  // Then the stack's drawn effects, each one's following SVG run after it.
+  for (const run of runs) {
+    if (isDrawn(run[0].kind)) {
+      inner = drawnBlur(inner, run[0]);
+      continue;
+    }
+    const after = fxFilter(run, iw, ih, lightPicture)!;
+    const defs = addDefs(after.markup);
+    try {
+      const [fx, fctx] = sheet(iw, ih);
+      fctx.filter = `url(#${after.id})`;
+      fctx.drawImage(inner, 0, 0);
+      inner = fx;
+    } finally {
+      defs?.remove();
+    }
+  }
+  return { inner, own };
+}
+
+/**
+ * Radial (spin) or zoom blur: copies of `input` turned or grown about the dot, averaged. Each pass lays the picture so
+ * far at half over itself moved by half the last move, so n passes make 2^n evenly spaced copies: as many as it takes
+ * for the farthest pixel to move under one pixel from copy to copy. A copy laid over keeps what's under it where it
+ * has no pixels, so the edges average only what's there. Focus keeps a round part sharp (as lens blur's); only the
+ * layer's own pixels are kept, as the SVG blurs do.
+ */
+export function drawnBlur(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+  const { width: w, height: h } = input;
+  const [cx, cy] = [(f.x ?? 0.5) * w, (f.y ?? 0.5) * h];
+  const reach = Math.max(...[[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  const radial = f.kind === "radial";
+  // The whole sweep: up to 30 degrees, or the last copy up to 50% bigger (by its log, so the steps grow evenly).
+  const sweep = radial ? f.amount * (Math.PI / 6) : Math.log(1 + f.amount * 0.5);
+  const passes = Math.min(14, Math.max(1, Math.ceil(Math.log2(sweep * reach))));
+  const moved = (ctx: CanvasRenderingContext2D, by: number) => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(cx, cy);
+    if (radial) ctx.rotate(by);
+    else ctx.scale(Math.exp(by), Math.exp(by));
+    ctx.translate(-cx, -cy);
+  };
+  let [a, actx] = sheet(w, h);
+  let [b, bctx] = sheet(w, h);
+  actx.drawImage(input, 0, 0);
+  // Radial: the copies either side of where it is (zoom grows outward from it).
+  if (radial) {
+    moved(actx, (-sweep / 2) * (1 - 2 ** -passes));
+    actx.drawImage(input, 0, 0);
+  }
+  for (let i = 1; i <= passes; i++) {
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+    bctx.clearRect(0, 0, w, h);
+    bctx.drawImage(a, 0, 0);
+    bctx.globalAlpha = 0.5;
+    moved(bctx, sweep / 2 ** i);
+    bctx.drawImage(a, 0, 0);
+    bctx.globalAlpha = 1;
+    [a, b, actx, bctx] = [b, a, bctx, actx];
+  }
+  actx.setTransform(1, 0, 0, 1, 0, 0);
+  if (f.size > 0) {
+    const [sharp, sctx] = sheet(w, h);
+    sctx.drawImage(input, 0, 0);
+    const spot = sctx.createRadialGradient(cx, cy, 0, cx, cy, f.size * 0.6 * Math.hypot(w, h));
+    spot.addColorStop(0, "#fff");
+    spot.addColorStop(0.55, "#fff");
+    spot.addColorStop(1, "rgba(255, 255, 255, 0)");
+    sctx.globalCompositeOperation = "destination-in";
+    sctx.fillStyle = spot;
+    sctx.fillRect(0, 0, w, h);
+    actx.drawImage(sharp, 0, 0);
+  }
+  keepWhere(actx, input);
+  return a;
+}
+
+/** One photo layer as `PictureLayer` draws it: crop window, mirror, filter and effects, quarter turn, then its box. */
+async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Clip, path: string, W: number, H: number) {
+  const img = await photo(path);
+  const box = layerBox(clip, img.naturalWidth / img.naturalHeight, W, H);
+  const [bw, bh] = [Math.round(box.width), Math.round(box.height)];
+  const rotate = clip.rotate ?? 0;
+  const { inner, own } = filteredPicture(clip, img, bw, bh);
 
   // `.preview__picture`: the crop box turned in it, then the effect's colour layers and cinema bars over the box.
   const [layer, lctx] = sheet(bw, bh);
   lctx.translate(bw / 2, bh / 2);
   lctx.rotate((rotate * Math.PI) / 180);
-  lctx.drawImage(inner, -iw / 2, -ih / 2);
+  lctx.drawImage(inner, -inner.width / 2, -inner.height / 2);
   lctx.setTransform(1, 0, 0, 1, 0, 0);
   for (const fxLayer of own?.layers ?? []) {
     if (clip.effect !== "vignette") continue;
