@@ -2,9 +2,14 @@ import type { Clip } from "../project/model";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 
-/** The Image editor's painting tools: Brush (B), Eraser (E), Paint bucket and Gradient (G / Shift+G), Eyedropper (I). */
-export type PaintTool = "brush" | "eraser" | "bucket" | "gradient" | "eyedropper";
-export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+/**
+ * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush (J), Paint bucket and Gradient
+ * (G / Shift+G), Eyedropper (I).
+ */
+export type PaintTool = "brush" | "eraser" | "heal" | "bucket" | "gradient" | "eyedropper";
+export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+/** Painted in strokes with a round tip. */
+export const strokes = (tool: PaintTool): tool is "brush" | "eraser" | "heal" => tool === "brush" || tool === "eraser" || tool === "heal";
 
 /** Brush and Eraser: `size` is the tip's width in the picture's pixels; the rest go 0..1. */
 export interface BrushSettings {
@@ -35,6 +40,8 @@ export interface GradientSettings {
 export interface PaintSettings {
   brush: BrushSettings;
   eraser: BrushSettings;
+  /** Spot healing: its size and hardness (the edge it blends over); it always heals fully. */
+  heal: BrushSettings;
   bucket: BucketSettings;
   gradient: GradientSettings;
 }
@@ -42,6 +49,7 @@ export interface PaintSettings {
 export const PAINT_START: PaintSettings = {
   brush: { size: 30, hardness: 0.8, opacity: 1, flow: 1 },
   eraser: { size: 50, hardness: 0.8, opacity: 1, flow: 1 },
+  heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1 },
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
 };

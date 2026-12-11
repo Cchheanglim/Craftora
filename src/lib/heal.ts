@@ -89,10 +89,55 @@ function peel({ w, h, px, hole }: Level) {
 }
 
 /**
+ * Fills the pixels `weight` leaves at 0 smoothly from the others (push-pull: averaged down to one pixel, then each
+ * level's gaps taken from the one under it, grown back); `values` has 4 numbers a pixel.
+ */
+function pushPull(values: Float64Array, weight: Float64Array, w: number, h: number) {
+  if (w <= 1 && h <= 1) return;
+  const [w2, h2] = [Math.ceil(w / 2), Math.ceil(h / 2)];
+  const v2 = new Float64Array(w2 * h2 * 4);
+  const k2 = new Float64Array(w2 * h2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!weight[i]) continue;
+      const o = (y >> 1) * w2 + (x >> 1);
+      for (let c = 0; c < 4; c++) v2[o * 4 + c] += values[i * 4 + c] * weight[i];
+      k2[o] += weight[i];
+    }
+  }
+  for (let o = 0; o < w2 * h2; o++) {
+    if (!k2[o]) continue;
+    for (let c = 0; c < 4; c++) v2[o * 4 + c] /= k2[o];
+    k2[o] = Math.min(1, k2[o]);
+  }
+  pushPull(v2, k2, w2, h2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (weight[i] >= 1) continue;
+      // The level under it, read between its pixels.
+      const [fx, fy] = [Math.min(w2 - 1, Math.max(0, (x + 0.5) / 2 - 0.5)), Math.min(h2 - 1, Math.max(0, (y + 0.5) / 2 - 0.5))];
+      const [x0, y0] = [Math.floor(fx), Math.floor(fy)];
+      const [x1, y1] = [Math.min(w2 - 1, x0 + 1), Math.min(h2 - 1, y0 + 1)];
+      const [ax, ay] = [fx - x0, fy - y0];
+      for (let c = 0; c < 4; c++) {
+        const top = v2[(y0 * w2 + x0) * 4 + c] * (1 - ax) + v2[(y0 * w2 + x1) * 4 + c] * ax;
+        const bottom = v2[(y1 * w2 + x0) * 4 + c] * (1 - ax) + v2[(y1 * w2 + x1) * 4 + c] * ax;
+        values[i * 4 + c] = weight[i] * values[i * 4 + c] + (1 - weight[i]) * (top * (1 - ay) + bottom * ay);
+      }
+    }
+  }
+}
+
+/**
  * `level`'s missing pixels improved: matches for every patch that touches them (starting from `start`, or at random),
  * then each missing pixel voted from its patches' matches, `rounds` times. Returns the matches for the next size up.
+ * `blend` (full size): then healed, as photo editors' healing brushes do: what the fill says the pixels just round the
+ * hole should be against what's really there, that difference spread smoothly over the hole, so its light and colour
+ * meet the edge.
  */
-function complete(level: Level, rounds: number, rand: () => number, start?: { w: number; nx: Int32Array; ny: Int32Array }) {
+function complete(level: Level, rounds: number, rand: () => number, start?: { w: number; nx: Int32Array; ny: Int32Array }, blend = false) {
   const { w, h, px, hole } = level;
   // Where a match may sit: a whole patch inside the picture, none of it missing.
   const ok = new Uint8Array(w * h);
@@ -185,21 +230,8 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
   };
   const acc = new Float64Array(w * h * 4);
   const weight = new Float64Array(w * h);
-  for (let round = 0; round < rounds; round++) {
-    // PatchMatch: twice over, forwards then backwards, taking a neighbour's match moved by one, then random ones
-    // nearer and nearer the best so far.
-    for (let pass = 0; pass < 2; pass++) {
-      const back = (round * 2 + pass) % 2 === 1;
-      const step = back ? 1 : -1;
-      for (let k = 0; k < targets.length; k++) {
-        const t = targets[back ? targets.length - 1 - k : k];
-        const [x, y] = [t % w, Math.floor(t / w)];
-        if (x + step >= 0 && x + step < w && isTarget[t + step]) tryMatch(t, x, y, nx[t + step] - step, ny[t + step]);
-        if (y + step >= 0 && y + step < h && isTarget[t + step * w]) tryMatch(t, x, y, nx[t + step * w], ny[t + step * w] - step);
-        for (let r = Math.max(w, h); r >= 1; r >>= 1) tryMatch(t, x, y, nx[t] + Math.round((rand() * 2 - 1) * r), ny[t] + Math.round((rand() * 2 - 1) * r));
-      }
-    }
-    // Vote: a missing pixel is what its patches' matches have there, the closer matches counting for more.
+  /** Each pixel (only the missing ones, or all) as its patches' matches have it there, the closer matches counting more. */
+  const vote = (all: boolean) => {
     const sorted = targets.map((t) => nd[t]).sort((a, b) => a - b);
     const spread = Math.max(1, sorted[Math.floor(sorted.length * 0.75)] ?? 1);
     acc.fill(0);
@@ -214,14 +246,49 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
           const xx = x + dx;
           if (xx < 0 || xx >= w) continue;
           const q = yy * w + xx;
-          if (!hole[q]) continue;
+          if (!all && !hole[q]) continue;
           const s = ((ny[t] + dy) * w + nx[t] + dx) * 4;
           for (let c = 0; c < 4; c++) acc[q * 4 + c] += wt * px[s + c];
           weight[q] += wt;
         }
       }
     }
+  };
+  for (let round = 0; round < rounds; round++) {
+    // PatchMatch: twice over, forwards then backwards, taking a neighbour's match moved by one, then random ones
+    // nearer and nearer the best so far.
+    for (let pass = 0; pass < 2; pass++) {
+      const back = (round * 2 + pass) % 2 === 1;
+      const step = back ? 1 : -1;
+      for (let k = 0; k < targets.length; k++) {
+        const t = targets[back ? targets.length - 1 - k : k];
+        const [x, y] = [t % w, Math.floor(t / w)];
+        if (x + step >= 0 && x + step < w && isTarget[t + step]) tryMatch(t, x, y, nx[t + step] - step, ny[t + step]);
+        if (y + step >= 0 && y + step < h && isTarget[t + step * w]) tryMatch(t, x, y, nx[t + step * w], ny[t + step * w] - step);
+        for (let r = Math.max(w, h); r >= 1; r >>= 1) tryMatch(t, x, y, nx[t] + Math.round((rand() * 2 - 1) * r), ny[t] + Math.round((rand() * 2 - 1) * r));
+      }
+    }
+    vote(false);
     for (let q = 0; q < w * h; q++) if (hole[q] && weight[q] > 0) for (let c = 0; c < 4; c++) px[q * 4 + c] = acc[q * 4 + c] / weight[q];
+  }
+  if (blend) {
+    // The fill's guess for the known pixels within 2 of the hole, against what they are: that difference, smoothed over.
+    vote(true);
+    const diff = new Float64Array(w * h * 4);
+    const known = new Float64Array(w * h);
+    for (let q = 0; q < w * h; q++) {
+      if (hole[q] || !weight[q]) continue;
+      const [x, y] = [q % w, Math.floor(q / w)];
+      let near = false;
+      for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && hole[(y + dy) * w + x + dx]) near = true;
+      if (!near) continue;
+      for (let c = 0; c < 4; c++) diff[q * 4 + c] = px[q * 4 + c] - acc[q * 4 + c] / weight[q];
+      known[q] = 1;
+    }
+    if (known.some((k) => k)) {
+      pushPull(diff, known, w, h);
+      for (let q = 0; q < w * h; q++) if (hole[q]) for (let c = 0; c < 4; c++) px[q * 4 + c] += diff[q * 4 + c];
+    }
   }
   return { w, nx, ny };
 }
@@ -260,7 +327,7 @@ export function heal(rgba: Uint8ClampedArray, w: number, h: number, hole: Uint8A
       }
     }
     // More rounds where it's cheap; at full size the matches only need settling.
-    matches = complete(level, i === levels.length - 1 ? 8 : i === 0 ? 2 : 4, rand, matches);
+    matches = complete(level, i === levels.length - 1 ? 8 : i === 0 ? 2 : 4, rand, matches, i === 0);
   }
   const out = new Uint8ClampedArray(rgba);
   const px = levels[0].px;
