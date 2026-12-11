@@ -67,8 +67,9 @@
   takes it away). The saved picture matches the screen.
 - **Blurs, stacked the same way**: Gaussian blur, Motion blur (with its angle), Tilt-shift (a sharp band you move on the
   picture and turn with Angle, everything above and below blurred, like a miniature) and Lens blur (a soft background
-  where the brightest spots bloom into discs, with a round part kept in focus where you put it). In the Effects tab
-  (Blur) and Filter > Blur.
+  where the brightest spots bloom into discs, with a round part kept in focus where you put it), Radial blur (the
+  picture spun round a dot you place) and Zoom blur (streaks out from the dot, as if the camera zoomed while the
+  photo was taken); both keep a round part sharp round the dot with Focus. In the Effects tab (Blur) and Filter > Blur.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
