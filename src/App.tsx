@@ -264,7 +264,9 @@ const IMAGE_TOOLS: ImageTool[] = [
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
   { id: "eraser", label: "Eraser", icon: "eraser", hint: "Rub out parts of the picked layer", group: "paint", key: "E", disabled: !inDesktopApp },
-  { id: "heal", label: "Spot healing brush", icon: "heal", hint: "Paint over a spot or speck to remove it", group: "paint", key: "J", disabled: !inDesktopApp },
+  { id: "heal", label: "Spot healing brush", icon: "heal", hint: "Paint over a spot or speck to remove it", group: "paint", key: "J", disabled: !inDesktopApp, stack: "heal" },
+  { id: "healbrush", label: "Healing brush", icon: "heal", hint: "Alt-click a clean spot, then paint: it copies that texture in this spot's colours", group: "paint", key: "Shift+J", disabled: !inDesktopApp, stack: "heal" },
+  { id: "clone", label: "Clone stamp", icon: "stamp", hint: "Alt-click where to copy from, then paint a copy of it", group: "paint", key: "S", disabled: !inDesktopApp },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
@@ -2596,7 +2598,7 @@ export default function App() {
       .catch((err) => setError(`Couldn't update the layer mask: ${errorText(err)}`));
   };
   const resizeBrush = (grow: boolean) => {
-    const tool = imageTool === "eraser" || imageTool === "heal" ? imageTool : "brush";
+    const tool = paintTool && strokes(paintTool) ? paintTool : "brush";
     setPaintSettings((s) => {
       const size = Math.round(Math.min(BRUSH_MAX, Math.max(BRUSH_MIN, grow ? s[tool].size * 1.2 + 1 : s[tool].size / 1.2 - 1)));
       return { ...s, [tool]: { ...s[tool], size } };
@@ -3028,7 +3030,8 @@ export default function App() {
     const t = playback.time;
     const actions: Record<string, () => void> = {
       " ": () => !imageMode && playback.toggle(),
-      s: split,
+      // The video editor splits; the Image editor picks the Clone stamp (photo editors' S).
+      s: () => (imageMode ? inDesktopApp && setImageTool("clone") : split()),
       delete: remove,
       backspace: remove,
       // The Image editor picks the Text tool (click the picture to type, like a photo editor); the video editor adds text.
@@ -3042,7 +3045,7 @@ export default function App() {
       // The painting tools and their colours, with photo editors' keys.
       b: () => imageMode && inDesktopApp && setImageTool("brush"),
       e: () => imageMode && inDesktopApp && setImageTool("eraser"),
-      j: () => imageMode && inDesktopApp && setImageTool("heal"),
+      j: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "healbrush" : "heal"),
       g: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "gradient" : "bucket"),
       x: () => imageMode && changeColours((c) => ({ fg: c.bg, bg: c.fg })),
       d: () => imageMode && changeColours(COLOURS_START),

@@ -81,7 +81,9 @@
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the
   options bar ([ and ] change the size), a selection keeps it inside, and each heal is one undo step. It works on the
-  picked photo layer's own pixels, on this PC, with no AI service.
+  picked photo layer's own pixels, on this PC, with no AI service. Turn on **Sample all layers** to heal onto an empty
+  layer instead (Layer > New layer, or with no photo picked it makes one): it heals what the whole picture shows and
+  leaves the photo as it was.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and

@@ -3,13 +3,16 @@ import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 
 /**
- * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush (J), Paint bucket and Gradient
- * (G / Shift+G), Eyedropper (I).
+ * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush and Healing brush (J / Shift+J), Clone
+ * stamp (S), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
  */
-export type PaintTool = "brush" | "eraser" | "heal" | "bucket" | "gradient" | "eyedropper";
-export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "bucket" | "gradient" | "eyedropper";
+export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
 /** Painted in strokes with a round tip. */
-export const strokes = (tool: PaintTool): tool is "brush" | "eraser" | "heal" => tool === "brush" || tool === "eraser" || tool === "heal";
+export const strokes = (tool: PaintTool): tool is "brush" | "eraser" | "heal" | "healbrush" | "clone" =>
+  tool === "brush" || tool === "eraser" || tool === "heal" || tool === "healbrush" || tool === "clone";
+/** Copies from a spot Alt-clicked first (Clone stamp, Healing brush). */
+export const copies = (tool: PaintTool): tool is "healbrush" | "clone" => tool === "healbrush" || tool === "clone";
 
 /** Brush and Eraser: `size` is the tip's width in the picture's pixels; the rest go 0..1. */
 export interface BrushSettings {
@@ -20,6 +23,17 @@ export interface BrushSettings {
   opacity: number;
   /** How much each dab adds (going over a spot again in the same stroke builds up to `opacity`). */
   flow: number;
+}
+
+export interface HealSettings extends BrushSettings {
+  /** Heal what all the visible layers show, onto the picked layer (or a new one), leaving the photo as it was. */
+  allLayers: boolean;
+}
+
+export interface CloneSettings extends HealSettings {
+  /** The spot copied from moves with the strokes and keeps its distance between them; off: each stroke starts again
+   *  from the Alt-clicked spot. */
+  aligned: boolean;
 }
 
 export interface BucketSettings {
@@ -41,7 +55,10 @@ export interface PaintSettings {
   brush: BrushSettings;
   eraser: BrushSettings;
   /** Spot healing: its size and hardness (the edge it blends over); it always heals fully. */
-  heal: BrushSettings;
+  heal: HealSettings;
+  /** Healing brush: the copy's light and colour are matched to where it's painted (always fully). */
+  healbrush: CloneSettings;
+  clone: CloneSettings;
   bucket: BucketSettings;
   gradient: GradientSettings;
 }
@@ -49,7 +66,9 @@ export interface PaintSettings {
 export const PAINT_START: PaintSettings = {
   brush: { size: 30, hardness: 0.8, opacity: 1, flow: 1 },
   eraser: { size: 50, hardness: 0.8, opacity: 1, flow: 1 },
-  heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1 },
+  heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1, allLayers: false },
+  healbrush: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
+  clone: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
 };

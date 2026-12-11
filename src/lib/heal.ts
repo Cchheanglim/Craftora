@@ -355,6 +355,13 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
       }
     }
   };
+  if (start) {
+    // The smaller copy's matches, read at this size, give the missing pixels their first look: this size's own detail,
+    // not the smaller copy's blur (which would then match the plainest patches).
+    vote(false);
+    for (let q = 0; q < w * h; q++) if (hole[q] && least[q] < Infinity) for (let c = 0; c < 4; c++) px[q * 4 + c] = voted[q * 4 + c];
+    for (const t of targets) nd[t] = distance(t % w, Math.floor(t / w), nx[t], ny[t], Infinity);
+  }
   for (let round = 0; round < rounds; round++) {
     // PatchMatch: twice over, forwards then backwards, taking a neighbour's match moved by one, then random ones
     // nearer and nearer the best so far.

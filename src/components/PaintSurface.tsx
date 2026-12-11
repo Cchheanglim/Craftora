@@ -282,7 +282,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     const clip = p.clipId ? proj.clips.find((c) => c.id === p.clipId) : undefined;
     const media = proj.media.find((m) => m.id === clip?.mediaId);
-    if ((!clip || !media) && p.tool === "heal") throw new Error("Pick a photo layer to heal.");
+    if ((!clip || !media) && p.tool === "heal" && !p.settings.heal.allLayers) throw new Error("Pick a photo layer to heal, or turn on Sample all layers.");
     if (!clip || !media) {
       // A new layer, or the one the last stroke is still making (it isn't picked yet).
       const base = fresh.current?.canvas ?? canvasOf(W, H)[0];
@@ -512,8 +512,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
 
   /**
-   * Spot healing: what the stroke covered (kept to the selection) made from the layer's own pixels round it (lib/heal.ts,
-   * in a worker), blended in by the tip's soft edge; then saved like a stroke.
+   * Spot healing: what the stroke covered (kept to the selection) made from the pixels round it (lib/heal.ts, in a
+   * worker): the layer's own, or with Sample all layers what every visible layer shows there. Laid over the layer by the
+   * tip's soft edge, then saved like a stroke.
    */
   const healStroke = async (s: Session) => {
     const area = s.covered;
@@ -526,21 +527,32 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const [x0, y0] = [Math.max(0, bx0 - margin), Math.max(0, by0 - margin)];
     const [rw, rh] = [Math.min(w, bx1 + margin) - x0, Math.min(h, by1 + margin) - y0];
     const covered = keepTo(copyOf(s.dabs!), s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
-    const before = s.base.getContext("2d")!.getImageData(x0, y0, rw, rh);
     const hole = new Uint8Array(rw * rh);
     for (let i = 0; i < hole.length; i++) hole[i] = covered[i * 4 + 3] > 8 ? 1 : 0;
     if (!hole.some((v) => v)) return onLive(null);
     setHealing(true);
     try {
-      const healed = await healLater(before.data.slice(), rw, rh, hole);
-      const out = new ImageData(rw, rh);
-      for (let i = 0; i < rw * rh; i++) {
-        const a = covered[i * 4 + 3] / 255;
-        for (let c = 0; c < 4; c++) out.data[i * 4 + c] = before.data[i * 4 + c] * (1 - a) + healed[i * 4 + c] * a;
+      let source = s.base;
+      if (now.current.painting.settings.heal.allLayers) {
+        // The whole picture as it shows, in this layer's pixels.
+        const [shown, sctx] = canvasOf(w, h);
+        sctx.setTransform(...s.toLayer);
+        sctx.drawImage(await composeCanvas(now.current.project, { width: W, height: H }), 0, 0);
+        source = shown;
       }
+      const healed = await healLater(source.getContext("2d")!.getImageData(x0, y0, rw, rh).data, rw, rh, hole);
+      // Faded out by the tip's soft edge, laid over the layer.
+      const patch = new ImageData(rw, rh);
+      for (let i = 0; i < rw * rh; i++) {
+        for (let c = 0; c < 3; c++) patch.data[i * 4 + c] = healed[i * 4 + c];
+        patch.data[i * 4 + 3] = (healed[i * 4 + 3] * covered[i * 4 + 3]) / 255;
+      }
+      const [over, octx] = canvasOf(rw, rh);
+      octx.putImageData(patch, 0, 0);
       const ctx = s.live.getContext("2d")!;
+      ctx.clearRect(0, 0, w, h);
       ctx.drawImage(s.base, 0, 0);
-      ctx.putImageData(out, x0, y0);
+      ctx.drawImage(over, x0, y0);
       show(s);
       save(s);
     } catch (err) {

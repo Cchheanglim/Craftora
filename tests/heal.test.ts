@@ -78,3 +78,37 @@ test("a busy texture stays busy in the hole (no smooth smear)", () => {
   };
   expect(spread(true) / spread(false)).toBeGreaterThan(0.7);
 });
+
+test("a big hole in grass gets grass blades and some flowers back (it used to come out a smooth smear)", () => {
+  let s = 11;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const [W, H] = [300, 300];
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) rgba.set([70, 130, 40, 255], i * 4);
+  const put = (x: number, y: number, c: number[]) => x >= 0 && y >= 0 && x < W && y < H && rgba.set([...c, 255], (y * W + x) * 4);
+  for (let k = 0; k < 4200; k++) {
+    const [x, y, len] = [Math.floor(rnd() * W), Math.floor(rnd() * H), 4 + Math.floor(rnd() * 10)];
+    const c = [[40, 90, 25], [110, 170, 60], [30, 70, 20], [150, 200, 80]][k % 4];
+    for (let j = 0; j < len; j++) put(x + Math.round(j * (rnd() - 0.5) * 0.3), y - j, c);
+  }
+  for (let k = 0; k < 230; k++) {
+    const [x, y] = [Math.floor(rnd() * W), Math.floor(rnd() * H)];
+    const c = [[250, 80, 120], [250, 220, 60], [255, 255, 255], [180, 110, 250]][k % 4];
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dy * dy <= 5) put(x + dx, y + dy, c);
+  }
+  const hole = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x - 150, y - 150) <= 50) (hole[y * W + x] = 1), rgba.set([255, 0, 255, 255], (y * W + x) * 4);
+  const out = heal(rgba, W, H, hole);
+  const stats = (inside: boolean) => {
+    let [sum, sq, n, flowers] = [0, 0, 0, 0];
+    for (let i = 0; i < W * H; i++) {
+      if (Boolean(hole[i]) !== inside) continue;
+      (sum += out[i * 4 + 1]), (sq += out[i * 4 + 1] ** 2), n++;
+      if (out[i * 4] > 170) flowers++;
+    }
+    return { spread: Math.sqrt(sq / n - (sum / n) ** 2), flowers: flowers / n };
+  };
+  const [inside, outside] = [stats(true), stats(false)];
+  expect(inside.spread / outside.spread).toBeGreaterThan(0.8);
+  expect(inside.flowers / outside.flowers).toBeGreaterThan(0.25);
+});

@@ -2,12 +2,16 @@ import type { JSX } from "react";
 import {
   BRUSH_MAX,
   BRUSH_MIN,
+  copies,
+  strokes,
   type BrushSettings,
+  type CloneSettings,
   type BucketSettings,
   type GradientSettings,
   type PaintSettings,
   type PaintTool,
 } from "../lib/paint";
+import { Icon } from "./Icon";
 import "./PaintOptions.css";
 
 const LOG_SPAN = Math.log(BRUSH_MAX / BRUSH_MIN);
@@ -58,10 +62,17 @@ export function PaintOptions(props: {
 }): JSX.Element {
   const { tool, settings, onChange } = props;
 
-  if (tool === "brush" || tool === "eraser" || tool === "heal") {
+  if (strokes(tool)) {
     const tip = settings[tool];
     const curPos = sizeToPos(tip.size);
-    const patch = (next: Partial<BrushSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
+    const patch = (next: Partial<BrushSettings & CloneSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
+    // Photoshop's checkboxes, as toggle buttons (no Windows checkbox), as the Move bar's Auto-select.
+    const toggle = (label: string, on: boolean, flip: () => void) => (
+      <button type="button" className="btn btn--ghost image-options__check" aria-pressed={on} onClick={flip}>
+        <span className="image-options__box">{on && <Icon name="check" size={10} />}</span>
+        {label}
+      </button>
+    );
 
     return (
       <>
@@ -90,8 +101,10 @@ export function PaintOptions(props: {
           display={pct(tip.hardness)}
           onChange={(v) => patch({ hardness: v / 100 })}
         />
-        {/* Spot healing always heals fully. */}
-        {tool !== "heal" && (
+        {copies(tool) && toggle("Aligned", settings[tool].aligned, () => patch({ aligned: !settings[tool].aligned }))}
+        {(tool === "heal" || copies(tool)) && toggle("Sample all layers", settings[tool].allLayers, () => patch({ allLayers: !settings[tool].allLayers }))}
+        {/* The healing tools always heal fully. */}
+        {tool !== "heal" && tool !== "healbrush" && (
           <>
         <PaintSlider
           id={`paint-opts-${tool}-opacity`}
