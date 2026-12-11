@@ -135,8 +135,6 @@
 .app__panel.is-closed {
   margin-right: calc(-1 * var(--panel-w) - 12px);
   opacity: 0;
-  /* Not drawn while closed (it's see-through already), its layout kept, so opening it again starts at once. */
-  content-visibility: hidden;
   transition: margin-right var(--dur) var(--ease-out), visibility 0s var(--dur);
 }
 
