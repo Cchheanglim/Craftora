@@ -101,6 +101,9 @@ function canvasOf(width: number, height: number) {
   return [canvas, canvas.getContext("2d")!] as const;
 }
 
+/** Smudge's dabs per tip width (closer than the brush's, so its smear is smooth). */
+const SMUDGE_STEPS = 10;
+
 /** Blur's softening per dab for a tip `width` px across (its blur radius, px). */
 const blurOf = (width: number) => Math.max(0.6, width / 24);
 
@@ -435,10 +438,10 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         } else f.drawImage(work, x0, y0, n, n, 0, 0, n, n);
         return;
       }
-      // The finger keeps `strength` of what it carries and takes up the rest from here (as premultiplied pixels, so
-      // see-through ones mix in too), then lays it down in the tip's shape.
+      // The finger keeps strength³ of what it carries over each tip width, taking up the rest from where it goes (as
+      // premultiplied pixels, so see-through ones mix in too), and lays it down in the tip's shape.
       const f = s.finger.getContext("2d")!;
-      f.globalAlpha = 1 - strength;
+      f.globalAlpha = 1 - strength ** (3 / SMUDGE_STEPS);
       f.globalCompositeOperation = "destination-out";
       f.fillRect(0, 0, n, n);
       f.globalCompositeOperation = "lighter";
@@ -452,7 +455,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     fx.globalCompositeOperation = "copy";
     if (s.finger) fx.drawImage(s.finger, 0, 0);
     else {
-      fx.filter = retouch === "blur" ? `blur(${blurOf(n)}px)` : sharpenFilter(0.5);
+      fx.filter = retouch === "blur" ? `blur(${blurOf(n)}px)` : sharpenFilter(0.35);
       fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
       fx.filter = "none";
     }
@@ -471,7 +474,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       const q = apply(s.toLayer, p);
       if (!s.last) dab(s, q);
       else {
-        const { dabs, carry } = dabsAlong(s.last, q, dabSpacing(s.width), s.carry);
+        const { dabs, carry } = dabsAlong(s.last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : dabSpacing(s.width), s.carry);
         for (const d of dabs) dab(s, d);
         s.carry = carry;
       }

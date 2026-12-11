@@ -140,7 +140,8 @@ export function reducer(state: State, action: Action): State {
         ...p,
         media: p.media.map((m) => (m.id === action.mediaId ? { ...m, ...rest, ...(source && m.source.url === url && { source }) } : m)),
       });
-      return { project: fix(state.project), past: state.past.map(fix), future: state.future.map(fix) };
+      // The rest (step names, selections) stays: History listed every older step as "Change" after one of these.
+      return { ...state, project: fix(state.project), past: state.past.map(fix), future: state.future.map(fix) };
     }
   }
 }
