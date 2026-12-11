@@ -212,7 +212,7 @@ fn proxy_path(app: &AppHandle, path: &Path, kind: Proxy, hdr: bool) -> Result<Pa
         .path()
         .app_cache_dir()
         .map_err(|e| format!("Couldn't find the cache folder: {e}"))?
-        .join("previews");
+        .join(PREVIEWS);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     Ok(dir.join(format!("{:016x}-{}.mp4", hasher.finish(), kind.name())))
 }
@@ -680,12 +680,14 @@ pub async fn voice_track(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
 const VOICE_TRACKS: &str = "voices";
 const REVERSED: &str = "reversed";
 const STEADY: &str = "steady";
+const PREVIEWS: &str = "previews";
 
-/// Voice, reversed and steadied copies not used for a week (each is made again when needed). Called at start-up.
+/// Voice, reversed, steadied and preview copies not used for a week (each is made again when needed). Called at
+/// start-up.
 pub(crate) fn clean_voice_tracks(app: &AppHandle) {
     let Ok(cache) = app.path().app_cache_dir() else { return };
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    for dir in [VOICE_TRACKS, REVERSED, STEADY] {
+    for dir in [VOICE_TRACKS, REVERSED, STEADY, PREVIEWS] {
         let Ok(entries) = std::fs::read_dir(cache.join(dir)) else { continue };
         for entry in entries.flatten() {
             let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);

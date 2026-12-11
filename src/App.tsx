@@ -2238,10 +2238,10 @@ export default function App() {
     while (taken.has(`Layer ${n}`)) n++;
     const item = { ...mediaFromSource(source), name: `Layer ${n}` };
     const clipId = crypto.randomUUID();
-    api.checkpoint();
-    api.editLive({ type: "importMedia", item });
-    api.editLive({ type: "addClip", clipId, mediaId: item.id, at: 0 });
-    api.editLive({ type: "updateClip", clipId, patch: { name: item.name } });
+    // One step, named for History (a checkpoint's step is named by its first change: Import media).
+    let next = applyEdit(projectRef.current, { type: "importMedia", item });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 });
+    api.commit(applyEdit(next, { type: "updateClip", clipId, patch: { name: item.name } }), false, "New layer");
     setSelectedId(clipId);
     return clipId;
   };
@@ -2251,7 +2251,7 @@ export default function App() {
    * styles and adjustment layers baked in, see-through around them unless `flatten`) into one photo layer named `name`,
    * in the lowest one's place and group; the others go. One undo step. Text and shapes become pixels.
    */
-  const mergeLayers = async (ids: string[], name: string, flatten = false) => {
+  const mergeLayers = async (ids: string[], name: string, step: string, flatten = false) => {
     const p = projectRef.current;
     const image = p.image;
     if (!image || !ids.length) return;
@@ -2265,14 +2265,13 @@ export default function App() {
     if (!lowest) return;
     const item = { ...mediaFromSource(source), name };
     const clipId = crypto.randomUUID();
-    api.checkpoint();
-    api.editLive({ type: "importMedia", item });
-    for (const id of ids) api.editLive({ type: "deleteClip", clipId: id });
-    api.editLive({ type: "addClip", clipId, mediaId: item.id, trackId: lowest.track.id, at: 0 });
-    api.editLive({ type: "updateClip", clipId, patch: { name } });
+    let next = applyEdit(projectRef.current, { type: "importMedia", item });
+    for (const id of ids) next = applyEdit(next, { type: "deleteClip", clipId: id });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, trackId: lowest.track.id, at: 0 });
+    api.commit(applyEdit(next, { type: "updateClip", clipId, patch: { name } }), false, step);
     setSelectedId(clipId);
   };
-  const runMerge = (ids: string[], name: string, flatten = false) => void mergeLayers(ids, name, flatten).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
+  const runMerge = (ids: string[], name: string, step: string, flatten = false) => void mergeLayers(ids, name, step, flatten).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
   /** Saves a layer PNG to disk, opens it as a local source, and pre-decodes it before swapping. */
   const saveLayerSource = async (png: Blob) => {
     const path = await savePicture(png);
@@ -3587,7 +3586,7 @@ export default function App() {
                 run: () => api.edit({ type: "updateClip", clipId: selected.id, patch: { clipped: selected.clipped ? undefined : true } }),
               },
               // Into the layer under it, which keeps its name (as photo editors do).
-              { id: "mergedown", label: "Merge down", detail: "into the layer under it", keys: "Ctrl E", icon: "chevronDown", group: picked, disabled: !mergeBelow || !inDesktopApp, run: () => mergeBelow && runMerge([selected.id, mergeBelow.clip.id], layerName(mergeBelow.clip, project)) },
+              { id: "mergedown", label: "Merge down", detail: "into the layer under it", keys: "Ctrl E", icon: "chevronDown", group: picked, disabled: !mergeBelow || !inDesktopApp, run: () => mergeBelow && runMerge([selected.id, mergeBelow.clip.id], layerName(mergeBelow.clip, project), "Merge down") },
               { id: "up", label: "Move layer up", keys: "Ctrl ]", icon: "chevronUp", group: picked, run: () => moveLayer(-1) },
               { id: "down", label: "Move layer down", keys: "Ctrl [", icon: "chevronDown", group: picked, run: () => moveLayer(1) },
               { id: "delete", label: "Delete layer", keys: "Delete", icon: "trash", group: picked, run: remove },
@@ -3597,11 +3596,11 @@ export default function App() {
         { id: "addshape", label: "Add a shape", keys: "U", icon: "star", group: "Add", run: () => setImageTool("shapes") },
         { id: "addphoto", label: "Add a photo", icon: "image", group: "Add", run: () => setImageTool("media") },
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
-        { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged") },
+        { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged", "Merge visible") },
         // Every layer into one on the background colour; hidden layers go (they aren't in the picture).
         { id: "imagesize", label: "Image size…", detail: "everything grows or shrinks", keys: "Ctrl Alt I", icon: "fit", group: "Picture", run: () => setSizing("image") },
         { id: "canvassize", label: "Canvas size…", detail: "room round the layers", keys: "Ctrl Alt C", icon: "fit", group: "Picture", run: () => setSizing("canvas") },
-        { id: "flatten", label: "Flatten image", detail: "every layer into one", icon: "copy", group: "Picture", disabled: !layerList.length || !inDesktopApp, run: () => runMerge(layerList.map((l) => l.clip.id), "Flattened", true) },
+        { id: "flatten", label: "Flatten image", detail: "every layer into one", icon: "copy", group: "Picture", disabled: !layerList.length || !inDesktopApp, run: () => runMerge(layerList.map((l) => l.clip.id), "Flattened", "Flatten image", true) },
         ...ADJUSTMENT_KINDS.map((k): Command => ({ id: `adj-${k.kind}`, label: `${k.label} adjustment layer`, detail: "changes the layers under it", icon: "adjustment", group: "Add", run: () => addAdjustment(k.kind) })),
         ...layersOf(project).map((l): Command => ({ id: `layer-${l.clip.id}`, label: `Pick “${layerName(l.clip, project)}”`, icon: "eye", group: "Layers", run: () => setSelectedId(l.clip.id) })),
         ...IMAGE_SIZES.map((size): Command => ({ id: `size-${size.id}`, label: `Resize to ${size.label}`, detail: `${size.width} × ${size.height}`, icon: "fit", group: "Picture", run: () => api.edit({ type: "setImage", patch: { width: size.width, height: size.height } }) })),

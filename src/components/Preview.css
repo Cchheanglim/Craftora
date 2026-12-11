@@ -658,7 +658,10 @@
 .preview__paint.is-eraser,
 .preview__paint.is-heal,
 .preview__paint.is-healbrush,
-.preview__paint.is-clone {
+.preview__paint.is-clone,
+.preview__paint.is-blur,
+.preview__paint.is-sharpen,
+.preview__paint.is-smudge {
   cursor: none;
 }
 

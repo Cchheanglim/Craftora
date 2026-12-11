@@ -230,7 +230,7 @@ pub async fn make_captions(
     };
     // Settings → Preferences → Make captions with: the processor gets exactly what it had before.
     let card = if gpu { cards.own } else { None };
-    let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(format!("speech-{id}"));
+    let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(format!("{WORK_PREFIX}{id}"));
     std::fs::create_dir_all(&work).map_err(|e| format!("Couldn't make a working folder: {e}"))?;
     let started = std::time::Instant::now();
     let made = cancellable(&id, {
@@ -248,6 +248,21 @@ fn check_id(id: &str) -> Result<(), String> {
         return Err("Not a media id.".into());
     }
     Ok(())
+}
+
+/// Each run's working folder in the cache: `speech-<id>`.
+const WORK_PREFIX: &str = "speech-";
+
+/// Working folders of captions cut short by closing Craftora: a run never outlives the app, so every one made before
+/// `started` (this run's start) is left over. Called at start-up.
+pub(crate) fn clean_work_dirs(app: &AppHandle, started: std::time::SystemTime) {
+    let Ok(entries) = app.path().app_cache_dir().and_then(|dir| std::fs::read_dir(dir).map_err(Into::into)) else { return };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_string_lossy().starts_with(WORK_PREFIX) && entry.file_type().is_ok_and(|t| t.is_dir());
+        if ours && entry.metadata().and_then(|m| m.created()).is_ok_and(|made| made < started) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Captions being made from the sound (or a model downloading), by id.

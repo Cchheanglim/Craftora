@@ -89,6 +89,12 @@
   the patch doesn't show. A small cross shows where it's copying from. Aligned keeps the same distance between strokes,
   Sample all layers copies what the whole picture shows (onto an empty layer if you like), and each stroke is one undo
   step.
+- **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
+  the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
+  each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting
+  starts each stroke with the foreground colour. Strength sets how much, Mode (Darken, Lighten, Hue, Saturation, Colour,
+  Luminosity) what changes, and Sample all layers works from the whole picture onto an empty layer. They stay inside a
+  selection and work on layer masks too (Blur on a mask softens its edge). Each stroke is one undo step.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
@@ -137,6 +143,11 @@
 
 **Fixed**
 
+- **History in the Image editor kept forgetting step names**: after painting or opening a photo, older steps showed as
+  "Change". They keep their names now, and New layer and Merge down, Merge visible and Flatten image show as such
+  instead of "Import media".
+- **Healing brush with Sample all layers on an empty layer** did nothing; it now heals onto that layer, matched to the
+  picture round the stroke.
 - **Captions made from the sound are much better**: lines whisper makes up over music or silence ("Thank you for
   watching.", "Transcription by CastingWords", a word repeated over and over) are left out, while lines shouted over
   music stay in. Sound notes like "*Gasp*" no longer become captions. Short bits like "First," or "scratches." are no

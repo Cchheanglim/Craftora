@@ -260,6 +260,23 @@ fn entry(app: &AppHandle, id: &str) -> Option<Arc<Entry>> {
 }
 
 /// Puts a link's preview stream behind the cache; returns the id the preview plays.
+/// Deletes the cache files no link uses now. One from an earlier run has no record of what's in it, so `cache_media`
+/// would start it again anyway; nothing else removed them (1.5 GB had piled up on one PC). Called at start-up.
+pub(crate) fn clean(app: &AppHandle) {
+    let Ok(files) = app.path().app_cache_dir().map(|dir| dir.join("streams")).and_then(|dir| std::fs::read_dir(dir).map_err(Into::into)) else {
+        return;
+    };
+    // Held while deleting, so a link opened meanwhile keeps its new file.
+    let cache = app.state::<MediaCache>();
+    let entries = cache.0.lock().unwrap();
+    for file in files.flatten() {
+        let path = file.path();
+        if !path.file_stem().is_some_and(|id| entries.contains_key(&*id.to_string_lossy())) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[tauri::command]
 pub fn cache_media(app: AppHandle, cache: State<'_, MediaCache>, url: String) -> Result<String, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
