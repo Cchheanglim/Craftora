@@ -211,6 +211,7 @@ import { Downloads } from "./components/Downloads";
 import { History } from "./components/History";
 import { Transcript } from "./components/Transcript";
 import { Settings } from "./components/Settings";
+import { CrashGuard } from "./components/CrashGuard";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { TextMenu } from "./components/TextMenu";
 import { WelcomeDialog, welcomeHidden } from "./components/WelcomeDialog";
@@ -4258,6 +4259,7 @@ export default function App() {
       {!inEditor && mainMenu(true)}
 
       <main className="app__work">
+        <CrashGuard place={view}>
         {view === "home" && (
           <Home
             onImport={inDesktopApp ? () => void importFiles() : undefined}
@@ -4512,6 +4514,7 @@ export default function App() {
             />
           </div>
         )}
+        </CrashGuard>
       </main>
 
 

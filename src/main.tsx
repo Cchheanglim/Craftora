@@ -8,6 +8,7 @@ import "./styles/controls.css";
 import "./styles/themes.css";
 import { applyTheme, savedTheme } from "./lib/theme";
 import App from "./App";
+import { CrashGuard } from "./components/CrashGuard";
 
 // Before the first paint, so a glass theme doesn't flash the classic colours at startup.
 applyTheme(savedTheme());
@@ -21,6 +22,8 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <CrashGuard place="app">
+      <App />
+    </CrashGuard>
   </React.StrictMode>,
 );
