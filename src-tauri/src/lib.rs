@@ -123,12 +123,15 @@ pub fn run() {
             if let Some(model) = tauri::Manager::path(app).resource_dir().ok().map(|dir| dir.join("models").join("rnnoise.rnnn")).filter(|m| m.is_file()) {
                 let _ = project::NOISE_MODEL.set(model);
             }
-            // Exports interrupted by closing the app leave working folders behind.
+            // Exports and captions interrupted by closing the app leave working folders behind, link previews their cache.
             let handle = app.handle().clone();
+            let started = std::time::SystemTime::now();
             std::thread::spawn(move || {
                 jobs::clean_work_dirs(&handle);
                 jobs::clean_sources(&handle);
                 local::clean_voice_tracks(&handle);
+                speech::clean_work_dirs(&handle, started);
+                media_cache::clean(&handle);
             });
             // Find the fastest encoder now, so the first export doesn't wait for it.
             let handle = app.handle().clone();
