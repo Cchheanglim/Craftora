@@ -656,8 +656,42 @@
 
 .preview__paint.is-brush,
 .preview__paint.is-eraser,
-.preview__paint.is-heal {
+.preview__paint.is-heal,
+.preview__paint.is-healbrush,
+.preview__paint.is-clone {
   cursor: none;
+}
+
+/* Clone stamp and Healing brush: where they copy from, a thin cross seen on light and dark. */
+.preview__source {
+  position: absolute;
+  display: none;
+  width: 15px;
+  height: 15px;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.preview__source::before,
+.preview__source::after {
+  content: "";
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+}
+
+.preview__source::before {
+  left: 7px;
+  top: 0;
+  width: 1px;
+  height: 15px;
+}
+
+.preview__source::after {
+  left: 0;
+  top: 7px;
+  width: 15px;
+  height: 1px;
 }
 
 .preview__paint.is-busy {

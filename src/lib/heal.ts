@@ -445,6 +445,33 @@ export function heal(rgba: Uint8ClampedArray, w: number, h: number, hole: Uint8A
   return out;
 }
 
+/**
+ * The Healing brush's blend: `patch` (copied from elsewhere) where `mask` covers (RGBA, its alpha above 0), its light and
+ * colour moved to match `dest` just round the covered part, smoothly across it, so only its texture shows. Returns the
+ * healed copy (outside the covered part it's `patch` as it was).
+ */
+export function blendIn(dest: Uint8ClampedArray, patch: Uint8ClampedArray, mask: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
+  const inside = (q: number) => mask[q * 4 + 3] > 0;
+  const diff = new Float64Array(w * h * 4);
+  const known = new Float64Array(w * h);
+  let any = false;
+  for (let q = 0; q < w * h; q++) {
+    if (inside(q)) continue;
+    const [x, y] = [q % w, Math.floor(q / w)];
+    let near = false;
+    for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && inside((y + dy) * w + x + dx)) near = true;
+    if (!near) continue;
+    for (let c = 0; c < 4; c++) diff[q * 4 + c] = dest[q * 4 + c] - patch[q * 4 + c];
+    known[q] = 1;
+    any = true;
+  }
+  const out = new Uint8ClampedArray(patch);
+  if (!any) return out;
+  pushPull(diff, known, w, h);
+  for (let q = 0; q < w * h; q++) if (inside(q)) for (let c = 0; c < 4; c++) out[q * 4 + c] = patch[q * 4 + c] + diff[q * 4 + c];
+  return out;
+}
+
 let worker: Worker | undefined;
 let asked = 0;
 

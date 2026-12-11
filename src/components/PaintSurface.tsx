@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { composeCanvas, photo } from "../lib/compose";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
-import { healLater } from "../lib/heal";
-import { apply, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool } from "../lib/paint";
+import { blendIn, healLater } from "../lib/heal";
+import { apply, copies, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool, type StrokeTool } from "../lib/paint";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -64,6 +64,11 @@ interface Session {
   dirty?: [number, number, number, number];
   /** Everything the stroke covered (Spot healing fills just round it). */
   covered?: [number, number, number, number];
+  /** Clone stamp and Healing brush: what they copy (the layer, or the whole picture in its pixels), how far away it is
+   *  (layer px), and the copy kept to the stroke. */
+  from?: HTMLCanvasElement;
+  shift?: Pt;
+  copy?: HTMLCanvasElement;
   /** The selection in the layer's pixels, and a canvas to keep the brush's dabs to it. */
   keep?: HTMLCanvasElement;
   kept?: HTMLCanvasElement;
@@ -73,6 +78,8 @@ interface Op {
   tool: PaintTool;
   start: Pt;
   end: Pt;
+  /** Clone stamp and Healing brush: where they copy from, as a distance from the pointer (picture px). */
+  shift?: Pt;
   /** Brush points (picture px) waiting for the layer's pixels. */
   waiting: Pt[];
   ended: boolean;
@@ -260,6 +267,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   const brushWidth = strokes(painting.tool) ? painting.settings[painting.tool].size : 0;
   const [healing, setHealing] = useState(false);
+  // Clone stamp and Healing brush: the spot Alt-clicked (picture px), and once Aligned has started, the distance to it.
+  const source = useRef<{ at: Pt; shift?: Pt } | null>(null);
+  const sourceMark = useRef<HTMLSpanElement>(null);
 
   /** Where the pointer is on the picture, in its pixels. */
   const at = (e: { clientX: number; clientY: number }): Pt => {
@@ -270,7 +280,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   /** The layer (or its mask) to paint on, its pixels ready: the picked layer, or a new one. */
   const open = async (): Promise<Session> => {
     const { painting: p, project: proj } = now.current;
-    if (p.mask && p.tool === "heal") throw new Error("Spot healing works on a layer's pixels: click its thumbnail in Layers first.");
+    const samples = p.tool === "heal" || copies(p.tool);
+    if (p.mask && samples) throw new Error("This tool works on a layer's pixels: click its thumbnail in Layers first.");
     if (p.mask) {
       const clip = p.clipId ? proj.clips.find((c) => c.id === p.clipId) : undefined;
       if (!clip?.mask) throw new Error("No layer mask to paint on.");
@@ -282,7 +293,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     const clip = p.clipId ? proj.clips.find((c) => c.id === p.clipId) : undefined;
     const media = proj.media.find((m) => m.id === clip?.mediaId);
-    if ((!clip || !media) && p.tool === "heal" && !p.settings.heal.allLayers) throw new Error("Pick a photo layer to heal, or turn on Sample all layers.");
+    if ((!clip || !media) && samples && !p.settings[p.tool as "heal"].allLayers) throw new Error("Pick a photo layer, or turn on Sample all layers.");
     if (!clip || !media) {
       // A new layer, or the one the last stroke is still making (it isn't picked yet).
       const base = fresh.current?.canvas ?? canvasOf(W, H)[0];
@@ -379,10 +390,10 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
   };
   /** Draws the stroke so far into the shown pixels, only where it changed. */
-  const redraw = (s: Session, tool: "brush" | "eraser" | "heal") => {
+  const redraw = (s: Session, tool: StrokeTool) => {
     if (!s.dirty) return;
-    // Spot healing shows where it will heal as dark see-through paint, as photo editors do.
-    const opacity = tool === "heal" ? 0.45 : now.current.painting.settings[tool].opacity;
+    // Spot healing shows where it will heal as dark see-through paint, as photo editors do; the Healing brush copies fully.
+    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" ? 1 : now.current.painting.settings[tool].opacity;
     const [x0, y0] = [Math.max(0, Math.floor(s.dirty[0])), Math.max(0, Math.floor(s.dirty[1]))];
     const [x1, y1] = [Math.min(s.live.width, Math.ceil(s.dirty[2])), Math.min(s.live.height, Math.ceil(s.dirty[3]))];
     s.dirty = undefined;
@@ -401,6 +412,17 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       k.drawImage(s.keep, x0, y0, w, h, x0, y0, w, h);
       k.globalCompositeOperation = "source-over";
     }
+    if (copies(tool)) {
+      // What's `shift` away, kept to the stroke.
+      const copy = (s.copy ??= canvasOf(s.base.width, s.base.height)[0]);
+      const c = copy.getContext("2d")!;
+      c.clearRect(x0, y0, w, h);
+      c.drawImage(s.from ?? s.base, x0 + s.shift![0], y0 + s.shift![1], w, h, x0, y0, w, h);
+      c.globalCompositeOperation = "destination-in";
+      c.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
+      c.globalCompositeOperation = "source-over";
+      dabs = copy;
+    }
     ctx.globalAlpha = opacity;
     ctx.globalCompositeOperation = !s.mask && tool === "eraser" ? "destination-out" : "source-over";
     ctx.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
@@ -409,7 +431,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (s.mask) pushLiveMask(s);
   };
   const frame = useRef(0);
-  const later = (s: Session, tool: "brush" | "eraser" | "heal") => {
+  const later = (s: Session, tool: StrokeTool) => {
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -496,6 +518,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.done = true;
       redraw(s, o.tool);
       if (o.tool === "heal") return void healStroke(s);
+      if (o.tool === "healbrush") return healBrushStroke(s);
       return save(s);
     }
     if (o.tool === "bucket") {
@@ -508,6 +531,45 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     s.done = true;
     if (!s.mask) show(s);
+    save(s);
+  };
+
+  /** The whole picture as it shows, in the session's layer's pixels (Sample all layers). */
+  const shownIn = async (s: Session) => {
+    const [shown, sctx] = canvasOf(s.base.width, s.base.height);
+    sctx.setTransform(...s.toLayer);
+    sctx.drawImage(await composeCanvas(now.current.project, { width: W, height: H }), 0, 0);
+    return shown;
+  };
+
+  /**
+   * Healing brush: the stroke's copy with its light and colour matched to the layer just round the stroke (lib/heal.ts
+   * `blendIn`), laid over by the tip's soft edge; then saved like a stroke.
+   */
+  const healBrushStroke = (s: Session) => {
+    const area = s.covered;
+    if (!area || !s.shift) return save(s);
+    const [w, h] = [s.base.width, s.base.height];
+    // The stroke and a little round it (where the light and colour are matched from).
+    const [x0, y0] = [Math.max(0, Math.floor(area[0]) - 3), Math.max(0, Math.floor(area[1]) - 3)];
+    const [rw, rh] = [Math.min(w, Math.ceil(area[2]) + 3) - x0, Math.min(h, Math.ceil(area[3]) + 3) - y0];
+    if (rw <= 0 || rh <= 0) return save(s);
+    const mctx = canvasOf(rw, rh)[1];
+    mctx.drawImage(s.from ?? s.base, x0 + s.shift[0], y0 + s.shift[1], rw, rh, 0, 0, rw, rh);
+    const covered = keepTo(copyOf(s.dabs!), s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
+    const healed = blendIn(s.base.getContext("2d")!.getImageData(x0, y0, rw, rh).data, mctx.getImageData(0, 0, rw, rh).data, covered, rw, rh);
+    const patch = new ImageData(rw, rh);
+    for (let i = 0; i < rw * rh; i++) {
+      for (let c = 0; c < 3; c++) patch.data[i * 4 + c] = healed[i * 4 + c];
+      patch.data[i * 4 + 3] = (healed[i * 4 + 3] * covered[i * 4 + 3]) / 255;
+    }
+    const [over, octx] = canvasOf(rw, rh);
+    octx.putImageData(patch, 0, 0);
+    const ctx = s.live.getContext("2d")!;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(s.base, 0, 0);
+    ctx.drawImage(over, x0, y0);
+    show(s);
     save(s);
   };
 
@@ -532,14 +594,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (!hole.some((v) => v)) return onLive(null);
     setHealing(true);
     try {
-      let source = s.base;
-      if (now.current.painting.settings.heal.allLayers) {
-        // The whole picture as it shows, in this layer's pixels.
-        const [shown, sctx] = canvasOf(w, h);
-        sctx.setTransform(...s.toLayer);
-        sctx.drawImage(await composeCanvas(now.current.project, { width: W, height: H }), 0, 0);
-        source = shown;
-      }
+      const source = now.current.painting.settings.heal.allLayers ? await shownIn(s) : s.base;
       const healed = await healLater(source.getContext("2d")!.getImageData(x0, y0, rw, rh).data, rw, rh, hole);
       // Faded out by the tip's soft edge, laid over the layer.
       const patch = new ImageData(rw, rh);
@@ -599,11 +654,31 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const p = at(e);
     const tool = now.current.painting.tool;
     if (tool === "eyedropper") return void pick(p, e.altKey);
+    let shift: Pt | undefined;
+    if (copies(tool)) {
+      if (e.altKey) {
+        source.current = { at: p };
+        placeMark(p);
+        return;
+      }
+      if (!source.current) return now.current.painting.onError("Alt-click the spot to copy from first.");
+      const aligned = now.current.painting.settings[tool].aligned;
+      shift = aligned && source.current.shift ? source.current.shift : [source.current.at[0] - p[0], source.current.at[1] - p[1]];
+      if (aligned) source.current.shift = shift;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
-    const o: Op = { tool, start: p, end: p, waiting: [p], ended: false };
+    const o: Op = { tool, start: p, end: p, waiting: [p], ended: false, shift };
     op.current = o;
     open().then(
-      (s) => ready(o, s),
+      async (s) => {
+        if (copies(o.tool)) {
+          if (now.current.painting.settings[o.tool].allLayers) s.from = await shownIn(s);
+          // The distance in the layer's own pixels (it may be turned or scaled).
+          const [a, b] = [apply(s.toLayer, o.start), apply(s.toLayer, [o.start[0] + o.shift![0], o.start[1] + o.shift![1]])];
+          s.shift = [b[0] - a[0], b[1] - a[1]];
+        }
+        ready(o, s);
+      },
       (err) => {
         op.current = null;
         now.current.painting.onError(`Couldn't paint on this layer: ${message(err)}`);
@@ -611,10 +686,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     );
   };
 
+  /** The copy tools' crosshair: where they copy from (picture px). */
+  const placeMark = (p: Pt) => sourceMark.current && Object.assign(sourceMark.current.style, { left: `${(p[0] / W) * 100}%`, top: `${(p[1] / H) * 100}%`, display: "block" });
+
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     const p = at(e);
     if (cursor.current) Object.assign(cursor.current.style, { left: `${(p[0] / W) * 100}%`, top: `${(p[1] / H) * 100}%`, display: "block" });
     const o = op.current;
+    // While copying, the crosshair follows the pointer at the copy's distance.
+    if (o?.shift && !o.ended) placeMark([p[0] + o.shift[0], p[1] + o.shift[1]]);
     if (!o || o.ended) return;
     o.end = p;
     if (o.tool === "gradient") return setGuide([o.start, p]);
@@ -657,6 +737,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     >
       {brushy && <span ref={cursor} className="preview__brush" style={{ width: `${(brushWidth / W) * 100}%` }} aria-hidden="true" />}
       {healing && <span className="preview__healing">Healing…</span>}
+      {copies(painting.tool) && <span ref={sourceMark} className="preview__source" aria-hidden="true" />}
       {guide && (
         <svg className="preview__guide" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
           <line x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />

@@ -11,6 +11,7 @@ export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healb
 /** Painted in strokes with a round tip. */
 export const strokes = (tool: PaintTool): tool is "brush" | "eraser" | "heal" | "healbrush" | "clone" =>
   tool === "brush" || tool === "eraser" || tool === "heal" || tool === "healbrush" || tool === "clone";
+export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone";
 /** Copies from a spot Alt-clicked first (Clone stamp, Healing brush). */
 export const copies = (tool: PaintTool): tool is "healbrush" | "clone" => tool === "healbrush" || tool === "clone";
 

@@ -2279,7 +2279,7 @@ export default function App() {
   /** A painted layer's pixels become its photo (one undo step); the new file's path. */
   const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool) => {
     const { path, source } = await saveLayerSource(png);
-    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), heal: tool === "heal" || undefined });
+    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), by: tool === "heal" || tool === "healbrush" || tool === "clone" ? tool : undefined });
     return path;
   };
   /** A layer's photo's width / height (the picture's for text and shapes). */
