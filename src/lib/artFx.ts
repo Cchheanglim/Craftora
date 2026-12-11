@@ -28,9 +28,11 @@ const HEAD = `#version 300 es
 precision highp float;
 uniform sampler2D u_img;
 uniform vec2 u_size;
+// The piece being drawn: its left and top in the drawing, and its height.
+uniform vec3 u_piece;
 out vec4 o;
 // This pixel, in px from the drawing's top left.
-vec2 here() { return vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y); }
+vec2 here() { return vec2(u_piece.x + gl_FragCoord.x, u_piece.y + u_piece.z - gl_FragCoord.y); }
 // A picture at p (px), averaged over about 2^lod px.
 vec3 at(sampler2D t, vec2 p, float lod) { return textureLod(t, p / u_size, lod).rgb; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -141,9 +143,12 @@ void main() {
   vec2 p = here();
   vec3 c = at(u_img, p, 0.0);
   float b = at(u_blur, p, 0.0).r;
-  float s = clamp(luma(c) / max(1.0 - b, 0.004), 0.0, 1.0);
-  s = s * s * s;
-  vec3 pencil = mix(vec3(1.0), c, 0.85) * (0.25 + 0.75 * s) * s;
+  float l = luma(c);
+  float s = clamp(l / max(1.0 - b, 0.004), 0.0, 1.0);
+  // Darker lines, and a little shading where the photo is dark.
+  s = s * s * s * (0.72 + 0.28 * l);
+  // Coloured pencil: paper with a light wash of the photo's colours, the lines drawn in a deeper shade of them.
+  vec3 pencil = mix(mix(vec3(1.0), c, 0.3), c * 0.55, 1.0 - s);
   o = vec4(mix(vec3(s), pencil, u_tint), 1.0);
 }`;
 
@@ -166,9 +171,11 @@ void main() {
 
 /** Comic print: four inks (cyan, magenta, yellow, black) as dots in screens at their print angles, on white paper. */
 const COMIC = `uniform float u_s;
+uniform sampler2D u_soft;
+// Black only where it's dark (as printers do it), the three colours making the rest.
 vec4 cmyk(vec3 c) {
-  float k = 1.0 - max(c.r, max(c.g, c.b));
-  return k > 0.999 ? vec4(0, 0, 0, 1) : vec4((1.0 - c - k) / (1.0 - k), k);
+  float k = max(0.0, (1.0 - max(c.r, max(c.g, c.b)) - 0.35) / 0.65);
+  return k > 0.999 ? vec4(0, 0, 0, 1) : vec4(clamp((1.0 - c - k) / (1.0 - k), 0.0, 1.0), k);
 }
 // How much of this pixel the ink's dots cover: the nearest four cells (a big dot reaches past its own).
 float cover(vec2 p, float angle, int ink) {
@@ -178,8 +185,9 @@ float cover(vec2 p, float angle, int ink) {
   float most = 0.0;
   for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
     vec2 c = (base + vec2(i, j) + 0.5) * u_s;
-    float amount = cmyk(at(u_img, transpose(r) * c, log2(u_s)))[ink];
-    float radius = u_s * 0.7071 * sqrt(amount);
+    float amount = cmyk(at(u_soft, transpose(r) * c, 0.0))[ink];
+    // A dot covering as much of its cell as there's ink, just filling it at full.
+    float radius = u_s * sqrt(amount / 3.14159) * (1.0 + 0.25 * amount);
     most = max(most, clamp(radius - length(q - c) + 0.5, 0.0, 1.0));
   }
   return most;
@@ -194,19 +202,29 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
+/** See-through parts filled with the colours nearest them (a blur's colour, made solid), so no effect mixes in black. */
+const PAD = `uniform sampler2D u_pad;
+void main() {
+  vec2 p = here();
+  vec4 c = textureLod(u_img, p / u_size, 0.0);
+  o = vec4(mix(at(u_pad, p, 0.0), c.rgb, c.a), 1.0);
+}`;
+
 /** Pop art: the photo four times in a 2 x 2 grid, each in three flat tones of its own loud colours. */
 const POP = `const vec3 PAL[12] = vec3[12](
   vec3(0.106, 0.078, 0.392), vec3(1.0, 0.180, 0.533), vec3(1.0, 0.910, 0.102),
   vec3(0.239, 0.0, 0.4), vec3(1.0, 0.478, 0.0), vec3(0.137, 0.898, 1.0),
   vec3(0.69, 0.0, 0.125), vec3(0.0, 0.784, 0.325), vec3(1.0, 0.953, 0.69),
   vec3(0.0, 0.0, 0.0), vec3(0.0, 0.702, 1.0), vec3(1.0, 0.302, 0.824));
+uniform float u_mean;
+uniform sampler2D u_soft;
 void main() {
   vec2 p = here();
   vec2 half_ = u_size * 0.5;
   vec2 cell = step(half_, p);
   vec2 local = (p - cell * half_) * 2.0;
-  float mean = luma(textureLod(u_img, vec2(0.5), 20.0).rgb);
-  float l = luma(at(u_img, local, max(1.0, log2(u_size.x * 0.003))));
+  float mean = u_mean;
+  float l = luma(at(u_soft, local, 1.0));
   int k = 3 * int(cell.x + 2.0 * cell.y);
   float aa = 0.012;
   vec3 c = mix(PAL[k], PAL[k + 1], smoothstep(mean - 0.12 - aa, mean - 0.12 + aa, l));
@@ -245,8 +263,12 @@ function canvas(width: number, height: number) {
 function run(fragment: string, img: HTMLCanvasElement, numbers: Record<string, number> = {}, more: Record<string, HTMLCanvasElement> = {}): HTMLCanvasElement {
   const g = context();
   const { width: w, height: h } = img;
-  [g.canvas.width, g.canvas.height] = [w, h];
-  g.viewport(0, 0, w, h);
+  // Drawn in pieces: the browser shrinks a bigger WebGL drawing, and one big job can keep the graphics card busy long
+  // enough for Windows to reset it.
+  const PIECE = 2048;
+  const [pw, ph] = [Math.min(w, PIECE), Math.min(h, PIECE)];
+  [g.canvas.width, g.canvas.height] = [pw, ph];
+  g.viewport(0, 0, pw, ph);
   const p = program(g, fragment);
   g.useProgram(p);
   const textures = Object.entries({ u_img: img, ...more }).map(([name, source], unit) => {
@@ -266,19 +288,17 @@ function run(fragment: string, img: HTMLCanvasElement, numbers: Record<string, n
   for (const [name, value] of Object.entries(numbers)) g.uniform1f(g.getUniformLocation(p, name), value);
   g.enableVertexAttribArray(0);
   g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
-  // In tiles, so one big picture never keeps the graphics card busy long enough for Windows to reset it.
-  const TILE = 1024;
-  g.enable(g.SCISSOR_TEST);
-  for (let y = 0; y < h; y += TILE) {
-    for (let x = 0; x < w; x += TILE) {
-      g.scissor(x, y, TILE, TILE);
+  const out = canvas(w, h);
+  const octx = out.getContext("2d")!;
+  const piece = g.getUniformLocation(p, "u_piece");
+  for (let y = 0; y < h; y += ph) {
+    for (let x = 0; x < w; x += pw) {
+      g.uniform3f(piece, x, y, ph);
       g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
-      g.flush();
+      const [cw, ch] = [Math.min(pw, w - x), Math.min(ph, h - y)];
+      octx.drawImage(g.canvas, 0, 0, cw, ch, x, y, cw, ch);
     }
   }
-  g.disable(g.SCISSOR_TEST);
-  const out = canvas(w, h);
-  out.getContext("2d")!.drawImage(g.canvas, 0, 0);
   for (const t of textures) g.deleteTexture(t);
   return out;
 }
@@ -292,21 +312,22 @@ function filtered(img: HTMLCanvasElement, filter: string): HTMLCanvasElement {
   return out;
 }
 
-/** An artistic effect's look for `input` (layerFx.ts `isArt`), solid, `input`'s size. */
-export function artPicture(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+/** An artistic effect's look for `picture` (layerFx.ts `isArt`), solid, `picture`'s size. */
+export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
   const g = context();
   const max = g.getParameter(g.MAX_TEXTURE_SIZE) as number;
   // shortcut: a layer bigger than the graphics card's biggest picture is drawn smaller and grown back (softer).
-  if (Math.max(input.width, input.height) > max) {
-    const k = max / Math.max(input.width, input.height);
-    const small = canvas(Math.round(input.width * k), Math.round(input.height * k));
-    small.getContext("2d")!.drawImage(input, 0, 0, small.width, small.height);
+  if (Math.max(picture.width, picture.height) > max) {
+    const k = max / Math.max(picture.width, picture.height);
+    const small = canvas(Math.round(picture.width * k), Math.round(picture.height * k));
+    small.getContext("2d")!.drawImage(picture, 0, 0, small.width, small.height);
     const done = artPicture(small, f);
-    const big = canvas(input.width, input.height);
+    const big = canvas(picture.width, picture.height);
     big.getContext("2d")!.drawImage(done, 0, 0, big.width, big.height);
     return big;
   }
-  const w = input.width;
+  const w = picture.width;
+  const input = run(PAD, picture, {}, { u_pad: filtered(picture, `blur(${(0.02 * w).toFixed(2)}px)`) });
   const size = f.size;
   if (f.kind === "oil") {
     const r = (0.003 + 0.012 * size) * w;
@@ -317,7 +338,8 @@ export function artPicture(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElem
     return run(PAPER, run(WASH, input, { u_r: r }), { u_r: r });
   }
   if (f.kind === "sketch") {
-    const blur = filtered(input, `grayscale(1) invert(1) blur(${((0.001 + 0.006 * size) * w).toFixed(2)}px)`);
+    // At least a pixel, or a tile-sized drawing has no lines.
+    const blur = filtered(input, `grayscale(1) invert(1) blur(${Math.max(1, (0.001 + 0.006 * size) * w).toFixed(2)}px)`);
     return run(SKETCH, input, { u_tint: f.tint ?? 0 }, { u_blur: blur });
   }
   if (f.kind === "cartoon") {
@@ -326,6 +348,23 @@ export function artPicture(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElem
     const grey = filtered(smooth, "grayscale(1)");
     return run(CARTOON, smooth, {}, { u_near: filtered(grey, `blur(${sigma.toFixed(2)}px)`), u_far: filtered(grey, `blur(${(1.6 * sigma).toFixed(2)}px)`) });
   }
-  if (f.kind === "comic") return run(COMIC, input, { u_s: Math.max(2, (0.003 + 0.017 * size) * w) });
-  return run(POP, input);
+  // Comic print and pop art read a blurred copy (a cell's average colour; smooth tones), blurred by a share of the
+  // width so every size reads the same.
+  if (f.kind === "comic") {
+    const s = Math.max(2, (0.003 + 0.017 * size) * w);
+    return run(COMIC, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.4 * s).toFixed(2)}px)`) });
+  }
+  return run(POP, input, { u_mean: meanBrightness(input) }, { u_soft: filtered(input, `blur(${(0.004 * w).toFixed(2)}px)`) });
+}
+
+/** How bright `img` is on average, 0-1 (from a small copy, so any size gives the same). */
+function meanBrightness(img: HTMLCanvasElement): number {
+  const small = canvas(32, 32);
+  const ctx = small.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, 32, 32);
+  const px = ctx.getImageData(0, 0, 32, 32).data;
+  let sum = 0;
+  for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+  return sum / (255 * 32 * 32);
 }

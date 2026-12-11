@@ -655,8 +655,25 @@
 }
 
 .preview__paint.is-brush,
-.preview__paint.is-eraser {
+.preview__paint.is-eraser,
+.preview__paint.is-heal {
   cursor: none;
+}
+
+.preview__paint.is-busy {
+  pointer-events: none;
+}
+
+/* Spot healing at work: a quiet note in the picture's corner. */
+.preview__healing {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 12px;
 }
 
 /* The brush tip's size, as photo editors show it: a thin ring seen on light and dark. */

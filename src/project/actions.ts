@@ -121,7 +121,7 @@ export type EditAction =
    * Image editor: layer `clipId`'s photo painted on (brush, eraser, bucket, gradient); the cut-out's `original` stays.
    * When other layers share its photo, it gets a photo entry of its own, `newMediaId`.
    */
-  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string }
+  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; heal?: boolean }
   /** Image editor: layer `clipId`'s mask added or replaced (a greyscale PNG data URL), or deleted (null, which also clears `maskOff`). */
   | { type: "setMask"; clipId: string; mask: string | null }
   /** Image editor: layer `clipId`'s mask kept but not used (`off`), or used again. */

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cleanFx, fxFilter, fxRuns, lightPieces, newLayerFx } from "../src/project/layerFx";
+import { cleanFx, fxFilter, fxRuns, hasPoint, isArt, isDrawn, lightPieces, newLayerFx, sizeLabel } from "../src/project/layerFx";
 
 test("a stack is kept clean: known kinds, numbers in range, ids once, none when empty", () => {
   expect(cleanFx([])).toBeUndefined();
@@ -87,4 +87,22 @@ test("radial and zoom blur are drawn between the SVG filter's runs, which leave 
   expect(fxFilter([grain, radial], 100, 100, light)!.markup).not.toContain("radial");
   // A dot for the middle, and Focus.
   expect(cleanFx([{ id: "r", kind: "radial", amount: 0.3, size: 0.2, x: 5, angle: 10 }])).toEqual([{ id: "r", kind: "radial", amount: 0.3, size: 0.2, x: 2, y: 0.5 }]);
+});
+
+test("the artistic effects are drawn, have no dot, and Sketch keeps its Colour", () => {
+  const light = () => "data:image/webp;base64,AAAA";
+  for (const kind of ["sketch", "cartoon", "oil", "watercolour", "comic", "popart"] as const) {
+    expect(isArt(kind)).toBe(true);
+    expect(isDrawn(kind)).toBe(true);
+    expect(hasPoint(kind)).toBe(false);
+    expect(fxFilter([newLayerFx(kind, "a")], 100, 100, light)).toBeUndefined();
+  }
+  expect(isArt("radial")).toBe(false);
+  expect([sizeLabel("oil"), sizeLabel("sketch"), sizeLabel("comic"), sizeLabel("popart")]).toEqual(["Brush", "Lines", "Dots", undefined]);
+  // Grain before and after an oil paint: two SVG runs round the drawn one.
+  expect(fxRuns([newLayerFx("grain", "g"), newLayerFx("oil", "o"), newLayerFx("rays", "r")]).map((r) => r.map((f) => f.kind))).toEqual([["grain"], ["oil"], ["rays"]]);
+  expect(cleanFx([{ id: "s", kind: "sketch", amount: 1, size: 0.3, tint: 4 }, { id: "c", kind: "cartoon", amount: 1, size: 0.3, tint: 0.5 }])).toEqual([
+    { id: "s", kind: "sketch", amount: 1, size: 0.3, tint: 1 },
+    { id: "c", kind: "cartoon", amount: 1, size: 0.3 },
+  ]);
 });

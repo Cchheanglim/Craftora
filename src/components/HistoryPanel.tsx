@@ -19,6 +19,7 @@ const ICONS: [RegExp, IconName][] = [
   [/adjustment|Adjust|Filter|^New .* layer$/i, "adjustment"],
   [/mask/i, "clipped"],
   [/^Paint$/, "brush"],
+  [/^Spot healing$/, "heal"],
   [/^Remove background$/, "scissors"],
   [/^(Duplicate layer|Paste)$/, "copy"],
   [/group/i, "folder"],
