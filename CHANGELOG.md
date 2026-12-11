@@ -84,6 +84,11 @@
   picked photo layer's own pixels, on this PC, with no AI service. Turn on **Sample all layers** to heal onto an empty
   layer instead (Layer > New layer, or with no photo picked it makes one): it heals what the whole picture shows and
   leaves the photo as it was.
+- **Clone stamp (S) and Healing brush (Shift+J)** in the Image editor: Alt-click the spot to copy from, then paint. The
+  Clone stamp copies it as it is; the Healing brush copies its texture in the colours and light of where you paint, so
+  the patch doesn't show. A small cross shows where it's copying from. Aligned keeps the same distance between strokes,
+  Sample all layers copies what the whole picture shows (onto an empty layer if you like), and each stroke is one undo
+  step.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
