@@ -123,11 +123,15 @@ void main() {
   float e = max(1.0, u_r * 0.5), lod = max(0.0, log2(e));
   float dx = luma(at(u_img, pw + vec2(e, 0), lod)) - luma(at(u_img, pw - vec2(e, 0), lod));
   float dy = luma(at(u_img, pw + vec2(0, e), lod)) - luma(at(u_img, pw - vec2(0, e), lod));
-  float edge = clamp(4.0 * length(vec2(dx, dy)), 0.0, 1.0);
-  vec3 c = mix(at(u_img, pw, 1.0), vec3(1.0), 0.14);
-  c = pow(c, vec3(1.0 + 1.6 * edge));
+  float edge = clamp(2.0 * length(vec2(dx, dy)), 0.0, 1.0);
+  // Soft washes that bled a little, lighter (the paper shows through), a thin darker rim where the paint dried.
+  vec3 c = mix(at(u_img, pw, 0.5), at(u_img, pw, max(1.5, log2(u_r))), 0.35);
+  c = mix(c, vec3(1.0), 0.2);
+  c = pow(c, vec3(1.0 + 0.55 * edge));
+  // Rough paper, the pigment settling in its dips.
   float grain = 0.6 * noise(q * 500.0) + 0.4 * noise(q * 120.0);
-  o = vec4(c * (0.9 + 0.12 * grain), 1.0);
+  c *= 0.95 + 0.07 * grain - 0.08 * (1.0 - grain) * (1.0 - luma(c));
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
 /** Sketch: the photo's brightness dodged by its own blurred negative (pencil lines), grey or in the photo's colours. */
