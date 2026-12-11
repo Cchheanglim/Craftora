@@ -140,7 +140,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, invert, multiply, photoToImage, strokes, type PaintColours, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintTool } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -267,6 +267,9 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "heal", label: "Spot healing brush", icon: "heal", hint: "Paint over a spot or speck to remove it", group: "paint", key: "J", disabled: !inDesktopApp, stack: "heal" },
   { id: "healbrush", label: "Healing brush", icon: "heal", hint: "Alt-click a clean spot, then paint: it copies that texture in this spot's colours", group: "paint", key: "Shift+J", disabled: !inDesktopApp, stack: "heal" },
   { id: "clone", label: "Clone stamp", icon: "stamp", hint: "Alt-click where to copy from, then paint a copy of it", group: "paint", key: "S", disabled: !inDesktopApp },
+  { id: "blur", label: "Blur", icon: "drop", hint: "Paint to soften", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
+  { id: "sharpen", label: "Sharpen", icon: "sharpen", hint: "Paint to bring out detail", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
+  { id: "smudge", label: "Smudge", icon: "smudge", hint: "Drag colours along, like a finger in wet paint", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
@@ -482,6 +485,10 @@ export default function App() {
   const [newImageOpen, setNewImageOpen] = useState(false);
   /** Image editor: the tool picked in its tool strip (a panel's tool opens that panel beside it). */
   const [imageTool, setImageTool] = useState("move");
+  const lastRetouch = useRef<(typeof RETOUCH_TOOLS)[number]>("blur");
+  useEffect(() => {
+    if (retouches(imageTool as PaintTool)) lastRetouch.current = imageTool as (typeof RETOUCH_TOOLS)[number];
+  }, [imageTool]);
   // The painting tools' settings and the foreground/background colours (for this session).
   const [paintSettings, setPaintSettings] = useState(PAINT_START);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
@@ -2279,7 +2286,7 @@ export default function App() {
   /** A painted layer's pixels become its photo (one undo step); the new file's path. */
   const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool) => {
     const { path, source } = await saveLayerSource(png);
-    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), by: tool === "heal" || tool === "healbrush" || tool === "clone" ? tool : undefined });
+    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
     return path;
   };
   /** A layer's photo's width / height (the picture's for text and shapes). */
@@ -3046,6 +3053,12 @@ export default function App() {
       b: () => imageMode && inDesktopApp && setImageTool("brush"),
       e: () => imageMode && inDesktopApp && setImageTool("eraser"),
       j: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "healbrush" : "heal"),
+      // Blur, Sharpen and Smudge share R: the one used last, Shift+R the next of them (photo editors' tool groups).
+      r: () => {
+        if (!imageMode || !inDesktopApp) return;
+        const at = RETOUCH_TOOLS.indexOf(lastRetouch.current);
+        setImageTool(e.shiftKey ? RETOUCH_TOOLS[(at + 1) % RETOUCH_TOOLS.length] : lastRetouch.current);
+      },
       g: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "gradient" : "bucket"),
       x: () => imageMode && changeColours((c) => ({ fg: c.bg, bg: c.fg })),
       d: () => imageMode && changeColours(COLOURS_START),

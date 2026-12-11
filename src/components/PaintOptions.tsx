@@ -2,17 +2,24 @@ import type { JSX } from "react";
 import {
   BRUSH_MAX,
   BRUSH_MIN,
+  RETOUCH_MODES,
   copies,
+  retouches,
   strokes,
   type BrushSettings,
   type CloneSettings,
+  type RetouchMode,
+  type RetouchSettings,
   type BucketSettings,
   type GradientSettings,
   type PaintSettings,
   type PaintTool,
 } from "../lib/paint";
 import { Icon } from "./Icon";
+import { Select } from "./Select";
 import "./PaintOptions.css";
+
+const MODE_OPTIONS = RETOUCH_MODES.map(([value, label]) => ({ value, label }));
 
 const LOG_SPAN = Math.log(BRUSH_MAX / BRUSH_MIN);
 
@@ -65,7 +72,7 @@ export function PaintOptions(props: {
   if (strokes(tool)) {
     const tip = settings[tool];
     const curPos = sizeToPos(tip.size);
-    const patch = (next: Partial<BrushSettings & CloneSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
+    const patch = (next: Partial<BrushSettings & CloneSettings & RetouchSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
     // Photoshop's checkboxes, as toggle buttons (no Windows checkbox), as the Move bar's Auto-select.
     const toggle = (label: string, on: boolean, flip: () => void) => (
       <button type="button" className="btn btn--ghost image-options__check" aria-pressed={on} onClick={flip}>
@@ -101,10 +108,26 @@ export function PaintOptions(props: {
           display={pct(tip.hardness)}
           onChange={(v) => patch({ hardness: v / 100 })}
         />
+        {retouches(tool) && (
+          <>
+            <span className="paint-opts__label">Mode</span>
+            <Select<RetouchMode> value={settings[tool].mode} options={MODE_OPTIONS} title="Mode" onChange={(mode) => patch({ mode })} />
+            <PaintSlider
+              id={`paint-opts-${tool}-strength`}
+              label="Strength"
+              min={1}
+              max={100}
+              value={Math.round(settings[tool].strength * 100)}
+              display={pct(settings[tool].strength)}
+              onChange={(v) => patch({ strength: v / 100 })}
+            />
+          </>
+        )}
         {copies(tool) && toggle("Aligned", settings[tool].aligned, () => patch({ aligned: !settings[tool].aligned }))}
-        {(tool === "heal" || copies(tool)) && toggle("Sample all layers", settings[tool].allLayers, () => patch({ allLayers: !settings[tool].allLayers }))}
-        {/* The healing tools always heal fully. */}
-        {tool !== "heal" && tool !== "healbrush" && (
+        {tool !== "brush" && tool !== "eraser" && toggle("Sample all layers", settings[tool].allLayers, () => patch({ allLayers: !settings[tool].allLayers }))}
+        {tool === "smudge" && toggle("Finger painting", settings.smudge.finger, () => patch({ finger: !settings.smudge.finger }))}
+        {/* The healing tools always heal fully; Blur, Sharpen and Smudge go by Strength. */}
+        {(tool === "brush" || tool === "eraser" || tool === "clone") && (
           <>
         <PaintSlider
           id={`paint-opts-${tool}-opacity`}

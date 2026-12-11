@@ -111,6 +111,9 @@ export type ClipPatch = Partial<
   >
 >;
 
+/** The tool a painted step was made with, for its History name (brush, eraser, bucket and gradient: none). */
+export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge";
+
 export type EditAction =
   | { type: "importMedia"; item: MediaItem }
   | { type: "removeMedia"; mediaId: string }
@@ -121,7 +124,7 @@ export type EditAction =
    * Image editor: layer `clipId`'s photo painted on (brush, eraser, bucket, gradient); the cut-out's `original` stays.
    * When other layers share its photo, it gets a photo entry of its own, `newMediaId`.
    */
-  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; by?: "heal" | "healbrush" | "clone" }
+  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; by?: PaintedBy }
   /** Image editor: layer `clipId`'s mask added or replaced (a greyscale PNG data URL), or deleted (null, which also clears `maskOff`). */
   | { type: "setMask"; clipId: string; mask: string | null }
   /** Image editor: layer `clipId`'s mask kept but not used (`off`), or used again. */
