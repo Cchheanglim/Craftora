@@ -52,8 +52,11 @@ function pictureAt(project: Project | undefined, time: number): { url: string; i
  * A tab of tiles to drag onto the timeline; clicking a tile (or Enter) puts it at the playhead instead.
  * Filters show the current frame at the playhead with each filter's CSS; effects and transitions loop on Craftora's cat.
  */
-/** Effects that look the same in every frame, so they mean something on a still picture. */
-export const STILL_EFFECTS = ["blur", "mirror", "bars", "vignette", "rgb-split", "pixelate", "halftone", "neon", "soft-glow", "duotone"];
+/**
+ * Effects that look the same in every frame, so they mean something on a still picture. Halftone is offered no more
+ * (Effects > Art > Comic print took its place); pictures that have it still draw it.
+ */
+export const STILL_EFFECTS = ["blur", "mirror", "bars", "vignette", "rgb-split", "pixelate", "neon", "soft-glow", "duotone"];
 
 export function FxPanel({
   tab,

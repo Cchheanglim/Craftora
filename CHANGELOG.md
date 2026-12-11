@@ -70,6 +70,13 @@
   where the brightest spots bloom into discs, with a round part kept in focus where you put it), Radial blur (the
   picture spun round a dot you place) and Zoom blur (streaks out from the dot, as if the camera zoomed while the
   photo was taken); both keep a round part sharp round the dot with Focus. In the Effects tab (Blur) and Filter > Blur.
+- **Artistic effects, stacked the same way**: Sketch (pencil lines, with a Colour slider from grey pencil to coloured
+  pencil), Cartoon (flat colours and ink lines), Oil paint (brush strokes that follow the shapes in the photo, with
+  bristle marks), Watercolour (soft washes on rough paper, a darker rim where the paint dried), Comic print (the photo
+  printed in cyan, magenta, yellow and black dots, like an old comic) and Pop art (the photo four times in bold
+  colours). Brush, Lines or Dots set their size. They're drawn by the graphics card, so even a big picture saves in
+  under a second, and the saved picture matches the screen. In the Effects tab (Art) and Filter > Artistic. The old
+  one-colour Halftone tile in Fx is gone (Comic print replaces it); pictures that use it still look the same.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
