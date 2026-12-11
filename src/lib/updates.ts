@@ -3,6 +3,7 @@
  * installed if they're signed with the project's update key.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { store, stored } from "./stored";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -20,7 +21,7 @@ export type UpdateStatus =
 
 function readAuto(): boolean {
   try {
-    return localStorage.getItem(AUTO_KEY) !== "0";
+    return stored(AUTO_KEY) !== "0";
   } catch {
     return true;
   }
@@ -74,7 +75,7 @@ export function useUpdates() {
   const setAuto = useCallback((on: boolean) => {
     setAutoState(on);
     try {
-      localStorage.setItem(AUTO_KEY, on ? "1" : "0");
+      store(AUTO_KEY, on ? "1" : "0");
     } catch {
       /* not essential */
     }

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { store } from "../lib/stored";
 import { errorText } from "../lib/engine";
 import { hasKey, localModels, scanAgents, setKey } from "../assistant/useAssistant";
 import { PROVIDERS, type Provider } from "../assistant/providers";
@@ -226,7 +227,7 @@ function ServerForm({ onConnected }: { onConnected: (address: string) => void })
     try {
       await localModels(target);
       try {
-        localStorage.setItem(LOCAL_KEY, target);
+        store(LOCAL_KEY, target);
       } catch {
         /* not essential: it's listed until Craftora closes */
       }

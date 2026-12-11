@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { WelcomeScene } from "./WelcomeScene";
 import "./WelcomeDialog.css";
@@ -9,7 +10,7 @@ const HIDDEN_KEY = "craftora.hideWelcome";
 /** Whether "Don't show this again" was ticked; until then the guide opens at every start. */
 export function welcomeHidden(): boolean {
   try {
-    return localStorage.getItem(HIDDEN_KEY) === "1";
+    return stored(HIDDEN_KEY) === "1";
   } catch {
     return false;
   }
@@ -17,8 +18,8 @@ export function welcomeHidden(): boolean {
 
 function setWelcomeHidden(hidden: boolean) {
   try {
-    if (hidden) localStorage.setItem(HIDDEN_KEY, "1");
-    else localStorage.removeItem(HIDDEN_KEY);
+    if (hidden) store(HIDDEN_KEY, "1");
+    else store(HIDDEN_KEY, null);
   } catch {
     /* not essential: it just shows again next time */
   }

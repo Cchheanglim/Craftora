@@ -1,4 +1,5 @@
 import type { Clip } from "../project/model";
+import { store, stored } from "./stored";
 
 /** What a saved text style keeps: the letters' look and paragraph, not the words, size or place. */
 export const LOOK_KEYS = ["font", "color", "edge", "edgeColor", "edgeSize", "edgeBlur", "glow", "glowColor", "spacing", "align", "leading"] as const;
@@ -14,7 +15,7 @@ const KEY = "craftora.textStyles";
 /** The text styles saved on this PC (Text tab > Save style), oldest first. */
 export function savedStyles(): SavedStyle[] {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    const list: unknown = JSON.parse(stored(KEY) ?? "[]");
     return Array.isArray(list) ? list.filter((s): s is SavedStyle => Boolean(s && typeof s.id === "string" && typeof s.name === "string" && s.look)) : [];
   } catch {
     return [];
@@ -23,7 +24,7 @@ export function savedStyles(): SavedStyle[] {
 
 export function keepStyles(list: SavedStyle[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list));
+    store(KEY, JSON.stringify(list));
   } catch {
     /* not kept: they last until the app closes */
   }

@@ -1,3 +1,5 @@
+import { store, stored } from "./stored";
+
 /**
  * The look (Settings → Look): a colour (Craftora red, the default; Lively; Light) and whether panels are see-through
  * glass (styles/themes.css). Remembered on this PC.
@@ -15,9 +17,9 @@ const OLD_KEY = "craftora.theme";
 
 export function savedTheme(): Theme {
   try {
-    const colour = localStorage.getItem(COLOUR_KEY);
-    if (colour === "red" || colour === "lively" || colour === "light") return { colour, glass: localStorage.getItem(GLASS_KEY) === "1" };
-    const old = localStorage.getItem(OLD_KEY);
+    const colour = stored(COLOUR_KEY);
+    if (colour === "red" || colour === "lively" || colour === "light") return { colour, glass: stored(GLASS_KEY) === "1" };
+    const old = stored(OLD_KEY);
     if (old === "dark") return { colour: "red", glass: true };
     if (old === "light") return { colour: "light", glass: true };
   } catch {
@@ -42,8 +44,8 @@ export function applyTheme(theme: Theme, smooth = false) {
 
 export function saveTheme(theme: Theme) {
   try {
-    localStorage.setItem(COLOUR_KEY, theme.colour);
-    localStorage.setItem(GLASS_KEY, theme.glass ? "1" : "0");
+    store(COLOUR_KEY, theme.colour);
+    store(GLASS_KEY, theme.glass ? "1" : "0");
   } catch {
     /* the look still changes for this session */
   }

@@ -1,4 +1,5 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { store, stored } from "../lib/stored";
 import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
@@ -218,7 +219,7 @@ export function TimelineEditor({
   // beside them is dragged.
   const [headsCompact, setHeadsCompact] = useState(() => {
     try {
-      return localStorage.getItem(HEADS_COMPACT_KEY) === "1";
+      return stored(HEADS_COMPACT_KEY) === "1";
     } catch {
       return false;
     }
@@ -228,7 +229,7 @@ export function TimelineEditor({
   const compactHeads = (compact: boolean) => {
     setHeadsCompact(compact);
     try {
-      localStorage.setItem(HEADS_COMPACT_KEY, compact ? "1" : "0");
+      store(HEADS_COMPACT_KEY, compact ? "1" : "0");
     } catch {
       /* not remembered: full next time */
     }

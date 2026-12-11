@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
+import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 
 export type HiddenListName = "projects" | "media" | "downloads" | "history";
 
 function read(key: string): Set<string> {
   try {
-    const ids: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const ids: unknown = JSON.parse(stored(key) ?? "[]");
     return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
   } catch {
     return new Set();
@@ -27,7 +28,7 @@ export function useHidden(list: HiddenListName) {
         else next.delete(id);
       }
       try {
-        localStorage.setItem(key, JSON.stringify([...next]));
+        store(key, JSON.stringify([...next]));
       } catch {
         /* not remembered */
       }
@@ -43,7 +44,7 @@ const SHOW_KEY = "craftora.showHidden";
 /** Settings → Privacy: whether pages show their Hidden list at all (on unless turned off). */
 export function showHiddenLists(): boolean {
   try {
-    return localStorage.getItem(SHOW_KEY) !== "0";
+    return stored(SHOW_KEY) !== "0";
   } catch {
     return true;
   }
@@ -51,7 +52,7 @@ export function showHiddenLists(): boolean {
 
 export function setShowHiddenLists(on: boolean) {
   try {
-    localStorage.setItem(SHOW_KEY, on ? "1" : "0");
+    store(SHOW_KEY, on ? "1" : "0");
   } catch {
     /* not remembered */
   }

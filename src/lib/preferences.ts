@@ -1,4 +1,5 @@
 import type { SpeechModelId } from "./engine";
+import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
 export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect";
@@ -34,16 +35,21 @@ const DEFAULTS: Record<Preference, boolean> = {
 
 export function preference(name: Preference): boolean {
   try {
-    const saved = localStorage.getItem(`craftora.${name}`);
+    const saved = stored(`craftora.${name}`);
     return saved === null ? DEFAULTS[name] : saved === "1";
   } catch {
     return DEFAULTS[name];
   }
 }
 
+/** Back to how Craftora comes (Settings → Reset to defaults). */
+export function resetPreference(name: Preference) {
+  setPreference(name, DEFAULTS[name]);
+}
+
 export function setPreference(name: Preference, on: boolean) {
   try {
-    localStorage.setItem(`craftora.${name}`, on ? "1" : "0");
+    store(`craftora.${name}`, on ? "1" : "0");
   } catch {
     /* not saved: the default stays */
   }
@@ -55,7 +61,7 @@ export const SPEECH_MODELS: readonly SpeechModelId[] = ["base", "small", "medium
 /** The speech model picked for captions from the sound; null until one is picked (the first time asks). */
 export function captionsModel(): SpeechModelId | null {
   try {
-    const saved = localStorage.getItem("craftora.captionsModel");
+    const saved = stored("craftora.captionsModel");
     return SPEECH_MODELS.find((m) => m === saved) ?? null;
   } catch {
     return null;
@@ -64,7 +70,7 @@ export function captionsModel(): SpeechModelId | null {
 
 export function setCaptionsModel(model: SpeechModelId) {
   try {
-    localStorage.setItem("craftora.captionsModel", model);
+    store("craftora.captionsModel", model);
   } catch {
     /* not saved: the next time asks again */
   }
@@ -105,7 +111,7 @@ export const CAPTION_LANGUAGES: { code: string; name: string }[] = [
 /** The language captions from the sound are made in: a `CAPTION_LANGUAGES` code, "auto" at first. */
 export function captionsLanguage(): string {
   try {
-    const saved = localStorage.getItem("craftora.captionsLanguage");
+    const saved = stored("craftora.captionsLanguage");
     return CAPTION_LANGUAGES.some((l) => l.code === saved) ? (saved as string) : "auto";
   } catch {
     return "auto";
@@ -114,7 +120,7 @@ export function captionsLanguage(): string {
 
 export function setCaptionsLanguage(code: string) {
   try {
-    localStorage.setItem("craftora.captionsLanguage", code);
+    store("craftora.captionsLanguage", code);
   } catch {
     /* not saved: "auto" stays */
   }

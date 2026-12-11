@@ -1,4 +1,5 @@
 import type { Job } from "../types";
+import { store, stored } from "../lib/stored";
 import { loadProject, type ProjectEntry } from "../lib/storage";
 import { formatClock, formatWhen } from "../lib/timecode";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -259,7 +260,7 @@ export function Home({
   // Some people don't want their exports' pictures on the start screen; remembered.
   const [hideRecent, setHideRecent] = useState(() => {
     try {
-      return localStorage.getItem("craftora.hideRecent") === "1";
+      return stored("craftora.hideRecent") === "1";
     } catch {
       return false;
     }
@@ -267,7 +268,7 @@ export function Home({
   const toggleRecent = (hide: boolean) => {
     setHideRecent(hide);
     try {
-      localStorage.setItem("craftora.hideRecent", hide ? "1" : "0");
+      store("craftora.hideRecent", hide ? "1" : "0");
     } catch {
       /* not essential */
     }
@@ -624,7 +625,7 @@ export function Links({ links }: { links: LinkSettings }) {
   // Websites picked to be left out of the list (only hidden here, the cookies stay); remembered on this PC.
   const [hiddenSites, setHiddenSites] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem("craftora.hiddenSites") ?? "[]");
+      return JSON.parse(stored("craftora.hiddenSites") ?? "[]");
     } catch {
       return [];
     }
@@ -634,7 +635,7 @@ export function Links({ links }: { links: LinkSettings }) {
     const next = hiddenSites.includes(site) ? hiddenSites.filter((s) => s !== site) : [...hiddenSites, site];
     setHiddenSites(next);
     try {
-      localStorage.setItem("craftora.hiddenSites", JSON.stringify(next));
+      store("craftora.hiddenSites", JSON.stringify(next));
     } catch {
       /* not essential */
     }

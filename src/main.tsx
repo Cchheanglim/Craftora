@@ -7,11 +7,9 @@ import "./styles/base.css";
 import "./styles/controls.css";
 import "./styles/themes.css";
 import { applyTheme, savedTheme } from "./lib/theme";
+import { loadStored } from "./lib/stored";
 import App from "./App";
 import { CrashGuard } from "./components/CrashGuard";
-
-// Before the first paint, so a glass theme doesn't flash the classic colours at startup.
-applyTheme(savedTheme());
 
 // A touchpad pinch (it arrives as Ctrl + wheel) or Ctrl + wheel never zooms the whole window; the timeline zooms itself.
 window.addEventListener("wheel", (e) => e.ctrlKey && e.preventDefault(), { passive: false });
@@ -20,10 +18,15 @@ window.addEventListener("wheel", (e) => e.ctrlKey && e.preventDefault(), { passi
 // project card for a picture from a browser ("Drop to import into Media"). The app's own drags use the pointer events.
 window.addEventListener("dragstart", (e) => e.preventDefault());
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <CrashGuard place="app">
-      <App />
-    </CrashGuard>
-  </React.StrictMode>,
-);
+// The remembered choices (settings.json) before anything reads them, and the look before the first paint, so a glass
+// theme doesn't flash the classic colours at startup.
+void loadStored().then(() => {
+  applyTheme(savedTheme());
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <CrashGuard place="app">
+        <App />
+      </CrashGuard>
+    </React.StrictMode>,
+  );
+});

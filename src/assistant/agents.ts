@@ -5,6 +5,7 @@
  * any address on this PC). Rust finds and runs them (`src-tauri/src/agents.rs`).
  */
 import { PROVIDERS, type Provider } from "./providers";
+import { store, stored } from "../lib/stored";
 
 /** One agent program or local server the scan looked for. */
 export interface Found {
@@ -33,7 +34,7 @@ const OFF_KEY = "craftora.assistantOff";
 /** AIs switched off in Settings → Assistant: kept (keys too) but left out of the assistant's AI list. */
 export function switchedOff(): Source[] {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]");
+    const list: unknown = JSON.parse(stored(OFF_KEY) ?? "[]");
     return Array.isArray(list) ? list.filter((s): s is Source => typeof s === "string") : [];
   } catch {
     return [];
@@ -42,7 +43,7 @@ export function switchedOff(): Source[] {
 export function switchOff(source: Source, off: boolean) {
   const rest = switchedOff().filter((s) => s !== source);
   try {
-    localStorage.setItem(OFF_KEY, JSON.stringify(off ? [...rest, source] : rest));
+    store(OFF_KEY, JSON.stringify(off ? [...rest, source] : rest));
   } catch {
     /* not essential */
   }

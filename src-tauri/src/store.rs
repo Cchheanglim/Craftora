@@ -153,6 +153,16 @@ struct Settings {
     /// Ads and trackers blocked (privacy.rs `block_ads`); only `false` is stored, on otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     block_ads: Option<bool>,
+    /// The page's own choices (src/lib/stored.ts: `craftora.<name>` to text) and the version of their layout, 0 before
+    /// they were first kept here.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    prefs_version: u32,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    prefs: serde_json::Map<String, serde_json::Value>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
@@ -161,11 +171,51 @@ fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 }
 
 fn read_settings(app: &AppHandle) -> Settings {
-    data_dir(app)
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    data_dir(app).map(|dir| settings_at(&dir.join("settings.json"))).unwrap_or_default()
+}
+
+/// The settings in `path`; one that can't be read is set aside as `settings.broken-<ms>.json`, so the next change
+/// doesn't write the defaults over it.
+fn settings_at(path: &Path) -> Settings {
+    let Ok(text) = std::fs::read_to_string(path) else { return Settings::default() };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let _ = std::fs::rename(path, path.with_file_name(format!("settings.broken-{ms}.json")));
+        Settings::default()
+    })
+}
+
+/// One change of settings.json at a time: the page's choices and the folder, proxy and ad commands each read, change
+/// and write the whole file.
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn change_settings(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let _one_at_a_time = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut settings = read_settings(app);
+    change(&mut settings);
+    write_settings(app, &settings)
+}
+
+#[derive(Serialize)]
+pub struct Prefs {
+    version: u32,
+    prefs: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The page's choices and their layout's version (0: never kept here yet, the page moves its own copy in).
+#[tauri::command]
+pub fn load_prefs(app: AppHandle) -> Prefs {
+    let settings = read_settings(&app);
+    Prefs { version: settings.prefs_version, prefs: settings.prefs }
+}
+
+/// Keeps the page's choices, all of them, in place of the ones before.
+#[tauri::command]
+pub fn save_prefs(app: AppHandle, version: u32, prefs: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    change_settings(&app, |settings| {
+        settings.prefs_version = version;
+        settings.prefs = prefs;
+    })
 }
 
 /// When each website was last used (ms since 1970), shown in Settings → Links. Its own file, so
@@ -213,9 +263,7 @@ pub fn get_ad_block(app: AppHandle) -> bool {
 /// Turns blocking ads and trackers on or off, saved and used from the next page on.
 #[tauri::command]
 pub fn set_ad_block(app: AppHandle, on: bool) -> Result<(), String> {
-    let mut settings = read_settings(&app);
-    settings.block_ads = (!on).then_some(false);
-    write_settings(&app, &settings)?;
+    change_settings(&app, |settings| settings.block_ads = (!on).then_some(false))?;
     crate::privacy::block_ads(&app, on);
     Ok(())
 }
@@ -230,9 +278,7 @@ pub fn get_proxy() -> crate::privacy::ProxyState {
 #[tauri::command]
 pub fn set_proxy(app: AppHandle, proxy: Option<String>) -> Result<crate::privacy::ProxyState, String> {
     let proxy = proxy.filter(|p| !p.trim().is_empty()).map(|p| crate::privacy::checked(&p)).transpose()?;
-    let mut settings = read_settings(&app);
-    settings.proxy = proxy.clone();
-    write_settings(&app, &settings)?;
+    change_settings(&app, |settings| settings.proxy = proxy.clone())?;
     crate::privacy::set(proxy);
     Ok(crate::privacy::state())
 }
@@ -249,9 +295,7 @@ pub fn set_output_dir(app: AppHandle, path: Option<String>) -> Result<String, St
     if path.as_ref().is_some_and(|dir| !Path::new(dir).is_dir()) {
         return Err("That folder doesn't exist.".into());
     }
-    let mut settings = read_settings(&app);
-    settings.output_dir = path;
-    write_settings(&app, &settings)?;
+    change_settings(&app, |settings| settings.output_dir = path)?;
     get_output_dir(app)
 }
 
@@ -267,9 +311,7 @@ pub fn set_downloads_dir(app: AppHandle, path: Option<String>) -> Result<String,
     if path.as_ref().is_some_and(|dir| !Path::new(dir).is_dir()) {
         return Err("That folder doesn't exist.".into());
     }
-    let mut settings = read_settings(&app);
-    settings.downloads_dir = path;
-    write_settings(&app, &settings)?;
+    change_settings(&app, |settings| settings.downloads_dir = path)?;
     get_downloads_dir(app)
 }
 
@@ -455,7 +497,23 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::deleted_files;
+    use super::{deleted_files, settings_at};
+
+    #[test]
+    fn a_broken_settings_file_is_kept_aside_not_lost() {
+        let dir = std::env::temp_dir().join(format!("craftora-settings-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"prefsVersion": 1, "prefs": {"craftora.colour": "light"}, "proxy": "http://a:1"}"#).unwrap();
+        let read = settings_at(&path);
+        assert_eq!((read.prefs_version, read.prefs["craftora.colour"].as_str(), read.proxy.as_deref()), (1, Some("light"), Some("http://a:1")));
+        std::fs::write(&path, "{ not json").unwrap();
+        let broken = settings_at(&path);
+        let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(broken.prefs.is_empty() && broken.prefs_version == 0);
+        assert!(!aside.contains(&"settings.json".to_string()) && aside.iter().any(|n| n.starts_with("settings.broken-")), "{aside:?}");
+    }
 
     #[test]
     fn counts_only_files_gone_from_a_folder_still_there() {

@@ -143,6 +143,9 @@
 
 **Fixed**
 
+- **Your settings are kept safely**: most of them lived in the window's own storage, where a reset or a clean-up of
+  Edge's data wiped them. They're now in Craftora's settings file with your other settings (moved over by themselves the
+  first time), and a settings file that can't be read is kept aside instead of being replaced.
 - **Craftora no longer fills your disk with old previews**: the previews of links you fetched were kept forever (one PC
   had 1.5 GB of them). They're cleared each time Craftora starts, along with working files left by captions that were
   stopped by closing, and preview copies of your own files not used for a week (made again when needed).
