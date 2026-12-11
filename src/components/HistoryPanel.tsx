@@ -25,7 +25,7 @@ const ICONS: [RegExp, IconName][] = [
   [/^Sharpen$/, "sharpen"],
   [/^Smudge$/, "smudge"],
   [/^Remove background$/, "scissors"],
-  [/^(Duplicate layer|Paste)$/, "copy"],
+  [/^(Duplicate layer|Paste|Merge down|Merge visible|Flatten image)$/, "copy"],
   [/group/i, "folder"],
   [/^Guides$/, "grid"],
   [/^Background colour$/, "bucket"],
