@@ -43,3 +43,14 @@ test("a refresh of the same file still reaches every step", () => {
   state = reducer(state, { type: "refreshMedia", mediaId: media.id, patch: { source: { ...photo, previewUrl: "http://new" } } });
   expect(state.past[0].media[0].source.previewUrl).toBe("http://new");
 });
+
+test("a refresh keeps History's step names", () => {
+  const media = mediaFromSource(photo);
+  const p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
+  let state: Parameters<typeof reducer>[0] = { project: p, past: [], future: [], name: "Open" };
+  state = reducer(state, { type: "edit", transient: false, edit: { type: "addClip", clipId: "a", mediaId: media.id, at: 0 } });
+  const names = [...(state.pastNames ?? []), state.name];
+  state = reducer(state, { type: "refreshMedia", mediaId: media.id, patch: { source: { ...photo, thumbnail: "data:x" } } });
+  expect([...(state.pastNames ?? []), state.name]).toEqual(names);
+  expect(names[0]).toBe("Open");
+});
