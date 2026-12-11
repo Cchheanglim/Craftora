@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
 import { pressed, pressedIndex } from "./lib/shortcuts";
 import type { Caption, ExportSettings, Job, MediaSource } from "./types";
@@ -959,9 +959,13 @@ export default function App() {
   }
   // The Sound tab belongs to a clip with sound: with none picked, the Sound group opens on Voice (also when it was left on
   // Sound, which would send it straight back).
+  // The picked group lights up at once and its tabs follow as React has time, so the switch slides without waiting.
+  const [groupShown, setGroupShown] = useState<string | null>(null);
+  useEffect(() => setGroupShown(null), [rightTab]);
   const pickGroup = (g: (typeof PANEL_GROUPS)[number]) => {
     const tab = groupTabs.current[g.id] ?? g.tabs[0];
-    pickTab(tab === "sound" && !selectedHasSound ? "voicefx" : tab);
+    setGroupShown(g.id);
+    startTransition(() => pickTab(tab === "sound" && !selectedHasSound ? "voicefx" : tab));
   };
   // A filter, effect or transition picked on the timeline shows its settings here; let go of it, and the panel goes back to Edit.
   const fxOpen = fxDetail !== null && fxDetail === selectedId;
@@ -3909,7 +3913,7 @@ export default function App() {
       {!imageMode && (
         <div className="segmented app__groups" role="group" aria-label="Kind of settings">
           {PANEL_GROUPS.map((g) => (
-            <button key={g.id} type="button" aria-pressed={g.id === panelGroup.current.id} onClick={() => pickGroup(g)}>
+            <button key={g.id} type="button" aria-pressed={g.id === (groupShown ?? panelGroup.current.id)} onClick={() => pickGroup(g)}>
               {g.label}
             </button>
           ))}

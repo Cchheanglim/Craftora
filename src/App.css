@@ -151,8 +151,16 @@
 
 /* Under the tabs, a line and a little room: the settings scroll beneath that edge, not up against the tabs. */
 
+/* A tab's content comes up quickly and settles (a straight 220 ms fade felt slow behind the sliding tabs). */
 .app__panel > :not(.app__tabs) {
-  animation: fade-in var(--dur) linear backwards;
+  animation: panel-in 0.24s var(--ease-out) backwards;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* The tabs (IconTabs) draw their own line under them. */

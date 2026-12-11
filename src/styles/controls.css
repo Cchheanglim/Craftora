@@ -21,9 +21,10 @@
   flex-shrink: 0;
 }
 
-/* A soft press, springing back on release. */
+/* A soft press: down at once, springing back on release (a slow press read as no press on a quick click). */
 .btn:active:not(:disabled) {
   transform: scale(0.96);
+  transition-duration: 0.08s;
 }
 
 .btn:disabled {
@@ -199,11 +200,17 @@ select.field {
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-sm);
-  transition: background-color var(--dur-fast) linear, color var(--dur-fast) linear;
+  transition: background-color var(--dur-fast) linear, color var(--dur-fast) linear, transform 0.35s var(--spring);
 }
 
 .segmented button:hover {
   color: var(--text);
+}
+
+/* Pressed like a button; the highlight (::before) slides over meanwhile. */
+.segmented button:active:not(:disabled) {
+  transform: scale(0.95);
+  transition-duration: 0.08s;
 }
 
 .segmented button:disabled {

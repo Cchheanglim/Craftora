@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { startTransition, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon, type IconName } from "./Icon";
 import "./IconTabs.css";
 
@@ -23,21 +23,50 @@ export function IconTabs<T extends string>({
   /** Each tab's id is `<idPrefix>-<tab id>`, for the panel's aria-labelledby. */
   idPrefix: string;
 }) {
+  // The picked tab lights up at once; its panel follows as React has time (a transition), so the highlight's slide
+  // never waits for a heavy panel (Filters, Effects) to draw.
+  const [picked, setPicked] = useState(value);
+  useEffect(() => setPicked(value), [value]);
+  // The highlight under the picked tab, placed where the tab is (any grid, any panel width) and sliding between them.
+  const list = useRef<HTMLDivElement>(null);
+  const [glow, setGlow] = useState<CSSProperties | null>(null);
+  const [live, setLive] = useState(false);
+  useLayoutEffect(() => {
+    const box = list.current;
+    const tab = box?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!box || !tab) return setGlow(null);
+    const place = () => setGlow({ "--x": `${tab.offsetLeft}px`, "--y": `${tab.offsetTop}px`, "--w": `${tab.offsetWidth}px`, "--h": `${tab.offsetHeight}px` } as CSSProperties);
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [picked, tabs.length]);
+  // Placed without sliding the first time, then it slides.
+  useEffect(() => {
+    if (!glow || live) return;
+    const frame = requestAnimationFrame(() => setLive(true));
+    return () => cancelAnimationFrame(frame);
+  }, [glow, live]);
   return (
     <div className="icon-tabs-box">
-      <div className="icon-tabs" role="tablist" aria-label={label} data-count={tabs.length} style={{ "--narrow": tabs.length <= 5 ? tabs.length : Math.ceil(tabs.length / 2) } as CSSProperties}>
+      <div ref={list} className="icon-tabs" role="tablist" aria-label={label} data-count={tabs.length} style={{ "--narrow": tabs.length <= 5 ? tabs.length : Math.ceil(tabs.length / 2) } as CSSProperties}>
+        {glow && <span className={`icon-tabs__glow${live ? " is-live" : ""}`} style={glow} aria-hidden="true" />}
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             role="tab"
             id={`${idPrefix}-${t.id}`}
-            aria-selected={t.id === value}
+            aria-selected={t.id === picked}
             className="icon-tabs__tab"
             disabled={t.disabled && !t.why}
             aria-disabled={t.disabled && t.why ? true : undefined}
             title={t.disabled ? t.why : undefined}
-            onClick={() => !t.disabled && onPick(t.id)}
+            onClick={() => {
+              if (t.disabled) return;
+              setPicked(t.id);
+              startTransition(() => onPick(t.id));
+            }}
           >
             <Icon name={t.icon} size={15} />
             <span>{t.label}</span>
