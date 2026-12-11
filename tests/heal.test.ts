@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heal } from "../src/lib/heal";
+import { blendIn, heal } from "../src/lib/heal";
 
 /** A `w` × `h` picture from `colour(x, y)`, and a hole: the box x0..x1, y0..y1. */
 function picture(w: number, h: number, colour: (x: number, y: number) => [number, number, number], box: [number, number, number, number]) {
@@ -111,4 +111,28 @@ test("a big hole in grass gets grass blades and some flowers back (it used to co
   const [inside, outside] = [stats(true), stats(false)];
   expect(inside.spread / outside.spread).toBeGreaterThan(0.8);
   expect(inside.flowers / outside.flowers).toBeGreaterThan(0.25);
+});
+
+test("the Healing brush's blend keeps the copy's texture but takes the light and colour of where it's painted", () => {
+  const [W, H] = [80, 60];
+  // Where it's painted: a smooth brown; the copy: bright blue stripes.
+  const dest = new Uint8ClampedArray(W * H * 4);
+  const patch = new Uint8ClampedArray(W * H * 4);
+  const mask = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      dest.set([120 + x * 0.5, 80, 50, 255], i);
+      patch.set(x % 6 < 3 ? [40, 140, 230, 255] : [60, 170, 250, 255], i);
+      if (Math.hypot(x - 40, y - 30) < 15) mask[i + 3] = 255;
+    }
+  }
+  const out = blendIn(dest, patch, mask, W, H);
+  // Inside: brown on average (not blue), and the stripes still there (neighbouring columns differ).
+  const at = (x: number, y: number) => out.slice((y * W + x) * 4, (y * W + x) * 4 + 3);
+  const [r, , b] = at(40, 30);
+  expect(r).toBeGreaterThan(b);
+  expect(Math.abs(at(39, 30)[1] - at(42, 30)[1])).toBeGreaterThan(15);
+  // Outside the painted part nothing is blended.
+  expect([...at(5, 5)]).toEqual([...patch.slice((5 * W + 5) * 4, (5 * W + 5) * 4 + 3)]);
 });
