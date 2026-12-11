@@ -1,8 +1,9 @@
 /**
  * The Spot healing brush's fill: the missing pixels of a picture made from the rest of it, as photo editors'
  * content-aware fill does (Wexler, Shechtman and Irani's image completion, its matches found with Barnes' PatchMatch).
- * From a small copy up to full size, each missing pixel becomes the weighted average of what the best-matching whole
- * patches round it say it should be; a patch's match is found by trying its neighbours' matches and random ones.
+ * From a small copy up to full size (the smallest started edges first, so lines carry on), each missing pixel takes
+ * what the best-matching whole patch over it has there; a patch's match is found by trying its neighbours' matches
+ * and random ones. Then the fill's light and colour are blended to meet the hole's edge, as healing brushes do.
  * Plain arrays and no page, so it runs in a worker (heal.worker.ts) and in the tests.
  */
 
@@ -86,6 +87,108 @@ function peel({ w, h, px, hole }: Level) {
     for (const i of now) filled[i] = 1;
     left -= now.length;
   }
+}
+
+/**
+ * The smallest copy's start, edges first (Criminisi, Pérez and Toyama's exemplar fill): patch by patch from the hole's
+ * edge in, the next one where the most is known and a line or edge runs into the hole most squarely, each copied from
+ * the most alike whole known patch. So lines carry on through the hole rather than the plainest texture taking over.
+ * Returns false when there's nothing whole to copy from.
+ */
+function edgesFirst({ w, h, px, hole }: Level): boolean {
+  const known = new Uint8Array(w * h);
+  const sources: number[] = [];
+  for (let y = R; y < h - R; y++) {
+    for (let x = R; x < w - R; x++) {
+      let clean = true;
+      for (let dy = -R; dy <= R && clean; dy++) for (let dx = -R; dx <= R; dx++) if (hole[(y + dy) * w + x + dx]) clean = false;
+      if (clean) sources.push(y * w + x);
+    }
+  }
+  if (!sources.length) return false;
+  const confidence = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) if (!hole[i]) (known[i] = 1), (confidence[i] = 1);
+  const luma = (i: number) => 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+  const filledAt = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && known[y * w + x] === 1;
+  let left = w * h - known.reduce((n, v) => n + v, 0);
+  while (left > 0) {
+    let best = -1;
+    let bestPriority = -1;
+    for (let i = 0; i < w * h; i++) {
+      if (known[i]) continue;
+      const [x, y] = [i % w, Math.floor(i / w)];
+      if (!filledAt(x - 1, y) && !filledAt(x + 1, y) && !filledAt(x, y - 1) && !filledAt(x, y + 1)) continue;
+      // How much of its patch is known, and how squarely the strongest edge in it meets the hole's edge.
+      let c = 0;
+      let [gx, gy, strongest] = [0, 0, 0];
+      for (let dy = -R; dy <= R; dy++) {
+        for (let dx = -R; dx <= R; dx++) {
+          const [xx, yy] = [x + dx, y + dy];
+          if (!filledAt(xx, yy)) continue;
+          c += confidence[yy * w + xx];
+          if (filledAt(xx - 1, yy) && filledAt(xx + 1, yy) && filledAt(xx, yy - 1) && filledAt(xx, yy + 1)) {
+            const ex = luma(yy * w + xx + 1) - luma(yy * w + xx - 1);
+            const ey = luma((yy + 1) * w + xx) - luma((yy - 1) * w + xx);
+            if (ex * ex + ey * ey > strongest) [gx, gy, strongest] = [ex, ey, ex * ex + ey * ey];
+          }
+        }
+      }
+      const nx = (filledAt(x + 1, y) ? 1 : 0) - (filledAt(x - 1, y) ? 1 : 0);
+      const ny = (filledAt(x, y + 1) ? 1 : 0) - (filledAt(x, y - 1) ? 1 : 0);
+      const n = Math.hypot(nx, ny) || 1;
+      // The edge's own direction (across its gradient), against the hole edge's normal.
+      const data = Math.abs((-gy * nx + gx * ny) / n) / 255 + 0.001;
+      const priority = (c / (SIDE * SIDE)) * data;
+      if (priority > bestPriority) [best, bestPriority] = [i, priority];
+    }
+    if (best < 0) break;
+    const [x, y] = [best % w, Math.floor(best / w)];
+    // The most alike whole known patch, compared on what's known of this one.
+    let source = sources[0];
+    let least = Infinity;
+    for (const s of sources) {
+      const [sx, sy] = [s % w, Math.floor(s / w)];
+      let d = 0;
+      for (let dy = -R; dy <= R && d < least; dy++) {
+        for (let dx = -R; dx <= R; dx++) {
+          const [xx, yy] = [x + dx, y + dy];
+          if (!filledAt(xx, yy)) continue;
+          const a = (yy * w + xx) * 4;
+          const b = ((sy + dy) * w + sx + dx) * 4;
+          for (let ch = 0; ch < 4; ch++) d += (px[a + ch] - px[b + ch]) ** 2;
+        }
+      }
+      if (d < least) [least, source] = [d, s];
+    }
+    const [sx, sy] = [source % w, Math.floor(source / w)];
+    let c = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (filledAt(x + dx, y + dy)) c += confidence[(y + dy) * w + x + dx];
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const [xx, yy] = [x + dx, y + dy];
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || known[yy * w + xx]) continue;
+        const [a, b] = [(yy * w + xx) * 4, ((sy + dy) * w + sx + dx) * 4];
+        for (let ch = 0; ch < 4; ch++) px[a + ch] = px[b + ch];
+        known[yy * w + xx] = 1;
+        confidence[yy * w + xx] = c / (SIDE * SIDE);
+        left--;
+      }
+    }
+  }
+  return true;
+}
+
+/** Whether a clear edge (a brightness step of 40 or more between neighbours) touches the hole's rim. */
+function edgeAround({ w, h, px, hole }: Level): boolean {
+  const luma = (i: number) => 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (hole[i] || !(hole[i - 1] || hole[i + 1] || hole[i - w] || hole[i + w])) continue;
+      for (const j of [i - 1, i + 1, i - w, i + w]) if (!hole[j] && Math.abs(luma(i) - luma(j)) >= 40) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -228,17 +331,15 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
       ny[t] = sy;
     }
   };
-  const acc = new Float64Array(w * h * 4);
-  const weight = new Float64Array(w * h);
-  /** Each pixel (only the missing ones, or all) as its patches' matches have it there, the closer matches counting more. */
+  // Each pixel's vote: the colour its best-matching patch has there, and that patch's distance (an average of many
+  // patches blurs a busy texture, and the next round then matches the blur).
+  const voted = new Float64Array(w * h * 4);
+  const least = new Float64Array(w * h);
+  /** Votes for the missing pixels, or for every pixel a patch covers. */
   const vote = (all: boolean) => {
-    const sorted = targets.map((t) => nd[t]).sort((a, b) => a - b);
-    const spread = Math.max(1, sorted[Math.floor(sorted.length * 0.75)] ?? 1);
-    acc.fill(0);
-    weight.fill(0);
+    least.fill(Infinity);
     for (const t of targets) {
       const [x, y] = [t % w, Math.floor(t / w)];
-      const wt = Math.exp(-nd[t] / (2 * spread));
       for (let dy = -R; dy <= R; dy++) {
         const yy = y + dy;
         if (yy < 0 || yy >= h) continue;
@@ -246,10 +347,10 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
           const xx = x + dx;
           if (xx < 0 || xx >= w) continue;
           const q = yy * w + xx;
-          if (!all && !hole[q]) continue;
+          if ((!all && !hole[q]) || nd[t] >= least[q]) continue;
+          least[q] = nd[t];
           const s = ((ny[t] + dy) * w + nx[t] + dx) * 4;
-          for (let c = 0; c < 4; c++) acc[q * 4 + c] += wt * px[s + c];
-          weight[q] += wt;
+          for (let c = 0; c < 4; c++) voted[q * 4 + c] = px[s + c];
         }
       }
     }
@@ -269,7 +370,7 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
       }
     }
     vote(false);
-    for (let q = 0; q < w * h; q++) if (hole[q] && weight[q] > 0) for (let c = 0; c < 4; c++) px[q * 4 + c] = acc[q * 4 + c] / weight[q];
+    for (let q = 0; q < w * h; q++) if (hole[q] && least[q] < Infinity) for (let c = 0; c < 4; c++) px[q * 4 + c] = voted[q * 4 + c];
   }
   if (blend) {
     // The fill's guess for the known pixels within 2 of the hole, against what they are: that difference, smoothed over.
@@ -277,12 +378,12 @@ function complete(level: Level, rounds: number, rand: () => number, start?: { w:
     const diff = new Float64Array(w * h * 4);
     const known = new Float64Array(w * h);
     for (let q = 0; q < w * h; q++) {
-      if (hole[q] || !weight[q]) continue;
+      if (hole[q] || least[q] === Infinity) continue;
       const [x, y] = [q % w, Math.floor(q / w)];
       let near = false;
       for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && hole[(y + dy) * w + x + dx]) near = true;
       if (!near) continue;
-      for (let c = 0; c < 4; c++) diff[q * 4 + c] = px[q * 4 + c] - acc[q * 4 + c] / weight[q];
+      for (let c = 0; c < 4; c++) diff[q * 4 + c] = px[q * 4 + c] - voted[q * 4 + c];
       known[q] = 1;
     }
     if (known.some((k) => k)) {
@@ -310,10 +411,12 @@ export function heal(rgba: Uint8ClampedArray, w: number, h: number, hole: Uint8A
       [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
     }
     if (x1 < 0) return new Uint8ClampedArray(rgba);
-    if (Math.max(x1 - x0, y1 - y0) < SIDE || Math.min(top.w, top.h) < 4 * SIDE || levels.length >= 9) break;
+    if (Math.max(x1 - x0, y1 - y0) < 3 * SIDE || Math.min(top.w, top.h) < 4 * SIDE || levels.length >= 9) break;
     levels.push(smaller(top));
   }
-  peel(levels[levels.length - 1]);
+  // A line or edge running into the hole: carried through, edges first; smooth round it: filled smoothly.
+  const smallest = levels[levels.length - 1];
+  if (!edgeAround(smallest) || !edgesFirst(smallest)) peel(smallest);
   let matches: ReturnType<typeof complete> | undefined;
   for (let i = levels.length - 1; i >= 0; i--) {
     const level = levels[i];

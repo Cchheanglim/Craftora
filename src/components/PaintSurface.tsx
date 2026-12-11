@@ -19,8 +19,8 @@ export interface Painting {
   selection?: Selection | null;
   /** Adds an empty layer the picture's size and picks it; its clip id. */
   onNewLayer: () => Promise<string>;
-  /** Layer `clipId` now looks like `png`: saves it and swaps the layer's photo (one undo step); the file's path. */
-  onPainted: (clipId: string, png: Blob) => Promise<string>;
+  /** Layer `clipId` now looks like `png` (by `tool`): saves it and swaps the layer's photo (one undo step); the file's path. */
+  onPainted: (clipId: string, png: Blob, tool: PaintTool) => Promise<string>;
   /** Live mask PNG data URL during a stroke (null when finished), so the layer's CSS mask updates under the brush. */
   onMaskLive?: (clipId: string, dataUrl: string | null) => void;
   /** Layer `clipId`'s mask finished: sets `Clip.mask` to the new PNG data URL (one undo step, no file on disk). */
@@ -346,7 +346,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         known.set(clipId, entry);
         // Only the last few layers' pixels are kept; the others are read from their files again.
         for (const old of known.keys()) if (known.size > 4) known.delete(old);
-        entry.url = await now.current.painting.onPainted(clipId, await png);
+        entry.url = await now.current.painting.onPainted(clipId, await png, now.current.painting.tool);
         onLive({ clipId, canvas: s.live, settled: true });
       } catch (err) {
         if (clipId && latest.current.get(clipId) === entry) latest.current.delete(clipId);

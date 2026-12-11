@@ -46,3 +46,35 @@ test("no hole: the picture comes back as it was", () => {
   const { rgba } = picture(20, 20, () => [10, 20, 30], [-1, -1, -1, -1]);
   expect(heal(rgba, 20, 20, new Uint8Array(400))).toEqual(rgba);
 });
+
+test("a thin line running through the hole is carried on through it, not healed away", () => {
+  // A dark 3 px wire with a gentle slope across a sky gradient; a round hole on it.
+  const wire = (x: number, y: number) => Math.abs(y - (46 + x * 0.08)) <= 1.5;
+  const { rgba, hole, truth } = picture(120, 120, (x, y) => (wire(x, y) ? [30, 30, 30] : [60 + y * 0.8, 110 + y * 0.6, 220]), [-1, -1, -1, -1]);
+  for (let y = 0; y < 120; y++) for (let x = 0; x < 120; x++) if (Math.hypot(x - 60, y - 52) <= 20) (hole[y * 120 + x] = 1), rgba.set([255, 0, 255, 255], (y * 120 + x) * 4);
+  const out = heal(rgba, 120, 120, hole);
+  let red = 0;
+  let n = 0;
+  for (let i = 0; i < hole.length; i++) if (hole[i] && wire(i % 120, Math.floor(i / 120))) (red += out[i * 4]), n++;
+  // The wire is 30; the sky round it about 100.
+  expect(red / n).toBeLessThan(55);
+  expect(error(out, truth, hole)).toBeLessThan(6);
+});
+
+test("a busy texture stays busy in the hole (no smooth smear)", () => {
+  let s = 7;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const [W, H] = [200, 160];
+  const blocks = Array.from({ length: 67 * 54 }, () => rnd());
+  const { rgba, hole } = picture(W, H, (x, y) => {
+    const v = blocks[Math.floor(y / 3) * 67 + Math.floor(x / 3)];
+    return v > 0.93 ? [250, 220, 60] : [40 + v * 60, 100 + v * 90, 30 + v * 30];
+  }, [75, 124, 55, 104]);
+  const out = heal(rgba, W, H, hole);
+  const spread = (inside: boolean) => {
+    let [sum, sq, n] = [0, 0, 0];
+    for (let i = 0; i < W * H; i++) if (Boolean(hole[i]) === inside) (sum += out[i * 4 + 1]), (sq += out[i * 4 + 1] ** 2), n++;
+    return Math.sqrt(sq / n - (sum / n) ** 2);
+  };
+  expect(spread(true) / spread(false)).toBeGreaterThan(0.7);
+});

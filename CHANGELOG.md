@@ -77,6 +77,11 @@
   colours). Brush, Lines or Dots set their size. They're drawn by the graphics card, so even a big picture saves in
   under a second, and the saved picture matches the screen. In the Effects tab (Art) and Filter > Artistic. The old
   one-colour Halftone tile in Fx is gone (Comic print replaces it); pictures that use it still look the same.
+- **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
+  disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
+  textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the
+  options bar ([ and ] change the size), a selection keeps it inside, and each heal is one undo step. It works on the
+  picked photo layer's own pixels, on this PC, with no AI service.
 - **Image size and Canvas size**: two windows in the Image editor's Image menu, as photo editors have them. Image size
   (Ctrl+Alt+I) makes the whole picture bigger or smaller, photos, text and shapes with it, keeping its shape. Canvas
   size (Ctrl+Alt+C) adds room round the layers or cuts it away, from the side or corner you pick on a 3 × 3 anchor, and
