@@ -16,7 +16,7 @@ export function welcomeHidden(): boolean {
   }
 }
 
-function setWelcomeHidden(hidden: boolean) {
+export function setWelcomeHidden(hidden: boolean) {
   try {
     if (hidden) store(HIDDEN_KEY, "1");
     else store(HIDDEN_KEY, null);

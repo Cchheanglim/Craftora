@@ -2,11 +2,13 @@ import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
   finishSound: true,
+  // A Windows notification when a download or export finishes or fails while Craftora isn't in front.
+  notifyWindows: true,
   // Files imported from this PC go straight onto the timeline (else they wait under In this project).
   importToTimeline: false,
   // whisper uses the graphics card when there is one (speech.rs); off: the processor only.
@@ -47,12 +49,14 @@ export function resetPreference(name: Preference) {
   setPreference(name, DEFAULTS[name]);
 }
 
+/** Keeps the choice and tells whoever shows it (App's Image editor View states hear a change made in Settings). */
 export function setPreference(name: Preference, on: boolean) {
   try {
     store(`craftora.${name}`, on ? "1" : "0");
   } catch {
     /* not saved: the default stays */
   }
+  window.dispatchEvent(new CustomEvent<{ name: Preference; on: boolean }>("craftora:preference", { detail: { name, on } }));
 }
 
 /** Smallest first. */

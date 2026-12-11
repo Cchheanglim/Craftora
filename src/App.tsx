@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { store, stored } from "./lib/stored";
+import { flushStored, store, stored, storedWaiting } from "./lib/stored";
 import type { Caption, ExportSettings, Job, MediaSource } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
@@ -88,7 +88,7 @@ import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
-import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference } from "./lib/preferences";
+import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference, type Preference } from "./lib/preferences";
 import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
@@ -141,7 +141,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintSettings, type PaintTool } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -352,6 +352,21 @@ function rememberedCount(key: string, fallback: number): number {
     return fallback;
   }
 }
+/** The painting tools' sizes and options as last left; anything missing or of the wrong kind is the tool's default. */
+function rememberedPaint(): PaintSettings {
+  try {
+    const saved: unknown = JSON.parse(stored("craftora.paintSettings") ?? "{}");
+    const tools = saved && typeof saved === "object" ? (saved as Record<string, Record<string, unknown> | undefined>) : {};
+    return Object.fromEntries(
+      Object.entries(PAINT_START).map(([tool, start]) => [
+        tool,
+        Object.fromEntries(Object.entries(start).map(([key, value]) => [key, typeof tools[tool]?.[key] === typeof value ? tools[tool]![key] : value])),
+      ]),
+    ) as unknown as PaintSettings;
+  } catch {
+    return PAINT_START;
+  }
+}
 function rememberText(key: string, value: string) {
   try {
     store(key, value);
@@ -492,7 +507,8 @@ export default function App() {
     if (retouches(imageTool as PaintTool)) lastRetouch.current = imageTool as (typeof RETOUCH_TOOLS)[number];
   }, [imageTool]);
   // The painting tools' settings and the foreground/background colours (for this session).
-  const [paintSettings, setPaintSettings] = useState(PAINT_START);
+  const [paintSettings, setPaintSettings] = useState(rememberedPaint);
+  useEffect(() => store("craftora.paintSettings", JSON.stringify(paintSettings)), [paintSettings]);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
@@ -618,6 +634,24 @@ export default function App() {
   const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
   const [autoSelect, setAutoSelect] = useState(() => preference("imageAutoSelect"));
   const toggleAutoSelect = () => setAutoSelect((on) => (setPreference("imageAutoSelect", !on), !on));
+  // The same choices changed in Settings.
+  useEffect(() => {
+    const views: Partial<Record<Preference, (on: boolean) => void>> = {
+      imageRulers: setRulers,
+      imageGuides: setShowGuides,
+      imageGuidesLocked: setGuidesLocked,
+      imageSnap: setSnap,
+      imageGrid: setGrid,
+      imageSmartGuides: setSmartGuides,
+      imageAutoSelect: setAutoSelect,
+    };
+    const heard = (e: Event) => {
+      const { name, on } = (e as CustomEvent<{ name: Preference; on: boolean }>).detail;
+      views[name]?.(on);
+    };
+    window.addEventListener("craftora:preference", heard);
+    return () => window.removeEventListener("craftora:preference", heard);
+  }, []);
   const toggleFullScreen = (on = !fullScreen) => {
     setFullScreen(on);
     void setWindowFullscreen(on, "app");
@@ -1151,8 +1185,8 @@ export default function App() {
       });
       if (!ok) return false;
     }
-    // The last change, if autosave hasn't saved it yet.
-    await pendingSave.current?.();
+    // The last change, if autosave hasn't saved it yet, and a setting just changed.
+    await Promise.all([pendingSave.current?.(), flushStored()]);
     if (downloads.length) await handOver(downloads).catch(() => {});
     await getCurrentWindow().destroy();
     return true;
@@ -1160,7 +1194,7 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const stop = getCurrentWindow().onCloseRequested(async (event) => {
-      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current) return;
+      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current && !storedWaiting()) return;
       event.preventDefault();
       await closeWindow();
     });
@@ -1227,7 +1261,7 @@ export default function App() {
       return (was === "downloading" || was === "encoding") && (j.status === "finished" || j.status === "failed") && !j.prefetch?.forExport;
     });
     if (preference("finishSound") && ended.some((j) => j.status === "finished" && !j.record?.live && j.render?.output !== "image")) void new Audio("/mixkitvideogametreasure_edit.mp3").play().catch(() => {});
-    if (!inDesktopApp || document.hasFocus()) return;
+    if (!inDesktopApp || document.hasFocus() || !preference("notifyWindows")) return;
     for (const j of ended) {
       const what = j.record?.live ? "Recording" : j.prefetch || j.record ? "Download" : "Export";
       const page: View = j.prefetch || j.record ? "downloads" : "library";

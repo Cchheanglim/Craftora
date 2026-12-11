@@ -84,3 +84,41 @@
 .set-group > .set-row__hint {
   padding: 8px 0 12px;
 }
+
+/* The page: the category tabs and search, then one category (or the search's finds). */
+.set-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Ten tabs: they wrap rather than hide in a narrow window. */
+.set-body .pc-tabs {
+  flex-wrap: wrap;
+}
+
+.set-content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+/* The category's one-line description, Reset to defaults at its end. */
+.set-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  padding-bottom: 4px;
+}
+
+.set-empty {
+  padding: 8px 0;
+}
+
+.set-links {
+  display: flex;
+  gap: 4px;
+}

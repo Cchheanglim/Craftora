@@ -1,12 +1,14 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, setAdBlock, setProxy, speechModels, type ProxyState, type SpeechModelId, type SpeechModels } from "../lib/engine";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
 import { Links, UpdateControls, type LinkSettings } from "./Home";
+import { PageSearch, PageTabs } from "./PictureCard";
 import type { Updates } from "../lib/updates";
 import type { Colour, Theme } from "../lib/theme";
-import { captionsModel, preference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
+import { MAX_RUNNING } from "../state/useQueue";
+import { captionsModel, preference, resetPreference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
 import { Select } from "./Select";
 import { useConfirm } from "./ConfirmDialog";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
@@ -27,7 +29,6 @@ interface SettingsProps {
   downloadsDir: string;
   /** Picks the downloads folder; absent in the browser preview. */
   onChooseDownloadsDir?: () => void;
-  /** What a new project exports as. */
   /** How many downloads and exports run at the same time. */
   maxRunning: number;
   onMaxRunning: (count: number) => void;
@@ -36,19 +37,33 @@ interface SettingsProps {
   updates: Updates;
 }
 
-/** A section: its heading row, then its rows. */
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="set-group">
-      <div className="pc-bar">
-        <div className="pc-bar__start">
-          <h2>{title}</h2>
-        </div>
-      </div>
-      {children}
-    </section>
-  );
+type Category = "general" | "look" | "files" | "editor" | "captions" | "notifications" | "assistant" | "privacy" | "network" | "about";
+
+/** The tabs, in order; `intro` heads the category. */
+const CATEGORIES: { id: Category; label: string; intro: string }[] = [
+  { id: "general", label: "General", intro: "How Craftora starts and keeps itself up to date." },
+  { id: "look", label: "Appearance", intro: "Colours and the see-through glass look." },
+  { id: "files", label: "Files", intro: "Where exports and downloads are saved, and how many run at once." },
+  { id: "editor", label: "Video editor", intro: "Importing files and the editor's GIFs and Sound FX tabs." },
+  { id: "captions", label: "Captions", intro: "How captions are made from the sound." },
+  { id: "notifications", label: "Notifications", intro: "What Craftora tells you when something finishes." },
+  { id: "assistant", label: "Assistant", intro: "The AIs the assistant can use. Switch one off to leave it out of the assistant's list; its key stays saved." },
+  { id: "privacy", label: "Privacy", intro: "Hidden items, blocking ads and trackers, and the websites you're signed in to." },
+  { id: "network", label: "Network", intro: "A proxy for every connection Craftora makes." },
+  { id: "about", label: "About", intro: "This copy of Craftora, its updates and its licences." },
+];
+
+/** One setting on the page: what search reads (name, hint, extra words) and how it shows; `reset` puts it back. */
+interface Item {
+  category: Category;
+  label: string;
+  hint?: string;
+  words?: string;
+  show: () => ReactNode;
+  reset?: () => void;
 }
+
+const REPO = "https://github.com/Cchheanglim/Craftora";
 
 /** One setting: its name and what it does on the left, the control on the right. */
 function Row({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children?: ReactNode }) {
@@ -86,20 +101,89 @@ function Choice<T extends string | number | boolean>({
   );
 }
 
-export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, maxRunning, onMaxRunning, links, updates }: SettingsProps) {
+/** A small on/off choice (lib/preferences.ts) as a two-button switch. */
+function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Preference; label: string; hint: string; choices: [string, string] }) {
+  const [on, setOn] = useState(() => preference(name));
   return (
-    <section className="pc-page" aria-labelledby="settings-title">
-      <header className="pc-head">
-        <div>
-          <h1 id="settings-title">Settings</h1>
-          <p>How Craftora looks, where files go, and how links are fetched.</p>
-        </div>
-      </header>
+    <Row label={label} hint={hint}>
+      <Choice
+        label={label}
+        options={[
+          [true, yes],
+          [false, no],
+        ]}
+        value={on}
+        onChange={(next) => {
+          setPreference(name, next);
+          setOn(next);
+        }}
+      />
+    </Row>
+  );
+}
 
-      <Group title="Look">
+// The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides,
+// its Move bar Auto-select.
+const PREFERENCES: [Category, Preference, string, string, [string, string]][] = [
+  ["notifications", "finishSound", "Sound when a download or export finishes", "Plays whether Craftora is in front or not.", ["On", "Off"]],
+  ["editor", "importToTimeline", "Files imported from this PC", "Just import: they wait under In this project. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
+  ["captions", "captionsOnGpu", "Make captions with", "Graphics card: much faster. A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],
+  ["editor", "showCat", "The cat in the GIFs tab", "Off: no cat and no speech bubble; an empty GIFs tab just says so.", ["Show", "Hide"]],
+  ["editor", "fxFromAnywhere", "The editor's GIFs and Sound FX tabs", "From anywhere: every GIF and sound in your Media library, the Audio tab and any folder too. Off: only what's in the Media library's GIFs and Sound FX tabs.", ["From anywhere", "Only those tabs"]],
+];
+
+/** Every word typed is somewhere in the setting's name, hint, extra words or category. */
+function matches(item: Item, query: string) {
+  const text = `${CATEGORIES.find((c) => c.id === item.category)?.label} ${item.label} ${item.hint ?? ""} ${item.words ?? ""}`.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => text.includes(word));
+}
+
+export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, maxRunning, onMaxRunning, links, updates }: SettingsProps) {
+  const [category, setCategory] = useState<Category>("general");
+  const [query, setQuery] = useState("");
+  // Bumped by Reset to defaults, so the rows read their settings again.
+  const [round, setRound] = useState(0);
+  const { ask, dialog } = useConfirm();
+
+  const items: Item[] = [
+    {
+      category: "general",
+      label: "Check for updates",
+      hint: `Craftora${updates.version ? ` ${updates.version}` : ""}${import.meta.env.DEV ? " (development build)" : ""}`,
+      words: "update version automatically install",
+      show: () => (
+        <Row
+          label="Updates"
+          hint={
+            <span className="home__about">
+              <UpdateControls updates={updates} />
+            </span>
+          }
+        />
+      ),
+    },
+    {
+      category: "look",
+      label: "Colour",
+      hint: "Lively gives videos, pictures and links their own colours.",
+      words: "theme dark light red",
+      show: () => (
         <Row label="Colour" hint="Lively gives videos, pictures and links their own colours.">
           <Choice label="Colour" options={COLOURS} value={theme.colour} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
+      ),
+      reset: () => onTheme({ colour: "red", glass: false }),
+    },
+    {
+      category: "look",
+      label: "Glass",
+      hint: "Makes the panels see-through, glowing softly with the colours of the video playing.",
+      words: "theme transparent",
+      show: () => (
         <Row label="Glass" hint="Makes the panels see-through, glowing softly with the colours of the video playing.">
           <Choice
             label="Glass"
@@ -111,9 +195,16 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
             onChange={(glass) => onTheme({ ...theme, glass })}
           />
         </Row>
-      </Group>
-
-      <Group title="Saving">
+      ),
+      // Colour's reset puts the glass back too (both are one look, set together).
+      reset: () => {},
+    },
+    {
+      category: "files",
+      label: "Exports go to",
+      hint: outputDir,
+      words: "save folder location output",
+      show: () => (
         <Row label="Exports go to" hint={<span className="mono">{outputDir}</span>}>
           {onChooseOutputDir && (
             <button type="button" className="btn btn--secondary" onClick={onChooseOutputDir}>
@@ -122,6 +213,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
             </button>
           )}
         </Row>
+      ),
+    },
+    {
+      category: "files",
+      label: "Downloads go to",
+      hint: downloadsDir,
+      words: "save folder location",
+      show: () => (
         <Row label="Downloads go to" hint={<span className="mono">{downloadsDir}</span>}>
           {onChooseDownloadsDir && (
             <button type="button" className="btn btn--secondary" onClick={onChooseDownloadsDir}>
@@ -130,89 +229,143 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
             </button>
           )}
         </Row>
-        <Row
-          label="Downloads and exports at the same time"
-          hint="More at once finishes a long queue sooner but makes each job slower. Live recordings don't count."
-        >
-          <Choice
-            label="Downloads and exports at the same time"
-            options={[1, 2, 3, 4].map((n): [number, string] => [n, String(n)])}
-            value={maxRunning}
-            onChange={onMaxRunning}
-          />
+      ),
+    },
+    {
+      category: "files",
+      label: "Downloads and exports at the same time",
+      hint: "More at once finishes a long queue sooner but makes each job slower. Live recordings don't count.",
+      words: "queue simultaneous parallel",
+      show: () => (
+        <Row label="Downloads and exports at the same time" hint="More at once finishes a long queue sooner but makes each job slower. Live recordings don't count.">
+          <Choice label="Downloads and exports at the same time" options={[1, 2, 3, 4].map((n): [number, string] => [n, String(n)])} value={maxRunning} onChange={onMaxRunning} />
         </Row>
-      </Group>
-
-      <Preferences />
-
-      {inDesktopApp && (
-        <Group title="Assistant">
-          <p className="set-row__hint">The AIs the assistant can use. Switch one off to leave it out of the assistant's list; its key stays saved.</p>
-          <AiConnections />
-        </Group>
-      )}
-
-      <Group title="Updates">
-        <Row
-          label={`Craftora${updates.version ? ` ${updates.version}` : ""}${import.meta.env.DEV ? " (development build)" : ""}`}
-          hint={
-            <span className="home__about">
-              <UpdateControls updates={updates} />
-            </span>
-          }
-        />
-      </Group>
-
-      {inDesktopApp && <Privacy />}
-
-      {links && (
-        <section className="set-group">
-          <Links links={links} />
-        </section>
-      )}
-    </section>
-  );
-}
-
-/** Small on/off choices (lib/preferences.ts), each a two-button switch like the others here. */
-function Preferences() {
-  const [chosen, setChosen] = useState(() => ({
-    finishSound: preference("finishSound"),
-    importToTimeline: preference("importToTimeline"),
-    captionsOnGpu: preference("captionsOnGpu"),
-    showCat: preference("showCat"),
-    fxFromAnywhere: preference("fxFromAnywhere"),
-  }));
-  const choose = (name: Preference, on: boolean) => {
-    setPreference(name, on);
-    setChosen((c) => ({ ...c, [name]: on }));
-  };
-  // The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides,
-  // its Move bar Auto-select.
-  const rows: [Exclude<Preference, "imageEnhance" | "imageAi" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect">, string, string, [string, string]][] = [
-    ["finishSound", "Sound when a download or export finishes", "Plays whether Craftora is in front or not.", ["On", "Off"]],
-    ["importToTimeline", "Files imported from this PC", "Just import: they wait under In this project. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
-    ["captionsOnGpu", "Make captions with", "Graphics card: much faster. A PC without a graphics card of its own uses the processor.", ["Graphics card", "Processor"]],
-    ["showCat", "The cat in the GIFs tab", "Off: no cat and no speech bubble; an empty GIFs tab just says so.", ["Show", "Hide"]],
-    ["fxFromAnywhere", "The editor's GIFs and Sound FX tabs", "From anywhere: every GIF and sound in your Media library, the Audio tab and any folder too. Off: only what's in the Media library's GIFs and Sound FX tabs.", ["From anywhere", "Only those tabs"]],
+      ),
+      reset: () => onMaxRunning(MAX_RUNNING),
+    },
+    ...PREFERENCES.map(([cat, name, label, hint, choices]): Item => ({
+      category: cat,
+      label,
+      hint,
+      show: () => <PreferenceRow name={name} label={label} hint={hint} choices={choices} />,
+      reset: () => resetPreference(name),
+    })),
+    ...(inDesktopApp
+      ? [
+          { category: "captions", label: "Speech model for captions", words: "whisper model download delete", show: () => <CaptionsModelRow /> },
+          { category: "assistant", label: "AI connections", words: "ai key provider model", show: () => <AiConnections /> },
+          { category: "privacy", label: "Hidden items", hint: "Things you hide on Projects, Media library, Downloads, History and Exports.", words: "hide hidden list", show: () => <HiddenRow /> },
+          { category: "privacy", label: "Ads and trackers", hint: "In the sign-in window, where you browse websites.", words: "block adblock tracking", show: () => <AdsRow /> },
+          { category: "network", label: "Proxy", hint: "Fetching, downloads, previews, pictures, captions and the AI assistant go through this proxy.", words: "http address vpn check", show: () => <ProxyRow /> },
+        ] satisfies Item[]
+      : []),
+    ...(links ? [{ category: "privacy", label: "Websites", hint: "The websites you're signed in to.", words: "links sign in signed cookies login logins sites", show: () => <Links links={links} /> } satisfies Item] : []),
+    {
+      category: "about",
+      label: "Licences and privacy",
+      words: "licence license third party notices releases",
+      show: () => (
+        <Row label="Licences and privacy" hint="Craftora's licence, the open-source parts it's built with, what it keeps on this PC, and every release.">
+          <div className="set-links">
+            {[
+              ["Licences", `${REPO}/blob/main/THIRD_PARTY_NOTICES.md`],
+              ["Privacy", `${REPO}/blob/main/PRIVACY.md`],
+              ["Releases", `${REPO}/releases`],
+            ].map(([label, url]) => (
+              <a key={label} className="btn btn--ghost" href={url} target="_blank" rel="noreferrer">
+                {label}
+              </a>
+            ))}
+          </div>
+        </Row>
+      ),
+    },
   ];
+
+  const searching = query.trim() !== "";
+  const found = searching ? items.filter((item) => matches(item, query)) : [];
+  const here = items.filter((item) => item.category === category);
+  const current = CATEGORIES.find((c) => c.id === category)!;
+  const resettable = here.filter((item) => item.reset);
+  const resetCategory = async () => {
+    const ok = await ask({
+      title: `Reset ${current.label}?`,
+      message: `${resettable.map((item) => item.label).join(", ")} will go back to how Craftora comes.`,
+      note: "Projects, media and downloaded files aren't touched.",
+      confirmLabel: "Reset",
+    });
+    if (!ok) return;
+    for (const item of resettable) item.reset!();
+    setRound((n) => n + 1);
+  };
+
   return (
-    <Group title="Preferences">
-      {rows.map(([name, label, hint, [yes, no]]) => (
-        <Row key={name} label={label} hint={hint}>
-          <Choice
-            label={label}
-            options={[
-              [true, yes],
-              [false, no],
-            ]}
-            value={chosen[name]}
-            onChange={(on) => choose(name, on)}
-          />
-        </Row>
-      ))}
-      {inDesktopApp && <CaptionsModelRow />}
-    </Group>
+    <section className="pc-page set-page" aria-labelledby="settings-title">
+      <header className="pc-head">
+        <div>
+          <h1 id="settings-title">Settings</h1>
+          <p>How Craftora looks, where files go, and how links are fetched.</p>
+        </div>
+      </header>
+
+      <div className="set-body">
+        <div className="pc-bar">
+          <div className="pc-bar__start">
+            <PageTabs
+              tabs={CATEGORIES.filter((c) => items.some((item) => item.category === c.id))}
+              // No tab is picked while searching: the finds come from every category.
+              value={searching ? ("" as Category) : category}
+              onChange={(id) => {
+                setQuery("");
+                setCategory(id);
+              }}
+              label="Settings categories"
+            />
+          </div>
+          <div className="pc-bar__end">
+            <PageSearch id="settings-search" value={query} onChange={setQuery} placeholder="Search settings" />
+          </div>
+        </div>
+
+        <div className="set-content" key={round}>
+          {searching ? (
+            found.length ? (
+              CATEGORIES.filter((c) => found.some((item) => item.category === c.id)).map((c) => (
+                <section key={c.id} className="set-group">
+                  <div className="pc-bar">
+                    <div className="pc-bar__start">
+                      <h2>{c.label}</h2>
+                    </div>
+                  </div>
+                  {found
+                    .filter((item) => item.category === c.id)
+                    .map((item) => (
+                      <Fragment key={item.label}>{item.show()}</Fragment>
+                    ))}
+                </section>
+              ))
+            ) : (
+              <p className="set-row__hint set-empty">No setting matches “{query.trim()}”. Try another word, such as folder, colour or proxy.</p>
+            )
+          ) : (
+            <section className="set-group" aria-label={current.label}>
+              <div className="set-intro">
+                <p className="set-row__hint">{current.intro}</p>
+                {resettable.length > 0 && (
+                  <button type="button" className="btn btn--ghost" onClick={() => void resetCategory()}>
+                    Reset to defaults
+                  </button>
+                )}
+              </div>
+              {here.map((item) => (
+                <Fragment key={item.label}>{item.show()}</Fragment>
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
+      {dialog}
+    </section>
   );
 }
 
@@ -273,24 +426,69 @@ function CaptionsModelRow() {
   );
 }
 
-/** A proxy for every connection Craftora makes, and a check of the address websites see. */
-function Privacy() {
+function HiddenRow() {
   const [showHidden, setShowHidden] = useState(showHiddenLists);
-  const chooseShowHidden = (on: boolean) => {
-    setShowHidden(on);
-    setShowHiddenLists(on);
-  };
+  return (
+    <Row
+      label="Hidden items"
+      hint="Things you hide on Projects, Media library, Downloads, History and Exports go into a folded Hidden list at the bottom of each page. Choose Don't show and those lists disappear completely, so nobody using this PC can open them. Nothing is deleted: choose Show to find and unhide them again."
+    >
+      <Choice
+        label="Hidden items"
+        options={[
+          [true, "Show"],
+          [false, "Don't show"],
+        ]}
+        value={showHidden}
+        onChange={(on) => {
+          setShowHidden(on);
+          setShowHiddenLists(on);
+        }}
+      />
+    </Row>
+  );
+}
+
+function AdsRow() {
   const [adBlock, setAdBlockState] = useState<boolean | null>(null);
-  const chooseAdBlock = (on: boolean) => {
-    setAdBlockState(on);
-    void setAdBlock(on).catch((err) => setMessage(errorText(err)));
-  };
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => void getAdBlock().then(setAdBlockState).catch(() => {}), []);
+  if (adBlock === null) return null;
+  return (
+    <Row
+      label="Ads and trackers"
+      hint={
+        <>
+          In the sign-in window, where you browse websites: Microsoft Edge's own blocking of the ad and tracking networks it knows. If a site's login or video
+          player stops working, try Don't block. Pop-ups, downloads and links that start other programs stay blocked either way, to keep malware out. A change
+          applies to pages you open from then on.
+          {message && <p>{message}</p>}
+        </>
+      }
+    >
+      <Choice
+        label="Ads and trackers"
+        options={[
+          [true, "Block"],
+          [false, "Don't block"],
+        ]}
+        value={adBlock}
+        onChange={(on) => {
+          setAdBlockState(on);
+          void setAdBlock(on).catch((err) => setMessage(errorText(err)));
+        }}
+      />
+    </Row>
+  );
+}
+
+/** A proxy for every connection Craftora makes, and a check of the address websites see. */
+function ProxyRow() {
   const [state, setState] = useState<ProxyState | null>(null);
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   useEffect(() => {
-    void getAdBlock().then(setAdBlockState).catch(() => {});
     void getProxy().then((s) => {
       setState(s);
       setDraft(s.proxy ?? "");
@@ -320,83 +518,43 @@ function Privacy() {
       setChecking(false);
     }
   };
+  if (!state) return null;
   return (
-    <Group title="Privacy">
-      <Row
-        label="Hidden items"
-        hint="Things you hide on Projects, Media library, Downloads, History and Exports go into a folded Hidden list at the bottom of each page. Choose Don't show and those lists disappear completely, so nobody using this PC can open them. Nothing is deleted: choose Show to find and unhide them again."
-      >
-        <Choice
-          label="Hidden items"
-          options={[
-            [true, "Show"],
-            [false, "Don't show"],
-          ]}
-          value={showHidden}
-          onChange={chooseShowHidden}
-        />
-      </Row>
-      {adBlock !== null && (
-        <Row
-          label="Ads and trackers"
-          hint="In the sign-in window, where you browse websites: Microsoft Edge's own blocking of the ad and tracking networks it knows. If a site's login or video player stops working, try Don't block. Pop-ups, downloads and links that start other programs stay blocked either way, to keep malware out. A change applies to pages you open from then on."
-        >
-          <Choice
-            label="Ads and trackers"
-            options={[
-              [true, "Block"],
-              [false, "Don't block"],
-            ]}
-            value={adBlock}
-            onChange={chooseAdBlock}
-          />
-        </Row>
-      )}
-      {state && (
-        <div className="set-row set-row--stack">
-          <div className="set-row__text">
-            <label className="set-row__label" htmlFor="proxy">
-              Proxy
-            </label>
-            <p className="set-row__hint">
-              Fetching, downloads, previews, pictures, captions and the AI assistant go through this proxy, so websites see its
-              address instead of yours. Only http:// proxies: FFmpeg can't use SOCKS ones. A VPN app needs nothing here, it already
-              covers your whole PC. <strong>Check</strong> asks Cloudflare which address it sees.
-            </p>
-          </div>
-          <form className="set-proxy" onSubmit={submit}>
-            <input
-              id="proxy"
-              className="field mono"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="http://127.0.0.1:8080"
-              spellCheck={false}
-            />
-            <button type="submit" className="btn btn--secondary" disabled={draft.trim() === (state.proxy ?? "")}>
-              Save
-            </button>
-            {state.proxy && (
-              <button type="button" className="btn btn--ghost" onClick={() => void save(null)}>
-                Turn off
-              </button>
-            )}
-            <button type="button" className="btn btn--ghost" disabled={checking} onClick={() => void check()}>
-              <Icon name="shield" size={14} />
-              {checking ? "Checking…" : "Check"}
-            </button>
-          </form>
-          {message && <p className="set-row__hint">{message}</p>}
-          {state.proxy !== state.window && (
-            <div className="set-proxy">
-              <span className="set-row__hint">Restart Craftora so its own window (signing in, some previews and pictures) uses this too.</span>
-              <button type="button" className="btn btn--secondary" onClick={() => void relaunch()}>
-                Restart now
-              </button>
-            </div>
-          )}
+    <div className="set-row set-row--stack">
+      <div className="set-row__text">
+        <label className="set-row__label" htmlFor="proxy">
+          Proxy
+        </label>
+        <p className="set-row__hint">
+          Fetching, downloads, previews, pictures, captions and the AI assistant go through this proxy, so websites see its address instead of yours. Only
+          http:// proxies: FFmpeg can't use SOCKS ones. A VPN app needs nothing here, it already covers your whole PC. <strong>Check</strong> asks Cloudflare
+          which address it sees.
+        </p>
+      </div>
+      <form className="set-proxy" onSubmit={submit}>
+        <input id="proxy" className="field mono" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="http://127.0.0.1:8080" spellCheck={false} />
+        <button type="submit" className="btn btn--secondary" disabled={draft.trim() === (state.proxy ?? "")}>
+          Save
+        </button>
+        {state.proxy && (
+          <button type="button" className="btn btn--ghost" onClick={() => void save(null)}>
+            Turn off
+          </button>
+        )}
+        <button type="button" className="btn btn--ghost" disabled={checking} onClick={() => void check()}>
+          <Icon name="shield" size={14} />
+          {checking ? "Checking…" : "Check"}
+        </button>
+      </form>
+      {message && <p className="set-row__hint">{message}</p>}
+      {state.proxy !== state.window && (
+        <div className="set-proxy">
+          <span className="set-row__hint">Restart Craftora so its own window (signing in, some previews and pictures) uses this too.</span>
+          <button type="button" className="btn btn--secondary" onClick={() => void relaunch()}>
+            Restart now
+          </button>
         </div>
       )}
-    </Group>
+    </div>
   );
 }
