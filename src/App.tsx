@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
+import { pressed, pressedIndex } from "./lib/shortcuts";
 import type { Caption, ExportSettings, Job, MediaSource } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
@@ -621,20 +622,21 @@ export default function App() {
   // Image editor: the Layers panel or its neighbour tab, History.
   const [dockTab, setDockTab] = useState<"layers" | "history">("layers");
   const [rulers, setRulers] = useState(() => preference("imageRulers"));
-  const toggleRulers = () => setRulers((on) => (setPreference("imageRulers", !on), !on));
+  const toggleRulers = () => setPreference("imageRulers", !rulers);
   const [showGuides, setShowGuides] = useState(() => preference("imageGuides"));
-  const toggleGuides = () => setShowGuides((on) => (setPreference("imageGuides", !on), !on));
+  const toggleGuides = () => setPreference("imageGuides", !showGuides);
   const [guidesLocked, setGuidesLocked] = useState(() => preference("imageGuidesLocked"));
-  const toggleGuidesLocked = () => setGuidesLocked((on) => (setPreference("imageGuidesLocked", !on), !on));
+  const toggleGuidesLocked = () => setPreference("imageGuidesLocked", !guidesLocked);
   const [snap, setSnap] = useState(() => preference("imageSnap"));
-  const toggleSnap = () => setSnap((on) => (setPreference("imageSnap", !on), !on));
+  const toggleSnap = () => setPreference("imageSnap", !snap);
   const [grid, setGrid] = useState(() => preference("imageGrid"));
-  const toggleGrid = () => setGrid((on) => (setPreference("imageGrid", !on), !on));
+  const toggleGrid = () => setPreference("imageGrid", !grid);
   const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
-  const toggleSmartGuides = () => setSmartGuides((on) => (setPreference("imageSmartGuides", !on), !on));
+  const toggleSmartGuides = () => setPreference("imageSmartGuides", !smartGuides);
   const [autoSelect, setAutoSelect] = useState(() => preference("imageAutoSelect"));
-  const toggleAutoSelect = () => setAutoSelect((on) => (setPreference("imageAutoSelect", !on), !on));
-  // The same choices changed in Settings.
+  const toggleAutoSelect = () => setPreference("imageAutoSelect", !autoSelect);
+  // Each toggle saves its choice, and the state follows here: the same when it's changed in Settings. (Saving inside a
+  // state updater ran twice, so Ctrl+R turned the rulers off and straight back on.)
   useEffect(() => {
     const views: Partial<Record<Preference, (on: boolean) => void>> = {
       imageRulers: setRulers,
@@ -2541,19 +2543,20 @@ export default function App() {
     if (sel && by > 0) changeSelection(kind === "feather" ? featherSelection(sel, by, W) : expandSelection(sel, kind === "expand" ? by : -by, W));
   };
   /** The selection's keys (photo editors'); true when the key was one of them. */
-  const selectionKeys = (e: KeyboardEvent, ctrl: boolean, key: string) => {
+  const selectionKeys = (e: KeyboardEvent) => {
     const { width: W, height: H } = projectRef.current.image ?? NO_IMAGE;
     const sel = selectionRef.current;
-    if (ctrl && !e.shiftKey && key === "a") return changeSelection(selectAll(W, H)), true;
-    if (ctrl && !e.shiftKey && key === "d") return changeSelection(null), true;
-    if (ctrl && e.shiftKey && key === "d") return lastSelection.current && changeSelection(lastSelection.current), true;
-    if (ctrl && e.shiftKey && key === "i") return sel && changeSelection(invertSelection(sel)), true;
+    if (pressed(e, "selectAll")) return changeSelection(selectAll(W, H)), true;
+    if (pressed(e, "deselect")) return changeSelection(null), true;
+    if (pressed(e, "reselect")) return lastSelection.current && changeSelection(lastSelection.current), true;
+    if (pressed(e, "invertSelection")) return sel && changeSelection(invertSelection(sel)), true;
     if (!sel) return false;
-    if (e.shiftKey && key === "f6") return setModifying("feather"), true;
-    if (ctrl && key === "j") return runSelectionEdit(e.shiftKey ? "cut" : "copy"), true;
-    if (ctrl && key === "backspace") return runSelectionEdit("bg"), true;
-    if (e.altKey && key === "backspace") return runSelectionEdit("fg"), true;
-    if (!ctrl && !e.altKey && (key === "delete" || key === "backspace")) return runSelectionEdit("clear"), true;
+    if (pressed(e, "feather")) return setModifying("feather"), true;
+    if (pressed(e, "viaCopy")) return runSelectionEdit("copy"), true;
+    if (pressed(e, "viaCut")) return runSelectionEdit("cut"), true;
+    if (pressed(e, "fillBackground")) return runSelectionEdit("bg"), true;
+    if (pressed(e, "fillForeground")) return runSelectionEdit("fg"), true;
+    if (pressed(e, "clearSelection")) return runSelectionEdit("clear"), true;
     return false;
   };
   /** Bakes a photo layer's mask into its pixels at the photo's own size and removes the mask. */
@@ -3001,20 +3004,21 @@ export default function App() {
   // Keyboard shortcuts.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
-    const ctrl = e.ctrlKey || e.metaKey;
     // Picking a suggestion from the link field's list sends a keydown without a key.
     const key = e.key?.toLowerCase();
     if (!key) return;
-    if (ctrl && key === "enter" && inEditor) return (e.preventDefault(), addToQueue());
+    // The keys are Settings → Shortcuts' (lib/shortcuts.ts), so a changed one works here.
+    if (pressed(e, "queue") && inEditor) return (e.preventDefault(), addToQueue());
     // Image editor, as photo editors: Ctrl+O opens a photo as a new picture, Ctrl+N the New image window.
-    if (ctrl && !e.shiftKey && imageMode && (key === "o" || key === "n")) {
+    if (imageMode && (pressed(e, "openPhoto") || pressed(e, "newImage"))) {
       e.preventDefault();
-      const run = commands.find((c) => c.id === (key === "o" ? "open" : "new"));
+      const run = commands.find((c) => c.id === (pressed(e, "openPhoto") ? "open" : "new"));
       return run && !run.disabled && run.run();
     }
-    if (ctrl && key === "o" && inDesktopApp) return (e.preventDefault(), void importFiles());
-    if (ctrl && key === "b") return (e.preventDefault(), e.altKey ? toggleRight() : toggleLeft());
-    if (key === "f11") return (e.preventDefault(), toggleFullScreen());
+    if (!imageMode && pressed(e, "importFiles") && inDesktopApp) return (e.preventDefault(), void importFiles());
+    if (pressed(e, "leftPanel")) return (e.preventDefault(), toggleLeft());
+    if (pressed(e, "rightPanel")) return (e.preventDefault(), toggleRight());
+    if (pressed(e, "fullscreen")) return (e.preventDefault(), toggleFullScreen());
     // Esc leaves full screen unless it's closing something first: a menu, a window, or the preview's full screen.
     if (key === "escape" && fullScreen && !isTyping(e.target) && !e.defaultPrevented && !document.querySelector("dialog[open], .preview.is-fullscreen"))
       return (e.preventDefault(), toggleFullScreen(false));
@@ -3024,104 +3028,113 @@ export default function App() {
     if (field || !inEditor) return;
     // A window is open (Export, Layer style, Feather…): its keys are its own, not the picture's behind it.
     if (document.querySelector("dialog[open]")) return;
-    if (ctrl && key === "z" && !e.shiftKey) return (e.preventDefault(), api.undo());
-    if (ctrl && (key === "y" || (key === "z" && e.shiftKey))) return (e.preventDefault(), api.redo());
+    if (pressed(e, "undo")) return (e.preventDefault(), api.undo());
+    if (pressed(e, "redo")) return (e.preventDefault(), api.redo());
     if (isTyping(e.target)) return;
     // Image editor selections, with photo editors' keys.
-    if (imageMode && selectionKeys(e, ctrl, key)) return e.preventDefault();
-    if (ctrl && key === "d") return (e.preventDefault(), duplicate());
+    if (imageMode && selectionKeys(e)) return e.preventDefault();
+    if (!imageMode && pressed(e, "duplicateClip")) return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
-    if (ctrl && imageMode && key === "j") return (e.preventDefault(), duplicate());
+    if (imageMode && pressed(e, "duplicateLayer")) return (e.preventDefault(), duplicate());
     // Image size (Ctrl+Alt+I) and Canvas size (Ctrl+Alt+C), as in photo editors.
-    if (ctrl && e.altKey && imageMode && (key === "i" || key === "c")) return (e.preventDefault(), setSizing(key === "i" ? "image" : "canvas"));
-    if (ctrl && imageMode && key === "e") {
+    if (imageMode && (pressed(e, "imageSize") || pressed(e, "canvasSize"))) return (e.preventDefault(), setSizing(pressed(e, "imageSize") ? "image" : "canvas"));
+    if (imageMode && (pressed(e, "mergeDown") || pressed(e, "mergeVisible"))) {
       e.preventDefault();
-      const merge = commands.find((c) => c.id === (e.shiftKey ? "mergevisible" : "mergedown"));
+      const merge = commands.find((c) => c.id === (pressed(e, "mergeVisible") ? "mergevisible" : "mergedown"));
       return merge && !merge.disabled && merge.run();
     }
     // Ctrl+I: the targeted layer mask turned to its opposite (photo editors' Invert).
-    if (ctrl && !e.shiftKey && imageMode && key === "i" && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
+    if (imageMode && pressed(e, "invertMask") && selected?.mask && maskEdit === selected.id) return (e.preventDefault(), void invertLayerMask(selected));
     // Ctrl+R: the rulers, as photo editors (the page would reload otherwise).
-    if (ctrl && imageMode && key === "r") return (e.preventDefault(), toggleRulers());
-    // Ctrl+; shows or hides the guides, Ctrl+Alt+; locks them.
-    if (ctrl && imageMode && key === "'") return (e.preventDefault(), toggleGrid());
-    // (Ctrl+Shift+; snaps; with Shift the key may arrive as ":".)
-    if (ctrl && imageMode && (key === ";" || key === ":")) return (e.preventDefault(), e.shiftKey ? toggleSnap() : e.altKey ? toggleGuidesLocked() : toggleGuides());
-    if (ctrl && e.altKey && imageMode && key === "g") {
+    if (imageMode && pressed(e, "rulers")) return (e.preventDefault(), toggleRulers());
+    if (imageMode && pressed(e, "grid")) return (e.preventDefault(), toggleGrid());
+    // Ctrl+; shows or hides the guides, Ctrl+Alt+; locks them, Ctrl+Shift+; snaps.
+    if (imageMode && pressed(e, "guides")) return (e.preventDefault(), toggleGuides());
+    if (imageMode && pressed(e, "lockGuides")) return (e.preventDefault(), toggleGuidesLocked());
+    if (imageMode && pressed(e, "snap")) return (e.preventDefault(), toggleSnap());
+    if (imageMode && pressed(e, "clippingMask")) {
       e.preventDefault();
       const clip = commands.find((c) => c.id === "clipmask");
       return clip && !clip.disabled && clip.run();
     }
-    if (ctrl && imageMode && key === "g") return (e.preventDefault(), e.shiftKey ? ungroupLayers() : groupLayers());
-    if (ctrl && imageMode && (key === "]" || key === "[") && selected) {
+    if (imageMode && pressed(e, "group")) return (e.preventDefault(), groupLayers());
+    if (imageMode && pressed(e, "ungroup")) return (e.preventDefault(), ungroupLayers());
+    const order = pressedIndex(e, "layerOrder");
+    if (imageMode && order >= 0 && selected) {
       e.preventDefault();
       // Past the next layer up or down (empty tracks between layers don't count), as the Layers panel's drag does.
       const layers = layersOf(project);
-      const next = layers[layers.findIndex((l) => l.clip.id === selected.id) + (key === "]" ? -1 : 1)];
+      const next = layers[layers.findIndex((l) => l.clip.id === selected.id) + (order === 0 ? -1 : 1)];
       return next && api.edit({ type: "moveTrack", trackId: selected.trackId, to: project.tracks.indexOf(next.track) });
     }
-    if (ctrl && key === "c" && selected) return (e.preventDefault(), copyClip(selected));
-    if (ctrl && key === "x" && selected) return (e.preventDefault(), clipCommand("cut", selected, playback.time));
-    if (ctrl && key === "v" && clipboard.current) return (e.preventDefault(), pasteClip());
+    if (pressed(e, imageMode ? "copyLayer" : "copyClip") && selected) return (e.preventDefault(), copyClip(selected));
+    if (pressed(e, imageMode ? "cutLayer" : "cutClip") && selected) return (e.preventDefault(), clipCommand("cut", selected, playback.time));
+    if (pressed(e, imageMode ? "pasteLayer" : "pasteClip") && clipboard.current) return (e.preventDefault(), pasteClip());
     // Image editor: a new empty layer, as in photo editors.
-    if (ctrl && e.shiftKey && key === "n" && imageMode && inDesktopApp) return (e.preventDefault(), addPaintLayer());
-    if (ctrl || e.altKey) return;
+    if (imageMode && pressed(e, "newLayer") && inDesktopApp) return (e.preventDefault(), addPaintLayer());
     // Already used where it was pressed: arrows in a menu, or on a panel edge being resized.
     if (e.defaultPrevented) return;
-    if (e.shiftKey && key === "z") return (e.preventDefault(), void window.dispatchEvent(new Event("craftora:fit-timeline")));
+    if (pressed(e, "fitTimeline")) return (e.preventDefault(), void window.dispatchEvent(new Event("craftora:fit-timeline")));
     const target = e.target as HTMLElement;
     const onButton = target.tagName === "BUTTON" || target.getAttribute("role") === "button";
     const t = playback.time;
-    const actions: Record<string, () => void> = {
-      " ": () => !imageMode && playback.toggle(),
-      // The video editor splits; the Image editor picks the Clone stamp (photo editors' S).
-      s: () => (imageMode ? inDesktopApp && setImageTool("clone") : split()),
-      delete: remove,
-      backspace: remove,
-      // The Image editor picks the Text tool (click the picture to type, like a photo editor); the video editor adds text.
-      t: () => (imageMode ? setImageTool("text") : addText()),
-      v: () => imageMode && setImageTool("move"),
-      h: () => imageMode && setImageTool("hand"),
-      u: () => imageMode && setImageTool("shapes"),
-      m: () => imageMode && setImageTool(e.shiftKey ? "ellipse" : "marquee"),
-      l: () => imageMode && setImageTool(e.shiftKey ? "polygon" : "lasso"),
-      w: () => imageMode && setImageTool("wand"),
-      // The painting tools and their colours, with photo editors' keys.
-      b: () => imageMode && inDesktopApp && setImageTool("brush"),
-      e: () => imageMode && inDesktopApp && setImageTool("eraser"),
-      j: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "healbrush" : "heal"),
-      // Blur, Sharpen and Smudge share R: the one used last, Shift+R the next of them (photo editors' tool groups).
-      r: () => {
-        if (!imageMode || !inDesktopApp) return;
-        const at = RETOUCH_TOOLS.indexOf(lastRetouch.current);
-        setImageTool(e.shiftKey ? RETOUCH_TOOLS[(at + 1) % RETOUCH_TOOLS.length] : lastRetouch.current);
-      },
-      g: () => imageMode && inDesktopApp && setImageTool(e.shiftKey ? "gradient" : "bucket"),
-      x: () => imageMode && changeColours((c) => ({ fg: c.bg, bg: c.fg })),
-      d: () => imageMode && changeColours(COLOURS_START),
-      "[": () => imageMode && paintTool !== null && strokes(paintTool) && resizeBrush(false),
-      "]": () => imageMode && paintTool !== null && strokes(paintTool) && resizeBrush(true),
-      c: () => imageMode && selected && showsPicture(project, selected) && openCrop(selected, 0),
-      f: () => window.dispatchEvent(new Event("craftora:toggle-fullscreen")),
-      // As in video players: 5 s; Shift steps one frame for exact edits.
-      // The Image editor's arrows nudge the layer instead (Preview).
-      arrowleft: () => !imageMode && playback.seek(t - (e.shiftKey ? 1 / 30 : 5)),
-      arrowright: () => !imageMode && playback.seek(t + (e.shiftKey ? 1 / 30 : 5)),
-      arrowup: () => !imageMode && window.dispatchEvent(new CustomEvent("craftora:volume", { detail: 0.1 })),
-      arrowdown: () => !imageMode && window.dispatchEvent(new CustomEvent("craftora:volume", { detail: -0.1 })),
-      home: () => playback.seek(0),
-      end: () => playback.seek(duration),
-      i: () => (imageMode ? inDesktopApp && setImageTool("eyedropper") : selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "start", time: t })),
-      o: () => selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "end", time: t }),
-      escape: () => {
-        if (imageMode && maskView) setMaskView(null);
-        else setSelectedId(null);
-      },
-    };
-    const action = actions[key];
-    if (!action || (key === " " && onButton)) return;
+    if (key === "escape") {
+      if (imageMode && maskView) setMaskView(null);
+      else setSelectedId(null);
+      return e.preventDefault();
+    }
+    // Each shortcut's action in this editor; a pair (Left / Right, [ / ]) gets which of its keys it was.
+    const actions: Record<string, (which: number) => unknown> = imageMode
+      ? {
+          deleteLayer: remove,
+          // The Image editor's tools, with photo editors' keys (the painting ones save files, so the desktop app only).
+          "tool.move": () => setImageTool("move"),
+          "tool.hand": () => setImageTool("hand"),
+          "tool.marquee": () => setImageTool("marquee"),
+          "tool.ellipse": () => setImageTool("ellipse"),
+          "tool.lasso": () => setImageTool("lasso"),
+          "tool.polygon": () => setImageTool("polygon"),
+          "tool.wand": () => setImageTool("wand"),
+          // Click the picture to type, like a photo editor.
+          "tool.text": () => setImageTool("text"),
+          "tool.shapes": () => setImageTool("shapes"),
+          "tool.brush": () => inDesktopApp && setImageTool("brush"),
+          "tool.eraser": () => inDesktopApp && setImageTool("eraser"),
+          "tool.heal": () => inDesktopApp && setImageTool("heal"),
+          "tool.healbrush": () => inDesktopApp && setImageTool("healbrush"),
+          "tool.clone": () => inDesktopApp && setImageTool("clone"),
+          // Blur, Sharpen and Smudge share one key: the one used last, then the next of them (photo editors' tool groups).
+          "tool.retouch": () => inDesktopApp && setImageTool(lastRetouch.current),
+          "tool.retouchNext": () => inDesktopApp && setImageTool(RETOUCH_TOOLS[(RETOUCH_TOOLS.indexOf(lastRetouch.current) + 1) % RETOUCH_TOOLS.length]),
+          "tool.bucket": () => inDesktopApp && setImageTool("bucket"),
+          "tool.gradient": () => inDesktopApp && setImageTool("gradient"),
+          "tool.eyedropper": () => inDesktopApp && setImageTool("eyedropper"),
+          "tool.crop": () => selected && showsPicture(project, selected) && openCrop(selected, 0),
+          swapColours: () => changeColours((c) => ({ fg: c.bg, bg: c.fg })),
+          defaultColours: () => changeColours(COLOURS_START),
+          brushSize: (which) => paintTool !== null && strokes(paintTool) && resizeBrush(which === 1),
+          previewFull: () => window.dispatchEvent(new Event("craftora:toggle-fullscreen")),
+          seekEnds: (which) => playback.seek(which ? duration : 0),
+        }
+      : {
+          play: () => playback.toggle(),
+          split: () => split(),
+          deleteClip: remove,
+          addText: () => addText(),
+          previewFull: () => window.dispatchEvent(new Event("craftora:toggle-fullscreen")),
+          // As in video players: 5 s, or one frame for exact edits. (The Image editor's arrows nudge the layer: Preview.)
+          seekStep: (which) => playback.seek(t + (which ? 5 : -5)),
+          seekFrame: (which) => playback.seek(t + (which ? 1 / 30 : -1 / 30)),
+          volume: (which) => window.dispatchEvent(new CustomEvent("craftora:volume", { detail: which ? -0.1 : 0.1 })),
+          seekEnds: (which) => playback.seek(which ? duration : 0),
+          trimStart: () => selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "start", time: t }),
+          trimEnd: () => selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "end", time: t }),
+        };
+    const id = Object.keys(actions).find((name) => pressed(e, name));
+    // Space on a button presses the button.
+    if (!id || (id === "play" && onButton)) return;
     e.preventDefault();
-    action();
+    actions[id](pressedIndex(e, id));
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current(e);

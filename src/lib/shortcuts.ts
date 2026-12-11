@@ -104,8 +104,8 @@ export const SHORTCUTS: Shortcut[] = [
   s("reselect", "Image editor", "image", "Ctrl+Shift+D", "Reselect"),
   s("invertSelection", "Image editor", "image", "Ctrl+Shift+I", "Invert the selection"),
   s("feather", "Image editor", "image", "Shift+F6", "Feather the selection"),
-  s("clearSelection", "Image editor", "image", "Delete", "Clear the selection's pixels", "with a selection"),
-  s("deleteLayer", "Image editor", "image", "Delete", "Delete the layer", "without a selection"),
+  s("clearSelection", "Image editor", "image", ["Delete", "Backspace"], "Clear the selection's pixels", "with a selection"),
+  s("deleteLayer", "Image editor", "image", ["Delete", "Backspace"], "Delete the layer", "without a selection"),
   s("fillForeground", "Image editor", "image", "Alt+Backspace", "Fill with the foreground colour"),
   s("fillBackground", "Image editor", "image", "Ctrl+Backspace", "Fill with the background colour"),
   s("rulers", "Image editor", "image", "Ctrl+R", "Rulers"),
@@ -117,6 +117,7 @@ export const SHORTCUTS: Shortcut[] = [
   s("zoomFit", "Image editor", "image", "Ctrl+0", "Zoom to fit", undefined, true),
   s("panels", "Image editor", "image", "Tab", "Show or hide the panels", undefined, true),
   s("copyLayer", "Image editor", "image", "Ctrl+C", "Copy the layer"),
+  s("cutLayer", "Image editor", "image", "Ctrl+X", "Cut the layer"),
   s("pasteLayer", "Image editor", "image", "Ctrl+V", "Paste"),
 ];
 
@@ -194,18 +195,21 @@ const NAMED: Record<string, string> = {
   pagedown: "PageDown",
   insert: "Insert",
 };
-// By the key's place, so Shift+; is ";" with Shift (its `key` is ":").
+// Digits and punctuation by the key's place, so Shift+; is ";" with Shift (its `key` is ":").
 const CODES: Record<string, string> = { Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Backquote: "`" };
 
 /** A key press as the list writes it, such as "Ctrl+Shift+;" (null for a modifier on its own). */
 export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): string | null {
   const key = e.key?.toLowerCase();
   if (!key || ["control", "shift", "alt", "meta", "os"].includes(key)) return null;
-  const name = /^Key[A-Z]$/.test(e.code)
-    ? e.code.slice(3)
-    : /^Digit\d$/.test(e.code)
-      ? e.code.slice(5)
-      : (CODES[e.code] ?? NAMED[key] ?? (/^f\d{1,2}$/.test(key) ? key.toUpperCase() : key.length === 1 ? key.toUpperCase() : null));
+  // Letters as the keyboard types them (an AZERTY A is A), or by place where it types another alphabet's letter.
+  const name = /^[a-z]$/.test(key)
+    ? key.toUpperCase()
+    : /^Key[A-Z]$/.test(e.code) && !/^[\x20-\x7e]$/.test(key)
+      ? e.code.slice(3)
+      : /^Digit\d$/.test(e.code)
+        ? e.code.slice(5)
+        : (CODES[e.code] ?? NAMED[key] ?? (/^f\d{1,2}$/.test(key) ? key.toUpperCase() : key.length === 1 ? key.toUpperCase() : null));
   if (!name) return null;
   return [e.ctrlKey || e.metaKey ? "Ctrl" : "", e.altKey ? "Alt" : "", e.shiftKey ? "Shift" : "", name].filter(Boolean).join("+");
 }

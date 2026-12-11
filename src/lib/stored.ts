@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { inDesktopApp } from "./engine";
 
 /**
  * Craftora's remembered choices (`craftora.<name>` to text, as localStorage kept them): in the desktop app they live in
@@ -7,6 +6,9 @@ import { inDesktopApp } from "./engine";
  * (main.tsx `loadStored`). Every change is also written to localStorage, which the browser preview uses and an older
  * Craftora still reads.
  */
+
+// Not engine.ts's: this is read by modules the tests load, where there's no window.
+const inDesktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** The layout of `prefs`; a newer one moves older choices over in `loadStored`. */
 const VERSION = 1;
