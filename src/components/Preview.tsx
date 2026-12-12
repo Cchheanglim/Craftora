@@ -1554,6 +1554,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       )}
 
       <div className="preview__transport" hidden={Boolean(still)} onClick={(e) => e.stopPropagation()}>
+        <p className="preview__clock mono">
+          <span>{formatTimecode(time)}</span>
+          <span className="preview__total"> / {formatTimecode(duration)}</span>
+        </p>
         <div className="preview__buttons">
           <button type="button" className="btn btn--icon" aria-label="Previous frame" onClick={() => playback.seek(time - FRAME)}>
             <Icon name="stepBack" size={15} />
@@ -1565,10 +1569,6 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             <Icon name="stepForward" size={15} />
           </button>
         </div>
-        <p className="preview__clock mono">
-          <span>{formatTimecode(time)}</span>
-          <span className="preview__total"> / {formatTimecode(duration)}</span>
-        </p>
         <div className="preview__right">
           <label htmlFor="speed" className="sr-only">
             Playback speed

@@ -95,6 +95,12 @@
   New in it: Windows notifications can be turned off, the welcome guide can be switched on again, and the Image
   editor's rulers, guides, grid, snapping, smart guides and Auto-select can be set there too (the editor follows at
   once). The brush, eraser and retouch tools now keep their size and other options between starts.
+- **Tabs and buttons that feel alive**: the panel tabs' highlight slides to the tab you pick with a little spring, the
+  icon pops, a pressed tab or button dips at once and springs back, and a tab's content rises in quickly. The highlight
+  now moves on the very next frame even when the new tab takes a moment to draw (Filters, Effects), and switching
+  those tabs stutters far less.
+- **The play button is in the middle** of the video editor's player bar, the time on the left and the other controls on
+  the right.
 - **Every keyboard shortcut in one place, and yours to change**: Settings > Shortcuts lists them all by where they work
   (everywhere, the video editor, the Image editor's tools and commands), and the settings search finds them too
   ("rulers" shows Ctrl+R). Click a key and press new ones: menus and tool tips show the new keys, and keys another
