@@ -116,7 +116,15 @@ fn zoom_for(size: u32) -> f64 {
 fn show_size(window: &tauri::WebviewWindow, size: u32) {
     let zoom = zoom_for(if SIZES.contains(&size) { size } else { 100 });
     let _ = window.set_zoom(zoom);
-    let _ = window.set_min_size(Some(tauri::LogicalSize::new(FLOOR.0 * zoom, FLOOR.1 * zoom)));
+    let min = tauri::LogicalSize::new(FLOOR.0 * zoom, FLOOR.1 * zoom);
+    let _ = window.set_min_size(Some(min));
+    // The smallest size only stops a drag: a window already smaller grows to it now.
+    if let (Ok(false), Ok(inner), Ok(scale)) = (window.is_maximized(), window.inner_size(), window.scale_factor()) {
+        let now = inner.to_logical::<f64>(scale);
+        if now.width < min.width || now.height < min.height {
+            let _ = window.set_size(tauri::LogicalSize::new(now.width.max(min.width), now.height.max(min.height)));
+        }
+    }
 }
 
 /// Shows the interface size picked in Settings (the page keeps the choice).
