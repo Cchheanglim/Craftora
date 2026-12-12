@@ -164,8 +164,8 @@ struct Settings {
     window: Option<Place>,
 }
 
-/// The main window's place in screen pixels: its outer corner and inner size the last time it wasn't maximized (width 0:
-/// never seen un-maximized), and whether it was maximized.
+/// The main window's place in pixels: its outer box when not maximized (Windows' "normal position", kept even while
+/// it's maximized or minimized), and whether it was maximized.
 #[derive(Deserialize, Serialize, Default, Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Place {
     pub x: i32,
@@ -175,11 +175,17 @@ pub(crate) struct Place {
     pub maximized: bool,
 }
 
-/// This run's place, kept in settings.json when Craftora exits (lib.rs).
+/// The window's last place this run (it closes to the tray and opens again), else the one in settings.json.
 static PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
 
-/// Where the main window should open: where it was last (this run, else the last), if that's still on a screen
-/// (`screens`: corner x, y and size of each); None opens it as tauri.conf.json says.
+/// Keeps the main window's place as it closes (lib.rs), for the next time it opens.
+pub(crate) fn keep_place(app: &AppHandle, place: Place) {
+    *PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
+    let _ = change_settings(app, |settings| settings.window = Some(place));
+}
+
+/// Where the main window should open: where it was last, if that's still on a screen (`screens`: corner x, y and size
+/// of each one's work area); None opens it as tauri.conf.json says.
 pub(crate) fn place(app: &AppHandle, screens: &[(i32, i32, u32, u32)]) -> Option<Place> {
     let mut place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
     if place.is_none() {
@@ -196,26 +202,6 @@ fn on_screen(place: Place, screens: &[(i32, i32, u32, u32)]) -> Option<Place> {
     let (x, y) = (place.x as i64 + place.width as i64 / 2, place.y as i64 + 16);
     let &(_, _, w, h) = screens.iter().find(|&&(sx, sy, w, h)| (sx as i64..sx as i64 + w as i64).contains(&x) && (sy as i64..sy as i64 + h as i64).contains(&y))?;
     Some(Place { width: place.width.min(w), height: place.height.min(h), ..place })
-}
-
-/// Notes the main window's place after it moved or was resized; minimized, nothing changes.
-pub(crate) fn note_place(window: &tauri::WebviewWindow) {
-    if window.is_minimized().unwrap_or(true) {
-        return;
-    }
-    let maximized = window.is_maximized().unwrap_or(false);
-    let mut place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
-    let place = place.get_or_insert_with(Place::default);
-    place.maximized = maximized;
-    if !maximized && let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) {
-        (place.x, place.y, place.width, place.height) = (at.x, at.y, size.width, size.height);
-    }
-}
-
-/// Keeps this run's window place for the next start.
-pub(crate) fn keep_place(app: &AppHandle) {
-    let Some(place) = *PLACE.lock().unwrap_or_else(|e| e.into_inner()) else { return };
-    let _ = change_settings(app, |settings| settings.window = Some(place));
 }
 
 fn is_zero(n: &u32) -> bool {

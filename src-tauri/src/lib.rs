@@ -44,7 +44,10 @@ fn memory_target(window: &tauri::WebviewWindow, low: bool) {
 /// tray), where it was when Craftora last closed if that's still on a screen.
 pub(crate) fn open_window(app: &tauri::AppHandle) {
     let Some(mut config) = app.config().app.windows.first().cloned() else { return };
-    let screens: Vec<_> = app.available_monitors().unwrap_or_default().iter().map(|m| (m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+    let monitors = app.available_monitors().unwrap_or_default();
+    // Windows' normal position counts from the main screen's work area (not its corner when the taskbar is on top).
+    let origin = monitors.iter().find(|m| m.position().x == 0 && m.position().y == 0).map_or((0, 0), |m| (m.work_area().position.x, m.work_area().position.y));
+    let screens: Vec<_> = monitors.iter().map(|m| m.work_area()).map(|a| (a.position.x - origin.0, a.position.y - origin.1, a.size.width, a.size.height)).collect();
     let place = store::place(app, &screens);
     if place.is_some() {
         // Hidden until it's in place, so it doesn't open maximized and then jump.
@@ -55,15 +58,47 @@ pub(crate) fn open_window(app: &tauri::AppHandle) {
         Err(e) => return diag::note(format!("couldn't open the window: {e}")),
     };
     if let Some(place) = place {
-        // The corner first: on a screen with another scale, Windows resizes the window as it arrives.
-        let _ = main.set_position(tauri::PhysicalPosition::new(place.x, place.y));
-        let _ = main.set_size(tauri::PhysicalSize::new(place.width, place.height));
+        #[cfg(windows)]
+        put_place(&main, place);
         if place.maximized {
             let _ = main.maximize();
         }
         let _ = main.show();
     }
     prepare_main(app, &main);
+}
+
+/// The main window's place as Windows keeps it: its normal box even while maximized or minimized. Read as it closes;
+/// following each move instead got the maximized box, as Windows reports the move before the maximize.
+#[cfg(windows)]
+fn window_place(window: &tauri::WebviewWindow) -> Option<store::Place> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{GetWindowPlacement, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED}};
+    let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: a live window, and a placement as long as it says.
+    unsafe { GetWindowPlacement(HWND(window.hwnd().ok()?.0), &mut placement) }.ok()?;
+    let r = placement.rcNormalPosition;
+    let shown = placement.showCmd as i32;
+    let maximized = shown == SW_SHOWMAXIMIZED.0 || (shown == SW_SHOWMINIMIZED.0 && placement.flags.contains(WPF_RESTORETOMAXIMIZED));
+    Some(store::Place { x: r.left, y: r.top, width: (r.right - r.left).max(0) as u32, height: (r.bottom - r.top).max(0) as u32, maximized })
+}
+
+/// Puts the hidden main window's normal box where `place` says.
+#[cfg(windows)]
+fn put_place(window: &tauri::WebviewWindow, place: store::Place) {
+    use windows::Win32::{Foundation::{HWND, RECT}, UI::WindowsAndMessaging::{SetWindowPlacement, SW_HIDE, WINDOWPLACEMENT}};
+    let Ok(hwnd) = window.hwnd() else { return };
+    let rect = RECT { left: place.x, top: place.y, right: place.x + place.width as i32, bottom: place.y + place.height as i32 };
+    let placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_HIDE.0 as u32, rcNormalPosition: rect, ..Default::default() };
+    // SAFETY: a live window, and a placement as long as it says.
+    let _ = unsafe { SetWindowPlacement(HWND(hwnd.0), &placement) };
+}
+
+/// Keeps the main window's place as it closes (the X, closing to the tray, or Quit).
+fn keep_place(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Some(place) = window_place(window) {
+        store::keep_place(tauri::Manager::app_handle(window), place);
+    }
 }
 
 /// The main window's setup, at start and when it's made again after closing to the tray (background.rs).
@@ -93,8 +128,8 @@ pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) 
     privacy::block_ads(app, store::get_ad_block(app.clone()));
     let window = main.clone();
     main.on_window_event(move |event| {
-        if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
-            store::note_place(&window);
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            keep_place(&window);
         }
     });
     // Minimized, WebView2 lets go of what it can (about 40 MB of picture memory); shown again, back to normal.
@@ -273,20 +308,27 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| match event {
-            // The window closed. With downloads handed over (background.rs) Craftora stays in the tray, and the
-            // sign-in window goes too (its pages hold memory); otherwise Craftora quits. Before, a sign-in window
-            // (even the hidden one loading a page) kept Craftora running with no window to close.
-            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
-                if !background::active() {
-                    app.exit(0);
-                } else if let Some(signin) = tauri::Manager::get_webview_window(app, signin::WINDOW) {
-                    let _ = signin.destroy();
-                }
+        .run(|app, event| {
+            // Quit from the tray closes the window without asking it first.
+            if let tauri::RunEvent::ExitRequested { .. } = event
+                && let Some(main) = tauri::Manager::get_webview_window(app, "main")
+            {
+                keep_place(&main);
             }
-            // The last window closing doesn't end Craftora while downloads run from the tray.
-            tauri::RunEvent::ExitRequested { code: None, api, .. } if background::active() => api.prevent_exit(),
-            tauri::RunEvent::Exit => store::keep_place(app),
-            _ => {}
+            match event {
+                // The window closed. With downloads handed over (background.rs) Craftora stays in the tray, and the
+                // sign-in window goes too (its pages hold memory); otherwise Craftora quits. Before, a sign-in window
+                // (even the hidden one loading a page) kept Craftora running with no window to close.
+                tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
+                    if !background::active() {
+                        app.exit(0);
+                    } else if let Some(signin) = tauri::Manager::get_webview_window(app, signin::WINDOW) {
+                        let _ = signin.destroy();
+                    }
+                }
+                // The last window closing doesn't end Craftora while downloads run from the tray.
+                tauri::RunEvent::ExitRequested { code: None, api, .. } if background::active() => api.prevent_exit(),
+                _ => {}
+            }
         });
 }
