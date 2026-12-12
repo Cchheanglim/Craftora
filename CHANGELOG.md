@@ -204,8 +204,10 @@
   now stays open.
 - **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.
 - **The brush outline in the Image editor was hard to see**, and on a white picture not at all (the mouse pointer is
-  hidden while painting). It's now a white ring with a dark edge that shows on any picture, with a small cross marking
-  the exact spot, however small or big the brush.
+  hidden while painting), and zoomed in it grew thick and blocky. It's now a thin white circle with a dark edge, the
+  brush's size, that shows on any picture and stays one crisp pixel at any zoom, as in Canva and Photoshop; while the
+  brush is too small on screen to find, four small ticks round an open middle mark the spot without covering it. The
+  Clone stamp's crosshair and the straight line's angle stay crisp and small when zoomed in too.
 - **The Media library, its folders, the links you fetched and paused downloads** were kept inside Craftora's built-in
   browser, so a problem there could wipe them. They're now saved as files next to your settings (moved there by
   themselves the first time).
