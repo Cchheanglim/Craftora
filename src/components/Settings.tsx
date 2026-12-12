@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { cacheSize, checkAddress, clearCache, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type CacheSize, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
 import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
@@ -9,6 +9,7 @@ import { PageSearch, PageTabs } from "./PictureCard";
 import type { Updates } from "../lib/updates";
 import type { Colour, Theme } from "../lib/theme";
 import { MAX_RUNNING } from "../state/useQueue";
+import { formatSize } from "../project/exportPlan";
 import { captionsModel, preference, resetPreference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
 import { Select } from "./Select";
 import { useConfirm } from "./ConfirmDialog";
@@ -66,7 +67,7 @@ const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "captions", label: "Captions", intro: "How captions are made from the sound." },
   { id: "notifications", label: "Notifications", intro: "What Craftora tells you when something finishes." },
   { id: "assistant", label: "Assistant", intro: "The AIs the assistant can use. Switch one off to leave it out of the assistant's list; its key stays saved." },
-  { id: "privacy", label: "Privacy", intro: "Hidden items, blocking ads and trackers, and the websites you're signed in to." },
+  { id: "privacy", label: "Privacy", intro: "Hidden items, blocking ads and trackers, the websites you're signed in to, and Craftora's cache." },
   { id: "network", label: "Network", intro: "A proxy for every connection Craftora makes." },
   { id: "shortcuts", label: "Shortcuts", intro: "Every keyboard shortcut, by where it works. Click a key to change it, then press the new keys. Shortcuts don't act while you type in a box." },
   { id: "about", label: "About", intro: "This copy of Craftora, its updates and its licences." },
@@ -333,6 +334,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           { category: "assistant", label: "AI connections", words: "ai key provider model", show: () => <AiConnections /> },
           { category: "privacy", label: "Hidden items", hint: "Things you hide on Projects, Media library, Downloads, History and Exports.", words: "hide hidden list", show: () => <HiddenRow /> },
           { category: "privacy", label: "Ads and trackers", hint: "In the sign-in window, where you browse websites.", words: "block adblock tracking", show: () => <AdsRow /> },
+          { category: "privacy", label: "Cache", hint: CACHE_HINT, words: "clear temporary files space disk storage free delete", show: () => <CacheRow /> },
           { category: "network", label: "Proxy", hint: "Fetching, downloads, previews, pictures, captions and the AI assistant go through this proxy.", words: "http address vpn check", show: () => <ProxyRow /> },
         ] satisfies Item[]
       : []),
@@ -670,6 +672,48 @@ function StartRow() {
           }}
         />
       )}
+    </Row>
+  );
+}
+
+const CACHE_HINT = "Copies Craftora makes so previews play smoothly, and what websites keep in the sign-in window.";
+const sizeText = (bytes: number) => formatSize(bytes / 1e6);
+
+/** The cache's size and Clear now; what's open keeps the previews it plays. */
+function CacheRow() {
+  const [size, setSize] = useState<CacheSize | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
+  useEffect(() => void cacheSize().then(setSize, () => {}), []);
+  const total = size ? size.previews + size.websites : 0;
+  const clear = async () => {
+    setClearing(true);
+    try {
+      const left = await clearCache();
+      const kept = left.previews + left.websites;
+      setNote(`Cleared ${sizeText(Math.max(0, total - kept))}.${left.previews > 0 ? ` ${sizeText(left.previews)} of previews stays: what's open plays them.` : ""}`);
+      setSize(left);
+    } catch (err) {
+      setNote(errorText(err));
+    }
+    setClearing(false);
+  };
+  return (
+    <Row
+      label="Cache"
+      hint={
+        <>
+          Copies Craftora makes so previews play smoothly{size && ` (${sizeText(size.previews)})`}, and what websites keep in the sign-in window
+          {size && ` (${sizeText(size.websites)})`}. Cleared, they're made again when needed, so a preview can take a moment the first time. Site logins,
+          projects, media and downloads aren't touched.
+          {note && <p>{note}</p>}
+        </>
+      }
+    >
+      <button type="button" className="btn btn--secondary" disabled={!size || total === 0 || clearing} onClick={() => void clear()}>
+        <Icon name="trash" size={14} />
+        {clearing ? "Clearing…" : "Clear now"}
+      </button>
     </Row>
   );
 }

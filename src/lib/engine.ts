@@ -582,6 +582,14 @@ export interface Startup {
 }
 /** Whether Craftora starts with Windows (in the tray), after switching it on or off when `on` is given. */
 export const startWithWindows = (on?: boolean) => invoke<Startup>("start_with_windows", { on: on ?? null });
+/** Settings → Privacy → Cache, in bytes: preview copies and link previews, and what websites keep. */
+export interface CacheSize {
+  previews: number;
+  websites: number;
+}
+export const cacheSize = () => invoke<CacheSize>("cache_size");
+/** Clears the cache (what's open keeps its previews); answers what's left. */
+export const clearCache = () => invoke<CacheSize>("clear_cache");
 /** Whether ads and trackers are blocked in Craftora's windows (Settings → Privacy). */
 export const getAdBlock = () => invoke<boolean>("get_ad_block");
 export const setAdBlock = (on: boolean) => invoke<void>("set_ad_block", { on });
