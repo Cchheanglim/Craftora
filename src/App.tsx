@@ -144,7 +144,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintSettings, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintSettings, type PaintTool } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -358,14 +358,7 @@ function rememberedCount(key: string, fallback: number): number {
 /** The painting tools' sizes and options as last left; anything missing or of the wrong kind is the tool's default. */
 function rememberedPaint(): PaintSettings {
   try {
-    const saved: unknown = JSON.parse(stored("craftora.paintSettings") ?? "{}");
-    const tools = saved && typeof saved === "object" ? (saved as Record<string, Record<string, unknown> | undefined>) : {};
-    return Object.fromEntries(
-      Object.entries(PAINT_START).map(([tool, start]) => [
-        tool,
-        Object.fromEntries(Object.entries(start).map(([key, value]) => [key, typeof tools[tool]?.[key] === typeof value ? tools[tool]![key] : value])),
-      ]),
-    ) as unknown as PaintSettings;
+    return likeStart(PAINT_START, JSON.parse(stored("craftora.paintSettings") ?? "{}"));
   } catch {
     return PAINT_START;
   }
