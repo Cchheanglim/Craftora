@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, type ProxyState, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
 import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
@@ -178,6 +178,18 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
   const { ask, dialog } = useConfirm();
 
   const items: Item[] = [
+    ...(inDesktopApp
+      ? [
+          {
+            category: "general",
+            label: "Start with Windows",
+            hint: START_HINT,
+            words: "startup sign in login boot tray autostart launch",
+            show: () => <StartRow />,
+            reset: () => void (startChange = startWithWindows(false).catch(() => {})),
+          } satisfies Item,
+        ]
+      : []),
     {
       category: "general",
       label: "Welcome guide",
@@ -208,11 +220,32 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       hint: "Lively gives videos, pictures and links their own colours.",
       words: "theme dark light red",
       show: () => (
-        <Row label="Colour" hint="Lively gives videos, pictures and links their own colours.">
-          <Choice label="Colour" options={COLOURS} value={theme.colour} onChange={(colour) => onTheme({ ...theme, colour })} />
+        <Row label="Colour" hint={`Lively gives videos, pictures and links their own colours.${theme.followWindows ? " Light comes by itself while Windows is light." : ""}`}>
+          <Choice label="Colour" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
       ),
-      reset: () => onTheme({ colour: "red", glass: false }),
+      reset: () => onTheme({ colour: "red", glass: false, followWindows: false }),
+    },
+    {
+      category: "look",
+      label: "Follow Windows light and dark",
+      hint: "Light while Windows is light, the colour above while Windows is dark.",
+      words: "theme dark mode light mode system automatic",
+      show: () => (
+        <Row label="Follow Windows light and dark" hint="Light while Windows is light, the colour above while Windows is dark.">
+          <Choice
+            label="Follow Windows light and dark"
+            options={[
+              [false, "Off"],
+              [true, "On"],
+            ]}
+            value={theme.followWindows}
+            onChange={(followWindows) => onTheme({ ...theme, followWindows, colour: followWindows && theme.colour === "light" ? "red" : theme.colour })}
+          />
+        </Row>
+      ),
+      // Colour's reset puts it back too.
+      reset: () => {},
     },
     {
       category: "look",
@@ -595,6 +628,48 @@ function SizeRow() {
           setSize(next);
         }}
       />
+    </Row>
+  );
+}
+
+const START_HINT = "Craftora starts when you sign in and waits in the tray, without a window, until you click its icon.";
+/** The last change to Start with Windows (it lives in Windows, startup.rs): a row drawn again after Reset reads after it. */
+let startChange: Promise<unknown> = Promise.resolve();
+
+function StartRow() {
+  const [state, setState] = useState<Startup | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const take = (asked: Promise<Startup>) => {
+    startChange = asked.then(setState, (err) => setMessage(errorText(err)));
+  };
+  useEffect(() => void startChange.then(() => take(startWithWindows())), []);
+  return (
+    <Row
+      label="Start with Windows"
+      hint={
+        <>
+          {START_HINT}
+          {state?.blocked && " Windows has it switched off: switch Craftora on in Windows Settings > Apps > Startup."}
+          {message && <p>{message}</p>}
+        </>
+      }
+    >
+      {state && (
+        <Choice
+          label="Start with Windows"
+          options={[
+            [true, "On"],
+            [false, "Off"],
+          ]}
+          value={state.on}
+          off={state.blocked ? [true] : []}
+          onChange={(on) => {
+            setState({ ...state, on });
+            setMessage(null);
+            take(startWithWindows(on));
+          }}
+        />
+      )}
     </Row>
   );
 }

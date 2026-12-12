@@ -88,7 +88,7 @@ import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/use
 import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
-import { applyTheme, saveTheme, savedTheme, type Theme } from "./lib/theme";
+import { applyTheme, saveTheme, savedTheme, windowsLight, type Theme } from "./lib/theme";
 import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference, type Preference } from "./lib/preferences";
 import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
@@ -578,6 +578,13 @@ export default function App() {
     applyTheme(next, true);
     saveTheme(next);
   };
+  // Follow Windows: the look turns light or dark the moment Windows does.
+  useEffect(() => {
+    if (!theme.followWindows) return;
+    const follow = () => applyTheme(theme, true);
+    windowsLight.addEventListener("change", follow);
+    return () => windowsLight.removeEventListener("change", follow);
+  }, [theme]);
   useGlideScroll();
   const [settings, setSettings] = useState<ExportSettings>(() => ({ ...DEFAULT_SETTINGS, imageEnhance: preference("imageEnhance"), imageAi: preference("imageAi") }));
   const [freshId, setFreshId] = useState<string | null>(null);

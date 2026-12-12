@@ -109,6 +109,13 @@
 - **Craftora opens where you left it**: the window comes back at the size and place it had when you closed it, on the
   same screen, maximized or not (un-maximizing gives back the size it had before). If that screen is unplugged, it
   opens maximized as before.
+- **Interface size**: Settings > Appearance makes text, buttons and pictures all larger or smaller at once (90%, 100%,
+  110%, 125%; 100% is the size Craftora always had). It changes straight away, and a window too small for the new size
+  grows to fit. Sizes too big for your screen are greyed, with a note saying so.
+- **Start with Windows**: switch it on in Settings > General and Craftora starts when you sign in, quietly: just its
+  icon in the tray, no window, until you click it.
+- **Follow Windows light and dark**: Settings > Appearance can make Craftora Light while Windows is light and your
+  dark colour (Craftora red or Lively) while it's dark, switching the moment Windows does.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting
@@ -175,6 +182,8 @@
 - **The Menu button in the editors** opened when you pointed at it, so the click that followed closed it again. It
   now stays open.
 - **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.
+- **The smallest window no longer scrolls sideways**: shrinking Craftora as far as it goes cut off the right end of the
+  top bar. The smallest window now always fits the page.
 - **History in the Image editor kept forgetting step names**: after painting or opening a photo, older steps showed as
   "Change". They keep their names now, and New layer and Merge down, Merge visible and Flatten image show as such
   instead of "Import media".
