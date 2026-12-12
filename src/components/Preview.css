@@ -714,7 +714,11 @@
   font-size: 12px;
 }
 
-/* The brush tip's size, as photo editors show it: a thin ring seen on light and dark. */
+/*
+ * The brush tip's size, as photo editors show it: a white ring with a dark edge each side, so it shows on a light
+ * picture and a dark one. (A blend with the picture can't: the paint surface is its own stacking context, so a
+ * `difference` ring only ever blended with nothing and stayed white, unseen on white.)
+ */
 .preview__brush {
   position: absolute;
   display: none;
@@ -723,8 +727,30 @@
   translate: -50% -50%;
   border: 1px solid #fff;
   border-radius: 50%;
-  mix-blend-mode: difference;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(0 0 0 / 0.6);
   pointer-events: none;
+}
+
+/* The exact spot, however small or big the brush: a small cross in the middle (Photoshop's crosshair in the tip). */
+.preview__brush::before,
+.preview__brush::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+}
+
+.preview__brush::before {
+  width: 9px;
+  height: 1px;
+}
+
+.preview__brush::after {
+  width: 1px;
+  height: 9px;
 }
 
 .preview__guide {
@@ -739,7 +765,43 @@
 .preview__guide line {
   stroke: #fff;
   stroke-width: 1px;
-  mix-blend-mode: difference;
+}
+
+.preview__guide line.is-under {
+  stroke: rgb(0 0 0 / 0.65);
+  stroke-width: 3px;
+}
+
+/* A straight line's angle, by its end (PaintSurface): small, readable on any picture. */
+.preview__angle {
+  position: absolute;
+  translate: 12px 10px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Symmetry's mirror lines end at the picture's edges; Round's spokes are drawn long and cut there. */
+.preview__symmetry {
+  overflow: hidden;
+  opacity: 0.8;
+}
+
+.preview__symmetry-mid {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(0 0 0 / 0.65);
+  cursor: move;
+  touch-action: none;
 }
 
 /* A new layer's first stroke, over everything until its layer exists. */

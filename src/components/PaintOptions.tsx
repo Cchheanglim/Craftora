@@ -3,6 +3,7 @@ import {
   BRUSH_MAX,
   BRUSH_MIN,
   RETOUCH_MODES,
+  SYMMETRY_KINDS,
   copies,
   retouches,
   strokes,
@@ -10,6 +11,7 @@ import {
   type CloneSettings,
   type RetouchMode,
   type RetouchSettings,
+  type SymmetrySettings,
   type BucketSettings,
   type GradientSettings,
   type PaintSettings,
@@ -21,6 +23,7 @@ import { Select } from "./Select";
 import "./PaintOptions.css";
 
 const MODE_OPTIONS = RETOUCH_MODES.map(([value, label]) => ({ value, label }));
+const SYMMETRY_OPTIONS = SYMMETRY_KINDS.map(([value, label]) => ({ value, label }));
 
 const LOG_SPAN = Math.log(BRUSH_MAX / BRUSH_MIN);
 
@@ -155,6 +158,31 @@ export function PaintOptions(props: {
           display={pct(tip.flow)}
           onChange={(v) => patch({ flow: v / 100 })}
         />
+          </>
+        )}
+        {(tool === "brush" || tool === "eraser") && (
+          <>
+            <div className="paint-opts__slider">
+              <span className="paint-opts__label">Symmetry</span>
+              <Select<SymmetrySettings["kind"]>
+                value={settings.symmetry.kind}
+                options={SYMMETRY_OPTIONS}
+                title="Symmetry"
+                onChange={(kind) => onChange({ ...settings, symmetry: { ...settings.symmetry, kind } })}
+              />
+            </div>
+            {settings.symmetry.kind === "round" && (
+              <PaintSlider
+                id={`paint-opts-${tool}-times`}
+                label="Times"
+                min={2}
+                max={16}
+                value={settings.symmetry.count}
+                display={String(settings.symmetry.count)}
+                onChange={(count) => onChange({ ...settings, symmetry: { ...settings.symmetry, count } })}
+              />
+            )}
+            <PaintToggle label="Hold to tidy shapes" on={settings.tidy} onFlip={() => onChange({ ...settings, tidy: !settings.tidy })} />
           </>
         )}
       </>

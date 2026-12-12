@@ -119,6 +119,24 @@
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
   cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
   downloads aren't touched.
+- **Symmetry painting in the Image editor**: Symmetry in the Brush and Eraser bar mirrors every stroke left-right,
+  top-bottom, four ways, or round the middle 2 to 16 times like a mandala. The mirror lines show on the picture; drag
+  the small circle to move the middle, double-click it to centre it again. Flat brushes mirror their slant too.
+- **Shapes that tidy themselves**: with the Brush or Eraser, draw a rough line or circle and keep holding still at the end
+  for a moment: a line straightens (and its end follows the pointer while you hold, the angle magnet helping), a
+  stroke that comes back round to its start becomes a clean circle, or an oval turned the way you drew it. Hold to
+  tidy shapes in the bar turns it off; the Airbrush leaves it out, as holding still is how it builds up.
+- **Straight lines in the Image editor**: hold Shift and drag for a straight line from where you pressed to where you let
+  go, with any brush (Clone stamp and the healing tools too). An angle magnet pulls the line onto round angles (0, 15,
+  30, 45, 90 degrees...) when you're within 3 degrees of one, and the angle shows by the pointer as you draw, on a line
+  that shows on light and dark pictures alike (the gradient tool's line too: it was white on white before).
+- **Brushes in the Image editor**: a brush button by Size (Brush and Eraser) opens 13 ready-made brushes, each with a
+  sample stroke: Soft and Hard round, Pencil (crisp pixels), Ink pen, Calligraphy (a flat angled tip), Marker,
+  Highlighter (never covers what's under it), Charcoal and Chalk (paper grain), Spray paint, Airbrush (builds up while
+  you hold still), Watercolour (darker where the paint pools) and Thick paint (bristle streaks). Below them, every
+  setting of the brush: gap between dabs, angle, roundness, scatter, spray dots, random size and angle, paper grain, wet
+  edges, bristles, and whether a drawing pen's pressure changes the size or the opacity. Save as my brush keeps your own
+  versions. The brush outline on the picture takes the tip's shape.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting
@@ -185,6 +203,9 @@
 - **The Menu button in the editors** opened when you pointed at it, so the click that followed closed it again. It
   now stays open.
 - **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.
+- **The brush outline in the Image editor was hard to see**, and on a white picture not at all (the mouse pointer is
+  hidden while painting). It's now a white ring with a dark edge that shows on any picture, with a small cross marking
+  the exact spot, however small or big the brush.
 - **The Media library, its folders, the links you fetched and paused downloads** were kept inside Craftora's built-in
   browser, so a problem there could wipe them. They're now saved as files next to your settings (moved there by
   themselves the first time).
