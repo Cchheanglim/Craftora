@@ -95,7 +95,7 @@ export function SelectOptions(props: {
               checked={settings.contiguous}
               onChange={(e) => patch({ contiguous: e.target.checked })}
             />
-            <span>Contiguous</span>
+            <span>Only touching pixels</span>
           </label>
         </>
       ) : (

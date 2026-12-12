@@ -119,6 +119,13 @@
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
   cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
   downloads aren't touched.
+- **Brushes in the Image editor**: a brush button by Size (Brush and Eraser) opens 13 ready-made brushes, each with a
+  sample stroke: Soft and Hard round, Pencil (crisp pixels), Ink pen, Calligraphy (a flat angled tip), Marker,
+  Highlighter (never covers what's under it), Charcoal and Chalk (paper grain), Spray paint, Airbrush (builds up while
+  you hold still), Watercolour (darker where the paint pools) and Thick paint (bristle streaks). Below them, every
+  setting of the brush: gap between dabs, angle, roundness, scatter, spray dots, random size and angle, paper grain, wet
+  edges, bristles, and whether a drawing pen's pressure changes the size or the opacity. Save as my brush keeps your own
+  versions. The brush outline on the picture takes the tip's shape.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting

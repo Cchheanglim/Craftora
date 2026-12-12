@@ -189,6 +189,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   const cursor = useRef<HTMLSpanElement>(null);
   const op = useRef<Op | null>(null);
   const [guide, setGuide] = useState<[Pt, Pt] | null>(null);
+  /** Where the last stroke ended (picture px): Shift+click draws a straight line from it. A new picture starts afresh. */
+  const lastEnd = useRef<Pt | null>(null);
+  useEffect(() => void (lastEnd.current = null), [W, H]);
   // Read by the handlers between renders.
   const now = useRef({ painting, project });
   now.current = { painting, project };
@@ -472,9 +475,10 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       const pressure = s.pressured ? pen : 1;
       if (!s.last) dab(s, q, pressure);
       else {
-        const { dabs, carry } = dabsAlong(s.last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!), s.carry);
-        // The pressure eases from the last point's to this one's along the way.
+        // The pressure eases from the last point's to this one's along the way; lighter dabs are smaller, so closer.
         const [from, last, length] = [s.pressure ?? pressure, s.last, Math.hypot(q[0] - s.last[0], q[1] - s.last[1]) || 1];
+        const scale = s.shape!.settings.pressureSize ? 0.15 + 0.85 * Math.min(from, pressure) : 1;
+        const { dabs, carry } = dabsAlong(last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!, scale), s.carry);
         for (const d of dabs) dab(s, d, from + (pressure - from) * Math.min(1, Math.hypot(d[0] - last[0], d[1] - last[1]) / length));
         s.carry = carry;
       }
@@ -633,6 +637,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     setGuide(null);
     if (!s) return;
     if (strokes(o.tool)) {
+      lastEnd.current = o.end;
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       window.clearTimeout(liveMaskTimer.current);
@@ -790,7 +795,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       if (aligned) source.current.shift = shift;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    const o: Op = { tool, start: p, end: p, waiting: [inkOf(e)], ended: false, shift };
+    // Shift+click: a straight line from where the last stroke ended, as in Photoshop (dragging on carries on from there).
+    const from = e.shiftKey && strokes(tool) ? lastEnd.current : null;
+    const ink = inkOf(e);
+    if (from) setGuide(null);
+    const o: Op = { tool, start: from ?? p, end: p, waiting: from ? [[from[0], from[1], ink[2]], ink] : [ink], ended: false, shift };
     op.current = o;
     if ((tool === "brush" || tool === "eraser") && now.current.painting.settings[tool].tip.buildUp) {
       // Airbrush: paint keeps coming where the pointer holds still, a little every 40 ms, up to the stroke's opacity.
@@ -833,6 +842,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const o = op.current;
     // While copying, the crosshair follows the pointer at the copy's distance.
     if (o?.shift && !o.ended) placeMark([p[0] + o.shift[0], p[1] + o.shift[1]]);
+    // Holding Shift between strokes shows the straight line a click would draw.
+    if (!o) {
+      const from = e.shiftKey && strokes(now.current.painting.tool) ? lastEnd.current : null;
+      setGuide(from ? [from, p] : null);
+    }
     if (!o || o.ended) return;
     o.end = p;
     if (o.tool === "gradient") return setGuide([o.start, p]);
@@ -872,7 +886,10 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      onPointerLeave={() => cursor.current && (cursor.current.style.display = "none")}
+      onPointerLeave={() => {
+        if (cursor.current) cursor.current.style.display = "none";
+        if (!op.current) setGuide(null);
+      }}
       onClick={(e) => e.stopPropagation()}
     >
       {brushy && (

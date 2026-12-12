@@ -157,8 +157,8 @@ export function shapeOf(width: number, hardness: number, flow: number, colour: s
   };
 }
 
-/** The gap between dabs (px) for a tip `width` across. */
-export const spacingOf = (shape: Shape) => Math.max(shape.settings.crisp ? 0.5 : 1, shape.width * shape.settings.spacing);
+/** The gap between dabs (px), for dabs `scale` of the tip's width (a pen pressed lightly: closer, or they'd bead). */
+export const spacingOf = (shape: Shape, scale = 1) => Math.max(shape.settings.crisp ? 0.5 : 1, shape.width * shape.settings.spacing * scale);
 
 /** How far from its middle one dab can reach (px): for the area a stroke changed. */
 export const reachOf = (shape: Shape) => (shape.width / 2) * (1 + shape.settings.sizeJitter) + shape.settings.scatter * shape.width + 1;

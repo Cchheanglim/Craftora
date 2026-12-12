@@ -11,19 +11,49 @@ function inkColour() {
   return /^#[0-9a-f]{6}$/i.test(text) ? text : "#e6e6e6";
 }
 
+/** Sample strokes drawn so far (by brush, size and colour): the panel opens again at once. */
+const drawn = new Map<string, HTMLCanvasElement>();
+/** Samples waiting to be drawn, a few each frame: all 13 at once held the panel's opening up for 111 ms. */
+const waiting: (() => void)[] = [];
+function drawSoon(job: () => void) {
+  waiting.push(job);
+  if (waiting.length > 1) return;
+  const run = () => {
+    const start = performance.now();
+    while (waiting.length && performance.now() - start < 6) waiting.shift()!();
+    if (waiting.length) requestAnimationFrame(run);
+  };
+  requestAnimationFrame(run);
+}
+
 /** A brush's sample stroke, drawn by the real brush (lib/brushes.ts) at the screen's own pixel size. */
 function Sample({ brush, width, height }: { brush: Sampled; width: number; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(brush);
+  const k = window.devicePixelRatio || 1;
+  const ink = inkColour();
+  const key = `${JSON.stringify(brush)} ${width}x${height}@${k} ${ink}`;
   useLayoutEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const k = window.devicePixelRatio || 1;
     [canvas.width, canvas.height] = [Math.round(width * k), Math.round(height * k)];
-    drawSample(canvas, { ...brush, size: brush.size * k }, inkColour());
-    // `key` stands for the brush: redrawn only when its settings change.
+    const show = (made: HTMLCanvasElement) => canvas.getContext("2d")!.drawImage(made, 0, 0);
+    const known = drawn.get(key);
+    if (known) return show(known);
+    let gone = false;
+    drawSoon(() => {
+      if (gone) return;
+      const made = document.createElement("canvas");
+      [made.width, made.height] = [canvas.width, canvas.height];
+      drawSample(made, { ...brush, size: brush.size * k }, ink);
+      // Kept for the next opening; the oldest go past 80 (a slider dragged makes a new sample each step).
+      drawn.set(key, made);
+      for (const old of drawn.keys()) if (drawn.size > 80) drawn.delete(old);
+      show(made);
+    });
+    return () => void (gone = true);
+    // `key` stands for the brush, its size and colour: redrawn only when one changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, width, height]);
+  }, [key]);
   return <canvas ref={ref} className="brush-pick__sample" style={{ width, height }} aria-hidden="true" />;
 }
 
@@ -37,6 +67,8 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
   const key = `brushes-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Drawn from the moment the button is pressed (as Select's list), so the panel opens already filled.
+  const [near, setNear] = useState(false);
   const [mine, setMine] = useState(myBrushes);
   const [naming, setNaming] = useState<string | null>(null);
   const all = [...BRUSHES, ...mine];
@@ -87,6 +119,8 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
         popoverTarget={key}
         aria-haspopup="dialog"
         aria-expanded={open}
+        onPointerDown={() => setNear(true)}
+        onFocus={() => setNear(true)}
       >
         <Sample brush={brush} width={40} height={16} />
         <span className="brush-pick__name truncate">{picked?.name ?? "My settings"}</span>
@@ -100,9 +134,12 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
         aria-label={tool === "eraser" ? "The eraser's brush" : "Brushes"}
         className="brush-pick__panel"
         style={{ positionAnchor: `--${key}` } as CSSProperties}
-        onToggle={(e) => setOpen(e.newState === "open")}
+        onToggle={(e) => {
+          setOpen(e.newState === "open");
+          if (e.newState === "closed") setNear(false);
+        }}
       >
-        {open && (
+        {(open || near) && (
           <>
             <div className="brush-pick__list">
               {BRUSH_GROUPS.map((group) => {
