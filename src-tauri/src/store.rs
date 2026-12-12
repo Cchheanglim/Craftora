@@ -178,6 +178,11 @@ pub(crate) struct Place {
 /// The window's last place this run (it closes to the tray and opens again), else the one in settings.json.
 static PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
 
+/// The interface size picked in Settings (the page keeps it with its choices), 100 if none.
+pub(crate) fn interface_size(app: &AppHandle) -> u32 {
+    read_settings(app).prefs.get("craftora.interfaceSize").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(100)
+}
+
 /// Keeps the main window's place as it closes (lib.rs), for the next time it opens.
 pub(crate) fn keep_place(app: &AppHandle, place: Place) {
     *PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);

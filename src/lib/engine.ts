@@ -578,6 +578,10 @@ export const getProxy = () => invoke<ProxyState>("get_proxy");
 /** Whether ads and trackers are blocked in Craftora's windows (Settings → Privacy). */
 export const getAdBlock = () => invoke<boolean>("get_ad_block");
 export const setAdBlock = (on: boolean) => invoke<void>("set_ad_block", { on });
+/** Shows the interface at `size` percent of the standard look (Settings keeps the choice). */
+export const setInterfaceSize = (size: number) => invoke<void>("set_interface_size", { size });
+/** The interface sizes whose smallest window fits the screen Craftora is on. */
+export const interfaceSizes = () => invoke<number[]>("interface_sizes");
 /** Saves and uses a proxy ("http://host:port"), or none with null; rejects addresses that won't work. */
 export const setProxy = (proxy: string | null) => invoke<ProxyState>("set_proxy", { proxy });
 /** The internet address websites see now (asks Cloudflare). */

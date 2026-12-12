@@ -106,6 +106,9 @@
   ("rulers" shows Ctrl+R). Click a key and press new ones: menus and tool tips show the new keys, and keys another
   shortcut already uses, or that Windows keeps, are refused with a note saying which. Reset puts one back, Reset to
   defaults all of them.
+- **Craftora opens where you left it**: the window comes back at the size and place it had when you closed it, on the
+  same screen, maximized or not (un-maximizing gives back the size it had before). If that screen is unplugged, it
+  opens maximized as before.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting

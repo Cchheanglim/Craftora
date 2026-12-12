@@ -101,10 +101,42 @@ fn keep_place(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Settings → Appearance → Interface size, in percent of the standard look.
+const SIZES: [u32; 4] = [90, 100, 110, 125];
+/// The page's smallest box at the standard look, in its own pixels: App.css `min-width`, and the height the window's
+/// smallest size gave before sizes could change.
+const FLOOR: (f64, f64) = (1100.0, 636.0);
+
+/// The standard look draws everything a little larger than the page's own 100%: text, pictures and controls alike.
+fn zoom_for(size: u32) -> f64 {
+    1.1 * size as f64 / 100.0
+}
+
+/// Draws the page at `size` percent, the window's smallest size growing with it so the page never scrolls sideways.
+fn show_size(window: &tauri::WebviewWindow, size: u32) {
+    let zoom = zoom_for(if SIZES.contains(&size) { size } else { 100 });
+    let _ = window.set_zoom(zoom);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(FLOOR.0 * zoom, FLOOR.1 * zoom)));
+}
+
+/// Shows the interface size picked in Settings (the page keeps the choice).
+#[tauri::command]
+fn set_interface_size(window: tauri::WebviewWindow, size: u32) {
+    show_size(&window, size);
+}
+
+/// The interface sizes whose smallest window fits the screen Craftora is on.
+#[tauri::command]
+fn interface_sizes(window: tauri::WebviewWindow) -> Vec<u32> {
+    let Some(monitor) = window.current_monitor().ok().flatten() else { return SIZES.to_vec() };
+    let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+    // Windows 11's borders and title bar around the page.
+    SIZES.into_iter().filter(|&size| FLOOR.0 * zoom_for(size) + 16.0 <= area.width && FLOOR.1 * zoom_for(size) + 39.0 <= area.height).collect()
+}
+
 /// The main window's setup, at start and when it's made again after closing to the tray (background.rs).
 pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
-    // Everything a little larger than 100%: text, pictures and controls alike.
-    let _ = main.set_zoom(1.1);
+    show_size(main, store::interface_size(app));
     // No "Saved info" list under the link box and other fields (the sign-in window keeps it). A touchpad
     // pinch reaches the page (as Ctrl + wheel) only with pinch zoom on: the page keeps the window from
     // zooming (main.tsx) and zooms the timeline with it instead.
@@ -257,6 +289,8 @@ pub fn run() {
             store::set_proxy,
             store::get_ad_block,
             store::set_ad_block,
+            set_interface_size,
+            interface_sizes,
             store::load_prefs,
             store::save_prefs,
             privacy::check_address,
