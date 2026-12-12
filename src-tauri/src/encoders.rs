@@ -106,11 +106,11 @@ pub async fn hardware(app: &AppHandle) -> Option<Encoder> {
     *HARDWARE.get_or_init(|| found)
 }
 
-/// The encoder a timeline render uses.
+/// The encoder a timeline render uses: the processor for Best, and for Fast too when Settings > Files says so.
 pub async fn for_render(app: &AppHandle, quality: Quality) -> Encoder {
     match quality {
-        Quality::Best => Encoder::Software,
-        Quality::Fast => hardware(app).await.unwrap_or(Encoder::Software),
+        Quality::Fast if crate::store::export_on_gpu(app) => hardware(app).await.unwrap_or(Encoder::Software),
+        _ => Encoder::Software,
     }
 }
 

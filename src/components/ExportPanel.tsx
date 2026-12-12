@@ -260,7 +260,7 @@ export function ExportPanel({
               {settings.quality === "fast"
                 ? fastEncoder && fastEncoder !== "the processor"
                   ? `Uses ${fastEncoder}: several times quicker. Files are a little larger.`
-                  : "Uses a quick setting on the processor. No graphics card encoder was found."
+                  : "Uses a quick setting on the processor: no graphics card that can make videos was found, or Settings > Files says to use the processor."
                 : "Uses the processor at a careful setting: the smallest, cleanest file, but it takes several times longer."}
             </p>
           </fieldset>

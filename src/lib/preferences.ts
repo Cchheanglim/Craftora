@@ -2,7 +2,7 @@ import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
@@ -13,6 +13,8 @@ const DEFAULTS: Record<Preference, boolean> = {
   importToTimeline: false,
   // whisper uses the graphics card when there is one (speech.rs); off: the processor only.
   captionsOnGpu: true,
+  // Fast exports use the graphics card's encoder when there is one (encoders.rs reads it from settings.json); off: the processor.
+  exportOnGpu: true,
   // Craftora's pixel cat in the GIFs tab (Mascot.tsx).
   showCat: true,
   // Export picture: Enhance colours and AI sharpen, the last choice kept.

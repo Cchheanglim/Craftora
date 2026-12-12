@@ -147,18 +147,19 @@ function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Prefer
 // The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides,
 // its Move bar Auto-select.
 const PREFERENCES: [Category, Preference, string, string, [string, string]][] = [
-  ["notifications", "finishSound", "Sound when a download or export finishes", "Plays even while you're using another program.", ["On", "Off"]],
-  ["notifications", "notifyWindows", "Windows notifications", "A message in the corner of the screen when a download or export finishes or fails while you're using another program. Click it to go to Craftora.", ["On", "Off"]],
-  ["image", "imageRulers", "Rulers", "Measuring bars along the top and left of the picture, in pixels (View > Rulers, Ctrl+R).", ["Show", "Hide"]],
-  ["image", "imageGuides", "Guides", "The lines you drag out of the rulers (View > Guides, Ctrl+;).", ["Show", "Hide"]],
-  ["image", "imageGrid", "Grid", "Lines over the picture to help you line things up: one every 100 pixels, fainter ones every 25 (View > Grid, Ctrl+').", ["Show", "Hide"]],
-  ["image", "imageSnap", "Snap", "A layer you drag jumps into place at the picture's edges and middle, the guides and the grid (View > Snap, Ctrl+Shift+;).", ["On", "Off"]],
+  ["notifications", "finishSound", "Sound when a download or export finishes", "So you know it's done without watching. Plays even while you're using another program.", ["On", "Off"]],
+  ["notifications", "notifyWindows", "Pop-up message when something finishes", "A message in the corner of the screen when a download or export finishes or fails while you're using another program. Click it to go to Craftora.", ["On", "Off"]],
+  ["image", "imageRulers", "Rulers", "Measuring bars along the top and left of the picture, in pixels, for placing things exactly (View > Rulers, Ctrl+R).", ["Show", "Hide"]],
+  ["image", "imageGuides", "Guides", "Lines you drag out of the rulers to line things up. They're never part of the picture (View > Guides, Ctrl+;).", ["Show", "Hide"]],
+  ["image", "imageGrid", "Grid", "Lines over the picture to help you line things up: one every 100 pixels, fainter ones every 25. They're never part of the picture (View > Grid, Ctrl+').", ["Show", "Hide"]],
+  ["image", "imageSnap", "Snap", "A layer you drag jumps into place at the picture's edges and middle, the guides and the grid, so it lines up exactly. Turn it off to place things freely (View > Snap, Ctrl+Shift+;).", ["On", "Off"]],
   ["image", "imageSmartGuides", "Smart guides", "While you drag a layer, a line shows when it lines up with another layer, and it settles there (View > Smart guides).", ["On", "Off"]],
   ["image", "imageAutoSelect", "Move tool picks the layer you click", "On: clicking part of the picture picks that layer to move. Off: you always move the layer picked in the Layers panel (the Move bar's Auto-select).", ["On", "Off"]],
-  ["editor", "importToTimeline", "Files imported from this PC", "Add to timeline puts a file straight into your video. Just import keeps it under In this project until you drag it in. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
-  ["captions", "captionsOnGpu", "Make captions with", "The graphics card is much faster. On a PC without one, Craftora uses the processor (the PC's main chip) anyway.", ["Graphics card", "Processor"]],
-  ["editor", "showCat", "The cat in the GIFs tab", "Off: no cat and no speech bubble; an empty GIFs tab just says so.", ["Show", "Hide"]],
-  ["editor", "fxFromAnywhere", "The editor's GIFs and Sound FX tabs", "From anywhere: every GIF and sound in your Media library, the Audio tab and any folder too. Only those tabs: just what you put in the Media library's GIFs and Sound FX tabs.", ["From anywhere", "Only those tabs"]],
+  ["editor", "importToTimeline", "When you import a file from this PC", "Add to timeline puts it straight into your video. Just import keeps it under In this project, so you can drag it in where you want it. Links you fetch always go onto the timeline.", ["Add to timeline", "Just import"]],
+  ["files", "exportOnGpu", "Make videos with", "The graphics card makes finished videos several times faster. Pick Processor (the PC's main chip) only if exports from this PC look wrong or fail: it's slower but works on every PC. The Export panel's Best quality always uses the processor.", ["Graphics card", "Processor"]],
+  ["captions", "captionsOnGpu", "Make captions with", "The graphics card makes captions much faster. Pick Processor (the PC's main chip) only if captions fail on this PC. A PC without a graphics card uses the processor anyway.", ["Graphics card", "Processor"]],
+  ["editor", "showCat", "The cat in the GIFs tab", "Craftora's little cat that keeps an empty GIFs tab company. Hide it if it's in your way: the tab then just says it's empty.", ["Show", "Hide"]],
+  ["editor", "fxFromAnywhere", "What the editor's GIFs and Sound FX tabs list", "From anywhere: every GIF and sound you have, in the Media library, the Audio tab or any folder. Only those tabs: just what you put in the Media library's GIFs and Sound FX tabs, for a shorter list.", ["From anywhere", "Only those tabs"]],
 ];
 
 /** Every word typed is somewhere in the setting's name, hint, extra words or category. */
@@ -183,9 +184,9 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       ? [
           {
             category: "general",
-            label: "Start with Windows",
+            label: START_LABEL,
             hint: START_HINT,
-            words: "startup sign in login boot tray autostart launch",
+            words: "start with windows startup boot turn on tray autostart launch background",
             show: () => <StartRow />,
             reset: () => void (startChange = startWithWindows(false).catch(() => {})),
           } satisfies Item,
@@ -193,9 +194,9 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       : []),
     {
       category: "general",
-      label: "Welcome guide",
-      hint: "The short guide that opens with Craftora: importing files, pasting a link, what's where.",
-      words: "start startup tips intro",
+      label: "Welcome guide when Craftora opens",
+      hint: "A short guide to importing files, pasting a link and finding your way around. Choose Don't show once you know your way.",
+      words: "start startup tips intro help",
       show: () => <WelcomeRow />,
       reset: () => setWelcomeHidden(false),
     },
@@ -217,25 +218,25 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "look",
-      label: "Colour",
-      hint: "Craftora red and Lively are dark; Lively gives videos, pictures and links their own colours. Light is white.",
+      label: "Colours",
+      hint: "Craftora red and Lively are dark, easier on the eyes in a dim room; Lively also gives videos, pictures and links their own colours. Light is white, for bright rooms.",
       words: "theme dark light red",
       show: () => (
-        <Row label="Colour" hint={`Craftora red and Lively are dark; Lively gives videos, pictures and links their own colours. Light is white.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
-          <Choice label="Colour" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
+        <Row label="Colours" hint={`Craftora red and Lively are dark, easier on the eyes in a dim room; Lively also gives videos, pictures and links their own colours. Light is white, for bright rooms.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
+          <Choice label="Colours" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
       ),
       reset: () => onTheme({ colour: "red", glass: false, followWindows: false }),
     },
     {
       category: "look",
-      label: "Follow Windows light and dark",
-      hint: "Craftora turns light or dark when Windows does (Windows Settings > Personalization > Colors). While Windows is dark, it uses the colour above.",
+      label: "Turn light or dark with Windows",
+      hint: "For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, the colour above when it's dark).",
       words: "theme dark mode light mode system automatic",
       show: () => (
-        <Row label="Follow Windows light and dark" hint="Craftora turns light or dark when Windows does (Windows Settings > Personalization > Colors). While Windows is dark, it uses the colour above.">
+        <Row label="Turn light or dark with Windows" hint="For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, the colour above when it's dark).">
           <Choice
-            label="Follow Windows light and dark"
+            label="Turn light or dark with Windows"
             options={[
               [false, "Off"],
               [true, "On"],
@@ -250,13 +251,13 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "look",
-      label: "Glass",
-      hint: "Makes the panels see-through, glowing softly with the colours of the video playing.",
+      label: "See-through panels (glass)",
+      hint: "The panels let the colours of the video playing glow through softly. It only changes the look.",
       words: "theme transparent",
       show: () => (
-        <Row label="Glass" hint="Makes the panels see-through, glowing softly with the colours of the video playing.">
+        <Row label="See-through panels (glass)" hint="The panels let the colours of the video playing glow through softly. It only changes the look.">
           <Choice
-            label="Glass"
+            label="See-through panels (glass)"
             options={[
               [false, "Off"],
               [true, "On"],
@@ -271,19 +272,19 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "look",
-      label: "Interface size",
-      hint: "Text, buttons and pictures, all larger or smaller at once.",
+      label: "Size of text and buttons",
+      hint: SIZE_HINT,
       words: "zoom scale bigger smaller text font",
       show: () => <SizeRow />,
       reset: () => changeSize(100),
     },
     {
       category: "files",
-      label: "Exports go to",
+      label: "Save finished videos and pictures in",
       hint: outputDir,
       words: "save folder location output",
       show: () => (
-        <Row label="Exports go to" hint={<span className="mono">{outputDir}</span>}>
+        <Row label="Save finished videos and pictures in" hint={<span className="mono">{outputDir}</span>}>
           {onChooseOutputDir && (
             <button type="button" className="btn btn--secondary" onClick={onChooseOutputDir}>
               <Icon name="folder" size={14} />
@@ -295,11 +296,11 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "files",
-      label: "Downloads go to",
+      label: "Save downloaded videos in",
       hint: downloadsDir,
       words: "save folder location",
       show: () => (
-        <Row label="Downloads go to" hint={<span className="mono">{downloadsDir}</span>}>
+        <Row label="Save downloaded videos in" hint={<span className="mono">{downloadsDir}</span>}>
           {onChooseDownloadsDir && (
             <button type="button" className="btn btn--secondary" onClick={onChooseDownloadsDir}>
               <Icon name="folder" size={14} />
@@ -311,12 +312,12 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "files",
-      label: "Downloads and exports at the same time",
-      hint: "How many downloads and exports Craftora works on together. More finishes a long list sooner, but each one goes slower. Live recordings don't count.",
+      label: "How many downloads and exports at once",
+      hint: "More at once finishes a long list sooner, but each one goes slower and the PC gets busier. 2 suits most PCs. Live recordings don't count.",
       words: "queue simultaneous parallel",
       show: () => (
-        <Row label="Downloads and exports at the same time" hint="How many downloads and exports Craftora works on together. More finishes a long list sooner, but each one goes slower. Live recordings don't count.">
-          <Choice label="Downloads and exports at the same time" options={[1, 2, 3, 4].map((n): [number, string] => [n, String(n)])} value={maxRunning} onChange={onMaxRunning} />
+        <Row label="How many downloads and exports at once" hint="More at once finishes a long list sooner, but each one goes slower and the PC gets busier. 2 suits most PCs. Live recordings don't count.">
+          <Choice label="How many downloads and exports at once" options={[1, 2, 3, 4].map((n): [number, string] => [n, String(n)])} value={maxRunning} onChange={onMaxRunning} />
         </Row>
       ),
       reset: () => onMaxRunning(MAX_RUNNING),
@@ -330,10 +331,10 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     })),
     ...(inDesktopApp
       ? [
-          { category: "captions", label: "Speech model for captions", words: "whisper model download delete", show: () => <CaptionsModelRow /> },
+          { category: "captions", label: "How accurate captions are (speech model)", words: "whisper speech model download delete", show: () => <CaptionsModelRow /> },
           { category: "assistant", label: "AI connections", words: "ai key provider model", show: () => <AiConnections /> },
           { category: "privacy", label: "Hidden items", hint: "Things you hide on Projects, Media library, Downloads, History and Exports.", words: "hide hidden list", show: () => <HiddenRow /> },
-          { category: "privacy", label: "Ads and trackers", hint: "On websites you open inside Craftora, for example to log in.", words: "block adblock tracking", show: () => <AdsRow /> },
+          { category: "privacy", label: "Block ads on websites you open in Craftora", hint: "For example when you log in to a website so a video can be fetched.", words: "ads trackers block adblock tracking", show: () => <AdsRow /> },
           { category: "privacy", label: "Temporary files (cache)", hint: CACHE_HINT, words: "cache clear space disk storage free delete", show: () => <CacheRow /> },
           { category: "network", label: "Proxy", hint: "Send Craftora's internet traffic through another computer, so websites see its address instead of yours.", words: "http address vpn check", show: () => <ProxyRow /> },
         ] satisfies Item[]
@@ -487,8 +488,8 @@ function CaptionsModelRow() {
   };
   return (
     <Row
-      label="Speech model for captions"
-      hint={`What listens to the video and writes the captions. Bigger ones make fewer mistakes but take longer and are bigger downloads. ${SPEECH_MODEL_INFO[value].advice} Best for this PC: ${SPEECH_MODEL_INFO[models.recommended].name}.`}
+      label="How accurate captions are (speech model)"
+      hint={`The part that listens to the video and writes down what's said. Bigger ones make fewer mistakes but take longer and are bigger downloads. ${SPEECH_MODEL_INFO[value].advice} Best for this PC: ${SPEECH_MODEL_INFO[models.recommended].name}.`}
     >
       <div className="set-speech">
         <Select<SpeechModelId>
@@ -617,11 +618,11 @@ function SizeRow() {
   const names = off.map((s) => `${s}%`);
   return (
     <Row
-      label="Interface size"
-      hint={`Text, buttons and pictures, all larger or smaller at once.${names.length ? ` ${names.join(" and ")} need${names.length > 1 ? "" : "s"} a bigger screen.` : ""}`}
+      label="Size of text and buttons"
+      hint={`${SIZE_HINT}${names.length ? ` ${names.join(" and ")} need${names.length > 1 ? "" : "s"} a bigger screen.` : ""}`}
     >
       <Choice
-        label="Interface size"
+        label="Size of text and buttons"
         options={SIZES}
         value={size}
         off={off}
@@ -634,7 +635,10 @@ function SizeRow() {
   );
 }
 
-const START_HINT = "Craftora opens by itself when you turn on your PC, as just its icon by the clock, with no window. Click the icon when you want it.";
+const START_LABEL = "Open Craftora when your PC starts";
+const START_HINT =
+  "Craftora opens by itself in the background when you turn on your PC: no window, just its icon by the clock. Handy if you use it every day: one click on the icon and it's there.";
+const SIZE_HINT = "Makes text, buttons and pictures larger or smaller all at once: larger is easier to read, smaller fits more on a small screen.";
 /** The last change to Start with Windows (it lives in Windows, startup.rs): a row drawn again after Reset reads after it. */
 let startChange: Promise<unknown> = Promise.resolve();
 
@@ -647,7 +651,7 @@ function StartRow() {
   useEffect(() => void startChange.then(() => take(startWithWindows())), []);
   return (
     <Row
-      label="Start with Windows"
+      label={START_LABEL}
       hint={
         <>
           {START_HINT}
@@ -658,7 +662,7 @@ function StartRow() {
     >
       {state && (
         <Choice
-          label="Start with Windows"
+          label={START_LABEL}
           options={[
             [true, "On"],
             [false, "Off"],
@@ -721,9 +725,9 @@ function CacheRow() {
 function WelcomeRow() {
   const [shown, setShown] = useState(() => !welcomeHidden());
   return (
-    <Row label="Welcome guide" hint="The short guide that opens with Craftora: importing files, pasting a link, what's where.">
+    <Row label="Welcome guide when Craftora opens" hint="A short guide to importing files, pasting a link and finding your way around. Choose Don't show once you know your way.">
       <Choice
-        label="Welcome guide"
+        label="Welcome guide when Craftora opens"
         options={[
           [true, "Show"],
           [false, "Don't show"],
@@ -768,18 +772,18 @@ function AdsRow() {
   if (adBlock === null) return null;
   return (
     <Row
-      label="Ads and trackers"
+      label="Block ads on websites you open in Craftora"
       hint={
         <>
-          On websites you open inside Craftora, for example to log in so a video can be fetched. Block uses Microsoft Edge's own list of ad and tracking
-          companies. If a website's login or video player stops working, pick Don't block. Pop-ups, downloads and links that open other programs stay blocked
+          For example when you log in to a website so a video can be fetched. Block uses Microsoft Edge's own list of ad and tracking companies, so pages load
+          faster and follow you around less. If a website's login or video player stops working, pick Don't block. Pop-ups, downloads and links that open other programs stay blocked
           either way, to keep harmful software out. A change applies to pages you open after it.
           {message && <p>{message}</p>}
         </>
       }
     >
       <Choice
-        label="Ads and trackers"
+        label="Block ads on websites you open in Craftora"
         options={[
           [true, "Block"],
           [false, "Don't block"],
