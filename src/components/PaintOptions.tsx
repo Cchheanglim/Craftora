@@ -15,6 +15,7 @@ import {
   type PaintSettings,
   type PaintTool,
 } from "../lib/paint";
+import { BrushPicker } from "./BrushPicker";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
 import "./PaintOptions.css";
@@ -30,7 +31,7 @@ const sizeToPos = (size: number) =>
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-function PaintSlider(props: {
+export function PaintSlider(props: {
   id: string;
   label: string;
   min: number;
@@ -61,6 +62,16 @@ function PaintSlider(props: {
   );
 }
 
+/** Photoshop's checkboxes, as toggle buttons (no Windows checkbox), as the Move bar's Auto-select. */
+export function PaintToggle({ label, on, onFlip }: { label: string; on: boolean; onFlip: () => void }): JSX.Element {
+  return (
+    <button type="button" className="btn btn--ghost image-options__check" aria-pressed={on} onClick={onFlip}>
+      <span className="image-options__box">{on && <Icon name="check" size={10} />}</span>
+      {label}
+    </button>
+  );
+}
+
 /** Options bar controls for the active painting tool in the Image editor. */
 export function PaintOptions(props: {
   tool: PaintTool;
@@ -73,16 +84,11 @@ export function PaintOptions(props: {
     const tip = settings[tool];
     const curPos = sizeToPos(tip.size);
     const patch = (next: Partial<BrushSettings & CloneSettings & RetouchSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
-    // Photoshop's checkboxes, as toggle buttons (no Windows checkbox), as the Move bar's Auto-select.
-    const toggle = (label: string, on: boolean, flip: () => void) => (
-      <button type="button" className="btn btn--ghost image-options__check" aria-pressed={on} onClick={flip}>
-        <span className="image-options__box">{on && <Icon name="check" size={10} />}</span>
-        {label}
-      </button>
-    );
+    const toggle = (label: string, on: boolean, flip: () => void) => <PaintToggle label={label} on={on} onFlip={flip} />;
 
     return (
       <>
+        {(tool === "brush" || tool === "eraser") && <BrushPicker tool={tool} brush={settings[tool]} onChange={(next) => onChange({ ...settings, [tool]: next })} />}
         <PaintSlider
           id={`paint-opts-${tool}-size`}
           label="Size"
@@ -171,14 +177,7 @@ export function PaintOptions(props: {
           onChange={(tolerance) => patch({ tolerance })}
         />
         <span className="image-ws__opt-sep" />
-        <label className="paint-opts__check">
-          <input
-            type="checkbox"
-            checked={bucket.contiguous}
-            onChange={(e) => patch({ contiguous: e.target.checked })}
-          />
-          <span>Contiguous</span>
-        </label>
+        <PaintToggle label="Only touching pixels" on={bucket.contiguous} onFlip={() => patch({ contiguous: !bucket.contiguous })} />
         <span className="image-ws__opt-sep" />
         <PaintSlider
           id="paint-opts-bucket-opacity"

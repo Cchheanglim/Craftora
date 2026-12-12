@@ -87,7 +87,6 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
         popoverTarget={key}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={tool === "eraser" ? "The eraser's brush" : "Brushes"}
       >
         <Sample brush={brush} width={40} height={16} />
         <span className="brush-pick__name truncate">{picked?.name ?? "My settings"}</span>
