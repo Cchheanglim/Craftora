@@ -8,6 +8,7 @@ import "./styles/controls.css";
 import "./styles/themes.css";
 import { applyTheme, savedTheme } from "./lib/theme";
 import { loadStored } from "./lib/stored";
+import { loadLists } from "./lib/storage";
 import App from "./App";
 import { CrashGuard } from "./components/CrashGuard";
 
@@ -18,9 +19,9 @@ window.addEventListener("wheel", (e) => e.ctrlKey && e.preventDefault(), { passi
 // project card for a picture from a browser ("Drop to import into Media"). The app's own drags use the pointer events.
 window.addEventListener("dragstart", (e) => e.preventDefault());
 
-// The remembered choices (settings.json) before anything reads them, and the look before the first paint, so a glass
-// theme doesn't flash the classic colours at startup.
-void loadStored().then(() => {
+// The remembered choices (settings.json) and lists before anything reads them, and the look before the first paint, so
+// a glass theme doesn't flash the classic colours at startup.
+void Promise.all([loadStored(), loadLists()]).then(() => {
   applyTheme(savedTheme());
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>

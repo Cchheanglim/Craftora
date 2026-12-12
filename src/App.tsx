@@ -68,6 +68,8 @@ import {
   getDownloadsDir,
   getOutputDir,
   listProjects,
+  listsWriting,
+  listsWritten,
   loadFetchHistory,
   loadHistory,
   loadProject,
@@ -1199,7 +1201,7 @@ export default function App() {
       if (!ok) return false;
     }
     // The last change, if autosave hasn't saved it yet, and a setting just changed.
-    await Promise.all([pendingSave.current?.(), flushStored()]);
+    await Promise.all([pendingSave.current?.(), flushStored(), listsWritten()]);
     if (downloads.length) await handOver(downloads).catch(() => {});
     await getCurrentWindow().destroy();
     return true;
@@ -1207,7 +1209,7 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const stop = getCurrentWindow().onCloseRequested(async (event) => {
-      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current && !storedWaiting()) return;
+      if (runningRef.current === 0 && handedRef.current.length === 0 && !pendingSave.current && !storedWaiting() && !listsWriting()) return;
       event.preventDefault();
       await closeWindow();
     });
@@ -1242,6 +1244,7 @@ export default function App() {
           });
           if (!ok) return;
         }
+        await Promise.all([flushStored(), listsWritten()]);
         await quitApp();
       }),
     ];

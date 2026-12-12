@@ -309,6 +309,8 @@ pub fn run() {
             cache::clear_cache,
             store::load_prefs,
             store::save_prefs,
+            store::load_lists,
+            store::save_list,
             privacy::check_address,
             jobs::rename_download,
             captions::load_captions,

@@ -116,6 +116,9 @@
   icon in the tray, no window, until you click it.
 - **Follow Windows light and dark**: Settings > Appearance can make Craftora Light while Windows is light and your
   dark colour (Craftora red or Lively) while it's dark, switching the moment Windows does.
+- **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
+  cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
+  downloads aren't touched.
 - **Blur, Sharpen and Smudge (R)** in the Image editor, one button in the tools (right-click or hold it to pick; R picks
   the one used last, Shift+R the next). Blur softens where you paint and Sharpen brings out fine detail, a little more
   each time you go over a spot; Smudge drags the colours along like a finger through wet paint, and Finger painting
@@ -182,6 +185,9 @@
 - **The Menu button in the editors** opened when you pointed at it, so the click that followed closed it again. It
   now stays open.
 - **Closing Craftora right after a change** could lose that last change; closing now waits for it to be saved.
+- **The Media library, its folders, the links you fetched and paused downloads** were kept inside Craftora's built-in
+  browser, so a problem there could wipe them. They're now saved as files next to your settings (moved there by
+  themselves the first time).
 - **The smallest window no longer scrolls sideways**: shrinking Craftora as far as it goes cut off the right end of the
   top bar. The smallest window now always fits the page.
 - **History in the Image editor kept forgetting step names**: after painting or opening a photo, older steps showed as

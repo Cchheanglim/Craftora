@@ -46,7 +46,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 function browserRead<T>(key: string, fallback: T): T {
   try {
-    const text = localStorage.getItem(key);
+    const text = lists?.[key] ?? localStorage.getItem(key);
     return text ? (JSON.parse(text) as T) : fallback;
   } catch {
     return fallback;
@@ -54,10 +54,62 @@ function browserRead<T>(key: string, fallback: T): T {
 }
 
 function browserWrite(key: string, value: unknown) {
+  const text = JSON.stringify(value);
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, text);
   } catch {
-    /* storage full or blocked: the browser preview just forgets */
+    /* storage full or blocked: the browser preview just forgets (the desktop app's file still has it) */
+  }
+  if (lists && LISTS.includes(key)) {
+    lists[key] = text;
+    writeList(key, text);
+  }
+}
+
+/**
+ * The lists below (fetch history, Media library and its folders, paused downloads) live in files in the desktop app
+ * (store.rs `LISTS`), so a cleared WebView doesn't lose them: read once before the first draw (main.tsx `loadLists`),
+ * written at each change. localStorage keeps a copy too, which the browser preview uses and an older Craftora reads.
+ */
+const LISTS = [FETCH_HISTORY, PAUSED_DOWNLOADS, "craftora.mediaLibrary", "craftora.libraryOrganize"];
+/** Null until loaded (or in the browser preview, or when the files couldn't be read): localStorage answers. */
+let lists: Record<string, string> | null = null;
+/** Each list's newest text not written yet; one write at a time, a list changed meanwhile is written again after. */
+const unwritten = new Map<string, string>();
+let writing: Promise<void> | null = null;
+
+function writeList(key: string, contents: string) {
+  unwritten.set(key, contents);
+  writing ??= (async () => {
+    // A list set again while it's written goes back to the end of the map, so this loop reaches it.
+    for (const [key, contents] of unwritten) {
+      unwritten.delete(key);
+      await invoke("save_list", { key, contents }).catch((err) => console.error("Couldn't keep a list", key, err));
+    }
+    writing = null;
+  })();
+}
+
+/** Whether a list is being written (closing waits for it: `listsWritten`). */
+export const listsWriting = () => writing !== null;
+export const listsWritten = () => writing ?? Promise.resolve();
+
+export async function loadLists(): Promise<void> {
+  if (!inDesktopApp) return;
+  try {
+    const saved = await invoke<Record<string, string>>("load_lists");
+    // The first start with the files: the lists kept so far move in (and stay in the page too).
+    for (const key of LISTS) {
+      const text = key in saved ? null : localStorage.getItem(key);
+      if (text) {
+        saved[key] = text;
+        writeList(key, text);
+      }
+    }
+    lists = saved;
+  } catch (err) {
+    // Unread: the page's own copy answers this time, and nothing overwrites the files.
+    console.error("Couldn't read Craftora's lists", err);
   }
 }
 
@@ -113,8 +165,6 @@ export interface FetchEntry {
   fetchedAt: number;
 }
 
-// shortcut: kept in the window's localStorage (it persists in the desktop app too); move to
-// store.rs next to the export history if it ever needs to survive a reset of the app's web data.
 export const loadFetchHistory = (): FetchEntry[] => browserRead<FetchEntry[]>(FETCH_HISTORY, []);
 export const saveFetchHistory = (entries: FetchEntry[]) => browserWrite(FETCH_HISTORY, entries);
 
