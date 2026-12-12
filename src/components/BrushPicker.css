@@ -34,6 +34,8 @@
   background: var(--bg-raised);
   color: var(--text);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  /* The options bar keeps its text on one line; the panel's help text wraps. */
+  white-space: normal;
 }
 
 .brush-pick__panel:popover-open {

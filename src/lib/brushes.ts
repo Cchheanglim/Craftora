@@ -35,7 +35,8 @@ export const BRUSHES: readonly BrushPreset[] = [
   { id: "spray", name: "Spray paint", group: "Dry and spray", size: 90, hardness: 0.6, opacity: 1, flow: 1, tip: tip({ spacing: 0.12, count: 28, dot: 0.035, pressureSize: false }) },
   { id: "airbrush", name: "Airbrush", group: "Dry and spray", size: 90, hardness: 0, opacity: 1, flow: 0.08, tip: tip({ spacing: 0.08, buildUp: true, pressureSize: false, pressureOpacity: true }) },
   { id: "watercolour", name: "Watercolour", group: "Paint", size: 60, hardness: 0.35, opacity: 0.6, flow: 0.45, tip: tip({ spacing: 0.1, wet: 0.7, sizeJitter: 0.1, grain: 0.25 }) },
-  { id: "thick", name: "Thick paint", group: "Paint", size: 40, hardness: 0.9, opacity: 1, flow: 1, tip: tip({ spacing: 0.03, roundness: 0.85, bristles: 0.8 }) },
+  // A low flow: each bristle keeps its own shade instead of every one building up to solid.
+  { id: "thick", name: "Thick paint", group: "Paint", size: 40, hardness: 0.9, opacity: 1, flow: 0.45, tip: tip({ spacing: 0.03, roundness: 0.85, bristles: 0.8 }) },
 ];
 
 const MINE = "craftora.brushPresets";
@@ -81,8 +82,8 @@ function canvas(width: number, height: number) {
 }
 
 /**
- * One dab of a tip `width` px across in `colour`, upright: soft to `hardness`, with wet edges or bristles. A crisp tip
- * is drawn already turned and flattened, in whole pixels (it's laid without a transform, so it stays sharp).
+ * One dab of a tip `width` px across in `colour`, upright: soft to `hardness`, or bristles. A crisp tip is drawn already
+ * turned and flattened, in whole pixels (it's laid without a transform, so it stays sharp).
  */
 export function tipCanvas(width: number, hardness: number, colour: string, t: TipSettings, seed = 1) {
   const size = Math.ceil(width) + 2;
@@ -107,27 +108,16 @@ export function tipCanvas(width: number, hardness: number, colour: string, t: Ti
     return c;
   }
   if (t.bristles > 0) {
-    // Bristles: small dots across the tip, each its own strength; laid close together they draw streaks.
+    // Bristles: fine dots across the tip with room between them; laid close together, each draws its own streak.
     const rand = randomFrom(seed);
-    const n = Math.round(10 + 30 * t.bristles);
+    const n = Math.round(10 + 40 * t.bristles);
     for (let i = 0; i < n; i++) {
-      const [d, a] = [(width / 2) * 0.9 * Math.sqrt(rand()), rand() * 2 * Math.PI];
-      ctx.fillStyle = `rgba(${r},${g},${b},${(0.35 + 0.65 * rand()).toFixed(3)})`;
+      const [d, a] = [(width / 2) * 0.92 * Math.sqrt(rand()), rand() * 2 * Math.PI];
+      ctx.fillStyle = `rgba(${r},${g},${b},${(0.4 + 0.6 * rand()).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(mid + d * Math.cos(a), mid + d * Math.sin(a), Math.max(0.6, width * (0.06 + 0.08 * rand())), 0, 2 * Math.PI);
+      ctx.arc(mid + d * Math.cos(a), mid + d * Math.sin(a), Math.max(0.6, width * (0.025 + 0.035 * rand())), 0, 2 * Math.PI);
       ctx.fill();
     }
-    return c;
-  }
-  if (t.wet > 0) {
-    // A lighter middle rising to a darker rim, then the soft edge.
-    const rim = Math.min(0.9, Math.max(0.55, hardness));
-    const fade = ctx.createRadialGradient(mid, mid, 0, mid, mid, width / 2);
-    fade.addColorStop(0, `rgba(${r},${g},${b},${(1 - 0.7 * t.wet).toFixed(3)})`);
-    fade.addColorStop(rim, `rgba(${r},${g},${b},1)`);
-    fade.addColorStop(1, `rgba(${r},${g},${b},0)`);
-    ctx.fillStyle = fade;
-    ctx.fillRect(0, 0, size, size);
     return c;
   }
   if (hardness >= 0.99 || width < 3) {
@@ -202,6 +192,29 @@ export function stamp(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y:
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
+}
+
+/**
+ * Wet edges at `wet` (0..1) as a canvas filter over a whole stroke: its soft border keeps its paint while its middle,
+ * where every dab overlapped, is let down to 1 - 0.6 x wet, so the paint looks pooled at the edges. Done on the stroke,
+ * not each dab: overlapping dabs would fill a ringed dab's middle back in.
+ */
+export function wetFilter(wet: number) {
+  const key = Math.round(wet * 20);
+  const id = `paint-wet-${key}`;
+  if (!document.getElementById(id)) {
+    const k = key / 20;
+    const table = Array.from({ length: 21 }, (_, i) => {
+      const a = i / 20;
+      const middle = Math.min(1, Math.max(0, (a - 0.5) / 0.5));
+      return (Math.min(1, a * 1.6) * (1 - 0.6 * k * middle * middle * (3 - 2 * middle))).toFixed(3);
+    }).join(" ");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    Object.assign(svg.style, { position: "absolute", width: "0", height: "0" });
+    svg.innerHTML = `<filter id="${id}" x="0" y="0" width="1" height="1"><feComponentTransfer><feFuncA type="table" tableValues="${table}" /></feComponentTransfer></filter>`;
+    document.body.append(svg);
+  }
+  return `url(#${id})`;
 }
 
 const grains = new Map<number, CanvasPattern>();
@@ -283,13 +296,18 @@ export function drawSample(target: HTMLCanvasElement, brush: Sampled, colour: st
     }
     last = p;
   }
+  // Wet edges, then the paper grain, as PaintSurface's redraw.
+  const [done, g] = canvas(w, h);
+  if (brush.tip.wet > 0) g.filter = wetFilter(brush.tip.wet);
+  g.drawImage(dabs, 0, 0);
+  g.filter = "none";
   if (brush.tip.grain > 0) {
-    d.globalCompositeOperation = "destination-in";
-    d.fillStyle = grainOf(d, brush.tip.grain);
-    d.fillRect(0, 0, w, h);
-    d.globalCompositeOperation = "source-over";
+    g.globalCompositeOperation = "destination-in";
+    g.fillStyle = grainOf(g, brush.tip.grain);
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
   }
   ctx.globalAlpha = brush.opacity;
-  ctx.drawImage(dabs, 0, 0);
+  ctx.drawImage(done, 0, 0);
   ctx.globalAlpha = 1;
 }

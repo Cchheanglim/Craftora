@@ -4,7 +4,7 @@ import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { ROUND, apply, copies, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
-import { grainOf, reachOf, shapeOf, spacingOf, stamp, type Shape } from "../lib/brushes";
+import { grainOf, reachOf, shapeOf, spacingOf, stamp, wetFilter, type Shape } from "../lib/brushes";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -71,6 +71,7 @@ interface Session {
    *  darkening (multiply). */
   pressured?: boolean;
   grain?: number;
+  wet?: number;
   grained?: HTMLCanvasElement;
   darken?: boolean;
   dirty?: [number, number, number, number];
@@ -510,15 +511,20 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       k.drawImage(s.keep, x0, y0, w, h, x0, y0, w, h);
       k.globalCompositeOperation = "source-over";
     }
-    if (s.grain) {
-      // The paper's dips stay bare (fixed to the layer, so every stroke meets the same paper).
+    if (s.grain || s.wet) {
       const g = (s.grained ??= canvasOf(s.base.width, s.base.height)[0]).getContext("2d")!;
       g.clearRect(x0, y0, w, h);
+      // Wet edges: the stroke's middle let down, its soft border kept (lib/brushes.ts `wetFilter`).
+      if (s.wet) g.filter = wetFilter(s.wet);
       g.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
-      g.globalCompositeOperation = "destination-in";
-      g.fillStyle = grainOf(g, s.grain);
-      g.fillRect(x0, y0, w, h);
-      g.globalCompositeOperation = "source-over";
+      g.filter = "none";
+      if (s.grain) {
+        // The paper's dips stay bare (fixed to the layer, so every stroke meets the same paper).
+        g.globalCompositeOperation = "destination-in";
+        g.fillStyle = grainOf(g, s.grain);
+        g.fillRect(x0, y0, w, h);
+        g.globalCompositeOperation = "source-over";
+      }
       dabs = g.canvas;
     }
     if (copies(tool) || s.work) {
@@ -610,6 +616,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.tip = s.shape.tip;
       s.pressured = o.tool === "brush" || o.tool === "eraser";
       s.grain = tip.grain;
+      s.wet = tip.wet;
       s.darken = tip.darken && !s.mask && o.tool === "brush";
       s.dabs = canvasOf(s.base.width, s.base.height)[0];
       if (!s.mask) show(s);
