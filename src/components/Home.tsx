@@ -652,7 +652,7 @@ export function Links({ links }: { links: LinkSettings }) {
   const signOutOfSite = async (site: string) => {
     const ok = await ask({
       title: `Forget ${site}?`,
-      message: `Craftora deletes what ${site} saved in its window: cookies from visiting it, and your login if you signed in. Videos there that need a login can't be fetched until you sign in again.`,
+      message: `Craftora forgets what ${site} remembered about you inside Craftora, your login included. Videos there that need a login can't be fetched until you log in again.`,
       confirmLabel: "Sign out",
       danger: true,
     });
@@ -706,7 +706,7 @@ export function Links({ links }: { links: LinkSettings }) {
   const signOut = async () => {
     const ok = await ask({
       title: "Sign out of all websites?",
-      message: "Craftora forgets every login made in its sign-in window. Videos that need a login can't be fetched until you sign in again.",
+      message: "Craftora forgets every website login made inside it. Videos that need a login can't be fetched until you log in again.",
       confirmLabel: "Sign out",
       danger: true,
     });
@@ -727,8 +727,8 @@ export function Links({ links }: { links: LinkSettings }) {
         <div className="home__sites-head">
           <p className="home__muted">
             {sites.length > 0
-              ? "Websites that saved cookies in Craftora's window (from a visit or a login):"
-              : "No website has saved cookies in Craftora's window yet. When a link needs a login, Fetch offers to open its page so you can log in."}
+              ? "Websites that remember you inside Craftora (you visited or logged in):"
+              : "You haven't logged in to any website inside Craftora yet. When a link needs a login, Fetch offers to open the website so you can log in."}
           </p>
           <div className="home__about-row">
             {hiddenCount > 0 && (
@@ -778,8 +778,8 @@ export function Links({ links }: { links: LinkSettings }) {
               </button>
             </form>
             <p className="home__muted">
-              Not sure a link is safe? Paste it here before you fetch it: Craftora asks VirusTotal whether security vendors
-              flag its website. Only the website's name is sent, never the full link.
+              Not sure a link is safe? Paste it here before you fetch it: Craftora asks VirusTotal (a free service) whether
+              security companies warn about that website. Only the website's name is sent, never the full link.
             </p>
             {verdict && (
               <div className={`home__verdict is-${verdict.tone}`} role={verdict.tone === "warn" ? "alert" : "status"}>
@@ -794,7 +794,7 @@ export function Links({ links }: { links: LinkSettings }) {
         )}
         {links.siteChecks.ownKey ? (
           <div className="home__about-row home__gap-sm">
-            <p className="home__muted">Your VirusTotal key is saved on this PC, in Windows Credential Manager.</p>
+            <p className="home__muted">Your VirusTotal key (the code that lets Craftora check links) is saved safely on this PC.</p>
             <button type="button" className="btn btn--ghost" onClick={() => void removeVtKey()}>
               Remove key
             </button>
@@ -823,8 +823,8 @@ export function Links({ links }: { links: LinkSettings }) {
               </button>
             </form>
             <p className="home__muted">
-              Checking links uses your own free VirusTotal key: sign up at virustotal.com, then copy the key from your name → API
-              key. It stays on this PC, in Windows Credential Manager.
+              Checking links needs a free key from VirusTotal (a code that lets Craftora use it): sign up at virustotal.com, then
+              click your name, then API key, and copy it here. It's kept safely on this PC.
             </p>
           </>
         )}
@@ -833,11 +833,14 @@ export function Links({ links }: { links: LinkSettings }) {
           <>
             <div className="home__about-row">
               <button type="button" className="btn btn--secondary" onClick={links.onUpdateYtDlp} disabled={links.updating}>
-                {links.updating ? "Updating yt-dlp…" : "Update yt-dlp"}
+                {links.updating ? "Updating the link fetcher…" : "Update the link fetcher"}
               </button>
               {links.ytDlpMessage && <span className="home__muted">{links.ytDlpMessage}</span>}
             </div>
-            <p className="home__muted">If links from a website stop working, update Craftora: websites change often.</p>
+            <p className="home__muted">
+              The link fetcher (yt-dlp) is the part that gets videos from websites. Websites change often: if links from one stop working, update it here,
+              or update Craftora.
+            </p>
           </>
         )}
       </div>

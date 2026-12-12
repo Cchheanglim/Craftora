@@ -112,8 +112,8 @@
 - **Interface size**: Settings > Appearance makes text, buttons and pictures all larger or smaller at once (90%, 100%,
   110%, 125%; 100% is the size Craftora always had). It changes straight away, and a window too small for the new size
   grows to fit. Sizes too big for your screen are greyed, with a note saying so.
-- **Start with Windows**: switch it on in Settings > General and Craftora starts when you sign in, quietly: just its
-  icon in the tray, no window, until you click it.
+- **Start with Windows**: switch it on in Settings > General and Craftora opens by itself when you turn on your PC,
+  quietly: just its icon by the clock, no window, until you click it.
 - **Follow Windows light and dark**: Settings > Appearance can make Craftora Light while Windows is light and your
   dark colour (Craftora red or Lively) while it's dark, switching the moment Windows does.
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
