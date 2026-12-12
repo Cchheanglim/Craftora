@@ -40,10 +40,111 @@ fn memory_target(window: &tauri::WebviewWindow, low: bool) {
     });
 }
 
+/// Makes the main window from tauri.conf.json (`create: false`: made here, at start and again after closing to the
+/// tray), where it was when Craftora last closed if that's still on a screen.
+pub(crate) fn open_window(app: &tauri::AppHandle) {
+    let Some(mut config) = app.config().app.windows.first().cloned() else { return };
+    let monitors = app.available_monitors().unwrap_or_default();
+    // Windows' normal position counts from the main screen's work area (not its corner when the taskbar is on top).
+    let origin = monitors.iter().find(|m| m.position().x == 0 && m.position().y == 0).map_or((0, 0), |m| (m.work_area().position.x, m.work_area().position.y));
+    let screens: Vec<_> = monitors.iter().map(|m| m.work_area()).map(|a| (a.position.x - origin.0, a.position.y - origin.1, a.size.width, a.size.height)).collect();
+    let place = store::place(app, &screens);
+    if place.is_some() {
+        // Hidden until it's in place, so it doesn't open maximized and then jump.
+        (config.visible, config.maximized) = (false, false);
+    }
+    let main = match tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|builder| builder.build()) {
+        Ok(main) => main,
+        Err(e) => return diag::note(format!("couldn't open the window: {e}")),
+    };
+    if let Some(place) = place {
+        #[cfg(windows)]
+        put_place(&main, place);
+        if place.maximized {
+            let _ = main.maximize();
+        }
+        let _ = main.show();
+    }
+    prepare_main(app, &main);
+}
+
+/// The main window's place as Windows keeps it: its normal box even while maximized or minimized. Read as it closes;
+/// following each move instead got the maximized box, as Windows reports the move before the maximize.
+#[cfg(windows)]
+fn window_place(window: &tauri::WebviewWindow) -> Option<store::Place> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{GetWindowPlacement, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED}};
+    let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: a live window, and a placement as long as it says.
+    unsafe { GetWindowPlacement(HWND(window.hwnd().ok()?.0), &mut placement) }.ok()?;
+    let r = placement.rcNormalPosition;
+    let shown = placement.showCmd as i32;
+    let maximized = shown == SW_SHOWMAXIMIZED.0 || (shown == SW_SHOWMINIMIZED.0 && placement.flags.contains(WPF_RESTORETOMAXIMIZED));
+    Some(store::Place { x: r.left, y: r.top, width: (r.right - r.left).max(0) as u32, height: (r.bottom - r.top).max(0) as u32, maximized })
+}
+
+/// Puts the hidden main window's normal box where `place` says.
+#[cfg(windows)]
+fn put_place(window: &tauri::WebviewWindow, place: store::Place) {
+    use windows::Win32::{Foundation::{HWND, RECT}, UI::WindowsAndMessaging::{SetWindowPlacement, SW_HIDE, WINDOWPLACEMENT}};
+    let Ok(hwnd) = window.hwnd() else { return };
+    let rect = RECT { left: place.x, top: place.y, right: place.x + place.width as i32, bottom: place.y + place.height as i32 };
+    let placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_HIDE.0 as u32, rcNormalPosition: rect, ..Default::default() };
+    // SAFETY: a live window, and a placement as long as it says.
+    let _ = unsafe { SetWindowPlacement(HWND(hwnd.0), &placement) };
+}
+
+/// Keeps the main window's place as it closes (the X, closing to the tray, or Quit).
+fn keep_place(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Some(place) = window_place(window) {
+        store::keep_place(tauri::Manager::app_handle(window), place);
+    }
+}
+
+/// Settings → Appearance → Interface size, in percent of the standard look.
+const SIZES: [u32; 4] = [90, 100, 110, 125];
+/// The page's smallest box at the standard look, in its own pixels: App.css `min-width`, and the height the window's
+/// smallest size gave before sizes could change.
+const FLOOR: (f64, f64) = (1100.0, 636.0);
+
+/// The standard look draws everything a little larger than the page's own 100%: text, pictures and controls alike.
+fn zoom_for(size: u32) -> f64 {
+    1.1 * size as f64 / 100.0
+}
+
+/// Draws the page at `size` percent, the window's smallest size growing with it so the page never scrolls sideways.
+fn show_size(window: &tauri::WebviewWindow, size: u32) {
+    let zoom = zoom_for(if SIZES.contains(&size) { size } else { 100 });
+    let _ = window.set_zoom(zoom);
+    let min = tauri::LogicalSize::new(FLOOR.0 * zoom, FLOOR.1 * zoom);
+    let _ = window.set_min_size(Some(min));
+    // The smallest size only stops a drag: a window already smaller grows to it now.
+    if let (Ok(false), Ok(inner), Ok(scale)) = (window.is_maximized(), window.inner_size(), window.scale_factor()) {
+        let now = inner.to_logical::<f64>(scale);
+        if now.width < min.width || now.height < min.height {
+            let _ = window.set_size(tauri::LogicalSize::new(now.width.max(min.width), now.height.max(min.height)));
+        }
+    }
+}
+
+/// Shows the interface size picked in Settings (the page keeps the choice).
+#[tauri::command]
+fn set_interface_size(window: tauri::WebviewWindow, size: u32) {
+    show_size(&window, size);
+}
+
+/// The interface sizes whose smallest window fits the screen Craftora is on.
+#[tauri::command]
+fn interface_sizes(window: tauri::WebviewWindow) -> Vec<u32> {
+    let Some(monitor) = window.current_monitor().ok().flatten() else { return SIZES.to_vec() };
+    let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+    // Windows 11's borders and title bar around the page.
+    SIZES.into_iter().filter(|&size| FLOOR.0 * zoom_for(size) + 16.0 <= area.width && FLOOR.1 * zoom_for(size) + 39.0 <= area.height).collect()
+}
+
 /// The main window's setup, at start and when it's made again after closing to the tray (background.rs).
 pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
-    // Everything a little larger than 100%: text, pictures and controls alike.
-    let _ = main.set_zoom(1.1);
+    show_size(main, store::interface_size(app));
     // No "Saved info" list under the link box and other fields (the sign-in window keeps it). A touchpad
     // pinch reaches the page (as Ctrl + wheel) only with pinch zoom on: the page keeps the window from
     // zooming (main.tsx) and zooms the timeline with it instead.
@@ -65,6 +166,12 @@ pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) 
     });
     // Before any website is opened, so the sign-in window has it from its first page.
     privacy::block_ads(app, store::get_ad_block(app.clone()));
+    let window = main.clone();
+    main.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            keep_place(&window);
+        }
+    });
     // Minimized, WebView2 lets go of what it can (about 40 MB of picture memory); shown again, back to normal.
     #[cfg(windows)]
     {
@@ -142,9 +249,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 engine::warm_up(&handle).await;
             });
-            if let Some(main) = tauri::Manager::get_webview_window(app, "main") {
-                prepare_main(app.handle(), &main);
-            }
+            open_window(app.handle());
             background::tray(app.handle())?;
             Ok(())
         })
@@ -192,6 +297,8 @@ pub fn run() {
             store::set_proxy,
             store::get_ad_block,
             store::set_ad_block,
+            set_interface_size,
+            interface_sizes,
             store::load_prefs,
             store::save_prefs,
             privacy::check_address,
@@ -243,19 +350,27 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| match event {
-            // The window closed. With downloads handed over (background.rs) Craftora stays in the tray, and the
-            // sign-in window goes too (its pages hold memory); otherwise Craftora quits. Before, a sign-in window
-            // (even the hidden one loading a page) kept Craftora running with no window to close.
-            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
-                if !background::active() {
-                    app.exit(0);
-                } else if let Some(signin) = tauri::Manager::get_webview_window(app, signin::WINDOW) {
-                    let _ = signin.destroy();
-                }
+        .run(|app, event| {
+            // Quit from the tray closes the window without asking it first.
+            if let tauri::RunEvent::ExitRequested { .. } = event
+                && let Some(main) = tauri::Manager::get_webview_window(app, "main")
+            {
+                keep_place(&main);
             }
-            // The last window closing doesn't end Craftora while downloads run from the tray.
-            tauri::RunEvent::ExitRequested { code: None, api, .. } if background::active() => api.prevent_exit(),
-            _ => {}
+            match event {
+                // The window closed. With downloads handed over (background.rs) Craftora stays in the tray, and the
+                // sign-in window goes too (its pages hold memory); otherwise Craftora quits. Before, a sign-in window
+                // (even the hidden one loading a page) kept Craftora running with no window to close.
+                tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
+                    if !background::active() {
+                        app.exit(0);
+                    } else if let Some(signin) = tauri::Manager::get_webview_window(app, signin::WINDOW) {
+                        let _ = signin.destroy();
+                    }
+                }
+                // The last window closing doesn't end Craftora while downloads run from the tray.
+                tauri::RunEvent::ExitRequested { code: None, api, .. } if background::active() => api.prevent_exit(),
+                _ => {}
+            }
         });
 }

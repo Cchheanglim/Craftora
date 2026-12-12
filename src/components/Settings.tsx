@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, setAdBlock, setProxy, speechModels, type ProxyState, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { checkAddress, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, type ProxyState, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
 import { Links, UpdateControls, type LinkSettings } from "./Home";
@@ -21,6 +22,20 @@ const COLOURS: [Colour, string][] = [
   ["lively", "Lively"],
   ["light", "Light"],
 ];
+
+/** Interface sizes in percent of the standard look; Rust (lib.rs) reads the same key at start. */
+const SIZES: [number, string][] = [
+  [90, "90%"],
+  [100, "100%"],
+  [110, "110%"],
+  [125, "125%"],
+];
+const SIZE_KEY = "craftora.interfaceSize";
+
+function changeSize(size: number) {
+  store(SIZE_KEY, size === 100 ? null : String(size));
+  if (inDesktopApp) void setInterfaceSize(size).catch(() => {});
+}
 
 interface SettingsProps {
   theme: Theme;
@@ -44,7 +59,7 @@ type Category = "general" | "look" | "files" | "editor" | "image" | "captions" |
 /** The tabs, in order; `intro` heads the category. */
 const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "general", label: "General", intro: "How Craftora starts and keeps itself up to date." },
-  { id: "look", label: "Appearance", intro: "Colours and the see-through glass look." },
+  { id: "look", label: "Appearance", intro: "Colours, the see-through glass look and the size of everything." },
   { id: "files", label: "Files", intro: "Where exports and downloads are saved, and how many run at once." },
   { id: "editor", label: "Video editor", intro: "Importing files and the editor's GIFs and Sound FX tabs." },
   { id: "image", label: "Image editor", intro: "What the Image editor shows over the picture and how layers move. The View menu changes the same choices." },
@@ -82,22 +97,24 @@ function Row({ label, hint, children }: { label: ReactNode; hint?: ReactNode; ch
   );
 }
 
-/** A switch of two or more buttons; `value` is the pressed one. */
+/** A switch of two or more buttons; `value` is the pressed one, `off` lists the ones that can't be picked. */
 function Choice<T extends string | number | boolean>({
   label,
   options,
   value,
   onChange,
+  off = [],
 }: {
   label: string;
   options: [T, string][];
   value: T;
   onChange: (value: T) => void;
+  off?: T[];
 }) {
   return (
     <div className="segmented set-choice" role="group" aria-label={label}>
       {options.map(([id, text]) => (
-        <button key={String(id)} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>
+        <button key={String(id)} type="button" aria-pressed={value === id} disabled={off.includes(id)} onClick={() => onChange(id)}>
           {text}
         </button>
       ))}
@@ -217,6 +234,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       ),
       // Colour's reset puts the glass back too (both are one look, set together).
       reset: () => {},
+    },
+    {
+      category: "look",
+      label: "Interface size",
+      hint: "Text, buttons and pictures, all larger or smaller at once.",
+      words: "zoom scale bigger smaller text font",
+      show: () => <SizeRow />,
+      reset: () => changeSize(100),
     },
     {
       category: "files",
@@ -538,6 +563,39 @@ function ShortcutList({ query }: { query: string }) {
         </section>
       ))}
     </div>
+  );
+}
+
+/** Interface size; the sizes too big for this screen are greyed (moving to a larger screen frees them). */
+function SizeRow() {
+  const [size, setSize] = useState(() => Number(stored(SIZE_KEY)) || 100);
+  const [fits, setFits] = useState<number[] | null>(null);
+  useEffect(() => {
+    if (!inDesktopApp) return;
+    const check = () => void interfaceSizes().then(setFits, () => {});
+    check();
+    // A new size or another screen changes the window's size.
+    addEventListener("resize", check);
+    return () => removeEventListener("resize", check);
+  }, []);
+  const off = SIZES.map(([s]) => s).filter((s) => fits && !fits.includes(s) && s !== size);
+  const names = off.map((s) => `${s}%`);
+  return (
+    <Row
+      label="Interface size"
+      hint={`Text, buttons and pictures, all larger or smaller at once.${names.length ? ` ${names.join(" and ")} need${names.length > 1 ? "" : "s"} a bigger screen.` : ""}`}
+    >
+      <Choice
+        label="Interface size"
+        options={SIZES}
+        value={size}
+        off={off}
+        onChange={(next) => {
+          changeSize(next);
+          setSize(next);
+        }}
+      />
+    </Row>
   );
 }
 

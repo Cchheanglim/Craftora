@@ -375,11 +375,7 @@ pub fn open_main(app: &AppHandle, page: Option<&str>) {
         return;
     }
     with(|b| b.open_on = page.map(str::to_string));
-    let Some(config) = app.config().app.windows.first().cloned() else { return };
-    match tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|builder| builder.build()) {
-        Ok(main) => crate::prepare_main(app, &main),
-        Err(e) => crate::diag::note(format!("couldn't open the window again: {e}")),
-    }
+    crate::open_window(app);
 }
 
 /// The tray's menu: a line per download (pointing at it offers Pause, Resume, Cancel download, Show in Downloads),

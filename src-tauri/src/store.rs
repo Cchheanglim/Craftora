@@ -159,6 +159,54 @@ struct Settings {
     prefs_version: u32,
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     prefs: serde_json::Map<String, serde_json::Value>,
+    /// Where the main window was when Craftora last closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Place>,
+}
+
+/// The main window's place in pixels: its outer box when not maximized (Windows' "normal position", kept even while
+/// it's maximized or minimized), and whether it was maximized.
+#[derive(Deserialize, Serialize, Default, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+/// The window's last place this run (it closes to the tray and opens again), else the one in settings.json.
+static PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
+
+/// The interface size picked in Settings (the page keeps it with its choices), 100 if none.
+pub(crate) fn interface_size(app: &AppHandle) -> u32 {
+    read_settings(app).prefs.get("craftora.interfaceSize").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(100)
+}
+
+/// Keeps the main window's place as it closes (lib.rs), for the next time it opens.
+pub(crate) fn keep_place(app: &AppHandle, place: Place) {
+    *PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
+    let _ = change_settings(app, |settings| settings.window = Some(place));
+}
+
+/// Where the main window should open: where it was last, if that's still on a screen (`screens`: corner x, y and size
+/// of each one's work area); None opens it as tauri.conf.json says.
+pub(crate) fn place(app: &AppHandle, screens: &[(i32, i32, u32, u32)]) -> Option<Place> {
+    let mut place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+    if place.is_none() {
+        *place = read_settings(app).window;
+    }
+    place.and_then(|p| on_screen(p, screens))
+}
+
+/// `place` with its title bar's middle on one of `screens`, no larger than that screen; None when it's on none.
+fn on_screen(place: Place, screens: &[(i32, i32, u32, u32)]) -> Option<Place> {
+    if place.width == 0 || place.height == 0 {
+        return None;
+    }
+    let (x, y) = (place.x as i64 + place.width as i64 / 2, place.y as i64 + 16);
+    let &(_, _, w, h) = screens.iter().find(|&&(sx, sy, w, h)| (sx as i64..sx as i64 + w as i64).contains(&x) && (sy as i64..sy as i64 + h as i64).contains(&y))?;
+    Some(Place { width: place.width.min(w), height: place.height.min(h), ..place })
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -497,7 +545,21 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{deleted_files, settings_at};
+    use super::{Place, deleted_files, on_screen, settings_at};
+
+    #[test]
+    fn a_window_place_opens_only_on_a_screen_still_there() {
+        let screens = [(0, 0, 1920, 1080), (1920, 0, 1366, 768)];
+        let place = |x, y, width, height| Place { x, y, width, height, maximized: false };
+        assert_eq!(on_screen(place(100, 50, 1440, 900), &screens), Some(place(100, 50, 1440, 900)));
+        // On the second screen, larger than it: shrunk to fit.
+        assert_eq!(on_screen(place(2000, 10, 1600, 900), &screens), Some(place(2000, 10, 1366, 768)));
+        // Its screen unplugged, or only a sliver left on one: opened as at first.
+        assert_eq!(on_screen(place(4000, 10, 1200, 800), &screens), None);
+        assert_eq!(on_screen(place(-1300, 10, 1400, 800), &screens), None);
+        // Never seen un-maximized.
+        assert_eq!(on_screen(Place { maximized: true, ..Place::default() }, &screens), None);
+    }
 
     #[test]
     fn a_broken_settings_file_is_kept_aside_not_lost() {
