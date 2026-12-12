@@ -40,6 +40,32 @@ fn memory_target(window: &tauri::WebviewWindow, low: bool) {
     });
 }
 
+/// Makes the main window from tauri.conf.json (`create: false`: made here, at start and again after closing to the
+/// tray), where it was when Craftora last closed if that's still on a screen.
+pub(crate) fn open_window(app: &tauri::AppHandle) {
+    let Some(mut config) = app.config().app.windows.first().cloned() else { return };
+    let screens: Vec<_> = app.available_monitors().unwrap_or_default().iter().map(|m| (m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+    let place = store::place(app, &screens);
+    if place.is_some() {
+        // Hidden until it's in place, so it doesn't open maximized and then jump.
+        (config.visible, config.maximized) = (false, false);
+    }
+    let main = match tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|builder| builder.build()) {
+        Ok(main) => main,
+        Err(e) => return diag::note(format!("couldn't open the window: {e}")),
+    };
+    if let Some(place) = place {
+        // The corner first: on a screen with another scale, Windows resizes the window as it arrives.
+        let _ = main.set_position(tauri::PhysicalPosition::new(place.x, place.y));
+        let _ = main.set_size(tauri::PhysicalSize::new(place.width, place.height));
+        if place.maximized {
+            let _ = main.maximize();
+        }
+        let _ = main.show();
+    }
+    prepare_main(app, &main);
+}
+
 /// The main window's setup, at start and when it's made again after closing to the tray (background.rs).
 pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
     // Everything a little larger than 100%: text, pictures and controls alike.
@@ -65,6 +91,12 @@ pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) 
     });
     // Before any website is opened, so the sign-in window has it from its first page.
     privacy::block_ads(app, store::get_ad_block(app.clone()));
+    let window = main.clone();
+    main.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+            store::note_place(&window);
+        }
+    });
     // Minimized, WebView2 lets go of what it can (about 40 MB of picture memory); shown again, back to normal.
     #[cfg(windows)]
     {
@@ -142,9 +174,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 engine::warm_up(&handle).await;
             });
-            if let Some(main) = tauri::Manager::get_webview_window(app, "main") {
-                prepare_main(app.handle(), &main);
-            }
+            open_window(app.handle());
             background::tray(app.handle())?;
             Ok(())
         })
@@ -256,6 +286,7 @@ pub fn run() {
             }
             // The last window closing doesn't end Craftora while downloads run from the tray.
             tauri::RunEvent::ExitRequested { code: None, api, .. } if background::active() => api.prevent_exit(),
+            tauri::RunEvent::Exit => store::keep_place(app),
             _ => {}
         });
 }
