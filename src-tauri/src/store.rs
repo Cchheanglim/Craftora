@@ -227,6 +227,11 @@ pub(crate) fn interface_size(app: &AppHandle) -> u32 {
     read_settings(app).prefs.get("craftora.interfaceSize").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(100)
 }
 
+/// Settings > Files > Make videos with (lib/preferences.ts `exportOnGpu`): the graphics card unless switched to the processor.
+pub(crate) fn export_on_gpu(app: &AppHandle) -> bool {
+    read_settings(app).prefs.get("craftora.exportOnGpu").and_then(|v| v.as_str()) != Some("0")
+}
+
 /// Keeps the main window's place as it closes (lib.rs), for the next time it opens.
 pub(crate) fn keep_place(app: &AppHandle, place: Place) {
     *PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);

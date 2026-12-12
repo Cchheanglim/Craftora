@@ -110,7 +110,7 @@ export function AiConnections() {
     ...PROVIDERS.filter((p) => !keys.includes(p.id)).map((p) => ({
       id: p.id,
       name: p.name,
-      status: "Needs an API key",
+      status: "Needs a key from its website",
       ready: false,
       details: (
         <KeySetup

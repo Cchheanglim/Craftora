@@ -643,6 +643,8 @@ export default function App() {
   const [smartGuides, setSmartGuides] = useState(() => preference("imageSmartGuides"));
   const toggleSmartGuides = () => setPreference("imageSmartGuides", !smartGuides);
   const [autoSelect, setAutoSelect] = useState(() => preference("imageAutoSelect"));
+  // Settings > Files > Make videos with: the Export panel says what Fast uses.
+  const [exportOnGpu, setExportOnGpu] = useState(() => preference("exportOnGpu"));
   const toggleAutoSelect = () => setPreference("imageAutoSelect", !autoSelect);
   // Each toggle saves its choice, and the state follows here: the same when it's changed in Settings. (Saving inside a
   // state updater ran twice, so Ctrl+R turned the rulers off and straight back on.)
@@ -655,6 +657,7 @@ export default function App() {
       imageGrid: setGrid,
       imageSmartGuides: setSmartGuides,
       imageAutoSelect: setAutoSelect,
+      exportOnGpu: setExportOnGpu,
     };
     const heard = (e: Event) => {
       const { name, on } = (e as CustomEvent<{ name: Preference; on: boolean }>).detail;
@@ -4270,7 +4273,7 @@ export default function App() {
             queuedCount={queuedCount}
             outputDir={outputDir}
             onChooseOutputDir={inDesktopApp ? () => void chooseOutputDir() : undefined}
-            fastEncoder={fastEncoder}
+            fastEncoder={exportOnGpu ? fastEncoder : "the processor"}
           />
         </ExportDialog>
       )}
