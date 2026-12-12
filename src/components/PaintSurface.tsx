@@ -3,7 +3,7 @@ import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { ROUND, apply, copies, dabsAlong, floodMask, hexOf, mirrorsOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
+import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, wetFilter, type Shape } from "../lib/brushes";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
@@ -116,6 +116,14 @@ interface Op {
   session?: Session;
   /** Airbrush: adds paint where the pointer holds still. */
   timer?: number;
+  /** Shift held at the press: a straight line from `anchor`, drawn when the pointer lets go, its pressure the press's. */
+  line?: { anchor: Pt; pressure: number };
+  /** Hold to tidy shapes (Brush and Eraser): every point of the stroke (picture px), the wait for the pointer to hold
+   *  still and where it last moved from; once tidied, what it became (a line's end follows the pointer while held). */
+  path?: Ink[];
+  hold?: number;
+  holdAt?: Pt;
+  tidied?: "line" | "ellipse";
 }
 
 function canvasOf(width: number, height: number) {
@@ -199,9 +207,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   const cursor = useRef<HTMLSpanElement>(null);
   const op = useRef<Op | null>(null);
   const [guide, setGuide] = useState<[Pt, Pt] | null>(null);
-  /** Where the last stroke ended (picture px): Shift+click draws a straight line from it. A new picture starts afresh. */
-  const lastEnd = useRef<Pt | null>(null);
-  useEffect(() => void (lastEnd.current = null), [W, H]);
   // Read by the handlers between renders.
   const now = useRef({ painting, project });
   now.current = { painting, project };
@@ -648,11 +653,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   const finish = (o: Op) => {
     const s = o.session;
     window.clearInterval(o.timer);
+    window.clearTimeout(o.hold);
     op.current = null;
     setGuide(null);
     if (!s) return;
     if (strokes(o.tool)) {
-      lastEnd.current = o.end;
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       window.clearTimeout(liveMaskTimer.current);
@@ -810,11 +815,17 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       if (aligned) source.current.shift = shift;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    // Shift+click: a straight line from where the last stroke ended, as in Photoshop (dragging on carries on from there).
-    const from = e.shiftKey && strokes(tool) ? lastEnd.current : null;
+    // Shift: a straight line from the press to where it lets go, pulled onto round angles by the magnet (`snapLine`).
+    // Never joined to the last stroke (owner: Photoshop's Shift+click join kept drawing lines from it).
     const ink = inkOf(e);
-    if (from) setGuide(null);
-    const o: Op = { tool, start: from ?? p, end: p, waiting: from ? [[from[0], from[1], ink[2]], ink] : [ink], ended: false, shift };
+    const line = e.shiftKey && strokes(tool) ? { anchor: p, pressure: ink[2] } : undefined;
+    const o: Op = { tool, start: p, end: p, waiting: line ? [] : [ink], ended: false, shift, line };
+    const { settings } = now.current.painting;
+    // Not the Airbrush: holding still is how it builds up.
+    if (!line && (tool === "brush" || tool === "eraser") && settings.tidy && !settings[tool].tip.buildUp) {
+      o.path = [ink];
+      waitForHold(o, p);
+    }
     op.current = o;
     if ((tool === "brush" || tool === "eraser") && now.current.painting.settings[tool].tip.buildUp) {
       // Airbrush: paint keeps coming where the pointer holds still, a little every 40 ms, up to the stroke's opacity.
@@ -858,25 +869,79 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const o = op.current;
     // While copying, the crosshair follows the pointer at the copy's distance.
     if (o?.shift && !o.ended) placeMark([p[0] + o.shift[0], p[1] + o.shift[1]]);
-    // Holding Shift between strokes shows the straight line a click would draw.
-    if (!o) {
-      const from = e.shiftKey && strokes(now.current.painting.tool) ? lastEnd.current : null;
-      setGuide(from ? [from, p] : null);
-    }
     if (!o || o.ended) return;
     o.end = p;
+    if (o.line) return setGuide(lineOf(o));
+    if (o.tidied) {
+      // A tidied line keeps its start and follows the pointer, magnet and all, until it lets go.
+      if (o.tidied === "line" && o.session && o.path) restroke(o, o.session, [o.path[0], [...snapLine([o.path[0][0], o.path[0][1]], p).to, o.path[0][2]] as Ink]);
+      return;
+    }
     if (o.tool === "gradient") return setGuide([o.start, p]);
     if (!strokes(o.tool)) return;
     // Every point the pointer passed, not just one per frame, so quick strokes stay smooth.
     const points = (e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]).map(inkOf);
+    if (o.path) {
+      o.path.push(...points);
+      // Moving on (more than a few screen pixels) starts the wait again.
+      const scale = ref.current!.getBoundingClientRect().width / W;
+      if (Math.hypot(p[0] - o.holdAt![0], p[1] - o.holdAt![1]) * scale > 4) waitForHold(o, p);
+    }
     if (!o.session) return void o.waiting.push(...points);
     stroke(o.session, points);
     later(o.session, o.tool);
   };
 
+  /** Hold to tidy: if the pointer stays put for 0.6 s from `p` (still pressed), the stroke tidies itself. */
+  const waitForHold = (o: Op, p: Pt) => {
+    window.clearTimeout(o.hold);
+    o.holdAt = p;
+    o.hold = window.setTimeout(() => {
+      if (o.ended || op.current !== o || !o.session || !o.path) return;
+      const shape = tidyShape(o.path.map(([x, y]) => [x, y] as const));
+      if (!shape) return;
+      const pressure = o.path.reduce((sum, i) => sum + i[2], 0) / o.path.length;
+      const points: Ink[] = (shape.kind === "line" ? [shape.from, shape.to] : ellipsePath(shape)).map(([x, y]) => [x, y, pressure]);
+      o.tidied = shape.kind;
+      if (shape.kind === "line") o.path = [points[0]];
+      restroke(o, o.session, points);
+    }, 600);
+  };
+
+  /** The stroke so far taken away and drawn again along `points` (its mirrors too): a tidied shape, or its new end. */
+  const restroke = (o: Op, s: Session, points: Ink[]) => {
+    // What the old stroke covered is drawn again from the layer as it was.
+    if (s.covered) s.dirty = [...s.covered];
+    s.dabs!.getContext("2d")!.clearRect(0, 0, s.dabs!.width, s.dabs!.height);
+    for (const pen of [s, ...(s.mirrors ?? [])]) Object.assign(pen, { last: undefined, carry: 0, pressure: undefined });
+    stroke(s, points);
+    o.end = [points[points.length - 1][0], points[points.length - 1][1]];
+    later(s, o.tool as StrokeTool);
+  };
+
+  /** A Shift line's two ends: from the press, to the pointer pulled by the magnet (a click without a drag: a dot). */
+  const lineOf = (o: Op): [Pt, Pt] => {
+    const { anchor } = o.line!;
+    const scale = ref.current!.getBoundingClientRect().width / W;
+    const dragged = Math.hypot(o.end[0] - anchor[0], o.end[1] - anchor[1]) * scale > 4;
+    return [anchor, dragged ? snapLine(anchor, o.end).to : anchor];
+  };
+
   const up = () => {
     const o = op.current;
     if (!o || o.ended) return;
+    if (o.line) {
+      const [a, b] = lineOf(o);
+      const pressure = o.line.pressure;
+      const points: Ink[] = [
+        [a[0], a[1], pressure],
+        [b[0], b[1], pressure],
+      ];
+      o.end = b;
+      setGuide(null);
+      if (o.session) stroke(o.session, points);
+      else o.waiting.push(...points);
+    }
     o.ended = true;
     if (o.session) finish(o);
   };
@@ -966,11 +1031,17 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         </>
       )}
       {guide && (
-        <svg className="preview__guide" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-          {/* Dark under light, so it shows on a white picture and a black one alike. */}
-          <line className="is-under" x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
-          <line x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
-        </svg>
+        <>
+          <svg className="preview__guide" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+            {/* Dark under light, so it shows on a white picture and a black one alike. */}
+            <line className="is-under" x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
+            <line x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
+          </svg>
+          {/* The line's angle by its end, as a protractor reads it. */}
+          <span className="preview__angle mono" style={{ left: `${(guide[1][0] / W) * 100}%`, top: `${(guide[1][1] / H) * 100}%` }} aria-hidden="true">
+            {snapLine(guide[0], guide[1], 1, 0).angle}°
+          </span>
+        </>
       )}
     </div>
   );

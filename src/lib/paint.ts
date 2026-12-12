@@ -201,6 +201,8 @@ export interface PaintSettings {
   gradient: GradientSettings;
   /** Shared by the Brush and Eraser. */
   symmetry: SymmetrySettings;
+  /** Brush and Eraser: holding still at a stroke's end tidies it into a straight line or an ellipse. */
+  tidy: boolean;
 }
 
 export const PAINT_START: PaintSettings = {
@@ -215,6 +217,7 @@ export const PAINT_START: PaintSettings = {
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
   symmetry: { kind: "off", count: 6, x: 0.5, y: 0.5 },
+  tidy: true,
 };
 /** The brush tip's least and greatest width (picture pixels). */
 /** `saved` where its fields match `start`'s kinds, `start` elsewhere, objects inside too (a newer field gets its default). */
@@ -267,6 +270,88 @@ export function invert(m: Affine): Affine {
 
 export function apply(m: Affine, [x, y]: Point): [number, number] {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+}
+
+/**
+ * A straight line's end with the angle magnet: within `pull` degrees of a `step` (0, 15, 30, 45, 90...) the line turns
+ * onto it, keeping its length; anywhere else it stays as drawn. Its angle in whole degrees, 0 pointing right and going
+ * round anticlockwise as on a protractor (picture y grows down).
+ */
+export function snapLine(from: Point, to: Point, step = 15, pull = 3): { to: [number, number]; angle: number } {
+  const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  const length = Math.hypot(dx, dy);
+  if (!length) return { to: [to[0], to[1]], angle: 0 };
+  let angle = (Math.atan2(-dy, dx) * 180) / Math.PI;
+  const near = Math.round(angle / step) * step;
+  if (Math.abs(angle - near) > pull) return { to: [to[0], to[1]], angle: (Math.round(angle) + 360) % 360 };
+  angle = near;
+  const r = (angle * Math.PI) / 180;
+  return { to: [from[0] + length * Math.cos(r), from[1] - length * Math.sin(r)], angle: (Math.round(angle) + 360) % 360 };
+}
+
+/** A held stroke tidied (`tidyShape`): a straight line, or an ellipse (radii, turned `angle` radians; a circle if round). */
+export type Tidied = { kind: "line"; from: [number, number]; to: [number, number] } | { kind: "ellipse"; cx: number; cy: number; rx: number; ry: number; angle: number };
+
+/** `n` points evenly spaced along a drawn path, by its length: its slow parts (many points) count no more than quick ones. */
+function resample(points: readonly Point[], n: number): [number, number][] {
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+  const total = lengths[lengths.length - 1];
+  const out: [number, number][] = [];
+  for (let k = 0, i = 1; k < n; k++) {
+    const at = (total * k) / (n - 1);
+    while (i < points.length - 1 && lengths[i] < at) i++;
+    const f = lengths[i] === lengths[i - 1] ? 0 : (at - lengths[i - 1]) / (lengths[i] - lengths[i - 1]);
+    out.push([points[i - 1][0] + (points[i][0] - points[i - 1][0]) * f, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * f]);
+  }
+  return out;
+}
+
+/**
+ * What a held stroke was meant to be: back near its start after going round (path over 1.6 times its box's diagonal,
+ * ending within 35% of it) an ellipse fitted to it, turned as drawn and made a circle when nearly round; anything else a
+ * straight line from its start to its end, with the angle magnet. Null for a stroke too short to read.
+ */
+export function tidyShape(points: readonly Point[]): Tidied | null {
+  if (points.length < 2) return null;
+  let length = 0;
+  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const diagonal = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  if (length < 8 || diagonal < 4) return null;
+  const [first, last] = [points[0], points[points.length - 1]];
+  const gap = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  if (!(length > 1.6 * diagonal && gap < 0.35 * diagonal)) return { kind: "line", from: [first[0], first[1]], to: snapLine(first, last).to };
+  // The ellipse along the stroke's two main directions (its points' spread), as wide as the stroke reaches each way.
+  const even = resample(points, 72);
+  const [mx, my] = [even.reduce((a, p) => a + p[0], 0) / even.length, even.reduce((a, p) => a + p[1], 0) / even.length];
+  let [sxx, syy, sxy] = [0, 0, 0];
+  for (const [x, y] of even) [sxx, syy, sxy] = [sxx + (x - mx) ** 2, syy + (y - my) ** 2, sxy + (x - mx) * (y - my)];
+  const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  const us = even.map(([x, y]) => (x - mx) * c + (y - my) * s);
+  const vs = even.map(([x, y]) => -(x - mx) * s + (y - my) * c);
+  const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+  const [rx, ry] = [(u1 - u0) / 2, (v1 - v0) / 2];
+  const [uc, vc] = [(u0 + u1) / 2, (v0 + v1) / 2];
+  const [cx, cy] = [mx + uc * c - vc * s, my + uc * s + vc * c];
+  if (Math.min(rx, ry) / Math.max(rx, ry) > 0.85) {
+    const r = (rx + ry) / 2;
+    return { kind: "ellipse", cx, cy, rx: r, ry: r, angle: 0 };
+  }
+  return { kind: "ellipse", cx, cy, rx, ry, angle };
+}
+
+/** An ellipse as a closed path a brush can follow: a point every `step` px or so round it, back to the first. */
+export function ellipsePath(e: { cx: number; cy: number; rx: number; ry: number; angle: number }, step = 3): [number, number][] {
+  const n = Math.max(24, Math.ceil((2 * Math.PI * Math.max(e.rx, e.ry)) / step));
+  const [c, s] = [Math.cos(e.angle), Math.sin(e.angle)];
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = (2 * Math.PI * i) / n;
+    const [u, v] = [e.rx * Math.cos(t), e.ry * Math.sin(t)];
+    return [e.cx + u * c - v * s, e.cy + u * s + v * c] as [number, number];
+  });
 }
 
 /** How many of the picture's pixels one pixel of the mapped thing covers (the map's scale, same both ways). */

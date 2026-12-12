@@ -182,6 +182,7 @@ export function PaintOptions(props: {
                 onChange={(count) => onChange({ ...settings, symmetry: { ...settings.symmetry, count } })}
               />
             )}
+            <PaintToggle label="Hold to tidy shapes" on={settings.tidy} onFlip={() => onChange({ ...settings, tidy: !settings.tidy })} />
           </>
         )}
       </>
