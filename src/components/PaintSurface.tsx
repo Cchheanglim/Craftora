@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { ROUND, apply, copies, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
+import { ROUND, apply, copies, dabsAlong, floodMask, hexOf, mirrorsOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, wetFilter, type Shape } from "../lib/brushes";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
@@ -27,6 +27,8 @@ export interface Painting {
   onMaskLive?: (clipId: string, dataUrl: string | null) => void;
   /** Layer `clipId`'s mask finished: sets `Clip.mask` to the new PNG data URL (one undo step, no file on disk). */
   onMaskPainted?: (clipId: string, dataUrl: string) => void;
+  /** Symmetry's middle dragged on the picture (Brush and Eraser). */
+  onSymmetry?: (symmetry: SymmetrySettings) => void;
   /** Eyedropper: the picture's colour under the click (Alt: for the background colour). */
   onColour: (color: string, background: boolean) => void;
   onError: (message: string) => void;
@@ -45,6 +47,12 @@ export interface LivePaint {
 type Pt = [number, number];
 /** A point on the picture (its pixels) and a pen's pressure there (1 for a mouse or a finger). */
 type Ink = [number, number, number];
+/** Where a pen last laid a dab (layer px), how far it went since, the pressure there: the pointer's, or a mirror's. */
+interface Pen {
+  last?: Pt;
+  carry: number;
+  pressure?: number;
+}
 
 /** One stroke, fill or gradient on one layer, in the layer's own pixels. */
 interface Session {
@@ -74,6 +82,8 @@ interface Session {
   wet?: number;
   grained?: HTMLCanvasElement;
   darken?: boolean;
+  /** Symmetry: the stroke's mirror copies, each its own pen. */
+  mirrors?: (Pen & Mirror)[];
   dirty?: [number, number, number, number];
   /** Everything the stroke covered (Spot healing fills just round it). */
   covered?: [number, number, number, number];
@@ -396,8 +406,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
 
   // One dab of any stroke tool (lib/brushes.ts `stamp`: a Brush or Eraser tip's own shape, scatter and spray).
-  const dab = (s: Session, [x, y]: Pt, pressure = 1) => {
-    stamp(s.dabs!.getContext("2d")!, s.shape!, x, y, pressure);
+  const dab = (s: Session, [x, y]: Pt, pressure = 1, mirror?: Mirror) => {
+    stamp(s.dabs!.getContext("2d")!, s.shape!, x, y, pressure, mirror?.flip, mirror?.turn);
     const h = reachOf(s.shape!);
     const grow = (d?: [number, number, number, number]): [number, number, number, number] =>
       d ? [Math.min(d[0], x - h), Math.min(d[1], y - h), Math.max(d[2], x + h), Math.max(d[3], y + h)] : [x - h, y - h, x + h, y + h];
@@ -471,20 +481,24 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
   const stroke = (s: Session, points: Ink[]) => {
     for (const [px, py, pen] of points) {
-      const q = apply(s.toLayer, [px, py]);
       const pressure = s.pressured ? pen : 1;
-      if (!s.last) dab(s, q, pressure);
-      else {
-        // The pressure eases from the last point's to this one's along the way; lighter dabs are smaller, so closer.
-        const [from, last, length] = [s.pressure ?? pressure, s.last, Math.hypot(q[0] - s.last[0], q[1] - s.last[1]) || 1];
-        const scale = s.shape!.settings.pressureSize ? 0.15 + 0.85 * Math.min(from, pressure) : 1;
-        const { dabs, carry } = dabsAlong(last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!, scale), s.carry);
-        for (const d of dabs) dab(s, d, from + (pressure - from) * Math.min(1, Math.hypot(d[0] - last[0], d[1] - last[1]) / length));
-        s.carry = carry;
-      }
-      s.last = q;
-      s.pressure = pressure;
+      walk(s, s, apply(s.toLayer, [px, py]), pressure);
+      for (const m of s.mirrors ?? []) walk(s, m, apply(s.toLayer, apply(m.at, [px, py])), pressure, m);
     }
+  };
+  /** One pen (the pointer, or a symmetry copy of it) on to `q`: a dab every gap since where it last was. */
+  const walk = (s: Session, pen: Pen, q: Pt, pressure: number, mirror?: Mirror) => {
+    if (!pen.last) dab(s, q, pressure, mirror);
+    else {
+      // The pressure eases from the last point's to this one's along the way; lighter dabs are smaller, so closer.
+      const [from, last, length] = [pen.pressure ?? pressure, pen.last, Math.hypot(q[0] - pen.last[0], q[1] - pen.last[1]) || 1];
+      const scale = s.shape!.settings.pressureSize ? 0.15 + 0.85 * Math.min(from, pressure) : 1;
+      const { dabs, carry } = dabsAlong(last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!, scale), pen.carry);
+      for (const d of dabs) dab(s, d, from + (pressure - from) * Math.min(1, Math.hypot(d[0] - last[0], d[1] - last[1]) / length), mirror);
+      pen.carry = carry;
+    }
+    pen.last = q;
+    pen.pressure = pressure;
   };
   /** Draws the stroke so far into the shown pixels, only where it changed. */
   const redraw = (s: Session, tool: StrokeTool) => {
@@ -622,6 +636,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.grain = tip.grain;
       s.wet = tip.wet;
       s.darken = tip.darken && !s.mask && o.tool === "brush";
+      if (o.tool === "brush" || o.tool === "eraser") s.mirrors = mirrorsOf(now.current.painting.settings.symmetry, W, H).map((m) => ({ ...m, carry: 0 }));
       s.dabs = canvasOf(s.base.width, s.base.height)[0];
       if (!s.mask) show(s);
       stroke(s, o.waiting.splice(0));
@@ -808,6 +823,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         if (o.ended || op.current !== o) return window.clearInterval(o.timer);
         if (!s?.last) return;
         dab(s, s.last, s.pressure);
+        for (const m of s.mirrors ?? []) if (m.last) dab(s, m.last, m.pressure, m);
         later(s, tool);
       }, 40);
     }
@@ -874,6 +890,29 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   );
 
   const brushy = strokes(painting.tool);
+  // Symmetry's mirror lines and middle (Brush and Eraser), in picture px.
+  const symmetry = (painting.tool === "brush" || painting.tool === "eraser") && painting.settings.symmetry.kind !== "off" ? painting.settings.symmetry : null;
+  const mirrorLines = symmetry ? linesOf(symmetry, W, H) : [];
+  /** Drags the middle; a double-click puts it back in the picture's middle. */
+  const moveMiddle = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const to = (ev: PointerEvent) => {
+      const [x, y] = at(ev);
+      const sym = now.current.painting.settings.symmetry;
+      now.current.painting.onSymmetry?.({ ...sym, x: Math.min(1, Math.max(0, x / W)), y: Math.min(1, Math.max(0, y / H)) });
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", to);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+    };
+    handle.addEventListener("pointermove", to);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  };
   const tipNow = painting.tool === "brush" || painting.tool === "eraser" ? painting.settings[painting.tool].tip : null;
   const shaped = tipNow && !tipNow.dot && (tipNow.roundness < 1 || tipNow.angle % 360 !== 0) ? tipNow : null;
   return (
@@ -903,13 +942,54 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       )}
       {healing && <span className="preview__healing">Healing…</span>}
       {copies(painting.tool) && <span ref={sourceMark} className="preview__source" aria-hidden="true" />}
+      {symmetry && (
+        <>
+          <svg className="preview__guide preview__symmetry" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+            {mirrorLines.map(([x1, y1, x2, y2], i) => (
+              <Fragment key={i}>
+                <line className="is-under" x1={x1} y1={y1} x2={x2} y2={y2} vectorEffect="non-scaling-stroke" />
+                <line x1={x1} y1={y1} x2={x2} y2={y2} vectorEffect="non-scaling-stroke" />
+              </Fragment>
+            ))}
+          </svg>
+          <span
+            className="preview__symmetry-mid"
+            style={{ left: `${symmetry.x * 100}%`, top: `${symmetry.y * 100}%` }}
+            title="Drag to move the mirror's middle; double-click to centre it"
+            onPointerDown={moveMiddle}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              painting.onSymmetry?.({ ...symmetry, x: 0.5, y: 0.5 });
+            }}
+          />
+        </>
+      )}
       {guide && (
         <svg className="preview__guide" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+          {/* Dark under light, so it shows on a white picture and a black one alike. */}
+          <line className="is-under" x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
           <line x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
         </svg>
       )}
     </div>
   );
+}
+
+/** Symmetry's mirror lines through its middle (picture px): the mirror axes, or Round's spokes (the first pointing up). */
+function linesOf(symmetry: SymmetrySettings, W: number, H: number): [number, number, number, number][] {
+  const [cx, cy] = [symmetry.x * W, symmetry.y * H];
+  const across: [number, number, number, number] = [cx, 0, cx, H];
+  const down: [number, number, number, number] = [0, cy, W, cy];
+  if (symmetry.kind === "leftRight") return [across];
+  if (symmetry.kind === "topBottom") return [down];
+  if (symmetry.kind === "four") return [across, down];
+  const n = Math.min(16, Math.max(2, Math.round(symmetry.count)));
+  const far = 2 * Math.hypot(W, H);
+  return Array.from({ length: n }, (_, i) => {
+    const a = (2 * Math.PI * i) / n - Math.PI / 2;
+    return [cx, cy, cx + far * Math.cos(a), cy + far * Math.sin(a)];
+  });
 }
 
 /** Shows a canvas made elsewhere (a layer being painted) as one element with `className` and `style`. */

@@ -54,3 +54,21 @@ test("gaps and reach follow the tip", () => {
   expect(reachOf(shape({}))).toBe(21);
   expect(reachOf(shape({ scatter: 0.5, sizeJitter: 0.5 }))).toBe(30 + 20 + 1);
 });
+
+test("symmetry copies land where a mirror puts them, tips turning with them", async () => {
+  const { apply, mirrorsOf } = await import("../src/lib/paint");
+  const sym = { kind: "leftRight" as const, count: 6, x: 0.5, y: 0.5 };
+  const round = (p: [number, number]) => p.map((v) => Math.round(v * 1000) / 1000);
+  expect(mirrorsOf({ ...sym, kind: "off" }, 1000, 800)).toEqual([]);
+  const [lr] = mirrorsOf(sym, 1000, 800);
+  expect(round(apply(lr.at, [100, 50]))).toEqual([900, 50]);
+  expect(lr.flip).toBe(true);
+  // A middle moved to x = 0.25.
+  expect(round(apply(mirrorsOf({ ...sym, x: 0.25 }, 1000, 800)[0].at, [100, 50]))).toEqual([400, 50]);
+  expect(mirrorsOf({ ...sym, kind: "four" }, 1000, 800).map((m) => round(apply(m.at, [100, 50])))).toEqual([[900, 50], [100, 750], [900, 750]]);
+  const four = mirrorsOf({ ...sym, kind: "round", count: 4 }, 1000, 800);
+  expect(four.map((m) => m.turn)).toEqual([90, 180, 270]);
+  // A quarter turn round the middle (500, 400): right of it goes below it.
+  expect(round(apply(four[0].at, [600, 400]))).toEqual([500, 500]);
+  expect(mirrorsOf({ ...sym, kind: "round", count: 40 }, 1000, 800)).toHaveLength(15);
+});

@@ -163,8 +163,11 @@ export const spacingOf = (shape: Shape, scale = 1) => Math.max(shape.settings.cr
 /** How far from its middle one dab can reach (px): for the area a stroke changed. */
 export const reachOf = (shape: Shape) => (shape.width / 2) * (1 + shape.settings.sizeJitter) + shape.settings.scatter * shape.width + 1;
 
-/** Lays one dab of `shape` at x, y on `ctx` (a spray: its dots), `pressure` 0..1 from a pen. */
-export function stamp(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: number, pressure = 1) {
+/**
+ * Lays one dab of `shape` at x, y on `ctx` (a spray: its dots), `pressure` 0..1 from a pen; a symmetry copy's tip is
+ * `flip`ped and `turn`ed (degrees) with it.
+ */
+export function stamp(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y: number, pressure = 1, flip = false, turn = 0) {
   const { settings: t, random, width, flow } = shape;
   const scaleBy = t.pressureSize ? 0.15 + 0.85 * pressure : 1;
   ctx.globalAlpha = flow * (t.pressureOpacity ? Math.max(0.05, pressure) : 1);
@@ -185,7 +188,7 @@ export function stamp(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y:
       continue;
     }
     const scale = scaleBy * (1 - t.sizeJitter * random());
-    const angle = ((t.angle + t.angleJitter * 360 * (random() - 0.5)) * Math.PI) / 180;
+    const angle = (((flip ? -t.angle : t.angle) + turn + t.angleJitter * 360 * (random() - 0.5)) * Math.PI) / 180;
     const [cos, sin] = [Math.cos(angle) * scale, Math.sin(angle) * scale];
     ctx.setTransform(cos, sin, -sin * t.roundness, cos * t.roundness, px, py);
     ctx.drawImage(shape.tip, -shape.tip.width / 2, -shape.tip.height / 2);

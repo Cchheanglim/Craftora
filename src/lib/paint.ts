@@ -137,6 +137,55 @@ export interface GradientSettings {
   opacity: number;
 }
 
+/** Painting in mirror (Brush and Eraser): the kind, how many times round, and the middle as a part of the picture. */
+export interface SymmetrySettings {
+  kind: "off" | "leftRight" | "topBottom" | "four" | "round";
+  /** Round: how many times a stroke shows round the middle (2..16). */
+  count: number;
+  x: number;
+  y: number;
+}
+
+export const SYMMETRY_KINDS: [SymmetrySettings["kind"], string][] = [
+  ["off", "Off"],
+  ["leftRight", "Left-right"],
+  ["topBottom", "Top-bottom"],
+  ["four", "Four ways"],
+  ["round", "Round"],
+];
+
+/** A mirror copy of a stroke: where its points go (picture px), and how a tip's angle goes with it (flipped, turned). */
+export interface Mirror {
+  at: Affine;
+  flip: boolean;
+  turn: number;
+}
+
+/** The copies a stroke gets with `symmetry` on a W x H picture, the stroke itself left out. */
+export function mirrorsOf(symmetry: SymmetrySettings, W: number, H: number): Mirror[] {
+  const [cx, cy] = [symmetry.x * W, symmetry.y * H];
+  const across: Mirror = { at: [-1, 0, 0, 1, 2 * cx, 0], flip: true, turn: 0 };
+  const down: Mirror = { at: [1, 0, 0, -1, 0, 2 * cy], flip: true, turn: 0 };
+  switch (symmetry.kind) {
+    case "leftRight":
+      return [across];
+    case "topBottom":
+      return [down];
+    case "four":
+      return [across, down, { at: [-1, 0, 0, -1, 2 * cx, 2 * cy], flip: false, turn: 180 }];
+    case "round": {
+      const n = Math.min(16, Math.max(2, Math.round(symmetry.count)));
+      return Array.from({ length: n - 1 }, (_, i) => {
+        const turn = (360 * (i + 1)) / n;
+        const [c, s] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
+        return { at: [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy] as Affine, flip: false, turn };
+      });
+    }
+    default:
+      return [];
+  }
+}
+
 export interface PaintSettings {
   brush: TipBrush;
   eraser: TipBrush;
@@ -150,6 +199,8 @@ export interface PaintSettings {
   smudge: RetouchSettings;
   bucket: BucketSettings;
   gradient: GradientSettings;
+  /** Shared by the Brush and Eraser. */
+  symmetry: SymmetrySettings;
 }
 
 export const PAINT_START: PaintSettings = {
@@ -163,6 +214,7 @@ export const PAINT_START: PaintSettings = {
   smudge: { size: 40, hardness: 0, opacity: 1, flow: 1, allLayers: false, strength: 0.5, mode: "source-over", finger: false },
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
+  symmetry: { kind: "off", count: 6, x: 0.5, y: 0.5 },
 };
 /** The brush tip's least and greatest width (picture pixels). */
 /** `saved` where its fields match `start`'s kinds, `start` elsewhere, objects inside too (a newer field gets its default). */

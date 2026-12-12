@@ -119,6 +119,8 @@
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
   cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
   downloads aren't touched.
+- **Straight lines in the Image editor**: paint or click, then Shift+click somewhere else for a straight line between
+  the two, with any brush (Clone stamp and the healing tools too). Holding Shift shows where the line will go first.
 - **Brushes in the Image editor**: a brush button by Size (Brush and Eraser) opens 13 ready-made brushes, each with a
   sample stroke: Soft and Hard round, Pencil (crisp pixels), Ink pen, Calligraphy (a flat angled tip), Marker,
   Highlighter (never covers what's under it), Charcoal and Chalk (paper grain), Spray paint, Airbrush (builds up while

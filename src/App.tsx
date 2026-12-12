@@ -3443,6 +3443,7 @@ export default function App() {
         onPainted: paintLayer,
         onMaskLive: (clipId, url) => setLiveMask(url ? { clipId, url } : (cur) => (cur?.clipId === clipId ? null : cur)),
         onMaskPainted: (clipId, mask) => api.edit({ type: "setMask", clipId, mask }),
+        onSymmetry: (symmetry) => setPaintSettings((p) => ({ ...p, symmetry })),
         onColour: (color, background) => changeColours((c) => (background ? { ...c, bg: color } : { ...c, fg: color })),
         onError: setError,
       }

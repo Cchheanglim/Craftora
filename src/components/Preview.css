@@ -739,7 +739,29 @@
 .preview__guide line {
   stroke: #fff;
   stroke-width: 1px;
-  mix-blend-mode: difference;
+}
+
+.preview__guide line.is-under {
+  stroke: rgb(0 0 0 / 0.65);
+  stroke-width: 3px;
+}
+
+/* Symmetry's mirror lines end at the picture's edges; Round's spokes are drawn long and cut there. */
+.preview__symmetry {
+  overflow: hidden;
+  opacity: 0.8;
+}
+
+.preview__symmetry-mid {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(0 0 0 / 0.65);
+  cursor: move;
+  touch-action: none;
 }
 
 /* A new layer's first stroke, over everything until its layer exists. */
