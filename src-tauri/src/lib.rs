@@ -1,6 +1,7 @@
 mod agents;
 mod assistant;
 mod background;
+mod cache;
 mod captions;
 mod diag;
 mod drop;
@@ -304,8 +305,12 @@ pub fn run() {
             set_interface_size,
             interface_sizes,
             startup::start_with_windows,
+            cache::cache_size,
+            cache::clear_cache,
             store::load_prefs,
             store::save_prefs,
+            store::load_lists,
+            store::save_list,
             privacy::check_address,
             jobs::rename_download,
             captions::load_captions,

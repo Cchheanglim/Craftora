@@ -681,13 +681,15 @@ const VOICE_TRACKS: &str = "voices";
 const REVERSED: &str = "reversed";
 const STEADY: &str = "steady";
 const PREVIEWS: &str = "previews";
+/// The cache folders of copies made again when needed (cache.rs measures and clears them).
+pub(crate) const COPIES: [&str; 4] = [VOICE_TRACKS, REVERSED, STEADY, PREVIEWS];
 
 /// Voice, reversed, steadied and preview copies not used for a week (each is made again when needed). Called at
 /// start-up.
 pub(crate) fn clean_voice_tracks(app: &AppHandle) {
     let Ok(cache) = app.path().app_cache_dir() else { return };
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    for dir in [VOICE_TRACKS, REVERSED, STEADY, PREVIEWS] {
+    for dir in COPIES {
         let Ok(entries) = std::fs::read_dir(cache.join(dir)) else { continue };
         for entry in entries.flatten() {
             let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);

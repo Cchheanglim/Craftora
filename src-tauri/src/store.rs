@@ -122,6 +122,50 @@ pub fn save_history(app: AppHandle, contents: String) -> Result<(), String> {
     write_json(&data_dir(&app)?.join("history.json"), &contents)
 }
 
+/// The page's lists (lib/storage.ts `LISTS`), each in its own file here so a cleared WebView doesn't lose them: the
+/// names the page may use, and their files.
+const LISTS: [(&str, &str); 4] = [
+    ("craftora.mediaLibrary", "media-library.json"),
+    ("craftora.libraryOrganize", "library-folders.json"),
+    ("craftora.fetchHistory", "fetch-history.json"),
+    ("craftora.pausedDownloads", "paused-downloads.json"),
+];
+
+/// Every list saved so far, its JSON text by name.
+#[tauri::command]
+pub fn load_lists(app: AppHandle) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let dir = data_dir(&app)?;
+    let mut lists = std::collections::BTreeMap::new();
+    for (key, file) in LISTS {
+        if let Some(text) = list_at(&dir.join(file))? {
+            lists.insert(key.to_string(), text);
+        }
+    }
+    Ok(lists)
+}
+
+#[tauri::command]
+pub fn save_list(app: AppHandle, key: String, contents: String) -> Result<(), String> {
+    let (_, file) = LISTS.iter().find(|(name, _)| *name == key).ok_or("Craftora doesn't keep that list.")?;
+    write_json(&data_dir(&app)?.join(file), &contents)
+}
+
+/// A list's text; one that isn't JSON is set aside (the page's own copy answers instead).
+fn list_at(path: &Path) -> Result<Option<String>, String> {
+    let text = read_text(path)?;
+    if text.as_deref().is_some_and(|t| serde_json::from_str::<serde_json::Value>(t).is_err()) {
+        set_aside(path);
+        return Ok(None);
+    }
+    Ok(text)
+}
+
+/// Renames a file that can't be read to `<name>.broken-<ms>.json`, so the next save doesn't write over it.
+fn set_aside(path: &Path) {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let _ = std::fs::rename(path, path.with_extension(format!("broken-{ms}.json")));
+}
+
 /// Every saved project file (and `history.json`), to check which files in `sources` are still used;
 /// `None` if the folder or any file in it couldn't be read, so nothing is deleted on a guess.
 pub(crate) fn project_texts(app: &AppHandle) -> Option<Vec<String>> {
@@ -227,8 +271,7 @@ fn read_settings(app: &AppHandle) -> Settings {
 fn settings_at(path: &Path) -> Settings {
     let Ok(text) = std::fs::read_to_string(path) else { return Settings::default() };
     serde_json::from_str(&text).unwrap_or_else(|_| {
-        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let _ = std::fs::rename(path, path.with_file_name(format!("settings.broken-{ms}.json")));
+        set_aside(path);
         Settings::default()
     })
 }
@@ -545,7 +588,7 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, deleted_files, on_screen, settings_at};
+    use super::{Place, deleted_files, list_at, on_screen, settings_at};
 
     #[test]
     fn a_window_place_opens_only_on_a_screen_still_there() {
@@ -559,6 +602,22 @@ mod tests {
         assert_eq!(on_screen(place(-1300, 10, 1400, 800), &screens), None);
         // Never seen un-maximized.
         assert_eq!(on_screen(Place { maximized: true, ..Place::default() }, &screens), None);
+    }
+
+    #[test]
+    fn a_broken_list_is_kept_aside_not_lost() {
+        let dir = std::env::temp_dir().join(format!("craftora-list-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("media-library.json");
+        assert_eq!(list_at(&path), Ok(None));
+        std::fs::write(&path, r#"[{"path": "a.mp4"}]"#).unwrap();
+        assert_eq!(list_at(&path).unwrap().as_deref(), Some(r#"[{"path": "a.mp4"}]"#));
+        std::fs::write(&path, "[{ cut off").unwrap();
+        let broken = list_at(&path);
+        let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(broken, Ok(None));
+        assert!(aside.len() == 1 && aside[0].starts_with("media-library.broken-"), "{aside:?}");
     }
 
     #[test]
