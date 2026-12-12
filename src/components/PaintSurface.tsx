@@ -3,7 +3,8 @@ import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { apply, copies, dabSpacing, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, tipStops, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
+import { ROUND, apply, copies, dabsAlong, floodMask, hexOf, photoToImage, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool } from "../lib/paint";
+import { grainOf, reachOf, shapeOf, spacingOf, stamp, type Shape } from "../lib/brushes";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -42,6 +43,8 @@ export interface LivePaint {
 }
 
 type Pt = [number, number];
+/** A point on the picture (its pixels) and a pen's pressure there (1 for a mouse or a finger). */
+type Ink = [number, number, number];
 
 /** One stroke, fill or gradient on one layer, in the layer's own pixels. */
 interface Session {
@@ -56,12 +59,20 @@ interface Session {
   toLayer: Affine;
   base: HTMLCanvasElement;
   live: HTMLCanvasElement;
-  // The brush: its dabs so far, one dab, its width (layer px), where it last was.
+  // The brush: its dabs so far, its tip (one dab), its width (layer px), where it last was and the pen's pressure there.
   dabs?: HTMLCanvasElement;
+  shape?: Shape;
   tip?: HTMLCanvasElement;
   width: number;
   last?: Pt;
+  pressure?: number;
   carry: number;
+  /** Brush and Eraser: they follow a pen's pressure; paper grain over the stroke and the canvas it's kept to; Highlighter's
+   *  darkening (multiply). */
+  pressured?: boolean;
+  grain?: number;
+  grained?: HTMLCanvasElement;
+  darken?: boolean;
   dirty?: [number, number, number, number];
   /** Everything the stroke covered (Spot healing fills just round it). */
   covered?: [number, number, number, number];
@@ -88,10 +99,12 @@ interface Op {
   end: Pt;
   /** Clone stamp and Healing brush: where they copy from, as a distance from the pointer (picture px). */
   shift?: Pt;
-  /** Brush points (picture px) waiting for the layer's pixels. */
-  waiting: Pt[];
+  /** Brush points waiting for the layer's pixels. */
+  waiting: Ink[];
   ended: boolean;
   session?: Session;
+  /** Airbrush: adds paint where the pointer holds still. */
+  timer?: number;
 }
 
 function canvasOf(width: number, height: number) {
@@ -111,26 +124,6 @@ const blurOf = (width: number) => Math.max(0.6, width / 24);
 function copyOf(source: HTMLCanvasElement) {
   const [canvas, ctx] = canvasOf(source.width, source.height);
   ctx.drawImage(source, 0, 0);
-  return canvas;
-}
-
-/** One brush dab `width` px across, solid to `hardness` of the way out, then fading. */
-function tipOf(width: number, hardness: number, colour: string) {
-  const size = Math.ceil(width) + 2;
-  const [canvas, ctx] = canvasOf(size, size);
-  const [r, g, b] = rgbOf(colour);
-  if (hardness >= 0.99 || width < 3) {
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, width / 2, 0, 2 * Math.PI);
-    ctx.fill();
-    return canvas;
-  }
-  const fade = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, width / 2);
-  fade.addColorStop(0, `rgba(${r},${g},${b},1)`);
-  for (const [at, alpha] of tipStops(hardness)) fade.addColorStop(at, `rgba(${r},${g},${b},${alpha})`);
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, size, size);
   return canvas;
 }
 
@@ -304,6 +297,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const r = ref.current!.getBoundingClientRect();
     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
   };
+  /** `at` and the pressure: a pen's own, 1 for a mouse (a mouse reports 0.5 while pressed). */
+  const inkOf = (e: { clientX: number; clientY: number; pointerType: string; pressure: number }): Ink => [...at(e), e.pointerType === "pen" ? e.pressure : 1];
 
   /** The layer (or its mask) to paint on, its pixels ready: the picked layer, or a new one. */
   const open = async (): Promise<Session> => {
@@ -396,11 +391,10 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     });
   };
 
-  // Brush and Eraser.
-  const dab = (s: Session, [x, y]: Pt) => {
-    const tip = s.tip!;
-    s.dabs!.getContext("2d")!.drawImage(tip, x - tip.width / 2, y - tip.height / 2);
-    const h = tip.width / 2;
+  // One dab of any stroke tool (lib/brushes.ts `stamp`: a Brush or Eraser tip's own shape, scatter and spray).
+  const dab = (s: Session, [x, y]: Pt, pressure = 1) => {
+    stamp(s.dabs!.getContext("2d")!, s.shape!, x, y, pressure);
+    const h = reachOf(s.shape!);
     const grow = (d?: [number, number, number, number]): [number, number, number, number] =>
       d ? [Math.min(d[0], x - h), Math.min(d[1], y - h), Math.max(d[2], x + h), Math.max(d[3], y + h)] : [x - h, y - h, x + h, y + h];
     s.dirty = grow(s.dirty);
@@ -471,16 +465,20 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     w.globalAlpha = 1;
     w.globalCompositeOperation = "source-over";
   };
-  const stroke = (s: Session, points: Pt[]) => {
-    for (const p of points) {
-      const q = apply(s.toLayer, p);
-      if (!s.last) dab(s, q);
+  const stroke = (s: Session, points: Ink[]) => {
+    for (const [px, py, pen] of points) {
+      const q = apply(s.toLayer, [px, py]);
+      const pressure = s.pressured ? pen : 1;
+      if (!s.last) dab(s, q, pressure);
       else {
-        const { dabs, carry } = dabsAlong(s.last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : dabSpacing(s.width), s.carry);
-        for (const d of dabs) dab(s, d);
+        const { dabs, carry } = dabsAlong(s.last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!), s.carry);
+        // The pressure eases from the last point's to this one's along the way.
+        const [from, last, length] = [s.pressure ?? pressure, s.last, Math.hypot(q[0] - s.last[0], q[1] - s.last[1]) || 1];
+        for (const d of dabs) dab(s, d, from + (pressure - from) * Math.min(1, Math.hypot(d[0] - last[0], d[1] - last[1]) / length));
         s.carry = carry;
       }
       s.last = q;
+      s.pressure = pressure;
     }
   };
   /** Draws the stroke so far into the shown pixels, only where it changed. */
@@ -512,6 +510,17 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       k.drawImage(s.keep, x0, y0, w, h, x0, y0, w, h);
       k.globalCompositeOperation = "source-over";
     }
+    if (s.grain) {
+      // The paper's dips stay bare (fixed to the layer, so every stroke meets the same paper).
+      const g = (s.grained ??= canvasOf(s.base.width, s.base.height)[0]).getContext("2d")!;
+      g.clearRect(x0, y0, w, h);
+      g.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
+      g.globalCompositeOperation = "destination-in";
+      g.fillStyle = grainOf(g, s.grain);
+      g.fillRect(x0, y0, w, h);
+      g.globalCompositeOperation = "source-over";
+      dabs = g.canvas;
+    }
     if (copies(tool) || s.work) {
       // What's `shift` away (Blur, Sharpen and Smudge with Sample all layers: the changed picture), kept to the stroke.
       const [dx, dy] = s.shift ?? [0, 0];
@@ -525,7 +534,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       dabs = copy;
     }
     ctx.globalAlpha = opacity;
-    ctx.globalCompositeOperation = !s.mask && tool === "eraser" ? "destination-out" : "source-over";
+    ctx.globalCompositeOperation = !s.mask && tool === "eraser" ? "destination-out" : s.darken ? "multiply" : "source-over";
     ctx.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
@@ -594,11 +603,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         : o.tool === "brush"
           ? now.current.painting.colours.fg
           : "#000000";
-      s.tip = tipOf(s.width, hardness, colour);
+      // The Brush and Eraser's tip is the brush picked (lib/brushes.ts); the other tools paint with a plain round one.
+      const tip = o.tool === "brush" || o.tool === "eraser" ? now.current.painting.settings[o.tool].tip : ROUND;
       // Each dab adds `flow`; the stroke as a whole stops at its opacity (redraw).
-      const [dabs, dctx] = canvasOf(s.base.width, s.base.height);
-      dctx.globalAlpha = flow;
-      s.dabs = dabs;
+      s.shape = shapeOf(s.width, hardness, flow, colour, tip, Math.floor(Math.random() * 2 ** 32));
+      s.tip = s.shape.tip;
+      s.pressured = o.tool === "brush" || o.tool === "eraser";
+      s.grain = tip.grain;
+      s.darken = tip.darken && !s.mask && o.tool === "brush";
+      s.dabs = canvasOf(s.base.width, s.base.height)[0];
       if (!s.mask) show(s);
       stroke(s, o.waiting.splice(0));
       redraw(s, o.tool);
@@ -608,6 +621,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   const finish = (o: Op) => {
     const s = o.session;
+    window.clearInterval(o.timer);
     op.current = null;
     setGuide(null);
     if (!s) return;
@@ -769,8 +783,18 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       if (aligned) source.current.shift = shift;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    const o: Op = { tool, start: p, end: p, waiting: [p], ended: false, shift };
+    const o: Op = { tool, start: p, end: p, waiting: [inkOf(e)], ended: false, shift };
     op.current = o;
+    if ((tool === "brush" || tool === "eraser") && now.current.painting.settings[tool].tip.buildUp) {
+      // Airbrush: paint keeps coming where the pointer holds still, a little every 40 ms, up to the stroke's opacity.
+      o.timer = window.setInterval(() => {
+        const s = o.session;
+        if (o.ended || op.current !== o) return window.clearInterval(o.timer);
+        if (!s?.last) return;
+        dab(s, s.last, s.pressure);
+        later(s, tool);
+      }, 40);
+    }
     open().then(
       async (s) => {
         if (copies(o.tool)) {
@@ -807,7 +831,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (o.tool === "gradient") return setGuide([o.start, p]);
     if (!strokes(o.tool)) return;
     // Every point the pointer passed, not just one per frame, so quick strokes stay smooth.
-    const points = (e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]).map(at);
+    const points = (e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]).map(inkOf);
     if (!o.session) return void o.waiting.push(...points);
     stroke(o.session, points);
     later(o.session, o.tool);
@@ -829,6 +853,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   );
 
   const brushy = strokes(painting.tool);
+  const tipNow = painting.tool === "brush" || painting.tool === "eraser" ? painting.settings[painting.tool].tip : null;
+  const shaped = tipNow && !tipNow.dot && (tipNow.roundness < 1 || tipNow.angle % 360 !== 0) ? tipNow : null;
   return (
     <div
       ref={ref}
@@ -842,7 +868,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       onPointerLeave={() => cursor.current && (cursor.current.style.display = "none")}
       onClick={(e) => e.stopPropagation()}
     >
-      {brushy && <span ref={cursor} className="preview__brush" style={{ width: `${(brushWidth / W) * 100}%` }} aria-hidden="true" />}
+      {brushy && (
+        <span
+          ref={cursor}
+          className="preview__brush"
+          // A flat or turned tip shows as it paints (a spray as the area it covers).
+          style={{ width: `${(brushWidth / W) * 100}%`, aspectRatio: shaped ? 1 / Math.max(0.1, shaped.roundness) : 1, rotate: shaped ? `${shaped.angle}deg` : undefined }}
+          aria-hidden="true"
+        />
+      )}
       {healing && <span className="preview__healing">Healing…</span>}
       {copies(painting.tool) && <span ref={sourceMark} className="preview__source" aria-hidden="true" />}
       {guide && (

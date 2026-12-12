@@ -1,0 +1,168 @@
+/* The Brush picker in the Image editor's options bar (BrushPicker.tsx): the button, then its panel of brushes. */
+
+.brush-pick {
+  flex: none;
+  gap: 6px;
+  height: 22px;
+  max-width: 190px;
+  padding: 0 6px 0 4px;
+  font-size: 11.5px;
+}
+
+.brush-pick__sample {
+  display: block;
+  flex: none;
+}
+
+.brush-pick__name {
+  min-width: 0;
+}
+
+.brush-pick__panel {
+  /* Under its button (anchor positioning, as Select's list), flipped when there's no room. */
+  inset: auto;
+  top: anchor(bottom);
+  left: anchor(left);
+  margin: 4px 0 0;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  width: 520px;
+  max-width: 94vw;
+  max-height: min(560px, 80vh);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+.brush-pick__panel:popover-open {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  animation: pop-in var(--dur-fast) var(--ease-out) backwards;
+}
+
+.brush-pick__list,
+.brush-pick__settings {
+  min-height: 0;
+  max-height: min(560px, 80vh);
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.brush-pick__list {
+  border-right: 1px solid var(--line);
+}
+
+.brush-pick__group + .brush-pick__group {
+  margin-top: 8px;
+}
+
+.brush-pick h3,
+.brush-pick__panel h3 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.brush-pick__tile {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.brush-pick__tile[aria-current] {
+  border-color: var(--text-2);
+  background: var(--bg-hover);
+}
+
+.brush-pick__use {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  padding: 4px 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.brush-pick__use:hover {
+  background: var(--bg-hover);
+}
+
+.brush-pick__tile-name {
+  font-size: 11.5px;
+}
+
+.brush-pick__forget {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+
+.brush-pick__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* The shared options-bar slider, one per row here: its label wider, its range filling the row. */
+.brush-pick__settings .paint-opts__slider {
+  margin: 0;
+}
+
+.brush-pick__settings .paint-opts__label {
+  width: 64px;
+  flex: none;
+}
+
+.brush-pick__settings .paint-opts__range {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.brush-pick__toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 2px;
+}
+
+.brush-pick__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.brush-pick__save {
+  align-self: flex-start;
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.brush-pick__naming {
+  display: flex;
+  gap: 4px;
+}
+
+.brush-pick__naming .field {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.brush-pick__naming .btn {
+  height: 26px;
+  font-size: 11.5px;
+}

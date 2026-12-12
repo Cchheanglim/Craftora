@@ -28,6 +28,69 @@ export interface BrushSettings {
   flow: number;
 }
 
+/** The Brush and Eraser's own: the ready-made brush last picked (lib/brushes.ts) and the tip as it is now. */
+export interface TipBrush extends BrushSettings {
+  preset: string;
+  tip: TipSettings;
+}
+
+/**
+ * The Brush and Eraser's tip and how it's laid down (lib/brushes.ts lays it; its ready-made brushes are made of it).
+ */
+export interface TipSettings {
+  /** The gap between dabs, as a part of the tip's width (0.25: four dabs per width). */
+  spacing: number;
+  /** Degrees the tip is turned. */
+  angle: number;
+  /** 1: round; less: flatter (0.1 is a thin flat tip). */
+  roundness: number;
+  /** How far dabs are thrown off the line, in tip widths. */
+  scatter: number;
+  /** Dabs laid at each step: several, with scatter or dots, make a spray. */
+  count: number;
+  /** 0: each dab is the whole tip; more: a dot this part of the tip's width, sprayed anywhere inside it. */
+  dot: number;
+  /** How much each dab's size and angle change at random (0..1). */
+  sizeJitter: number;
+  angleJitter: number;
+  /** Paper grain (0..1): the stroke misses the paper's dips, like charcoal on rough paper. */
+  grain: number;
+  /** Paint pooling at the edges (0..1): a lighter middle and a darker rim, like watercolour. */
+  wet: number;
+  /** Bristle streaks (0..1), like a real paintbrush. */
+  bristles: number;
+  /** Whole pixels, no softening at all (Pencil, pixel art). */
+  crisp: boolean;
+  /** Keeps adding paint while the pointer holds still (Airbrush). */
+  buildUp: boolean;
+  /** Darkens what's under it and never covers it (Highlighter over text). */
+  darken: boolean;
+  /** A pen's pressure changes the size, the opacity (a mouse always paints at full). */
+  pressureSize: boolean;
+  pressureOpacity: boolean;
+}
+
+/** A plain round tip, as every brush was before the Brush picker. */
+export const ROUND: TipSettings = {
+  spacing: 0.25,
+  angle: 0,
+  roundness: 1,
+  scatter: 0,
+  count: 1,
+  dot: 0,
+  sizeJitter: 0,
+  angleJitter: 0,
+  grain: 0,
+  wet: 0,
+  bristles: 0,
+  crisp: false,
+  buildUp: false,
+  darken: false,
+  pressureSize: true,
+  pressureOpacity: false,
+};
+
+
 export interface HealSettings extends BrushSettings {
   /** Heal what all the visible layers show, onto the picked layer (or a new one), leaving the photo as it was. */
   allLayers: boolean;
@@ -75,8 +138,8 @@ export interface GradientSettings {
 }
 
 export interface PaintSettings {
-  brush: BrushSettings;
-  eraser: BrushSettings;
+  brush: TipBrush;
+  eraser: TipBrush;
   /** Spot healing: its size and hardness (the edge it blends over); it always heals fully. */
   heal: HealSettings;
   /** Healing brush: the copy's light and colour are matched to where it's painted (always fully). */
@@ -90,8 +153,8 @@ export interface PaintSettings {
 }
 
 export const PAINT_START: PaintSettings = {
-  brush: { size: 30, hardness: 0.8, opacity: 1, flow: 1 },
-  eraser: { size: 50, hardness: 0.8, opacity: 1, flow: 1 },
+  brush: { size: 30, hardness: 0.8, opacity: 1, flow: 1, preset: "hard", tip: ROUND },
+  eraser: { size: 50, hardness: 0.8, opacity: 1, flow: 1, preset: "hard", tip: ROUND },
   heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1, allLayers: false },
   healbrush: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
   clone: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
@@ -102,6 +165,13 @@ export const PAINT_START: PaintSettings = {
   gradient: { kind: "linear", to: "background", opacity: 1 },
 };
 /** The brush tip's least and greatest width (picture pixels). */
+/** `saved` where its fields match `start`'s kinds, `start` elsewhere, objects inside too (a newer field gets its default). */
+export function likeStart<T>(start: T, saved: unknown): T {
+  if (!start || typeof start !== "object") return typeof saved === typeof start ? (saved as T) : start;
+  const from = saved && typeof saved === "object" ? (saved as Record<string, unknown>) : {};
+  return Object.fromEntries(Object.entries(start).map(([key, value]) => [key, likeStart(value, from[key])])) as T;
+}
+
 export const BRUSH_MIN = 1;
 export const BRUSH_MAX = 1000;
 
@@ -193,8 +263,6 @@ export function dabsAlong(from: Point, to: Point, spacing: number, carry: number
   return { dabs, carry: carry + length - dabs.length * spacing };
 }
 
-/** Dabs every quarter of the tip's width (at least every pixel). */
-export const dabSpacing = (diameter: number) => Math.max(1, diameter / 4);
 
 /**
  * Where a tip of `hardness` is solid (alpha 1) and where it fades to nothing: gradient stops from the middle (0) to the

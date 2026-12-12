@@ -1,0 +1,185 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { BRUSHES, BRUSH_GROUPS, drawSample, keepMyBrushes, myBrushes, type BrushPreset, type Sampled } from "../lib/brushes";
+import type { TipBrush, TipSettings } from "../lib/paint";
+import { Icon } from "./Icon";
+import { PaintSlider, PaintToggle } from "./PaintOptions";
+import "./BrushPicker.css";
+
+/** The theme's text colour, for sample strokes that show on the panel (the paint colour may be the panel's own). */
+function inkColour() {
+  const text = getComputedStyle(document.documentElement).getPropertyValue("--text").trim();
+  return /^#[0-9a-f]{6}$/i.test(text) ? text : "#e6e6e6";
+}
+
+/** A brush's sample stroke, drawn by the real brush (lib/brushes.ts) at the screen's own pixel size. */
+function Sample({ brush, width, height }: { brush: Sampled; width: number; height: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const key = JSON.stringify(brush);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const k = window.devicePixelRatio || 1;
+    [canvas.width, canvas.height] = [Math.round(width * k), Math.round(height * k)];
+    drawSample(canvas, { ...brush, size: brush.size * k }, inkColour());
+    // `key` stands for the brush: redrawn only when its settings change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, width, height]);
+  return <canvas ref={ref} className="brush-pick__sample" style={{ width, height }} aria-hidden="true" />;
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/**
+ * The Brush and Eraser's brush (Image editor options bar, before Size): a button showing the brush picked and its
+ * stroke; it opens the ready-made brushes in groups, the brush's own settings and Save as my brush.
+ */
+export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser"; brush: TipBrush; onChange: (next: TipBrush) => void }) {
+  const key = `brushes-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [mine, setMine] = useState(myBrushes);
+  const [naming, setNaming] = useState<string | null>(null);
+  const all = [...BRUSHES, ...mine];
+  const picked = all.find((b) => b.id === brush.preset);
+  const tip = brush.tip;
+  const setTip = (next: Partial<TipSettings>) => onChange({ ...brush, tip: { ...tip, ...next } });
+  const pick = (b: BrushPreset) => onChange({ size: b.size, hardness: b.hardness, opacity: b.opacity, flow: b.flow, preset: b.id, tip: b.tip });
+
+  // Saved brushes made in another window or before a Reset show again when it opens.
+  useEffect(() => {
+    if (open) setMine(myBrushes());
+  }, [open]);
+
+  const save = () => {
+    const name = naming?.trim();
+    if (!name) return;
+    const made: BrushPreset = { id: `mine-${Date.now().toString(36)}`, name, group: "My brushes", size: brush.size, hardness: brush.hardness, opacity: brush.opacity, flow: brush.flow, tip };
+    const list = [...mine, made];
+    keepMyBrushes(list);
+    setMine(list);
+    setNaming(null);
+    onChange({ ...brush, preset: made.id });
+  };
+  const forget = (id: string) => {
+    const list = mine.filter((b) => b.id !== id);
+    keepMyBrushes(list);
+    setMine(list);
+  };
+
+  const slider = (field: keyof TipSettings, label: string, min: number, max: number, scale: number, show: (v: number) => string) => (
+    <PaintSlider
+      id={`${key}-${field}`}
+      label={label}
+      min={min}
+      max={max}
+      value={Math.round((tip[field] as number) * scale)}
+      display={show(tip[field] as number)}
+      onChange={(v) => setTip({ [field]: v / scale })}
+    />
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn--ghost brush-pick"
+        style={{ anchorName: `--${key}` } as CSSProperties}
+        popoverTarget={key}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
+        <Sample brush={brush} width={40} height={16} />
+        <span className="brush-pick__name truncate">{picked?.name ?? "My settings"}</span>
+        <Icon name="chevronDown" size={12} />
+      </button>
+      <div
+        ref={panel}
+        id={key}
+        popover="auto"
+        role="dialog"
+        aria-label={tool === "eraser" ? "The eraser's brush" : "Brushes"}
+        className="brush-pick__panel"
+        style={{ positionAnchor: `--${key}` } as CSSProperties}
+        onToggle={(e) => setOpen(e.newState === "open")}
+      >
+        {open && (
+          <>
+            <div className="brush-pick__list">
+              {BRUSH_GROUPS.map((group) => {
+                const here = all.filter((b) => b.group === group);
+                if (!here.length) return null;
+                return (
+                  <section key={group} className="brush-pick__group" aria-label={group}>
+                    <h3>{group}</h3>
+                    {here.map((b) => (
+                      <div key={b.id} className="brush-pick__tile" aria-current={b.id === brush.preset || undefined}>
+                        <button type="button" className="brush-pick__use" onClick={() => pick(b)}>
+                          <span className="brush-pick__tile-name truncate">{b.name}</span>
+                          <Sample brush={b} width={196} height={30} />
+                        </button>
+                        {b.group === "My brushes" && (
+                          <button type="button" className="btn btn--ghost brush-pick__forget" aria-label={`Delete ${b.name}`} onClick={() => forget(b.id)}>
+                            <Icon name="x" size={12} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </section>
+                );
+              })}
+            </div>
+            <div className="brush-pick__settings">
+              <h3>This brush</h3>
+              <Sample brush={brush} width={236} height={40} />
+              <p className="brush-pick__hint">Changes here apply straight away. Save as my brush keeps them under My brushes.</p>
+              {slider("spacing", "Gap", 1, 200, 100, pct)}
+              {slider("angle", "Angle", 0, 360, 1, (v) => `${Math.round(v)}°`)}
+              {slider("roundness", "Round", 10, 100, 100, pct)}
+              {slider("scatter", "Scatter", 0, 200, 100, pct)}
+              {slider("count", "Dabs", 1, 60, 1, (v) => String(Math.round(v)))}
+              {slider("dot", "Spray dot", 0, 20, 100, (v) => (v ? pct(v) : "Off"))}
+              {slider("sizeJitter", "Size mix", 0, 100, 100, pct)}
+              {slider("angleJitter", "Angle mix", 0, 100, 100, pct)}
+              {slider("grain", "Grain", 0, 100, 100, pct)}
+              {slider("wet", "Wet edges", 0, 100, 100, pct)}
+              {slider("bristles", "Bristles", 0, 100, 100, pct)}
+              <div className="brush-pick__toggles">
+                <PaintToggle label="Crisp pixels" on={tip.crisp} onFlip={() => setTip({ crisp: !tip.crisp })} />
+                <PaintToggle label="Builds up while held" on={tip.buildUp} onFlip={() => setTip({ buildUp: !tip.buildUp })} />
+                {tool === "brush" && <PaintToggle label="Darken only" on={tip.darken} onFlip={() => setTip({ darken: !tip.darken })} />}
+                <PaintToggle label="Pen pressure: size" on={tip.pressureSize} onFlip={() => setTip({ pressureSize: !tip.pressureSize })} />
+                <PaintToggle label="Pen pressure: opacity" on={tip.pressureOpacity} onFlip={() => setTip({ pressureOpacity: !tip.pressureOpacity })} />
+              </div>
+              <p className="brush-pick__hint">
+                Gap: space between dabs. Round: 100% is round, less is flatter. Scatter and Dabs throw paint off the line; Spray dot sprays small dots
+                instead. Size mix and Angle mix vary each dab. Grain: paper texture. Wet edges: darker where paint pools. Darken only: like a highlighter,
+                never covers what's under it. Pen pressure needs a drawing pen; a mouse always paints at full.
+              </p>
+              {naming === null ? (
+                <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => setNaming(`My ${picked?.name.toLowerCase() ?? "brush"}`)}>
+                  Save as my brush
+                </button>
+              ) : (
+                <form
+                  className="brush-pick__naming"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    save();
+                  }}
+                >
+                  <input className="field" value={naming} onChange={(e) => setNaming(e.target.value)} aria-label="Name of the brush" maxLength={40} autoFocus />
+                  <button type="submit" className="btn btn--secondary" disabled={!naming.trim()}>
+                    Save
+                  </button>
+                  <button type="button" className="btn btn--ghost" onClick={() => setNaming(null)}>
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
