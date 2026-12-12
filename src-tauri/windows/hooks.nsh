@@ -6,3 +6,12 @@
   Delete "$INSTDIR\ffmpeg.exe"
   Delete "$INSTDIR\ffprobe.exe"
 !macroend
+
+; Start with Windows (startup.rs) puts Craftora in the Run list: an uninstalled Craftora leaves it. Not on an update,
+; which runs the old uninstaller with /UPDATE first.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Craftora"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Craftora"
+  ${EndIf}
+!macroend

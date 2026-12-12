@@ -575,6 +575,13 @@ export interface ProxyState {
   window: string | null;
 }
 export const getProxy = () => invoke<ProxyState>("get_proxy");
+/** Start with Windows (Settings → General): `blocked` = switched off in Windows' own settings, only switchable on there. */
+export interface Startup {
+  on: boolean;
+  blocked: boolean;
+}
+/** Whether Craftora starts with Windows (in the tray), after switching it on or off when `on` is given. */
+export const startWithWindows = (on?: boolean) => invoke<Startup>("start_with_windows", { on: on ?? null });
 /** Whether ads and trackers are blocked in Craftora's windows (Settings → Privacy). */
 export const getAdBlock = () => invoke<boolean>("get_ad_block");
 export const setAdBlock = (on: boolean) => invoke<void>("set_ad_block", { on });

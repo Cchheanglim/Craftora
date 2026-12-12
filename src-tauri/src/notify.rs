@@ -46,7 +46,7 @@ fn app_id(app: &AppHandle) -> String {
 
 /// The app id of a packaged (MSIX, Store) copy; None when Craftora isn't packaged.
 #[cfg(windows)]
-fn package_app_id() -> Option<String> {
+pub(crate) fn package_app_id() -> Option<String> {
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
     let mut buf = [0u16; 256];
     let mut len = buf.len() as u32;

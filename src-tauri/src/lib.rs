@@ -21,6 +21,7 @@ mod scan;
 mod signin;
 mod speakers;
 mod speech;
+mod startup;
 mod store;
 mod upscale;
 mod virustotal;
@@ -249,7 +250,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 engine::warm_up(&handle).await;
             });
-            open_window(app.handle());
+            // Started at sign-in (Settings > General > Start with Windows): just the tray until it's clicked.
+            if !startup::at_sign_in() {
+                open_window(app.handle());
+            }
             background::tray(app.handle())?;
             Ok(())
         })
@@ -299,6 +303,7 @@ pub fn run() {
             store::set_ad_block,
             set_interface_size,
             interface_sizes,
+            startup::start_with_windows,
             store::load_prefs,
             store::save_prefs,
             privacy::check_address,
