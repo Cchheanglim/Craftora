@@ -3803,11 +3803,24 @@ export default function App() {
             menuItem("adjust", "Adjust colours…"),
             menuItem("cut", "Remove background"),
             "sep",
-            ...LOOKS.map((look) => ({ ...menuItem(`look-${look.id}`, look.label), checked: selected?.look === look.id })),
-            menuItem("nolook", "Remove the filter"),
-            "sep",
-            ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect) => ({ ...menuItem(`effect-${effect.id}`, effect.label), checked: selected?.effect === effect.id })),
-            menuItem("noeffect", "Remove the effect"),
+            // In submenus, as Photoshop groups its filters: listed out, the menu ran past the bottom of the window.
+            {
+              id: "looks",
+              label: "Filters",
+              checked: Boolean(selected?.look),
+              run: () => {},
+              items: [...LOOKS.map((look) => ({ ...menuItem(`look-${look.id}`, look.label), checked: selected?.look === look.id })), menuItem("nolook", "Remove the filter")],
+            },
+            {
+              id: "effects",
+              label: "Effects",
+              checked: Boolean(selected?.effect),
+              run: () => {},
+              items: [
+                ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect) => ({ ...menuItem(`effect-${effect.id}`, effect.label), checked: selected?.effect === effect.id })),
+                menuItem("noeffect", "Remove the effect"),
+              ],
+            },
             "sep",
             ...FX_GROUPS.map((g) => ({
               id: `fx-${g.id}`,

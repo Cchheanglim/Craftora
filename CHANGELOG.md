@@ -77,6 +77,12 @@
   colours). Brush, Lines or Dots set their size. They're drawn by the graphics card, so even a big picture saves in
   under a second, and the saved picture matches the screen. In the Effects tab (Art) and Filter > Artistic. The old
   one-colour Halftone tile in Fx is gone (Comic print replaces it); pictures that use it still look the same.
+- **Four more artistic effects**: Charcoal (soft slanted strokes and darker edges on rough paper, with a Colour slider
+  from black charcoal to coloured), Pastel (short chalky strokes that follow the shapes, the paper showing between
+  them), Stained glass (uneven pieces of glass with the light glowing through, and a Line colour for the lead between
+  them: lead, grey, gold, copper, white or any colour) and Mosaic (Square tiles in rows or uneven Stones, set in grout).
+  Size sets how big the strokes, pieces or tiles are. They stack with the other effects and the saved picture matches
+  the screen.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the
@@ -191,6 +197,10 @@
 
 **Fixed**
 
+- **The Image editor's Filter menu fits on the screen**: it listed every filter and effect and ran past the bottom
+  of the window, so Light and texture, Blur and Artistic couldn't be reached on smaller screens. The filters and the
+  effects are now in Filter > Filters and Filter > Effects (ticked when the picked layer has one), and a submenu that
+  would run past the bottom moves up to fit.
 - **Your settings are kept safely**: most of them lived in the window's own storage, where a reset or a clean-up of
   Edge's data wiped them. They're now in Craftora's settings file with your other settings (moved over by themselves the
   first time), and a settings file that can't be read is kept aside instead of being replaced.

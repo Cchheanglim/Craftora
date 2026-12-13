@@ -4,7 +4,7 @@
  * the layer's width so a look is the same at any size. Each returns its look, solid; compose.ts mixes it in by Amount
  * and keeps the layer's own pixels.
  */
-import { GLASS_LINES, type LayerFx } from "../project/layerFx";
+import { GLASS_LINES, NEON_COLOUR, type LayerFx, type PixelPalette } from "../project/layerFx";
 
 let gl: WebGL2RenderingContext | null = null;
 const programs = new Map<string, WebGLProgram>();
@@ -411,6 +411,249 @@ void main() {
   o = vec4(clamp(mix(grout, c, smoothstep(g - 0.75, g + 0.75, edge)), 0.0, 1.0), 1.0);
 }`;
 
+/**
+ * A palette's colours (one pixel each in `u_pal`, `u_count` of them) and the one nearest a colour: by brightness alone
+ * for a set of shades of one colour (`u_mono`).
+ */
+const PALETTE = `uniform sampler2D u_pal;
+uniform float u_count;
+uniform float u_mono;
+vec3 nearest(vec3 c) {
+  vec3 best = vec3(0.0);
+  float d = 1e9;
+  for (int i = 0; i < 32; i++) {
+    if (float(i) >= u_count) break;
+    vec3 q = texelFetch(u_pal, ivec2(i, 0), 0).rgb;
+    vec3 e = c - q;
+    float di = u_mono > 0.5 ? abs(luma(c) - luma(q)) : dot(e * e, vec3(0.3, 0.59, 0.11));
+    if (di < d) { d = di; best = q; }
+  }
+  return best;
+}
+`;
+
+/**
+ * Crosshatch: an engraver's lines, one way in the light parts, crossed a second and a third way as it darkens, each
+ * thicker the darker it is, with fine outlines; ink on paper.
+ */
+const CROSSHATCH = `uniform sampler2D u_soft;
+uniform sampler2D u_near;
+uniform sampler2D u_far;
+uniform float u_s;
+// How much ink lines at a radians put at p, each as wide as the darkness d (0-1) asks, wavering a little.
+float lines(vec2 p, float a, float d) {
+  vec2 n = vec2(-sin(a), cos(a));
+  float v = dot(p, n) / u_s + 0.25 * (noise(p / (u_s * 7.0) + a * 10.0) - 0.5);
+  float half_ = 0.5 * d * u_s;
+  float dist = abs(fract(v) - 0.5) * u_s;
+  return clamp(half_ + 0.5 - dist, 0.0, 1.0) * clamp(2.0 * half_, 0.0, 1.0);
+}
+void main() {
+  vec2 p = here();
+  float dark = 1.0 - luma(at(u_soft, p, 0.0));
+  float ink = lines(p, 0.7853982, smoothstep(0.08, 0.75, dark));
+  ink = max(ink, lines(p, -0.7853982, smoothstep(0.38, 0.95, dark)));
+  ink = max(ink, lines(p, 0.0, 0.8 * smoothstep(0.62, 1.0, dark)));
+  ink = max(ink, smoothstep(0.006, 0.05, at(u_far, p, 0.0).r - at(u_near, p, 0.0).r));
+  o = vec4(mix(vec3(0.97, 0.95, 0.9), vec3(0.09, 0.08, 0.1), ink), 1.0);
+}`;
+
+/**
+ * Ink wash: black ink in a few soft washes from pale grey to black (bled a little at their edges), brush lines along
+ * the strongest edges that break up where the brush ran dry, on fibrous rice paper; the light parts left bare.
+ */
+const INKWASH = `uniform sampler2D u_wash;
+uniform sampler2D u_near;
+uniform sampler2D u_far;
+uniform float u_r;
+void main() {
+  vec2 p = here();
+  vec2 q = p / u_size.x;
+  vec2 wob = (vec2(noise(q * 35.0), noise(q * 35.0 + 9.1)) - 0.5) * u_r * 2.5;
+  float dark = smoothstep(0.3, 0.97, 1.0 - luma(at(u_wash, p + wob, 0.0)));
+  float f = dark * 3.0;
+  float tone = (floor(f) + smoothstep(0.2, 0.8, fract(f))) / 3.0;
+  // The ink never lies quite even in a wash.
+  tone *= 0.85 + 0.3 * noise(q * 12.0);
+  float edge = smoothstep(0.008, 0.06, at(u_far, p, 0.0).r - at(u_near, p, 0.0).r);
+  float dry = smoothstep(0.25, 0.6, noise(q * vec2(300.0, 60.0)));
+  float fibre = 0.5 * noise(q * vec2(900.0, 140.0)) + 0.5 * noise(q * 220.0);
+  float ink = clamp(tone * 0.82 + edge * (0.5 + 0.5 * dry), 0.0, 1.0) * (0.9 + 0.2 * fibre);
+  vec3 paper = vec3(0.95, 0.93, 0.87) * (0.97 + 0.04 * fibre);
+  o = vec4(mix(paper, vec3(0.07, 0.07, 0.08), clamp(ink, 0.0, 1.0)), 1.0);
+}`;
+
+/**
+ * Woodcut: a block printed in black, cut away in wavering lines across it (the wood left between them prints: thin
+ * ridges where it's light, merging into solid black where it's dark, rough-edged as a gouge leaves them), bold
+ * outlines, uneven inking; under the black, flat colour from the photo by Colour, on cream paper.
+ */
+const WOODCUT = `uniform sampler2D u_soft;
+uniform sampler2D u_near;
+uniform sampler2D u_far;
+uniform float u_s;
+uniform float u_tint;
+void main() {
+  vec2 p = here();
+  vec3 c = at(u_soft, p, 0.0);
+  float dark = smoothstep(0.1, 0.9, 1.0 - luma(c));
+  vec2 q = p / u_s;
+  float v = q.y + 1.6 * noise(q * vec2(0.07, 0.12));
+  float half_ = 0.5 * dark + 0.12 * (noise(q * vec2(1.5, 4.0)) - 0.5) * (1.0 - dark);
+  float ink = clamp((half_ - abs(fract(v) - 0.5)) * u_s + 0.5, 0.0, 1.0) * smoothstep(0.03, 0.08, dark);
+  ink = max(ink, smoothstep(0.006, 0.05, at(u_far, p, 0.0).r - at(u_near, p, 0.0).r));
+  vec2 r = p / u_size.x;
+  ink *= 1.0 - 0.6 * smoothstep(0.72, 0.8, noise(r * 260.0));
+  vec3 paper = vec3(0.95, 0.92, 0.84);
+  vec3 flat_ = clamp(floor(c * 3.0 + 0.5) / 3.0 * 1.1, 0.0, 1.0);
+  vec3 under = mix(paper, paper * mix(vec3(1.0), flat_, 0.85), u_tint);
+  o = vec4(mix(under, vec3(0.08, 0.07, 0.07), clamp(ink, 0.0, 1.0)), 1.0);
+}`;
+
+/**
+ * Pointillism: the picture in small round dabs of pure colour, three layers of them, each dab the photo's colour where
+ * it sits made richer and turned a little in hue or lightness, the canvas showing between.
+ */
+const POINTILLISM = `uniform sampler2D u_soft;
+uniform float u_s;
+vec3 hueTurn(vec3 c, float a) {
+  mat3 yiq = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  mat3 rgb = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 y = yiq * c;
+  y.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * y.yz;
+  return rgb * y;
+}
+void main() {
+  vec2 p = here();
+  vec3 c = vec3(0.96, 0.94, 0.89);
+  for (int layer = 0; layer < 3; layer++) {
+    vec2 shift = float(layer) * vec2(0.37, 0.61) * u_s;
+    vec2 base = floor((p - shift) / u_s);
+    float top = -1.0, cover = 0.0;
+    vec3 col = vec3(0.0);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 cell = base + vec2(float(i), float(j));
+      vec2 id = cell + float(layer) * 97.0;
+      vec2 mid = shift + (cell + 0.5 + 0.7 * (hash2(id) - 0.5)) * u_s;
+      float r = u_s * (0.4 + 0.14 * hash(id + 4.2));
+      float k = clamp(r - length(p - mid) + 0.5, 0.0, 1.0);
+      float order = hash(id + 8.8);
+      if (k > 0.0 && order > top) {
+        top = order;
+        cover = k;
+        vec3 dab = at(u_soft, mid, 0.0);
+        dab = clamp(mix(vec3(luma(dab)), dab, 1.6), 0.0, 1.0);
+        col = hueTurn(dab, (hash(id + 2.7) - 0.5) * 0.9) * (0.9 + 0.2 * hash(id + 6.1));
+      }
+    }
+    if (top >= 0.0) c = mix(c, clamp(col, 0.0, 1.0), cover);
+  }
+  o = vec4(c, 1.0);
+}`;
+
+/** Neon lines, first part: the outlines (where the brightness changes most), in their colour, on black. */
+const NEONLINES = `uniform sampler2D u_soft;
+uniform sampler2D u_near;
+uniform float u_e;
+uniform float u_tint;
+uniform float u_nr;
+uniform float u_ng;
+uniform float u_nb;
+void main() {
+  vec2 p = here();
+  float gx = at(u_near, p + vec2(u_e, 0.0), 0.0).r - at(u_near, p - vec2(u_e, 0.0), 0.0).r;
+  float gy = at(u_near, p + vec2(0.0, u_e), 0.0).r - at(u_near, p - vec2(0.0, u_e), 0.0).r;
+  float line = smoothstep(0.08, 0.22, length(vec2(gx, gy)));
+  vec3 c = at(u_soft, p, 0.0);
+  c = c / max(max(c.r, max(c.g, c.b)), 0.05);
+  c = clamp(mix(vec3(luma(c)), c, 1.6), 0.0, 1.0);
+  o = vec4(mix(vec3(u_nr, u_ng, u_nb), c, u_tint) * line, 1.0);
+}`;
+/** Neon lines: the tubes white-hot in the middle, a glow and a wider haze round them, over the photo all but dark. */
+const NEON = `uniform sampler2D u_lines;
+uniform sampler2D u_glow;
+uniform sampler2D u_haze;
+void main() {
+  vec2 p = here();
+  vec3 l = at(u_lines, p, 0.0);
+  vec3 c = at(u_img, p, 0.0) * 0.07 + vec3(0.01, 0.01, 0.02);
+  c += at(u_haze, p, 0.0) * 1.6 + at(u_glow, p, 0.0) * 1.8 + l * 0.9 + vec3(luma(l)) * 0.7;
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+/** Low poly: the picture rebuilt from flat triangles (a jittered grid, each square cut one way or the other). */
+const LOWPOLY = `uniform sampler2D u_soft;
+uniform float u_s;
+vec2 pt(vec2 g) { return g + 0.5 + 0.7 * (hash2(g) - 0.5); }
+float side(vec2 p, vec2 a, vec2 b) { vec2 e = b - a, d = p - a; return e.x * d.y - e.y * d.x; }
+bool inTri(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float s1 = side(p, a, b), s2 = side(p, b, c), s3 = side(p, c, a);
+  return (s1 >= -1e-4 && s2 >= -1e-4 && s3 >= -1e-4) || (s1 <= 1e-4 && s2 <= 1e-4 && s3 <= 1e-4);
+}
+void main() {
+  vec2 x = here() / u_s;
+  vec2 base = floor(x - 0.5);
+  vec2 centre = x;
+  float id = 0.0;
+  bool found = false;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    if (found) continue;
+    vec2 g = base + vec2(float(i), float(j));
+    vec2 a = pt(g), b = pt(g + vec2(1.0, 0.0)), c = pt(g + vec2(0.0, 1.0)), d = pt(g + vec2(1.0, 1.0));
+    bool flip = hash(g + 7.3) > 0.5;
+    vec2 t1c = flip ? c : d, t2a = flip ? b : a;
+    if (inTri(x, a, b, t1c)) { centre = (a + b + t1c) / 3.0; id = hash(g + 1.7); found = true; }
+    else if (inTri(x, t2a, d, c)) { centre = (t2a + d + c) / 3.0; id = hash(g + 4.9); found = true; }
+  }
+  o = vec4(clamp(at(u_soft, centre * u_s, 0.0) * (0.95 + 0.1 * id), 0.0, 1.0), 1.0);
+}`;
+
+/** Pixel art: big square pixels, each its part of the photo, in the palette's colours, with a little ordered dither. */
+const PIXEL =
+  PALETTE +
+  `uniform sampler2D u_soft;
+uniform float u_s;
+uniform float u_spread;
+const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+void main() {
+  vec2 cell = floor(here() / u_s);
+  vec3 c = at(u_soft, (cell + 0.5) * u_s, 0.0);
+  ivec2 b = ivec2(mod(cell, 4.0));
+  o = vec4(nearest(c + (BAYER[b.y * 4 + b.x] / 16.0 - 0.47) * u_spread), 1.0);
+}`;
+
+/**
+ * Cross-stitch: every square an X of thread in the nearest of the photo's thread colours, the top arm over the bottom
+ * one, each a round twisted thread; even-weave cream cloth with a hole at each square's corner.
+ */
+const STITCH =
+  PALETTE +
+  `uniform sampler2D u_soft;
+uniform float u_s;
+// One arm of the X along dir: its cover and its shade at f (0-1 across the square).
+vec2 arm(vec2 f, vec2 dir) {
+  vec2 d = f - 0.5;
+  float along = dot(d, dir), across = dot(d, vec2(-dir.y, dir.x));
+  float w = 0.16, aa = 1.0 / u_s;
+  float cover = (1.0 - smoothstep(w - aa, w + aa, abs(across))) * (1.0 - smoothstep(0.6 - aa, 0.6 + aa, abs(along)));
+  float shade = 0.72 + 0.32 * (1.0 - pow(abs(across) / w, 2.0)) + 0.07 * sin((2.0 * along + across) / w * 3.0);
+  return vec2(cover, shade);
+}
+void main() {
+  vec2 p = here();
+  vec2 cell = floor(p / u_s), f = p / u_s - cell;
+  vec3 thread = nearest(at(u_soft, (cell + 0.5) * u_s, 0.0));
+  vec2 k = min(f, 1.0 - f);
+  float hole = 1.0 - smoothstep(0.08, 0.14, length(k));
+  vec2 weave = abs(fract(f * 3.0) - 0.5);
+  vec3 c = vec3(0.93, 0.9, 0.82) * (0.94 + 0.12 * max(weave.x, weave.y)) * (1.0 - 0.35 * hole);
+  vec2 under = arm(f, vec2(0.7071, 0.7071));
+  c = mix(c, thread * under.y * 0.92, under.x);
+  vec2 over = arm(f, vec2(0.7071, -0.7071));
+  c = mix(c, thread * over.y, over.x);
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
 function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
   const kept = programs.get(fragment);
   if (kept) return kept;
@@ -535,13 +778,47 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
   }
   if (f.kind === "pastel") {
     const r = (0.008 + 0.035 * size) * w;
-    // The shapes' directions only need to be known roughly: worked out on a copy 1024 px wide, so they're the same for
-    // any size.
-    const small = canvas(1024, Math.max(8, Math.round((1024 * picture.height) / w)));
-    small.getContext("2d")!.drawImage(input, 0, 0, small.width, small.height);
-    const k = small.width / w;
-    const flowMap = filtered(run(FLOWMAP, small, { u_r: 0.5 * r * k }), `blur(${(0.5 * r * k).toFixed(2)}px)`);
-    return run(PASTEL, input, { u_r: r }, { u_soft: filtered(input, `blur(${(0.12 * r).toFixed(2)}px)`), u_flow: flowMap });
+    return run(PASTEL, input, { u_r: r }, { u_soft: filtered(input, `blur(${(0.12 * r).toFixed(2)}px)`), u_flow: flowMap(input, 0.5 * r) });
+  }
+  // Outlines (crosshatch, ink wash, woodcut): two blurs of the grey picture, `sigma` and 1.8 x apart.
+  const sigma = Math.max(1, (0.0008 + 0.003 * size) * w);
+  const grey = () => filtered(input, "grayscale(1)");
+  const edges = () => {
+    const g = grey();
+    return { u_near: filtered(g, `blur(${sigma.toFixed(2)}px)`), u_far: filtered(g, `blur(${(1.8 * sigma).toFixed(2)}px)`) };
+  };
+  if (f.kind === "crosshatch") {
+    const s = Math.max(3, (0.003 + 0.01 * size) * w);
+    return run(CROSSHATCH, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.5 * s).toFixed(2)}px)`), ...edges() });
+  }
+  if (f.kind === "inkwash") {
+    const r = (0.003 + 0.01 * size) * w;
+    return run(INKWASH, input, { u_r: r }, { u_wash: run(WASH, input, { u_r: r }), ...edges() });
+  }
+  if (f.kind === "woodcut") {
+    const s = Math.max(4, (0.006 + 0.02 * size) * w);
+    return run(WOODCUT, input, { u_s: s, u_tint: f.tint ?? 0 }, { u_soft: run(WASH, input, { u_r: 0.4 * s }), ...edges() });
+  }
+  if (f.kind === "pointillism") {
+    const s = Math.max(3, (0.004 + 0.016 * size) * w);
+    return run(POINTILLISM, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.2 * s).toFixed(2)}px)`) });
+  }
+  if (f.kind === "neon") {
+    const e = Math.max(1, (0.001 + 0.003 * size) * w);
+    const [nr, ng, nb] = [1, 3, 5].map((k) => parseInt((f.colour ?? NEON_COLOUR).slice(k, k + 2), 16) / 255);
+    const lines = run(NEONLINES, input, { u_e: e, u_tint: f.tint ?? 1, u_nr: nr, u_ng: ng, u_nb: nb }, { u_soft: filtered(input, `blur(${(2 * e).toFixed(2)}px)`), u_near: filtered(grey(), `blur(${e.toFixed(2)}px)`) });
+    return run(NEON, input, {}, { u_lines: lines, u_glow: filtered(lines, `blur(${(1.5 * e).toFixed(2)}px)`), u_haze: filtered(lines, `blur(${(0.012 * w).toFixed(2)}px)`) });
+  }
+  if (f.kind === "lowpoly") {
+    const s = Math.max(4, (0.015 + 0.06 * size) * w);
+    return run(LOWPOLY, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.25 * s).toFixed(2)}px)`) });
+  }
+  if (f.kind === "pixel" || f.kind === "stitch") {
+    const s = Math.max(2, (f.kind === "pixel" ? 0.004 + 0.03 * size : 0.004 + 0.02 * size) * w);
+    const set = f.kind === "pixel" ? (f.palette ?? "photo") : "photo";
+    const colours = set === "photo" ? medianCut(sample(input), f.kind === "pixel" ? (f.colours ?? 16) : 24) : PALETTES[set].map(rgbOf);
+    const numbers = { u_s: s, u_count: colours.length, u_mono: set === "green" || set === "bw" ? 1 : 0, u_spread: 0.35 / Math.cbrt(colours.length) };
+    return run(f.kind === "pixel" ? PIXEL : STITCH, input, numbers, { u_soft: filtered(input, `blur(${(0.3 * s).toFixed(2)}px)`), u_pal: paletteCanvas(colours) });
   }
   // Stained glass and mosaic take each piece's colour from a copy blurred to about its size.
   if (f.kind === "glass" || f.kind === "mosaic") {
@@ -558,6 +835,67 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
     return run(COMIC, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.4 * s).toFixed(2)}px)`) });
   }
   return run(POP, input, { u_mean: meanBrightness(input) }, { u_soft: filtered(input, `blur(${(0.004 * w).toFixed(2)}px)`) });
+}
+
+/** The shapes' directions for strokes to follow (FLOWMAP), looked at over about `r` px of `input` and blurred as much:
+ *  worked out on a copy 1024 px wide, so they're the same for any size. */
+function flowMap(input: HTMLCanvasElement, r: number): HTMLCanvasElement {
+  const small = canvas(1024, Math.max(8, Math.round((1024 * input.height) / input.width)));
+  small.getContext("2d")!.drawImage(input, 0, 0, small.width, small.height);
+  const k = small.width / input.width;
+  return filtered(run(FLOWMAP, small, { u_r: r * k }), `blur(${(r * k).toFixed(2)}px)`);
+}
+
+type Rgb = [number, number, number];
+/** Pixel art's ready-made colour sets. */
+const PALETTES: Record<Exclude<PixelPalette, "photo">, string[]> = {
+  green: ["#0f2a12", "#306230", "#86a82a", "#c4d98a"],
+  "8bit": ["#000000", "#4a4a4a", "#a8a8a8", "#ffffff", "#6e1418", "#c8282c", "#f08a24", "#f8d838", "#8c5a2c", "#1e6e2a", "#6cc844", "#44c8e8", "#2850c8", "#1c1c64", "#8c3cb4", "#f87cb4"],
+  bw: ["#000000", "#ffffff"],
+};
+const rgbOf = (hex: string): Rgb => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as Rgb;
+
+/** `img`'s pixels from a copy 64 px wide (so any size gives the same colours). */
+function sample(img: HTMLCanvasElement): Uint8ClampedArray {
+  const small = canvas(64, Math.max(1, Math.round((64 * img.height) / img.width)));
+  const ctx = small.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, small.width, small.height);
+  return ctx.getImageData(0, 0, small.width, small.height).data;
+}
+
+/**
+ * Up to `count` colours that stand for the pixels `px` (RGBA): median cut, the box with the widest spread of one
+ * channel split at its median until there are enough, each box's mean colour.
+ */
+export function medianCut(px: Uint8ClampedArray, count: number): Rgb[] {
+  const boxes: Rgb[][] = [[]];
+  for (let i = 0; i < px.length; i += 4) boxes[0].push([px[i], px[i + 1], px[i + 2]]);
+  while (boxes.length < count) {
+    let [best, widest, channel] = [-1, 0, 0];
+    boxes.forEach((box, k) => {
+      for (let ch = 0; ch < 3; ch++) {
+        let [lo, hi] = [255, 0];
+        for (const c of box) [lo, hi] = [Math.min(lo, c[ch]), Math.max(hi, c[ch])];
+        if (hi - lo > widest) [best, widest, channel] = [k, hi - lo, ch];
+      }
+    });
+    if (best < 0) break;
+    const box = boxes[best].sort((a, b) => a[channel] - b[channel]);
+    boxes.splice(best, 1, box.slice(0, box.length >> 1), box.slice(box.length >> 1));
+  }
+  return boxes.filter((b) => b.length).map((b) => [0, 1, 2].map((ch) => Math.round(b.reduce((sum, c) => sum + c[ch], 0) / b.length)) as Rgb);
+}
+
+/** A palette as a picture one pixel high, a colour per pixel (the shader's `u_pal`). */
+function paletteCanvas(colours: Rgb[]): HTMLCanvasElement {
+  const c = canvas(colours.length, 1);
+  const ctx = c.getContext("2d")!;
+  colours.forEach(([r, g, b], i) => {
+    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    ctx.fillRect(i, 0, 1, 1);
+  });
+  return c;
 }
 
 /** How bright `img` is on average, 0-1 (from a small copy, so any size gives the same). */

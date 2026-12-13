@@ -122,5 +122,5 @@ test("charcoal keeps its Colour, stained glass its line colour, mosaic its tiles
     { id: "m", kind: "mosaic", amount: 1, size: 0.3, tiles: "stones" },
     { id: "n", kind: "mosaic", amount: 1, size: 0.3, tiles: "square" },
   ]);
-  expect([sizeLabel("charcoal"), sizeLabel("pastel"), sizeLabel("glass"), sizeLabel("mosaic")]).toEqual(["Strokes", "Strokes", "Pieces", "Tiles"]);
+  expect([sizeLabel("charcoal"), sizeLabel("pastel"), sizeLabel("glass"), sizeLabel("mosaic")]).toEqual(["Size", "Size", "Size", "Size"]);
 });

@@ -23,13 +23,21 @@ export const LAYER_FX = [
   { kind: "sketch", label: "Sketch", group: "art" },
   { kind: "charcoal", label: "Charcoal", group: "art" },
   { kind: "pastel", label: "Pastel", group: "art" },
+  { kind: "crosshatch", label: "Crosshatch", group: "art" },
+  { kind: "inkwash", label: "Ink wash", group: "art" },
+  { kind: "woodcut", label: "Woodcut", group: "art" },
   { kind: "cartoon", label: "Cartoon", group: "art" },
   { kind: "oil", label: "Oil paint", group: "art" },
   { kind: "watercolour", label: "Watercolour", group: "art" },
+  { kind: "pointillism", label: "Pointillism", group: "art" },
   { kind: "comic", label: "Comic print", group: "art" },
   { kind: "popart", label: "Pop art", group: "art" },
+  { kind: "neon", label: "Neon lines", group: "art" },
+  { kind: "lowpoly", label: "Low poly", group: "art" },
+  { kind: "pixel", label: "Pixel art", group: "art" },
   { kind: "glass", label: "Stained glass", group: "art" },
   { kind: "mosaic", label: "Mosaic", group: "art" },
+  { kind: "stitch", label: "Cross-stitch", group: "art" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -54,10 +62,15 @@ export interface LayerFx {
   /** Motion blur and tilt-shift: the streaks' or the sharp band's direction, degrees clockwise from across. */
   angle?: number;
   /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent); stained glass: the lines between the
-   *  pieces (`GLASS_LINES` when absent). */
+   *  pieces (`GLASS_LINES` when absent); neon lines: the one colour they glow in (`NEON_COLOUR`). */
   colour?: string;
-  /** Sketch and charcoal: how much of the photo's colour, 0 (grey pencil, black charcoal) to 1 (coloured). */
+  /** Sketch, charcoal, neon lines and woodcut: how much of the photo's colour, 0 (grey pencil, black charcoal, one neon
+   *  colour, black print) to 1 (coloured). */
   tint?: number;
+  /** Pixel art: the colours it may use, picked from the photo or a ready-made set. */
+  palette?: PixelPalette;
+  /** Pixel art with the photo's own colours: how many, 2-32. */
+  colours?: number;
   /** Mosaic: neat square tiles in rows, or uneven stones. */
   tiles?: "square" | "stones";
   /** Switched off (the eye in the stack). */
@@ -68,6 +81,15 @@ export interface LayerFx {
 export const LIGHT_COLOUR = "#fff0d2";
 /** Stained glass's lines between the pieces: dark lead. */
 export const GLASS_LINES = "#1c1c1c";
+/** Neon lines' one colour: hot pink. */
+export const NEON_COLOUR = "#ff3df0";
+export const PIXEL_PALETTES = [
+  { id: "photo", label: "Photo" },
+  { id: "green", label: "Green" },
+  { id: "8bit", label: "8-bit" },
+  { id: "bw", label: "B&W" },
+] as const;
+export type PixelPalette = (typeof PIXEL_PALETTES)[number]["id"];
 
 /** Where the light starts: rays from the top left, a flare's light up and to the right. */
 const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
@@ -85,6 +107,14 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   sketch: { amount: 1, size: 0.3, tint: 0 },
   charcoal: { amount: 1, size: 0.3, tint: 0 },
   pastel: { amount: 1, size: 0.3 },
+  crosshatch: { amount: 1, size: 0.3 },
+  inkwash: { amount: 1, size: 0.3 },
+  woodcut: { amount: 1, size: 0.3, tint: 0 },
+  pointillism: { amount: 1, size: 0.3 },
+  neon: { amount: 1, size: 0.3, tint: 1, colour: NEON_COLOUR },
+  lowpoly: { amount: 1, size: 0.3 },
+  pixel: { amount: 1, size: 0.3, palette: "photo", colours: 16 },
+  stitch: { amount: 1, size: 0.3 },
   cartoon: { amount: 1, size: 0.3 },
   oil: { amount: 1, size: 0.3 },
   watercolour: { amount: 1, size: 0.3 },
@@ -107,12 +137,12 @@ export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind
 export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
 /** Has a Colour slider (`tint`). */
-export const hasTint = (kind: LayerFxKind) => kind === "sketch" || kind === "charcoal";
+export const hasTint = (kind: LayerFxKind) => kind === "sketch" || kind === "charcoal" || kind === "neon" || kind === "woodcut";
 /** What its Size slider is called; none: it has no Size. */
 export const sizeLabel = (kind: LayerFxKind) =>
   kind === "blur" || kind === "motion" || kind === "popart"
     ? undefined
-    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", charcoal: "Strokes", pastel: "Strokes", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots", glass: "Pieces", mosaic: "Tiles" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
+    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -134,9 +164,13 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         size: round3(clamp(f.size, 0, 1)),
         ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
         ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
-        ...((light || f.kind === "glass") && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
+        ...((light || f.kind === "glass" || f.kind === "neon") && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
         ...(hasTint(f.kind) && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
         ...(f.kind === "mosaic" && { tiles: f.tiles === "stones" ? ("stones" as const) : ("square" as const) }),
+        ...(f.kind === "pixel" && {
+          palette: PIXEL_PALETTES.find((p) => p.id === f.palette)?.id ?? "photo",
+          colours: Math.round(clamp(f.colours ?? 16, 2, 32)),
+        }),
         ...(f.off && { off: true }),
       },
     ];
