@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import { Icon } from "./Icon";
 import { shownKeys } from "../lib/shortcuts";
 import "./MenuBar.css";
@@ -95,6 +95,15 @@ export function MenuBar({ menus }: { menus: Menu[] }): JSX.Element {
       focusFirstInMenu(openIndex);
     }
   }, [openIndex]);
+
+  // A submenu that would run past the bottom of the window moves up, no higher than its top (CSS caps its height).
+  useLayoutEffect(() => {
+    const sub = subRef.current;
+    if (!sub) return;
+    const box = sub.getBoundingClientRect();
+    const over = box.bottom - (window.innerHeight - 4);
+    if (over > 0) sub.style.top = `${-4 - Math.min(over, box.top - 4)}px`;
+  }, [openSubId]);
 
   useEffect(() => {
     if (openSubId !== null && focusFirstSubRef.current) {

@@ -112,7 +112,7 @@ export const hasTint = (kind: LayerFxKind) => kind === "sketch" || kind === "cha
 export const sizeLabel = (kind: LayerFxKind) =>
   kind === "blur" || kind === "motion" || kind === "popart"
     ? undefined
-    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", charcoal: "Strokes", pastel: "Strokes", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots", glass: "Pieces", mosaic: "Tiles" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
+    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
