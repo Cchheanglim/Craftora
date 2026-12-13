@@ -668,7 +668,9 @@
 
 /* Clone stamp and Healing brush: where they copy from, a thin cross seen on light and dark. */
 .preview__source {
-  position: absolute;
+  /* On the screen, like the brush's circle (PaintSurface `placeMark`). */
+  position: fixed;
+  z-index: 2147483000;
   display: none;
   width: 15px;
   height: 15px;
@@ -720,7 +722,10 @@
  * `difference` ring only ever blended with nothing and stayed white, unseen on white.)
  */
 .preview__brush {
-  position: absolute;
+  /* On the screen over everything (PaintSurface portals it to the body and places it at the pointer), so its lines are
+     one real pixel at any zoom. */
+  position: fixed;
+  z-index: 2147483000;
   display: none;
   aspect-ratio: 1;
   min-width: 3px;
@@ -731,7 +736,10 @@
   pointer-events: none;
 }
 
-/* The exact spot, however small or big the brush: a small cross in the middle (Photoshop's crosshair in the tip). */
+/*
+ * The exact spot, however small or big the brush: four short ticks round an open middle, so nothing covers what's being
+ * painted (a solid cross hid it, bigger than a small brush).
+ */
 .preview__brush::before,
 .preview__brush::after {
   content: "";
@@ -739,18 +747,27 @@
   left: 50%;
   top: 50%;
   translate: -50% -50%;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+  /* A crisp dark outline one pixel round the white ticks (a soft shadow came out faint grey on white). */
+  filter: drop-shadow(1px 0 0 rgb(0 0 0 / 0.75)) drop-shadow(-1px 0 0 rgb(0 0 0 / 0.75)) drop-shadow(0 1px 0 rgb(0 0 0 / 0.75))
+    drop-shadow(0 -1px 0 rgb(0 0 0 / 0.75));
+}
+
+/* Only while the circle is too small to find on screen (PaintSurface `is-tiny`): otherwise the middle stays clear. */
+.preview__brush:not(.is-tiny)::before,
+.preview__brush:not(.is-tiny)::after {
+  display: none;
 }
 
 .preview__brush::before {
-  width: 9px;
+  width: 15px;
   height: 1px;
+  background: linear-gradient(to right, #fff 4px, transparent 4px 11px, #fff 11px);
 }
 
 .preview__brush::after {
   width: 1px;
-  height: 9px;
+  height: 15px;
+  background: linear-gradient(to bottom, #fff 4px, transparent 4px 11px, #fff 11px);
 }
 
 .preview__guide {
@@ -774,7 +791,9 @@
 
 /* A straight line's angle, by its end (PaintSurface): small, readable on any picture. */
 .preview__angle {
-  position: absolute;
+  /* On the screen, by the line's end (PaintSurface). */
+  position: fixed;
+  z-index: 2147483000;
   translate: 12px 10px;
   padding: 1px 4px;
   border-radius: 2px;
@@ -800,6 +819,7 @@
   border: 2px solid #fff;
   border-radius: 50%;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(0 0 0 / 0.65);
+  scale: var(--unscale, 1);
   cursor: move;
   touch-action: none;
 }

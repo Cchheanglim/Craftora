@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
@@ -861,11 +862,30 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
 
   /** The copy tools' crosshair: where they copy from (picture px). */
-  const placeMark = (p: Pt) => sourceMark.current && Object.assign(sourceMark.current.style, { left: `${(p[0] / W) * 100}%`, top: `${(p[1] / H) * 100}%`, display: "block" });
+  const placeMark = (p: Pt) => {
+    if (!sourceMark.current) return;
+    const [x, y] = toScreen(p);
+    Object.assign(sourceMark.current.style, { left: `${x}px`, top: `${y}px`, display: "block" });
+  };
+  /** A picture point on screen (CSS px from the window's corner): where the pointer's marks go (see `move`). */
+  const toScreen = ([x, y]: Pt): Pt => {
+    const r = ref.current!.getBoundingClientRect();
+    return [r.left + (x / W) * r.width, r.top + (y / H) * r.height];
+  };
 
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     const p = at(e);
-    if (cursor.current) Object.assign(cursor.current.style, { left: `${(p[0] / W) * 100}%`, top: `${(p[1] / H) * 100}%`, display: "block" });
+    // The pointer's marks are drawn on the screen, not on the zoomed picture (zoomed in, their lines grew thick and blocky):
+    // the brush's circle at its size on screen, and, as Photoshop and Krita do, a small cross only while that circle is
+    // too small to find (Canva and Picsart show the circle alone). The symmetry handle on the picture undoes the zoom.
+    const surface = e.currentTarget;
+    const shown = surface.getBoundingClientRect().width;
+    surface.style.setProperty("--unscale", String(surface.offsetWidth / shown || 1));
+    if (cursor.current) {
+      const ring = (brushWidth / W) * shown;
+      cursor.current.classList.toggle("is-tiny", ring < 16);
+      Object.assign(cursor.current.style, { left: `${e.clientX}px`, top: `${e.clientY}px`, width: `${ring}px`, display: "block" });
+    }
     const o = op.current;
     // While copying, the crosshair follows the pointer at the copy's distance.
     if (o?.shift && !o.ended) placeMark([p[0] + o.shift[0], p[1] + o.shift[1]]);
@@ -996,17 +1016,19 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      {brushy && (
-        <span
-          ref={cursor}
-          className="preview__brush"
-          // A flat or turned tip shows as it paints (a spray as the area it covers).
-          style={{ width: `${(brushWidth / W) * 100}%`, aspectRatio: shaped ? 1 / Math.max(0.1, shaped.roundness) : 1, rotate: shaped ? `${shaped.angle}deg` : undefined }}
-          aria-hidden="true"
-        />
-      )}
+      {brushy &&
+        createPortal(
+          <span
+            ref={cursor}
+            className="preview__brush"
+            // A flat or turned tip shows as it paints (a spray as the area it covers); its place and size: `move`.
+            style={{ aspectRatio: shaped ? 1 / Math.max(0.1, shaped.roundness) : 1, rotate: shaped ? `${shaped.angle}deg` : undefined }}
+            aria-hidden="true"
+          />,
+          document.body,
+        )}
       {healing && <span className="preview__healing">Healing…</span>}
-      {copies(painting.tool) && <span ref={sourceMark} className="preview__source" aria-hidden="true" />}
+      {copies(painting.tool) && createPortal(<span ref={sourceMark} className="preview__source" aria-hidden="true" />, document.body)}
       {symmetry && (
         <>
           <svg className="preview__guide preview__symmetry" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
@@ -1037,10 +1059,14 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
             <line className="is-under" x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
             <line x1={guide[0][0]} y1={guide[0][1]} x2={guide[1][0]} y2={guide[1][1]} vectorEffect="non-scaling-stroke" />
           </svg>
-          {/* The line's angle by its end, as a protractor reads it. */}
-          <span className="preview__angle mono" style={{ left: `${(guide[1][0] / W) * 100}%`, top: `${(guide[1][1] / H) * 100}%` }} aria-hidden="true">
-            {snapLine(guide[0], guide[1], 1, 0).angle}°
-          </span>
+          {/* The line's angle by its end, as a protractor reads it (on the screen, so zoom doesn't blow it up). */}
+          {ref.current &&
+            createPortal(
+              <span className="preview__angle mono" style={{ left: `${toScreen(guide[1])[0]}px`, top: `${toScreen(guide[1])[1]}px` }} aria-hidden="true">
+                {snapLine(guide[0], guide[1], 1, 0).angle}°
+              </span>,
+              document.body,
+            )}
         </>
       )}
     </div>
