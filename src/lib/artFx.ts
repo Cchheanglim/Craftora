@@ -94,8 +94,8 @@ vec3 flow(sampler2D t, vec2 p, float r) {
 }
 vec2 hash2(vec2 q) { return vec2(hash(q), hash(q + vec2(19.19, 7.31))); }
 // Uneven cells about s px across (a seed in each square of a grid, moved up to \`jitter\` of a square): the middle of
-// the cell p is in (xy, px) and how far p is from that cell's edge (z, px).
-vec3 cells(vec2 p, float s, float jitter) {
+// the cell p is in (xy, px) and how far p is from that cell's edge (z, px); \`id\` names the cell (the same at any size).
+vec3 cells(vec2 p, float s, float jitter, out vec2 id) {
   vec2 g = floor(p / s), f = p / s - g;
   vec2 best = vec2(0), near = vec2(0);
   float d1 = 1e9;
@@ -111,6 +111,7 @@ vec3 cells(vec2 p, float s, float jitter) {
     vec2 d = r - best;
     if (dot(d, d) > 1e-6) edge = min(edge, dot(0.5 * (best + r), normalize(d)));
   }
+  id = g + near;
   return vec3(p + best * s, edge * s);
 }
 `;
@@ -280,7 +281,7 @@ void main() {
   float edge = smoothstep(0.006, 0.07, at(u_far, p, 0.0).r - l);
   float press = clamp(dark * (0.75 + 0.6 * (stroke - 0.5)) + 0.6 * edge, 0.0, 1.0);
   // The paper's tooth: charcoal sits on the bumps first and fills the dips only where pressed hard.
-  float fine = min(900.0, u_size.x / 1.5);
+  float fine = min(600.0, u_size.x / 1.2);
   float tooth = 0.65 * noise(p / u_size.x * fine) + 0.35 * noise(p / u_size.x * fine * 0.3 + 7.1);
   float ink = clamp(0.45 * press + 0.65 * smoothstep(tooth - 0.3, tooth + 0.1, press) * press, 0.0, 1.0);
   vec3 paper = vec3(0.95, 0.94, 0.91);
@@ -359,13 +360,14 @@ uniform float u_lg;
 uniform float u_lb;
 void main() {
   vec2 p = here();
-  vec3 v = cells(p, u_s, 0.85);
+  vec2 id;
+  vec3 v = cells(p, u_s, 0.85, id);
   float edge = v.z;
   vec3 c = at(u_soft, v.xy, 0.0);
   c = clamp(mix(vec3(luma(c)), c, 1.5), 0.0, 1.0);
   float inner = clamp(edge / (u_s * 0.45), 0.0, 1.0);
   vec2 q = p / u_s;
-  float ripple = 0.6 * noise(q * 2.5 + hash(floor(v.xy)) * 40.0) + 0.4 * noise(q * 8.0);
+  float ripple = 0.6 * noise(q * 2.5 + hash(id) * 40.0) + 0.4 * noise(q * 8.0);
   c *= 0.74 + 0.36 * sqrt(inner) + 0.16 * (ripple - 0.5);
   float half_ = max(1.0, u_s * 0.055);
   // Glass meeting the lead sits in its shadow.
@@ -384,23 +386,24 @@ uniform float u_s;
 uniform float u_stones;
 void main() {
   vec2 p = here();
-  vec2 mid, out_;
+  vec2 mid, out_, id;
   float edge, gap;
   if (u_stones > 0.5) {
-    vec3 v = cells(p, u_s, 0.75);
+    vec3 v = cells(p, u_s, 0.75, id);
     mid = v.xy;
     // Stones aren't cut straight.
     edge = v.z + (noise(p / u_s * 3.0) - 0.5) * u_s * 0.14;
     out_ = normalize(p - mid + 1e-4);
     gap = u_s * 0.1;
   } else {
-    mid = (floor(p / u_s) + 0.5) * u_s;
+    id = floor(p / u_s);
+    mid = (id + 0.5) * u_s;
     vec2 d = p - mid;
     edge = u_s * 0.5 - max(abs(d.x), abs(d.y));
     out_ = abs(d.x) > abs(d.y) ? vec2(sign(d.x), 0.0) : vec2(0.0, sign(d.y));
     gap = u_s * 0.08;
   }
-  vec3 c = at(u_soft, mid, 0.0) * (0.92 + 0.16 * hash(floor(mid)));
+  vec3 c = at(u_soft, mid, 0.0) * (0.92 + 0.16 * hash(id));
   float g = max(0.5, gap * 0.5);
   float bevel = 1.0 - smoothstep(g, g + u_s * 0.16, edge);
   c *= 1.0 + 0.3 * bevel * dot(out_, vec2(-0.7071, -0.7071));
@@ -532,8 +535,9 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
   }
   if (f.kind === "pastel") {
     const r = (0.008 + 0.035 * size) * w;
-    // The shapes' directions only need to be known roughly: worked out on a quarter-size copy.
-    const small = canvas(Math.max(8, Math.round(w / 4)), Math.max(8, Math.round(picture.height / 4)));
+    // The shapes' directions only need to be known roughly: worked out on a copy 1024 px wide, so they're the same for
+    // any size.
+    const small = canvas(1024, Math.max(8, Math.round((1024 * picture.height) / w)));
     small.getContext("2d")!.drawImage(input, 0, 0, small.width, small.height);
     const k = small.width / w;
     const flowMap = filtered(run(FLOWMAP, small, { u_r: 0.5 * r * k }), `blur(${(0.5 * r * k).toFixed(2)}px)`);
