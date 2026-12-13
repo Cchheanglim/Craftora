@@ -496,7 +496,7 @@ uniform float u_tint;
 void main() {
   vec2 p = here();
   vec3 c = at(u_soft, p, 0.0);
-  float dark = smoothstep(0.1, 0.9, 1.0 - luma(c));
+  float dark = smoothstep(0.2, 0.95, 1.0 - luma(c));
   vec2 q = p / u_s;
   float v = q.y + 1.6 * noise(q * vec2(0.07, 0.12));
   float half_ = 0.5 * dark + 0.12 * (noise(q * vec2(1.5, 4.0)) - 0.5) * (1.0 - dark);
@@ -505,7 +505,9 @@ void main() {
   vec2 r = p / u_size.x;
   ink *= 1.0 - 0.6 * smoothstep(0.72, 0.8, noise(r * 260.0));
   vec3 paper = vec3(0.95, 0.92, 0.84);
-  vec3 flat_ = clamp(floor(c * 3.0 + 0.5) / 3.0 * 1.1, 0.0, 1.0);
+  // Each part's own colour, in a few steps of brightness.
+  float l = luma(c);
+  vec3 flat_ = clamp(c * ((floor(l * 4.0) + 0.6) / 4.0) / max(l, 0.02), 0.0, 1.0);
   vec3 under = mix(paper, paper * mix(vec3(1.0), flat_, 0.85), u_tint);
   o = vec4(mix(under, vec3(0.08, 0.07, 0.07), clamp(ink, 0.0, 1.0)), 1.0);
 }`;
@@ -634,9 +636,11 @@ uniform float u_s;
 vec2 arm(vec2 f, vec2 dir) {
   vec2 d = f - 0.5;
   float along = dot(d, dir), across = dot(d, vec2(-dir.y, dir.x));
-  float w = 0.16, aa = 1.0 / u_s;
+  float w = 0.23, aa = 1.0 / u_s;
   float cover = (1.0 - smoothstep(w - aa, w + aa, abs(across))) * (1.0 - smoothstep(0.6 - aa, 0.6 + aa, abs(along)));
+  // Round, twisted, and darker at its ends, where it goes down into the holes.
   float shade = 0.72 + 0.32 * (1.0 - pow(abs(across) / w, 2.0)) + 0.07 * sin((2.0 * along + across) / w * 3.0);
+  shade *= 1.0 - 0.3 * smoothstep(0.4, 0.6, abs(along));
   return vec2(cover, shade);
 }
 void main() {

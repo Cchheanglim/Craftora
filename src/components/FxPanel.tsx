@@ -20,8 +20,17 @@ export type FxTab = "filters" | "effects" | "transitions" | "shapes";
 const TILE_WIDTH = 160;
 /** A Light & texture tile's photo (16:9, as the tiles show the picture), in px: the effects are sized to it. */
 const LIGHT_TILE = [80, 45] as const;
-/** Glass pieces and mosaic tiles a share of the picture wide are specks on a tile: these tiles show them bigger. */
-const TILE_SIZES: Partial<Record<LayerFxKind, { size: number }>> = { glass: { size: 1.2 }, mosaic: { size: 1.8 } };
+/** Lines, dots, pieces and tiles a share of the picture wide are specks on a tile: these tiles show them bigger. */
+const TILE_SIZES: Partial<Record<LayerFxKind, { size: number }>> = {
+  glass: { size: 1.2 },
+  mosaic: { size: 1.8 },
+  crosshatch: { size: 3 },
+  woodcut: { size: 2.5 },
+  pointillism: { size: 2 },
+  lowpoly: { size: 1 },
+  pixel: { size: 1.5 },
+  stitch: { size: 2 },
+};
 // Short: the frame usually comes straight from the preview's player, which is cheap.
 const SETTLE_MS = 150;
 
