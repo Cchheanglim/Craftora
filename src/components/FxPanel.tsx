@@ -20,6 +20,8 @@ export type FxTab = "filters" | "effects" | "transitions" | "shapes";
 const TILE_WIDTH = 160;
 /** A Light & texture tile's photo (16:9, as the tiles show the picture), in px: the effects are sized to it. */
 const LIGHT_TILE = [80, 45] as const;
+/** Glass pieces and mosaic tiles a share of the picture wide are specks on a tile: these tiles show them bigger. */
+const TILE_SIZES: Partial<Record<LayerFxKind, { size: number }>> = { glass: { size: 1.2 }, mosaic: { size: 1.8 } };
 // Short: the frame usually comes straight from the preview's player, which is cheap.
 const SETTLE_MS = 150;
 
@@ -156,7 +158,7 @@ export function FxPanel({
       [source.width, source.height] = [img.naturalWidth || 160, img.naturalHeight || 90];
       source.getContext("2d")!.drawImage(img, 0, 0, source.width, source.height);
       try {
-        const tiles = LAYER_FX.filter((l) => l.group === presetTab && isDrawn(l.kind)).map((l) => [l.kind, drawnFx(source, newLayerFx(l.kind, "tile")).toDataURL()]);
+        const tiles = LAYER_FX.filter((l) => l.group === presetTab && isDrawn(l.kind)).map((l) => [l.kind, drawnFx(source, { ...newLayerFx(l.kind, "tile"), ...TILE_SIZES[l.kind] }).toDataURL()]);
         setDrawnTiles((old) => ({ ...old, ...Object.fromEntries(tiles) }));
       } catch {
         // A picture from another site can't be read back: those tiles show it plain.

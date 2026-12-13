@@ -21,11 +21,15 @@ export const LAYER_FX = [
   { kind: "radial", label: "Radial blur", group: "blur" },
   { kind: "zoom", label: "Zoom blur", group: "blur" },
   { kind: "sketch", label: "Sketch", group: "art" },
+  { kind: "charcoal", label: "Charcoal", group: "art" },
+  { kind: "pastel", label: "Pastel", group: "art" },
   { kind: "cartoon", label: "Cartoon", group: "art" },
   { kind: "oil", label: "Oil paint", group: "art" },
   { kind: "watercolour", label: "Watercolour", group: "art" },
   { kind: "comic", label: "Comic print", group: "art" },
   { kind: "popart", label: "Pop art", group: "art" },
+  { kind: "glass", label: "Stained glass", group: "art" },
+  { kind: "mosaic", label: "Mosaic", group: "art" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -49,16 +53,21 @@ export interface LayerFx {
   y?: number;
   /** Motion blur and tilt-shift: the streaks' or the sharp band's direction, degrees clockwise from across. */
   angle?: number;
-  /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent). */
+  /** Rays and flare: the light's colour, #rrggbb (`LIGHT_COLOUR` when absent); stained glass: the lines between the
+   *  pieces (`GLASS_LINES` when absent). */
   colour?: string;
-  /** Sketch: how much of the photo's colour, 0 (grey pencil) to 1 (coloured pencil). */
+  /** Sketch and charcoal: how much of the photo's colour, 0 (grey pencil, black charcoal) to 1 (coloured). */
   tint?: number;
+  /** Mosaic: neat square tiles in rows, or uneven stones. */
+  tiles?: "square" | "stones";
   /** Switched off (the eye in the stack). */
   off?: boolean;
 }
 
 /** Light's own colour: warm sunlight. */
 export const LIGHT_COLOUR = "#fff0d2";
+/** Stained glass's lines between the pieces: dark lead. */
+export const GLASS_LINES = "#1c1c1c";
 
 /** Where the light starts: rays from the top left, a flare's light up and to the right. */
 const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
@@ -74,11 +83,15 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   radial: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
   zoom: { amount: 0.3, size: 0, x: 0.5, y: 0.5 },
   sketch: { amount: 1, size: 0.3, tint: 0 },
+  charcoal: { amount: 1, size: 0.3, tint: 0 },
+  pastel: { amount: 1, size: 0.3 },
   cartoon: { amount: 1, size: 0.3 },
   oil: { amount: 1, size: 0.3 },
   watercolour: { amount: 1, size: 0.3 },
   comic: { amount: 1, size: 0.3 },
   popart: { amount: 1, size: 0 },
+  glass: { amount: 1, size: 0.3, colour: GLASS_LINES },
+  mosaic: { amount: 1, size: 0.3, tiles: "square" },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
@@ -93,11 +106,13 @@ export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind
 /** Turns or grows the picture, or is artistic: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
 export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
+/** Has a Colour slider (`tint`). */
+export const hasTint = (kind: LayerFxKind) => kind === "sketch" || kind === "charcoal";
 /** What its Size slider is called; none: it has no Size. */
 export const sizeLabel = (kind: LayerFxKind) =>
   kind === "blur" || kind === "motion" || kind === "popart"
     ? undefined
-    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
+    : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", charcoal: "Strokes", pastel: "Strokes", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots", glass: "Pieces", mosaic: "Tiles" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -119,8 +134,9 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         size: round3(clamp(f.size, 0, 1)),
         ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
         ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
-        ...(light && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
-        ...(f.kind === "sketch" && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
+        ...((light || f.kind === "glass") && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
+        ...(hasTint(f.kind) && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
+        ...(f.kind === "mosaic" && { tiles: f.tiles === "stones" ? ("stones" as const) : ("square" as const) }),
         ...(f.off && { off: true }),
       },
     ];

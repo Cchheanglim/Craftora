@@ -4,7 +4,7 @@
  * the layer's width so a look is the same at any size. Each returns its look, solid; compose.ts mixes it in by Amount
  * and keeps the layer's own pixels.
  */
-import type { LayerFx } from "../project/layerFx";
+import { GLASS_LINES, type LayerFx } from "../project/layerFx";
 
 let gl: WebGL2RenderingContext | null = null;
 const programs = new Map<string, WebGLProgram>();
@@ -74,6 +74,46 @@ vec3 kuwahara(sampler2D t, vec2 p, vec2 dir, float a, float b) {
   }
   return sum / total;
 }
+// The way shapes run round p (the smoothed structure tensor's soft direction, xy) and how clearly (z, 0 to 1), looked at
+// over about r px.
+vec3 flow(sampler2D t, vec2 p, float r) {
+  float s = max(1.0, r * 0.25), lod = max(0.0, log2(s));
+  float E = 0.0, F = 0.0, G = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 q = p + vec2(float(i), float(j)) * r * 0.4;
+    float gx = luma(at(t, q + vec2(s, 0), lod)) - luma(at(t, q - vec2(s, 0), lod));
+    float gy = luma(at(t, q + vec2(0, s), lod)) - luma(at(t, q - vec2(0, s), lod));
+    float w = exp(-0.25 * float(i * i + j * j));
+    E += w * gx * gx; F += w * gx * gy; G += w * gy * gy;
+  }
+  float d = sqrt((E - G) * (E - G) + 4.0 * F * F);
+  float l1 = 0.5 * (E + G + d), l2 = 0.5 * (E + G - d);
+  vec2 dir = vec2(l1 - E, -F);
+  dir = dot(dir, dir) > 1e-14 ? normalize(dir) : vec2(1.0, 0.0);
+  return vec3(dir, l1 + l2 > 1e-9 ? (l1 - l2) / (l1 + l2) : 0.0);
+}
+vec2 hash2(vec2 q) { return vec2(hash(q), hash(q + vec2(19.19, 7.31))); }
+// Uneven cells about s px across (a seed in each square of a grid, moved up to \`jitter\` of a square): the middle of
+// the cell p is in (xy, px) and how far p is from that cell's edge (z, px); \`id\` names the cell (the same at any size).
+vec3 cells(vec2 p, float s, float jitter, out vec2 id) {
+  vec2 g = floor(p / s), f = p / s - g;
+  vec2 best = vec2(0), near = vec2(0);
+  float d1 = 1e9;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 c = vec2(float(i), float(j));
+    vec2 r = c + 0.5 + jitter * (hash2(g + c) - 0.5) - f;
+    if (dot(r, r) < d1) { d1 = dot(r, r); best = r; near = c; }
+  }
+  float edge = 1e9;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 c = near + vec2(float(i), float(j));
+    vec2 r = c + 0.5 + jitter * (hash2(g + c) - 0.5) - f;
+    vec2 d = r - best;
+    if (dot(d, d) > 1e-6) edge = min(edge, dot(0.5 * (best + r), normalize(d)));
+  }
+  id = g + near;
+  return vec3(p + best * s, edge * s);
+}
 `;
 
 /**
@@ -85,20 +125,9 @@ const OIL = `uniform float u_r;
 void main() {
   vec2 p = here();
   float r = u_r;
-  float s = max(1.0, r * 0.25), lod = max(0.0, log2(s));
-  float E = 0.0, F = 0.0, G = 0.0;
-  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
-    vec2 q = p + vec2(float(i), float(j)) * r * 0.4;
-    float gx = luma(at(u_img, q + vec2(s, 0), lod)) - luma(at(u_img, q - vec2(s, 0), lod));
-    float gy = luma(at(u_img, q + vec2(0, s), lod)) - luma(at(u_img, q - vec2(0, s), lod));
-    float w = exp(-0.25 * float(i * i + j * j));
-    E += w * gx * gx; F += w * gx * gy; G += w * gy * gy;
-  }
-  float d = sqrt((E - G) * (E - G) + 4.0 * F * F);
-  float l1 = 0.5 * (E + G + d), l2 = 0.5 * (E + G - d);
-  vec2 t = vec2(l1 - E, -F);
-  t = dot(t, t) > 1e-14 ? normalize(t) : vec2(1.0, 0.0);
-  float an = l1 + l2 > 1e-9 ? (l1 - l2) / (l1 + l2) : 0.0;
+  vec3 f = flow(u_img, p, r);
+  vec2 t = f.xy;
+  float an = f.z;
   vec3 c = kuwahara(u_img, p, t, r * (1.0 + an), r / (1.0 + an));
   // Bristles: noise in cells a quarter of the brush wide, averaged along the stroke; its slope across lights it.
   vec2 n = vec2(-t.y, t.x);
@@ -232,6 +261,156 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
+/**
+ * Charcoal: soft diagonal strokes building up the dark parts, darker lines along the shapes' edges (two blurs of it
+ * differ), caught on the paper's rough tooth; black, or in the photo's colours by Colour.
+ */
+const CHARCOAL = `uniform sampler2D u_near;
+uniform sampler2D u_far;
+uniform float u_r;
+uniform float u_tint;
+void main() {
+  vec2 p = here();
+  vec3 c = at(u_img, p, 0.0);
+  float l = at(u_near, p, 0.0).r;
+  // Strokes: noise stretched along the stroke, two passes at slightly different slants.
+  mat2 a = mat2(0.7071, -0.7071, 0.7071, 0.7071), b = mat2(0.8660, -0.5, 0.5, 0.8660);
+  vec2 q1 = a * p, q2 = b * p;
+  float stroke = 0.6 * noise(vec2(q1.x / (u_r * 0.09), q1.y / (u_r * 1.2))) + 0.4 * noise(vec2(q2.x / (u_r * 0.05), q2.y / (u_r * 0.7)) + 31.7);
+  float dark = smoothstep(0.12, 0.92, 1.0 - l);
+  float edge = smoothstep(0.006, 0.07, at(u_far, p, 0.0).r - l);
+  float press = clamp(dark * (0.75 + 0.6 * (stroke - 0.5)) + 0.6 * edge, 0.0, 1.0);
+  // The paper's tooth: charcoal sits on the bumps first and fills the dips only where pressed hard.
+  float fine = min(600.0, u_size.x / 1.2);
+  float tooth = 0.65 * noise(p / u_size.x * fine) + 0.35 * noise(p / u_size.x * fine * 0.3 + 7.1);
+  float ink = clamp(0.45 * press + 0.65 * smoothstep(tooth - 0.3, tooth + 0.1, press) * press, 0.0, 1.0);
+  vec3 paper = vec3(0.95, 0.94, 0.91);
+  vec3 grey = mix(paper, vec3(0.08, 0.08, 0.09), ink);
+  vec3 deep = clamp(mix(vec3(luma(c)), c, 1.3), 0.0, 1.0) * 0.42;
+  vec3 coloured = mix(mix(paper, c, 0.18), deep, ink);
+  o = vec4(mix(grey, coloured, u_tint), 1.0);
+}`;
+
+/**
+ * The way shapes run round each pixel, for strokes to follow: (cos 2a, sin 2a) x how clearly, as 0-1 (a doubled angle,
+ * so a blur of it averages directions that point opposite ways).
+ */
+const FLOWMAP = `uniform float u_r;
+void main() {
+  vec3 f = flow(u_img, here(), u_r);
+  o = vec4(0.5 + 0.5 * f.z * vec2(f.x * f.x - f.y * f.y, 2.0 * f.x * f.y), 0.5, 1.0);
+}`;
+
+/**
+ * Soft chalk pastel: a light first layer rubbed into the paper, then two layers of short strokes, each one shade of the
+ * photo where it starts, laid along the shapes (diagonal where nothing's clear), the chalk dragging in lines and
+ * skipping over the paper's tooth.
+ */
+const PASTEL = `uniform sampler2D u_soft;
+uniform sampler2D u_flow;
+uniform float u_r;
+vec2 strokeDir(vec2 c, float h) {
+  vec2 v = at(u_flow, c, 0.0).xy * 2.0 - 1.0 + vec2(0.0, -0.12);
+  float a = 0.5 * atan(v.y, v.x) + (h - 0.5) * 0.5;
+  return vec2(cos(a), sin(a));
+}
+void main() {
+  vec2 p = here();
+  float g = u_r / 1.6;
+  float fine = min(700.0, u_size.x / 1.5);
+  float tooth = 0.6 * noise(p / u_size.x * fine) + 0.4 * noise(p / u_size.x * fine * 0.35 + 3.3);
+  vec3 paper = vec3(0.96, 0.94, 0.9);
+  vec3 c = mix(paper, mix(at(u_soft, p, 0.0), paper, 0.15), 0.55 + 0.4 * tooth);
+  for (int layer = 0; layer < 2; layer++) {
+    vec2 shift = float(layer) * vec2(0.5, 0.37) * g;
+    vec2 base = floor((p - shift) / g);
+    float top = -1.0, press = 0.0;
+    vec3 col = vec3(0.0);
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+      vec2 cell = base + vec2(float(i), float(j));
+      vec2 id = cell + float(layer) * 131.0;
+      vec2 mid = shift + (cell + 0.5 + 0.8 * (hash2(id) - 0.5)) * g;
+      vec2 t = strokeDir(mid, hash(id + 3.1));
+      vec2 d = p - mid;
+      float u = dot(d, t), v = dot(d, vec2(-t.y, t.x));
+      float len = g * (0.75 + 0.4 * hash(id + 5.3)), wid = g * (0.17 + 0.08 * hash(id + 7.7));
+      // Squarish ends, rounded sides.
+      float k = sqrt(pow(abs(u) / len, 4.0) + (v / wid) * (v / wid));
+      float order = hash(id + 9.9);
+      if (k < 1.0 && order > top) {
+        top = order;
+        float streak = noise(vec2(u / (g * 0.9), v / (g * 0.035)) + id * 0.37);
+        press = (1.0 - smoothstep(0.5, 1.0, k)) * (0.62 + 0.8 * (streak - 0.5));
+        col = mix(at(u_soft, mid, 0.0), vec3(1.0), 0.05) * (0.93 + 0.14 * hash(id + 11.3));
+      }
+    }
+    if (top >= 0.0) c = mix(c, col, smoothstep(tooth - 0.12, tooth + 0.1, press));
+  }
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`
+
+/**
+ * Stained glass: uneven pieces, each in its part of the photo's colour made richer, the light through it brighter in the
+ * middle with a slow ripple in the glass; rounded lead in the line colour between them, lighter along its top.
+ */
+const GLASS = `uniform sampler2D u_soft;
+uniform float u_s;
+uniform float u_lr;
+uniform float u_lg;
+uniform float u_lb;
+void main() {
+  vec2 p = here();
+  vec2 id;
+  vec3 v = cells(p, u_s, 0.85, id);
+  float edge = v.z;
+  vec3 c = at(u_soft, v.xy, 0.0);
+  c = clamp(mix(vec3(luma(c)), c, 1.5), 0.0, 1.0);
+  float inner = clamp(edge / (u_s * 0.45), 0.0, 1.0);
+  vec2 q = p / u_s;
+  float ripple = 0.6 * noise(q * 2.5 + hash(id) * 40.0) + 0.4 * noise(q * 8.0);
+  c *= 0.74 + 0.36 * sqrt(inner) + 0.16 * (ripple - 0.5);
+  float half_ = max(1.0, u_s * 0.055);
+  // Glass meeting the lead sits in its shadow.
+  c *= 0.78 + 0.22 * smoothstep(half_, half_ * 2.6, edge);
+  float top = clamp(1.0 - edge / half_, 0.0, 1.0);
+  vec3 line = mix(vec3(u_lr, u_lg, u_lb), vec3(1.0), 0.3 * top * top) * (0.82 + 0.18 * top);
+  o = vec4(clamp(mix(line, c, smoothstep(half_ - 0.75, half_ + 0.75, edge)), 0.0, 1.0), 1.0);
+}`;
+
+/**
+ * Mosaic: square tiles in rows or uneven stones, each the colour of its part of the photo and a little different,
+ * their edges rounded (lit from the top left), set in grout.
+ */
+const MOSAIC = `uniform sampler2D u_soft;
+uniform float u_s;
+uniform float u_stones;
+void main() {
+  vec2 p = here();
+  vec2 mid, out_, id;
+  float edge, gap;
+  if (u_stones > 0.5) {
+    vec3 v = cells(p, u_s, 0.75, id);
+    mid = v.xy;
+    // Stones aren't cut straight.
+    edge = v.z + (noise(p / u_s * 3.0) - 0.5) * u_s * 0.14;
+    out_ = normalize(p - mid + 1e-4);
+    gap = u_s * 0.1;
+  } else {
+    id = floor(p / u_s);
+    mid = (id + 0.5) * u_s;
+    vec2 d = p - mid;
+    edge = u_s * 0.5 - max(abs(d.x), abs(d.y));
+    out_ = abs(d.x) > abs(d.y) ? vec2(sign(d.x), 0.0) : vec2(0.0, sign(d.y));
+    gap = u_s * 0.08;
+  }
+  vec3 c = at(u_soft, mid, 0.0) * (0.92 + 0.16 * hash(id));
+  float g = max(0.5, gap * 0.5);
+  float bevel = 1.0 - smoothstep(g, g + u_s * 0.16, edge);
+  c *= 1.0 + 0.3 * bevel * dot(out_, vec2(-0.7071, -0.7071));
+  vec3 grout = vec3(0.79, 0.77, 0.73) * (0.93 + 0.1 * noise(p / u_s * 6.0));
+  o = vec4(clamp(mix(grout, c, smoothstep(g - 0.75, g + 0.75, edge)), 0.0, 1.0), 1.0);
+}`;
+
 function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
   const kept = programs.get(fragment);
   if (kept) return kept;
@@ -347,6 +526,30 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
     const sigma = (0.0006 + 0.0025 * size) * w;
     const grey = filtered(smooth, "grayscale(1)");
     return run(CARTOON, smooth, {}, { u_near: filtered(grey, `blur(${sigma.toFixed(2)}px)`), u_far: filtered(grey, `blur(${(1.6 * sigma).toFixed(2)}px)`) });
+  }
+  if (f.kind === "charcoal") {
+    const sigma = Math.max(1, (0.0008 + 0.003 * size) * w);
+    const grey = filtered(input, "grayscale(1)");
+    const near = filtered(grey, `blur(${sigma.toFixed(2)}px)`);
+    return run(CHARCOAL, input, { u_r: (0.006 + 0.02 * size) * w, u_tint: f.tint ?? 0 }, { u_near: near, u_far: filtered(grey, `blur(${(1.8 * sigma).toFixed(2)}px)`) });
+  }
+  if (f.kind === "pastel") {
+    const r = (0.008 + 0.035 * size) * w;
+    // The shapes' directions only need to be known roughly: worked out on a copy 1024 px wide, so they're the same for
+    // any size.
+    const small = canvas(1024, Math.max(8, Math.round((1024 * picture.height) / w)));
+    small.getContext("2d")!.drawImage(input, 0, 0, small.width, small.height);
+    const k = small.width / w;
+    const flowMap = filtered(run(FLOWMAP, small, { u_r: 0.5 * r * k }), `blur(${(0.5 * r * k).toFixed(2)}px)`);
+    return run(PASTEL, input, { u_r: r }, { u_soft: filtered(input, `blur(${(0.12 * r).toFixed(2)}px)`), u_flow: flowMap });
+  }
+  // Stained glass and mosaic take each piece's colour from a copy blurred to about its size.
+  if (f.kind === "glass" || f.kind === "mosaic") {
+    const s = Math.max(3, (f.kind === "glass" ? 0.012 + 0.06 * size : 0.006 + 0.03 * size) * w);
+    const soft = filtered(input, `blur(${(0.3 * s).toFixed(2)}px)`);
+    if (f.kind === "mosaic") return run(MOSAIC, input, { u_s: s, u_stones: f.tiles === "stones" ? 1 : 0 }, { u_soft: soft });
+    const [lr, lg, lb] = [1, 3, 5].map((k) => parseInt((f.colour ?? GLASS_LINES).slice(k, k + 2), 16) / 255);
+    return run(GLASS, input, { u_s: s, u_lr: lr, u_lg: lg, u_lb: lb }, { u_soft: soft });
   }
   // Comic print and pop art read a blurred copy (a cell's average colour; smooth tones), blurred by a share of the
   // width so every size reads the same.
