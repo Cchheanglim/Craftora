@@ -91,7 +91,7 @@ test("radial and zoom blur are drawn between the SVG filter's runs, which leave 
 
 test("the artistic effects are drawn, have no dot, and Sketch keeps its Colour", () => {
   const light = () => "data:image/webp;base64,AAAA";
-  for (const kind of ["sketch", "cartoon", "oil", "watercolour", "comic", "popart"] as const) {
+  for (const kind of ["sketch", "charcoal", "pastel", "cartoon", "oil", "watercolour", "comic", "popart", "glass", "mosaic"] as const) {
     expect(isArt(kind)).toBe(true);
     expect(isDrawn(kind)).toBe(true);
     expect(hasPoint(kind)).toBe(false);
@@ -105,4 +105,22 @@ test("the artistic effects are drawn, have no dot, and Sketch keeps its Colour",
     { id: "s", kind: "sketch", amount: 1, size: 0.3, tint: 1 },
     { id: "c", kind: "cartoon", amount: 1, size: 0.3 },
   ]);
+});
+
+test("charcoal keeps its Colour, stained glass its line colour, mosaic its tiles", () => {
+  expect(newLayerFx("mosaic", "m").tiles).toBe("square");
+  expect(cleanFx([
+    { id: "c", kind: "charcoal", amount: 1, size: 0.3, tint: -1 },
+    { id: "g", kind: "glass", amount: 1, size: 0.3, colour: "#B8913A" },
+    { id: "b", kind: "glass", amount: 1, size: 0.3, colour: "gold" },
+    { id: "m", kind: "mosaic", amount: 1, size: 0.3, tiles: "stones", colour: "#ffffff" },
+    { id: "n", kind: "mosaic", amount: 1, size: 0.3, tiles: "hexagons" },
+  ])).toEqual([
+    { id: "c", kind: "charcoal", amount: 1, size: 0.3, tint: 0 },
+    { id: "g", kind: "glass", amount: 1, size: 0.3, colour: "#b8913a" },
+    { id: "b", kind: "glass", amount: 1, size: 0.3 },
+    { id: "m", kind: "mosaic", amount: 1, size: 0.3, tiles: "stones" },
+    { id: "n", kind: "mosaic", amount: 1, size: 0.3, tiles: "square" },
+  ]);
+  expect([sizeLabel("charcoal"), sizeLabel("pastel"), sizeLabel("glass"), sizeLabel("mosaic")]).toEqual(["Strokes", "Strokes", "Pieces", "Tiles"]);
 });

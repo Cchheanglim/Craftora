@@ -156,7 +156,7 @@ export function FxPanel({
       [source.width, source.height] = [img.naturalWidth || 160, img.naturalHeight || 90];
       source.getContext("2d")!.drawImage(img, 0, 0, source.width, source.height);
       try {
-        const tiles = LAYER_FX.filter((l) => l.group === presetTab && isDrawn(l.kind)).map((l) => [l.kind, drawnFx(source, newLayerFx(l.kind, "tile")).toDataURL()]);
+        const tiles = LAYER_FX.filter((l) => l.group === presetTab && isDrawn(l.kind)).map((l) => [l.kind, drawnFx(source, { ...newLayerFx(l.kind, "tile"), ...TILE_SIZES[l.kind] }).toDataURL()]);
         setDrawnTiles((old) => ({ ...old, ...Object.fromEntries(tiles) }));
       } catch {
         // A picture from another site can't be read back: those tiles show it plain.
