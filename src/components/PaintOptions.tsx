@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import {
   BRUSH_MAX,
   BRUSH_MIN,
+  MIXES,
   RETOUCH_MODES,
   SYMMETRY_KINDS,
   copies,
@@ -12,6 +13,7 @@ import {
   type RetouchMode,
   type RetouchSettings,
   type SymmetrySettings,
+  type TipSettings,
   type BucketSettings,
   type GradientSettings,
   type PaintSettings,
@@ -24,6 +26,7 @@ import "./PaintOptions.css";
 
 const MODE_OPTIONS = RETOUCH_MODES.map(([value, label]) => ({ value, label }));
 const SYMMETRY_OPTIONS = SYMMETRY_KINDS.map(([value, label]) => ({ value, label }));
+const MIX_OPTIONS = [{ value: "off", label: "Off" }, ...MIXES.map(({ id, label }) => ({ value: id, label })), { value: "custom", label: "Custom" }];
 
 const LOG_SPAN = Math.log(BRUSH_MAX / BRUSH_MIN);
 
@@ -88,6 +91,11 @@ export function PaintOptions(props: {
     const curPos = sizeToPos(tip.size);
     const patch = (next: Partial<BrushSettings & CloneSettings & RetouchSettings>) => onChange({ ...settings, [tool]: { ...tip, ...next } });
     const toggle = (label: string, on: boolean, flip: () => void) => <PaintToggle label={label} on={on} onFlip={flip} />;
+    // The Mixer brush (the Brush tool only): no Opacity (Flow is its strength) and no tidying, as it lays paint dab by dab.
+    const mixer = tool === "brush" && settings.brush.tip.mixer;
+    const mixPatch = (next: Partial<TipSettings>) => onChange({ ...settings, brush: { ...settings.brush, tip: { ...settings.brush.tip, ...next } } });
+    const { pickup, load, mix } = settings.brush.tip;
+    const mixed = MIXES.find((m) => m.pickup === pickup && m.load === load && m.mix === mix)?.id ?? "custom";
 
     return (
       <>
@@ -140,7 +148,7 @@ export function PaintOptions(props: {
         {/* The healing tools always heal fully; Blur, Sharpen and Smudge go by Strength. */}
         {(tool === "brush" || tool === "eraser" || tool === "clone") && (
           <>
-        <PaintSlider
+        {!mixer && <PaintSlider
           id={`paint-opts-${tool}-opacity`}
           label="Opacity"
           min={0}
@@ -148,7 +156,7 @@ export function PaintOptions(props: {
           value={Math.round(tip.opacity * 100)}
           display={pct(tip.opacity)}
           onChange={(v) => patch({ opacity: v / 100 })}
-        />
+        />}
         <PaintSlider
           id={`paint-opts-${tool}-flow`}
           label="Flow"
@@ -158,6 +166,24 @@ export function PaintOptions(props: {
           display={pct(tip.flow)}
           onChange={(v) => patch({ flow: v / 100 })}
         />
+          </>
+        )}
+        {tool === "brush" && (
+          <>
+            {/* Wet, Load and Mix themselves are in the brush picker's settings (the bar ran past the window). */}
+            <div className="paint-opts__slider">
+              <span className="paint-opts__label">Mixer</span>
+              <Select<string>
+                value={mixer ? mixed : "off"}
+                options={MIX_OPTIONS}
+                title="Mixer"
+                onChange={(id) => {
+                  const m = MIXES.find((x) => x.id === id);
+                  mixPatch(m ? { mixer: true, pickup: m.pickup, load: m.load, mix: m.mix } : { mixer: id !== "off" });
+                }}
+              />
+            </div>
+            {mixer && toggle("Sample all layers", settings.brush.tip.mixAll, () => mixPatch({ mixAll: !settings.brush.tip.mixAll }))}
           </>
         )}
         {(tool === "brush" || tool === "eraser") && (
@@ -182,7 +208,7 @@ export function PaintOptions(props: {
                 onChange={(count) => onChange({ ...settings, symmetry: { ...settings.symmetry, count } })}
               />
             )}
-            <PaintToggle label="Hold to tidy shapes" on={settings.tidy} onFlip={() => onChange({ ...settings, tidy: !settings.tidy })} />
+            {!mixer && <PaintToggle label="Hold to tidy shapes" on={settings.tidy} onFlip={() => onChange({ ...settings, tidy: !settings.tidy })} />}
           </>
         )}
       </>

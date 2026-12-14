@@ -1,4 +1,4 @@
-import { GLASS_LINES, LAYER_FX, LIGHT_COLOUR, hasAngle, hasPoint, hasTint, isLight, isSpin, sizeLabel, type LayerFx } from "../project/layerFx";
+import { GLASS_LINES, LAYER_FX, LIGHT_COLOUR, NEON_COLOUR, PIXEL_PALETTES, hasAngle, hasPoint, hasTint, isLight, isSpin, sizeLabel, type LayerFx } from "../project/layerFx";
 import { Icon } from "./Icon";
 import { ColorField, Slider } from "./Inspector";
 import "./LayerFxStack.css";
@@ -69,6 +69,16 @@ export function LayerFxStack({
   );
 }
 
+/** Neon tubes' colours, hot pink first. */
+const NEON_SWATCHES = [
+  { label: "Pink", value: NEON_COLOUR },
+  { label: "Cyan", value: "#3df2ff" },
+  { label: "Green", value: "#5bff6a" },
+  { label: "Yellow", value: "#fff23d" },
+  { label: "Orange", value: "#ff8a2b" },
+  { label: "Purple", value: "#a05bff" },
+];
+
 /** Stained glass's lines: lead first, then the metals and paints windows use. */
 const GLASS_SWATCHES = [
   { label: "Lead", value: GLASS_LINES },
@@ -89,8 +99,8 @@ const LIGHT_SWATCHES = [
   { label: "Green", value: "#a8ffb0" },
 ];
 
-/** One layer effect's settings: Amount and Size, a light's colour, Sketch's and Charcoal's Colour, Stained glass's line
- *  colour, Mosaic's tiles (the stack's open row, and the Filter menu's window). */
+/** One layer effect's settings: Amount and Size, a light's colour, how much of the photo's colour, Stained glass's line
+ *  colour, Mosaic's tiles, Pixel art's colours, Neon's colour (the stack's open row, and the Filter menu's window). */
 export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChange: (patch: Partial<LayerFx>, live?: boolean) => void; onCheckpoint: () => void }) {
   return (
     <>
@@ -120,6 +130,25 @@ export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChan
             ))}
           </div>
         </fieldset>
+      )}
+      {fx.kind === "pixel" && (
+        <fieldset className="insp__field">
+          <legend>Colour set</legend>
+          <div className="segmented" role="group" aria-label="Colour set">
+            {PIXEL_PALETTES.map((set) => (
+              <button key={set.id} type="button" aria-pressed={(fx.palette ?? "photo") === set.id} onClick={() => onChange({ palette: set.id })}>
+                {set.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {fx.kind === "pixel" && (fx.palette ?? "photo") === "photo" && (
+        <Slider id={`fx-${fx.id}-colours`} label="Colours" min={2} max={32} step={1} value={fx.colours ?? 16} format={(v) => String(Math.round(v))} onCheckpoint={onCheckpoint} onChange={(colours) => onChange({ colours }, true)} />
+      )}
+      {/* Picking a colour while Colour is at 100% (the photo's own) takes it down to 0%, so the pick shows. */}
+      {fx.kind === "neon" && (
+        <ColorField label="Neon colour" swatches={NEON_SWATCHES} color={fx.colour ?? NEON_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour, ...((fx.tint ?? 1) === 1 && { tint: 0 }) }, live)} />
       )}
       {fx.kind === "glass" && <ColorField label="Line colour" swatches={GLASS_SWATCHES} color={fx.colour ?? GLASS_LINES} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
       {isLight(fx.kind) && <ColorField label="Light colour" swatches={LIGHT_SWATCHES} color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}

@@ -68,7 +68,30 @@ export interface TipSettings {
   /** A pen's pressure changes the size, the opacity (a mouse always paints at full). */
   pressureSize: boolean;
   pressureOpacity: boolean;
+  /** Brush only: a mixer brush (Photoshop's), picking up the colours under it and mixing them into its own. */
+  mixer: boolean;
+  /** Mixer's Wet (0..1): how much of the picture it picks up and carries along (0: none, only its own colour). */
+  pickup: number;
+  /** Mixer's Load (0..1): how much of its own colour it holds; less runs dry sooner. */
+  load: number;
+  /** Mixer's Mix (0..1): how much of what it picked up goes into the colour it lays. */
+  mix: number;
+  /** Mixer: picks up from every layer shown, not just the one painted on. */
+  mixAll: boolean;
+  /** A texture inside the stroke (lib/brushTextures.ts `TEXTURES` id; "" for none), fixed to the layer like the grain. */
+  texture: string;
+  /** Its size (1: a 256 px square) and how much its dips stay bare (0..1). */
+  textureScale: number;
+  textureDepth: number;
 }
+
+/** The Mixer's ready-made settings (Photoshop's names). */
+export const MIXES: readonly { id: string; label: string; pickup: number; load: number; mix: number }[] = [
+  { id: "dry", label: "Dry", pickup: 0, load: 0.5, mix: 0 },
+  { id: "moist", label: "Moist", pickup: 0.15, load: 0.3, mix: 0.35 },
+  { id: "wet", label: "Wet", pickup: 0.5, load: 0.5, mix: 0.5 },
+  { id: "verywet", label: "Very wet", pickup: 0.9, load: 0.5, mix: 0.8 },
+];
 
 /** A plain round tip, as every brush was before the Brush picker. */
 export const ROUND: TipSettings = {
@@ -88,6 +111,14 @@ export const ROUND: TipSettings = {
   darken: false,
   pressureSize: true,
   pressureOpacity: false,
+  mixer: false,
+  pickup: 0.5,
+  load: 0.5,
+  mix: 0.5,
+  mixAll: false,
+  texture: "",
+  textureScale: 1,
+  textureDepth: 0.6,
 };
 
 

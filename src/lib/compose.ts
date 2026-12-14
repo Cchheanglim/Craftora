@@ -190,7 +190,9 @@ export function drawnFx(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement
     const [mix, mctx] = sheet(w, h);
     mctx.drawImage(input, 0, 0);
     mctx.globalAlpha = f.amount;
-    mctx.drawImage(artPicture(input, f), 0, 0);
+    const art = artPicture(input, f);
+    mctx.drawImage(art, 0, 0);
+    [art.width, art.height] = [0, 0];
     look = mix;
   } else look = spinZoom(input, f);
   const [out, octx] = sheet(w, h);
@@ -201,6 +203,7 @@ export function drawnFx(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement
     octx.filter = "none";
   } finally {
     defs.remove();
+    [look.width, look.height] = [0, 0];
   }
   keepWhere(octx, input);
   return out;

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { BRUSHES, BRUSH_GROUPS, drawSample, keepMyBrushes, myBrushes, type BrushPreset, type Sampled } from "../lib/brushes";
+import { TEXTURES, textureSwatch, type TextureId } from "../lib/brushTextures";
 import type { TipBrush, TipSettings } from "../lib/paint";
 import { Icon } from "./Icon";
 import { PaintSlider, PaintToggle } from "./PaintOptions";
@@ -59,6 +60,15 @@ function Sample({ brush, width, height }: { brush: Sampled; width: number; heigh
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+/** Texture buttons' pictures (by texture, size and colour), made once. */
+const swatches = new Map<string, string>();
+function swatchOf(id: TextureId, size: number, ink: string) {
+  const key = `${id} ${size} ${ink}`;
+  let url = swatches.get(key);
+  if (!url) swatches.set(key, (url = textureSwatch(id, size, ink).toDataURL()));
+  return url;
+}
+
 /**
  * The Brush and Eraser's brush (Image editor options bar, before Size): a button showing the brush picked and its
  * stroke; it opens the ready-made brushes in groups, the brush's own settings and Save as my brush.
@@ -74,6 +84,8 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
   const all = [...BRUSHES, ...mine];
   const picked = all.find((b) => b.id === brush.preset);
   const tip = brush.tip;
+  const mixer = tool === "brush" && tip.mixer;
+  const ink = inkColour();
   const setTip = (next: Partial<TipSettings>) => onChange({ ...brush, tip: { ...tip, ...next } });
   const pick = (b: BrushPreset) => onChange({ size: b.size, hardness: b.hardness, opacity: b.opacity, flow: b.flow, preset: b.id, tip: b.tip });
 
@@ -169,28 +181,54 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
               <h3>This brush</h3>
               <Sample brush={brush} width={236} height={40} />
               <p className="brush-pick__hint">Changes here apply straight away. Save as my brush keeps them under My brushes.</p>
-              {slider("spacing", "Gap", 1, 200, 100, pct)}
+              {/* The Mixer lays its tip a tenth of a width apart, where it is: no gap, scatter, spray or size changes. */}
+              {!mixer && slider("spacing", "Gap", 1, 200, 100, pct)}
               {slider("angle", "Angle", 0, 360, 1, (v) => `${Math.round(v)}°`)}
               {slider("roundness", "Round", 10, 100, 100, pct)}
-              {slider("scatter", "Scatter", 0, 200, 100, pct)}
-              {slider("count", "Dabs", 1, 60, 1, (v) => String(Math.round(v)))}
-              {slider("dot", "Spray dot", 0, 20, 100, (v) => (v ? pct(v) : "Off"))}
-              {slider("sizeJitter", "Size mix", 0, 100, 100, pct)}
-              {slider("angleJitter", "Angle mix", 0, 100, 100, pct)}
+              {!mixer && slider("scatter", "Scatter", 0, 200, 100, pct)}
+              {!mixer && slider("count", "Dabs", 1, 60, 1, (v) => String(Math.round(v)))}
+              {!mixer && slider("dot", "Spray dot", 0, 20, 100, (v) => (v ? pct(v) : "Off"))}
+              {!mixer && slider("sizeJitter", "Size mix", 0, 100, 100, pct)}
+              {!mixer && slider("angleJitter", "Angle mix", 0, 100, 100, pct)}
               {slider("grain", "Grain", 0, 100, 100, pct)}
-              {slider("wet", "Wet edges", 0, 100, 100, pct)}
+              {!mixer && slider("wet", "Wet edges", 0, 100, 100, pct)}
               {slider("bristles", "Bristles", 0, 100, 100, pct)}
+              <div className="brush-pick__texture">
+                <span className="paint-opts__label">Texture</span>
+                <span className="brush-pick__texture-name">{TEXTURES.find((t) => t.id === tip.texture)?.label ?? "None"}</span>
+              </div>
+              <div className="brush-pick__textures" role="radiogroup" aria-label="Texture">
+                <button type="button" role="radio" aria-checked={!tip.texture} aria-label="No texture" className="brush-pick__swatch is-none" onClick={() => setTip({ texture: "" })} />
+                {TEXTURES.map((t) => (
+                  <button key={t.id} type="button" role="radio" aria-checked={tip.texture === t.id} aria-label={t.label} className="brush-pick__swatch" onClick={() => setTip({ texture: t.id })}>
+                    <img src={swatchOf(t.id, 48, ink)} alt="" draggable={false} />
+                  </button>
+                ))}
+              </div>
+              {tip.texture && slider("textureScale", "Scale", 25, 400, 100, pct)}
+              {tip.texture && slider("textureDepth", "Depth", 0, 100, 100, pct)}
+              {tool === "brush" && tip.mixer && (
+                <>
+                  {slider("pickup", "Wet", 0, 100, 100, pct)}
+                  {slider("load", "Load", 0, 100, 100, pct)}
+                  {slider("mix", "Mix", 0, 100, 100, pct)}
+                </>
+              )}
               <div className="brush-pick__toggles">
                 <PaintToggle label="Crisp pixels" on={tip.crisp} onFlip={() => setTip({ crisp: !tip.crisp })} />
                 <PaintToggle label="Builds up while held" on={tip.buildUp} onFlip={() => setTip({ buildUp: !tip.buildUp })} />
-                {tool === "brush" && <PaintToggle label="Darken only" on={tip.darken} onFlip={() => setTip({ darken: !tip.darken })} />}
-                <PaintToggle label="Pen pressure: size" on={tip.pressureSize} onFlip={() => setTip({ pressureSize: !tip.pressureSize })} />
+                {tool === "brush" && !mixer && <PaintToggle label="Darken only" on={tip.darken} onFlip={() => setTip({ darken: !tip.darken })} />}
+                {tool === "brush" && <PaintToggle label="Mixer" on={tip.mixer} onFlip={() => setTip({ mixer: !tip.mixer })} />}
+                {!mixer && <PaintToggle label="Pen pressure: size" on={tip.pressureSize} onFlip={() => setTip({ pressureSize: !tip.pressureSize })} />}
                 <PaintToggle label="Pen pressure: opacity" on={tip.pressureOpacity} onFlip={() => setTip({ pressureOpacity: !tip.pressureOpacity })} />
               </div>
               <p className="brush-pick__hint">
                 Gap: space between dabs. Round: 100% is round, less is flatter. Scatter and Dabs throw paint off the line; Spray dot sprays small dots
-                instead. Size mix and Angle mix vary each dab. Grain: paper texture. Wet edges: darker where paint pools. Darken only: like a highlighter,
-                never covers what's under it. Pen pressure needs a drawing pen; a mouse always paints at full.
+                instead. Size mix and Angle mix vary each dab. Grain: paper texture. Texture: a surface the stroke shows, Scale its size, Depth how
+                much its dips stay bare. Wet edges: darker where paint pools. Darken only: like a highlighter,
+                never covers what's under it. Mixer: picks up the colours under the brush and mixes them with yours. Wet: how much it picks up and
+                smears. Load: how much of your colour it holds (less runs dry sooner). Mix: how much of what it picks up goes into your colour. Pen
+                pressure needs a drawing pen; a mouse always paints at full.
               </p>
               {naming === null ? (
                 <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => setNaming(`My ${picked?.name.toLowerCase() ?? "brush"}`)}>

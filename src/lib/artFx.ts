@@ -8,6 +8,8 @@ import { GLASS_LINES, NEON_COLOUR, type LayerFx, type PixelPalette } from "../pr
 
 let gl: WebGL2RenderingContext | null = null;
 const programs = new Map<string, WebGLProgram>();
+/** The canvases made while `artPicture` draws a look (emptied when it's done). */
+let scratch: HTMLCanvasElement[] | undefined;
 
 function context(): WebGL2RenderingContext {
   if (gl && !gl.isContextLost()) return gl;
@@ -496,7 +498,7 @@ uniform float u_tint;
 void main() {
   vec2 p = here();
   vec3 c = at(u_soft, p, 0.0);
-  float dark = smoothstep(0.1, 0.9, 1.0 - luma(c));
+  float dark = smoothstep(0.2, 0.95, 1.0 - luma(c));
   vec2 q = p / u_s;
   float v = q.y + 1.6 * noise(q * vec2(0.07, 0.12));
   float half_ = 0.5 * dark + 0.12 * (noise(q * vec2(1.5, 4.0)) - 0.5) * (1.0 - dark);
@@ -505,7 +507,9 @@ void main() {
   vec2 r = p / u_size.x;
   ink *= 1.0 - 0.6 * smoothstep(0.72, 0.8, noise(r * 260.0));
   vec3 paper = vec3(0.95, 0.92, 0.84);
-  vec3 flat_ = clamp(floor(c * 3.0 + 0.5) / 3.0 * 1.1, 0.0, 1.0);
+  // Each part's own colour, in a few steps of brightness.
+  float l = luma(c);
+  vec3 flat_ = clamp(c * ((floor(l * 4.0) + 0.6) / 4.0) / max(l, 0.02), 0.0, 1.0);
   vec3 under = mix(paper, paper * mix(vec3(1.0), flat_, 0.85), u_tint);
   o = vec4(mix(under, vec3(0.08, 0.07, 0.07), clamp(ink, 0.0, 1.0)), 1.0);
 }`;
@@ -634,9 +638,11 @@ uniform float u_s;
 vec2 arm(vec2 f, vec2 dir) {
   vec2 d = f - 0.5;
   float along = dot(d, dir), across = dot(d, vec2(-dir.y, dir.x));
-  float w = 0.16, aa = 1.0 / u_s;
+  float w = 0.23, aa = 1.0 / u_s;
   float cover = (1.0 - smoothstep(w - aa, w + aa, abs(across))) * (1.0 - smoothstep(0.6 - aa, 0.6 + aa, abs(along)));
+  // Round, twisted, and darker at its ends, where it goes down into the holes.
   float shade = 0.72 + 0.32 * (1.0 - pow(abs(across) / w, 2.0)) + 0.07 * sin((2.0 * along + across) / w * 3.0);
+  shade *= 1.0 - 0.3 * smoothstep(0.4, 0.6, abs(along));
   return vec2(cover, shade);
 }
 void main() {
@@ -678,6 +684,7 @@ function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
 function canvas(width: number, height: number) {
   const c = document.createElement("canvas");
   [c.width, c.height] = [width, height];
+  scratch?.push(c);
   return c;
 }
 
@@ -736,6 +743,20 @@ function filtered(img: HTMLCanvasElement, filter: string): HTMLCanvasElement {
 
 /** An artistic effect's look for `picture` (layerFx.ts `isArt`), solid, `picture`'s size. */
 export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+  // A look makes 5-8 full-size scratch canvases (160 MB each at 8000x5000): emptied here rather than whenever the
+  // browser cleans up, and the WebGL drawing (up to 2048 px square) shrunk back.
+  scratch = [];
+  let out: HTMLCanvasElement | undefined;
+  try {
+    return (out = drawLook(picture, f));
+  } finally {
+    for (const c of scratch) if (c !== out) [c.width, c.height] = [0, 0];
+    scratch = undefined;
+    if (gl) [gl.canvas.width, gl.canvas.height] = [1, 1];
+  }
+}
+
+function drawLook(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
   const g = context();
   const max = g.getParameter(g.MAX_TEXTURE_SIZE) as number;
   // shortcut: a layer bigger than the graphics card's biggest picture is drawn smaller and grown back (softer).
@@ -743,7 +764,7 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
     const k = max / Math.max(picture.width, picture.height);
     const small = canvas(Math.round(picture.width * k), Math.round(picture.height * k));
     small.getContext("2d")!.drawImage(picture, 0, 0, small.width, small.height);
-    const done = artPicture(small, f);
+    const done = drawLook(small, f);
     const big = canvas(picture.width, picture.height);
     big.getContext("2d")!.drawImage(done, 0, 0, big.width, big.height);
     return big;
@@ -816,7 +837,7 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
   if (f.kind === "pixel" || f.kind === "stitch") {
     const s = Math.max(2, (f.kind === "pixel" ? 0.004 + 0.03 * size : 0.004 + 0.02 * size) * w);
     const set = f.kind === "pixel" ? (f.palette ?? "photo") : "photo";
-    const colours = set === "photo" ? medianCut(sample(input), f.kind === "pixel" ? (f.colours ?? 16) : 24) : PALETTES[set].map(rgbOf);
+    const colours = set === "photo" ? photoColours(sample(input), 64, f.kind === "pixel" ? (f.colours ?? 16) : 24) : PALETTES[set].map(rgbOf);
     const numbers = { u_s: s, u_count: colours.length, u_mono: set === "green" || set === "bw" ? 1 : 0, u_spread: 0.35 / Math.cbrt(colours.length) };
     return run(f.kind === "pixel" ? PIXEL : STITCH, input, numbers, { u_soft: filtered(input, `blur(${(0.3 * s).toFixed(2)}px)`), u_pal: paletteCanvas(colours) });
   }
@@ -862,6 +883,35 @@ function sample(img: HTMLCanvasElement): Uint8ClampedArray {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, small.width, small.height);
   return ctx.getImageData(0, 0, small.width, small.height).data;
+}
+
+/** Colour lists picked lately, each with the coarse look of the picture it came from. */
+const picked: { look: number[]; count: number; colours: Rgb[] }[] = [];
+
+/**
+ * The photo's own `count` colours for `px` (RGBA, `w` px wide): the ones picked before when the picture's coarse look
+ * (8 x 5 average colours) is within 6 levels. Median cut jumps with the few-level differences between the screen's
+ * size and the saved picture's (1 block in 10 came out another colour); a real change (a mark 4% of the width: 7.7) gets
+ * new colours.
+ */
+export function photoColours(px: Uint8ClampedArray, w: number, count: number): Rgb[] {
+  const h = px.length / 4 / w;
+  const look = new Array<number>(8 * 5 * 3).fill(0);
+  const n = new Array<number>(8 * 5).fill(0);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [k, i] = [Math.floor((y * 5) / h) * 8 + Math.floor((x * 8) / w), (y * w + x) * 4];
+      for (let j = 0; j < 3; j++) look[k * 3 + j] += px[i + j];
+      n[k]++;
+    }
+  }
+  for (let i = 0; i < look.length; i++) look[i] /= Math.max(1, n[Math.floor(i / 3)]);
+  const same = picked.find((p) => p.count === count && p.look.every((v, i) => Math.abs(v - look[i]) <= 6));
+  if (same) return same.colours;
+  const colours = medianCut(px, count);
+  picked.unshift({ look, count, colours });
+  picked.length = Math.min(picked.length, 8);
+  return colours;
 }
 
 /**
