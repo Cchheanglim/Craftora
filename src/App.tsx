@@ -158,6 +158,7 @@ import {
   selectAll,
   selectionFromAlpha,
   selectionBounds,
+  selectionCanvas,
   selectionInLayer,
   selectionMask,
   wandSelection,
@@ -166,6 +167,7 @@ import {
   type SelectTool,
 } from "./lib/selection";
 import { pngOf, type Painting } from "./components/PaintSurface";
+import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
@@ -2546,6 +2548,28 @@ export default function App() {
     else await paintLayer(clip.id, await pngOf(canvas));
   };
   const runSelectionEdit = (op: Parameters<typeof selectionEdit>[0]) => void selectionEdit(op).catch((err) => setError(`Couldn't change the pixels: ${errorText(err)}`));
+  /**
+   * Edit > Make brush from selection (Photoshop's Define Brush Preset): what shows inside the selection becomes a brush
+   * tip (dark paints), kept under My brushes and picked, with the Brush.
+   */
+  const brushFromSelection = async () => {
+    const sel = selectionRef.current;
+    const p = projectRef.current;
+    const box = sel && p.image ? selectionBounds(sel, p.image.width, p.image.height) : null;
+    if (!sel || !p.image || !box) return;
+    const { width: W, height: H } = p.image;
+    const shown = await composeCanvas(p, { width: W, height: H });
+    const [x, y, w, h] = [Math.floor(box.left), Math.floor(box.top), Math.max(1, Math.ceil(box.width)), Math.max(1, Math.ceil(box.height))];
+    const cut = document.createElement("canvas");
+    [cut.width, cut.height] = [w, h];
+    const ctx = cut.getContext("2d")!;
+    ctx.drawImage(shown, x, y, w, h, 0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(selectionCanvas(sel), -x, -y, W, H);
+    const made = keepPictureBrush(pictureTipCode(cut, w, h), Math.max(w, h));
+    setPaintSettings((s) => ({ ...s, brush: { size: made.size, hardness: made.hardness, opacity: made.opacity, flow: made.flow, preset: made.id, tip: made.tip } }));
+    setImageTool("brush");
+  };
   /** Select → Modify: Feather, Expand or Contract the selection by `by` picture px. */
   const modifySelection = (kind: "feather" | "expand" | "contract", by: number) => {
     const sel = selectionRef.current;
@@ -3697,6 +3721,12 @@ export default function App() {
             { id: "clear", label: "Clear", keys: "Delete", disabled: !selection, run: () => runSelectionEdit("clear") },
             { id: "fillfg", label: "Fill with foreground colour", keys: "Alt+Backspace", disabled: !selection, run: () => runSelectionEdit("fg") },
             { id: "fillbg", label: "Fill with background colour", keys: "Ctrl+Backspace", disabled: !selection, run: () => runSelectionEdit("bg") },
+            {
+              id: "brushfromsel",
+              label: "Make brush from selection",
+              disabled: !selection,
+              run: () => void brushFromSelection().catch((err) => setError(`Couldn't make a brush: ${errorText(err)}`)),
+            },
             "sep",
             { id: "search", label: "Search actions…", keys: "Ctrl+K", run: () => pressKey("k", true) },
           ],

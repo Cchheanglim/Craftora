@@ -116,7 +116,8 @@ export function PaintOptions(props: {
             patch({ size });
           }}
         />
-        <PaintSlider
+        {/* A stamp or picture tip has its own edges. */}
+        {!((tool === "brush" || tool === "eraser") && (settings[tool].tip.stamp || settings[tool].tip.picture)) && <PaintSlider
           id={`paint-opts-${tool}-hardness`}
           label="Hardness"
           min={0}
@@ -124,7 +125,7 @@ export function PaintOptions(props: {
           value={Math.round(tip.hardness * 100)}
           display={pct(tip.hardness)}
           onChange={(v) => patch({ hardness: v / 100 })}
-        />
+        />}
         {retouches(tool) && (
           <>
             <div className="paint-opts__slider">

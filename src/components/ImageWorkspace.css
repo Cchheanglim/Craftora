@@ -933,7 +933,12 @@ body.is-dragging-media .app--image .preview__stage {
   color: var(--text);
 }
 
-/* Too little room in the options bar (ImageWorkspace `fit`): its action buttons as icons only, as Photoshop's bar. */
+/* Too little room in the options bar (ImageWorkspace `fit`): its action buttons as icons only, as Photoshop's bar; a
+   painting tool's sliders shorter. */
+.image-ws__options.is-tight .paint-opts__range {
+  width: 56px;
+}
+
 .image-ws__options.is-tight .image-options .btn--ghost:not(.image-options__check) {
   gap: 0;
   padding: 0 5px;

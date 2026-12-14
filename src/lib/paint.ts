@@ -83,6 +83,15 @@ export interface TipSettings {
   /** Its size (1: a 256 px square) and how much its dips stay bare (0..1). */
   textureScale: number;
   textureDepth: number;
+  /** Brush only: paints a pattern (lib/brushTextures.ts `PATTERNS` id; "" for none) in the front and back colours, fixed
+   *  to the layer; `patternScale` its size (1: 32 px a repeat). */
+  pattern: string;
+  patternScale: number;
+  /** A stamp brush's shape (lib/stamps.ts `STAMPS` id; "" for a round tip), in its own colours unless `myColour`. */
+  stamp: string;
+  myColour: boolean;
+  /** A tip made from a picture (lib/brushes.ts `pictureTipCode`; "" for none): dark paints, light doesn't. */
+  picture: string;
 }
 
 /** The Mixer's ready-made settings (Photoshop's names). */
@@ -119,6 +128,11 @@ export const ROUND: TipSettings = {
   texture: "",
   textureScale: 1,
   textureDepth: 0.6,
+  pattern: "",
+  patternScale: 1,
+  stamp: "",
+  myColour: false,
+  picture: "",
 };
 
 

@@ -93,6 +93,12 @@
   already on the picture and mixes them with yours, like real wet paint. Pick Dry (your colour only, running out as
   you go), Moist, Wet or Very wet (long smears), or set Wet, Load and Mix yourself in the brush's settings. Sample all
   layers lets it pick up from every layer while it paints on an empty one, so the photo stays as it was.
+- **Textures, patterns and stamp brushes**: any brush can show a texture inside its stroke (rough or watercolour
+  paper, canvas, burlap, wood, stone, concrete, sand, brick, fabric, leather, crackle, fine noise, halftone dots,
+  scratches), with Scale and Depth, in the brush's settings. Pattern brushes paint Checks, Stripes, Dots, Bricks,
+  Zigzag or Waves in your front and back colours, lined up from stroke to stroke. Stamp brushes scatter leaves, grass,
+  flowers, snow, clouds, confetti, stars, hearts, sparkles, balloons, dots, squares, triangles, rings, bubbles, bokeh,
+  glow dots or fairy lights along the stroke, in their own colours or, with Use my colour, in shades of yours.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

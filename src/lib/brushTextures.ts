@@ -97,8 +97,9 @@ export function textureHeights(id: TextureId): Float32Array {
   let h: (x: number, y: number) => number;
   switch (id) {
     case "paper": {
-      const n = layered([32, 16, 8, 4, 2], rand);
-      h = (x, y) => clamp01((n(x, y) - 0.3) / 0.4);
+      // Small bumps (big ones read as clouds).
+      const n = layered([8, 4, 2], rand);
+      h = (x, y) => clamp01((n(x, y) - 0.28) / 0.44);
       break;
     }
     case "coldpress": {
@@ -267,4 +268,94 @@ export function textureSwatch(id: TextureId, size: number, ink: string) {
   ctx.fillStyle = texturePattern(ctx, id, 1, size / (TILE / 2));
   ctx.fillRect(0, 0, size, size);
   return c;
+}
+
+/** Pattern brushes' patterns (Photoshop's Pattern Stamp), in the front and back colours, drawn by code. */
+export const PATTERNS = [
+  { id: "checks", label: "Checks" },
+  { id: "stripes", label: "Stripes" },
+  { id: "dots", label: "Dots" },
+  { id: "bricks", label: "Bricks" },
+  { id: "zigzag", label: "Zigzag" },
+  { id: "waves", label: "Waves" },
+] as const;
+export type PatternId = (typeof PATTERNS)[number]["id"];
+
+/** One repeat of pattern `id`, `c` px a cell (the square is 2c), `fg` on `bg`. */
+export function patternTile(id: PatternId, fg: string, bg: string, c = 16) {
+  const n = 2 * c;
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = n;
+  const g = tile.getContext("2d")!;
+  g.fillStyle = bg;
+  g.fillRect(0, 0, n, n);
+  g.fillStyle = fg;
+  g.strokeStyle = fg;
+  switch (id) {
+    case "checks":
+      g.fillRect(0, 0, c, c);
+      g.fillRect(c, c, c, c);
+      break;
+    case "stripes":
+      // Two bands at 45°, drawn past the edges so they join the next square's.
+      for (const k of [-n, 0, n]) {
+        g.beginPath();
+        g.moveTo(k, n);
+        g.lineTo(k + c / 2, n);
+        g.lineTo(k + n + c / 2, 0);
+        g.lineTo(k + n, 0);
+        g.fill();
+        g.beginPath();
+        g.moveTo(k + c, n);
+        g.lineTo(k + c + c / 2, n);
+        g.lineTo(k + n + c + c / 2, 0);
+        g.lineTo(k + n + c, 0);
+        g.fill();
+      }
+      break;
+    case "dots":
+      for (const [x, y] of [[c / 2, c / 2], [1.5 * c, 1.5 * c]]) {
+        g.beginPath();
+        g.arc(x, y, c * 0.32, 0, 2 * Math.PI);
+        g.fill();
+      }
+      break;
+    case "bricks": {
+      const m = Math.max(1, c / 8);
+      g.fillRect(m / 2, m / 2, n - m, c - m);
+      g.fillRect(-c + m / 2, c + m / 2, n - m, c - m);
+      g.fillRect(c + m / 2, c + m / 2, n - m, c - m);
+      break;
+    }
+    case "zigzag":
+      g.lineWidth = c / 2;
+      g.lineJoin = "miter";
+      for (const y of [c / 2, 1.5 * c]) {
+        g.beginPath();
+        g.moveTo(-c / 2, y + c / 4);
+        for (let x = 0; x <= n + c; x += c / 2) g.lineTo(x, y + ((x / (c / 2)) % 2 === 0 ? -c / 4 : c / 4));
+        g.stroke();
+      }
+      break;
+    case "waves":
+      g.lineWidth = c / 2.5;
+      for (const y of [c / 2, 1.5 * c]) {
+        g.beginPath();
+        for (let x = 0; x <= n; x++) {
+          const v = y + (c / 4) * Math.sin((2 * Math.PI * x) / n);
+          if (x) g.lineTo(x, v);
+          else g.moveTo(x, v);
+        }
+        g.stroke();
+      }
+      break;
+  }
+  return tile;
+}
+
+/** Pattern `id` as a fill, `scale` x 32 px a repeat, from the layer's corner at `x0`, `y0` (strokes line up). */
+export function patternFill(ctx: CanvasRenderingContext2D, id: PatternId, fg: string, bg: string, scale: number, x0 = 0, y0 = 0) {
+  const pattern = ctx.createPattern(patternTile(id, fg, bg), "repeat")!;
+  pattern.setTransform(new DOMMatrix([scale, 0, 0, scale, -x0, -y0]));
+  return pattern;
 }

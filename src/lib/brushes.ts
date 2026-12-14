@@ -1,13 +1,14 @@
 import { store, stored } from "./stored";
 import { ROUND, dabsAlong, rgbOf, tipStops, type TipSettings } from "./paint";
-import { TEXTURES, randomFrom, texturePattern } from "./brushTextures";
+import { PATTERNS, TEXTURES, patternFill, randomFrom, texturePattern } from "./brushTextures";
+import { LOOKS, STAMPS, stampCanvas, type StampId } from "./stamps";
 
 /**
  * The Brush and Eraser's tip and how it's laid down (Image editor), and the ready-made brushes built from it: the Brush
  * picker by Size (BrushPicker.tsx) shows them, PaintSurface paints with them, and each tile's sample stroke is drawn
  * here with the same code.
  */
-export const BRUSH_GROUPS = ["Basic", "Drawing", "Markers", "Dry and spray", "Paint", "My brushes"] as const;
+export const BRUSH_GROUPS = ["Basic", "Drawing", "Markers", "Dry and spray", "Paint", "Patterns", "Nature", "Party", "Shapes", "Lights", "My brushes"] as const;
 export type BrushGroup = (typeof BRUSH_GROUPS)[number];
 
 export interface BrushPreset {
@@ -22,6 +23,26 @@ export interface BrushPreset {
 }
 
 const tip = (over: Partial<TipSettings>): TipSettings => ({ ...ROUND, ...over });
+
+/** Stamp brushes' own ways of being laid, over the stamps' usual ones. */
+const STAMP_TIPS: Partial<Record<StampId, Partial<TipSettings>>> = {
+  leaves: { spacing: 1, scatter: 0.7 },
+  grass: { spacing: 0.45, scatter: 0.25, sizeJitter: 0.35, angleJitter: 0.08 },
+  snow: { spacing: 1.1, scatter: 1, sizeJitter: 0.6 },
+  clouds: { spacing: 0.7, scatter: 0.3, angleJitter: 0 },
+  confetti: { spacing: 0.8, scatter: 1.2, count: 2 },
+  stars: { spacing: 1.4, scatter: 0.8 },
+  sparkles: { spacing: 1.3, scatter: 1, sizeJitter: 0.6, angleJitter: 0.15 },
+  balloons: { spacing: 1.1, scatter: 0.5, angleJitter: 0.12 },
+  dots: { spacing: 1.3, scatter: 0.7, sizeJitter: 0.5 },
+  squares: { spacing: 1.3, scatter: 0.7, sizeJitter: 0.5 },
+  triangles: { spacing: 1.3, scatter: 0.7, sizeJitter: 0.5 },
+  rings: { spacing: 1.3, scatter: 0.7, sizeJitter: 0.5 },
+  bubbles: { spacing: 1, scatter: 0.8, sizeJitter: 0.6, angleJitter: 0 },
+  bokeh: { spacing: 0.7, scatter: 1, sizeJitter: 0.6, angleJitter: 0, count: 2 },
+  glow: { spacing: 1, scatter: 0.8, sizeJitter: 0.5, angleJitter: 0 },
+  fairy: { spacing: 1.6, scatter: 0.05, sizeJitter: 0.15, angleJitter: 0 },
+};
 
 export const BRUSHES: readonly BrushPreset[] = [
   { id: "soft", name: "Soft round", group: "Basic", size: 60, hardness: 0, opacity: 1, flow: 1, tip: tip({}) },
@@ -38,6 +59,19 @@ export const BRUSHES: readonly BrushPreset[] = [
   { id: "watercolour", name: "Watercolour", group: "Paint", size: 60, hardness: 0.35, opacity: 0.6, flow: 0.45, tip: tip({ spacing: 0.1, wet: 0.7, sizeJitter: 0.1, grain: 0.25 }) },
   // A low flow: each bristle keeps its own shade instead of every one building up to solid.
   { id: "thick", name: "Thick paint", group: "Paint", size: 40, hardness: 0.9, opacity: 1, flow: 0.45, tip: tip({ spacing: 0.03, roundness: 0.85, bristles: 0.8 }) },
+  ...PATTERNS.map((p): BrushPreset => ({ id: `pattern-${p.id}`, name: p.label, group: "Patterns", size: 80, hardness: 0.9, opacity: 1, flow: 1, tip: tip({ spacing: 0.1, pattern: p.id }) })),
+  // Stamps: spaced out, thrown about, each a different size and turn, except where that would look wrong (grass and
+  // balloons stand up, a string of fairy lights stays even).
+  ...STAMPS.map((st): BrushPreset => ({
+    id: `stamp-${st.id}`,
+    name: st.label,
+    group: st.group,
+    size: st.id === "fairy" ? 30 : st.id === "grass" ? 70 : 60,
+    hardness: 1,
+    opacity: 1,
+    flow: 1,
+    tip: tip({ spacing: 1.2, scatter: 0.6, sizeJitter: 0.45, angleJitter: 1, stamp: st.id, ...STAMP_TIPS[st.id] }),
+  })),
 ];
 
 const MINE = "craftora.brushPresets";
@@ -124,9 +158,71 @@ export function tipCanvas(width: number, hardness: number, colour: string, t: Ti
   return c;
 }
 
+/**
+ * A brush tip from a picture (Photoshop's Define Brush Preset): dark paints, light and see-through don't. At most 256
+ * px a side, kept as "width,height,base64 of a byte a pixel" inside the brush's settings, so it's there at once.
+ */
+export function pictureTipCode(source: CanvasImageSource, width: number, height: number): string {
+  const k = Math.min(1, 256 / Math.max(width, height, 1));
+  const [w, h] = [Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k))];
+  const ctx = canvas(w, h)[1];
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, w, h);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  let bytes = "";
+  for (let i = 0; i < w * h; i++) {
+    const light = 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+    bytes += String.fromCharCode(Math.round(((255 - light) * px[i * 4 + 3]) / 255));
+  }
+  return `${w},${h},${btoa(bytes)}`;
+}
+
+const masks = new Map<string, HTMLCanvasElement | null>();
+/** A picture tip's shape (opaque where it paints); null when its code is broken. */
+export function pictureMask(code: string): HTMLCanvasElement | null {
+  if (masks.has(code)) return masks.get(code)!;
+  let mask: HTMLCanvasElement | null = null;
+  try {
+    const [w, h, data] = code.split(",");
+    const [width, height, bytes] = [Number(w), Number(h), atob(data)];
+    if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && bytes.length === width * height) {
+      const [c, ctx] = canvas(width, height);
+      const image = ctx.createImageData(width, height);
+      for (let i = 0; i < bytes.length; i++) image.data[i * 4 + 3] = bytes.charCodeAt(i);
+      ctx.putImageData(image, 0, 0);
+      mask = c;
+    }
+  } catch {
+    // Not base64: no tip (the brush paints round).
+  }
+  masks.set(code, mask);
+  for (const old of masks.keys()) if (masks.size > 16) masks.delete(old);
+  return mask;
+}
+
+/** A brush from picture tip `code`, `size` px across (the picture's own, within the brush sizes), kept under My brushes. */
+export function keepPictureBrush(code: string, size: number): BrushPreset {
+  const mine = myBrushes();
+  const n = mine.filter((b) => b.name.startsWith("Picture brush")).length + 1;
+  const made: BrushPreset = {
+    id: `mine-${Date.now().toString(36)}`,
+    name: `Picture brush ${n}`,
+    group: "My brushes",
+    size: Math.round(Math.min(500, Math.max(10, size))),
+    hardness: 1,
+    opacity: 1,
+    flow: 1,
+    tip: { ...ROUND, spacing: 0.25, picture: code },
+  };
+  keepMyBrushes([...mine, made]);
+  return made;
+}
+
 /** A tip ready to lay: its dab, a spray's dot, its width (px) and how it's laid. */
 export interface Shape {
   tip: HTMLCanvasElement;
+  /** A stamp brush: its looks, one picked for each dab. */
+  looks?: HTMLCanvasElement[];
   dot?: HTMLCanvasElement;
   width: number;
   flow: number;
@@ -136,6 +232,24 @@ export interface Shape {
 
 export function shapeOf(width: number, hardness: number, flow: number, colour: string, settings: TipSettings, seed = 1): Shape {
   const dotted = settings.dot > 0;
+  const mask = settings.picture ? pictureMask(settings.picture) : null;
+  if (mask) {
+    // The picture fitted in the tip's square, in the colour.
+    const size = Math.ceil(width) + 2;
+    const [tip, ctx] = canvas(size, size);
+    const k = width / Math.max(mask.width, mask.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(mask, (size - mask.width * k) / 2, (size - mask.height * k) / 2, mask.width * k, mask.height * k);
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, size, size);
+    return { tip, width, flow, settings, random: randomFrom(seed) };
+  }
+  const stamp = STAMPS.find((s) => s.id === settings.stamp);
+  if (stamp) {
+    const looks = Array.from({ length: LOOKS }, (_, k) => stampCanvas(stamp.id, Math.ceil(width) + 2, k, settings.myColour ? colour : undefined));
+    return { tip: looks[0], looks, width, flow, settings, random: randomFrom(seed) };
+  }
   return {
     tip: tipCanvas(dotted ? 1 : width, hardness, colour, settings, seed),
     dot: dotted ? tipCanvas(Math.max(1, width * settings.dot), hardness, colour, { ...settings, crisp: false, bristles: 0, wet: 0 }, seed) : undefined,
@@ -172,15 +286,16 @@ export function stamp(ctx: CanvasRenderingContext2D, shape: Shape, x: number, y:
       ctx.drawImage(shape.dot, px + d * Math.cos(a) - shape.dot.width / 2, py + d * Math.sin(a) - shape.dot.height / 2);
       continue;
     }
+    const tip = shape.looks ? shape.looks[Math.floor(random() * shape.looks.length)] : shape.tip;
     if (t.crisp) {
-      ctx.drawImage(shape.tip, Math.round(px - shape.tip.width / 2), Math.round(py - shape.tip.height / 2));
+      ctx.drawImage(tip, Math.round(px - tip.width / 2), Math.round(py - tip.height / 2));
       continue;
     }
     const scale = scaleBy * (1 - t.sizeJitter * random());
     const angle = (((flip ? -t.angle : t.angle) + turn + t.angleJitter * 360 * (random() - 0.5)) * Math.PI) / 180;
     const [cos, sin] = [Math.cos(angle) * scale, Math.sin(angle) * scale];
     ctx.setTransform(cos, sin, -sin * t.roundness, cos * t.roundness, px, py);
-    ctx.drawImage(shape.tip, -shape.tip.width / 2, -shape.tip.height / 2);
+    ctx.drawImage(tip, -tip.width / 2, -tip.height / 2);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -296,6 +411,14 @@ export function drawSample(target: HTMLCanvasElement, brush: Sampled, colour: st
   if (brush.tip.grain > 0) {
     g.globalCompositeOperation = "destination-in";
     g.fillStyle = grainOf(g, brush.tip.grain);
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+  }
+  const pattern = PATTERNS.find((p) => p.id === brush.tip.pattern);
+  if (pattern) {
+    // The pattern in the sample's colour, its size kept to the tile.
+    g.globalCompositeOperation = "source-in";
+    g.fillStyle = patternFill(g, pattern.id, colour, "rgba(0,0,0,0)", Math.min(1, (h * 0.5) / 32) * brush.tip.patternScale);
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = "source-over";
   }

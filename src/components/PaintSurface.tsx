@@ -6,7 +6,7 @@ import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
-import { TEXTURES, texturePattern, type TextureId } from "../lib/brushTextures";
+import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -86,6 +86,9 @@ interface Session {
   grain?: number;
   /** A texture inside the stroke (lib/brushTextures.ts). */
   texture?: { id: TextureId; depth: number; scale: number };
+  /** A pattern brush: its pattern in the front and back colours (greys on a mask), and the canvas it's laid on. */
+  pattern?: { id: PatternId; fg: string; bg: string; scale: number };
+  patterned?: HTMLCanvasElement;
   wet?: number;
   grained?: HTMLCanvasElement;
   darken?: boolean;
@@ -491,7 +494,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       fx.globalCompositeOperation = "source-over";
     }
     fx.globalAlpha = 1 - picked;
-    fx.fillStyle = m.colour;
+    fx.fillStyle = s.pattern ? patternFill(fx, s.pattern.id, s.pattern.fg, s.pattern.bg, s.pattern.scale, x0, y0) : m.colour;
     fx.fillRect(0, 0, n, n);
     fx.globalAlpha = 1;
     fx.globalCompositeOperation = "destination-in";
@@ -642,6 +645,17 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       }
       dabs = g.canvas;
     }
+    if (s.pattern) {
+      // The pattern where the stroke is, as much as the stroke there.
+      const p = (s.patterned ??= canvasOf(s.base.width, s.base.height)[0]).getContext("2d")!;
+      p.clearRect(x0, y0, w, h);
+      p.fillStyle = patternFill(p, s.pattern.id, s.pattern.fg, s.pattern.bg, s.pattern.scale);
+      p.fillRect(x0, y0, w, h);
+      p.globalCompositeOperation = "destination-in";
+      p.drawImage(dabs, x0, y0, w, h, x0, y0, w, h);
+      p.globalCompositeOperation = "source-over";
+      dabs = p.canvas;
+    }
     if (copies(tool) || s.work) {
       // What's `shift` away (Blur, Sharpen and Smudge with Sample all layers: the changed picture), kept to the stroke.
       const [dx, dy] = s.shift ?? [0, 0];
@@ -733,6 +747,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.grain = tip.grain;
       const texture = TEXTURES.find((t) => t.id === tip.texture);
       if (texture) s.texture = { id: texture.id, depth: tip.textureDepth, scale: tip.textureScale };
+      const pattern = o.tool === "brush" ? PATTERNS.find((p) => p.id === tip.pattern) : undefined;
+      if (pattern) {
+        const { fg, bg } = now.current.painting.colours;
+        s.pattern = { id: pattern.id, fg: s.mask ? greyHex(fg) : fg, bg: s.mask ? greyHex(bg) : bg, scale: tip.patternScale };
+      }
       s.wet = tip.wet;
       s.darken = tip.darken && !s.mask && o.tool === "brush";
       if (s.work && o.tool === "brush") {
