@@ -5,7 +5,7 @@ import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
-import { grainOf, reachOf, shapeOf, spacingOf, stamp, wetFilter, type Shape } from "../lib/brushes";
+import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -53,6 +53,9 @@ interface Pen {
   last?: Pt;
   carry: number;
   pressure?: number;
+  /** Mixer brush: what it has picked up (one tip's pixels) and how much of its own colour is left (1: full). */
+  finger?: HTMLCanvasElement;
+  paint?: number;
 }
 
 /** One stroke, fill or gradient on one layer, in the layer's own pixels. */
@@ -103,6 +106,10 @@ interface Session {
   finger?: HTMLCanvasElement;
   fx?: HTMLCanvasElement;
   mark?: HTMLCanvasElement;
+  /** Mixer brush (it changes `work` dab by dab, as Smudge): its colour, the share of carried paint each dab keeps
+   *  (`keep`), of its own colour each dab leaves (`dry`), each dab's alpha, and the main pen's paint left. */
+  mixer?: { colour: string; pickup: number; mix: number; keep: number; dry: number; alpha: number; pressured: boolean };
+  paint?: number;
 }
 
 interface Op {
@@ -419,7 +426,79 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       d ? [Math.min(d[0], x - h), Math.min(d[1], y - h), Math.max(d[2], x + h), Math.max(d[3], y + h)] : [x - h, y - h, x + h, y + h];
     s.dirty = grow(s.dirty);
     s.covered = grow(s.covered);
-    if (s.work) touch(s, x, y);
+    if (s.mixer) mixDab(s, (mirror as (Pen & Mirror) | undefined) ?? s, x, y, pressure);
+    else if (s.work) touch(s, x, y);
+  };
+
+  /** The session's tip at x0, y0 (layer px), kept to the selection. */
+  const keptTip = (s: Session, x0: number, y0: number) => {
+    const tip = s.tip!;
+    if (!s.keep) return tip;
+    const n = tip.width;
+    const mask = (s.mark ??= canvasOf(n, n)[0]);
+    const m = mask.getContext("2d")!;
+    m.globalCompositeOperation = "copy";
+    m.drawImage(tip, 0, 0);
+    m.globalCompositeOperation = "destination-in";
+    m.drawImage(s.keep, x0, y0, n, n, 0, 0, n, n);
+    m.globalCompositeOperation = "source-over";
+    return mask;
+  };
+
+  /**
+   * Mixer brush at one dab (layer px): what's under the tip goes into the pen's carried paint (it keeps `keep` of what
+   * it had, more with a higher Wet), and the dab lays the brush's colour mixed with it, by Mix and by how much of its own
+   * colour is left (that runs out by Load); dry (Wet 0) it lays only its own colour, fading as it runs out. It picks up
+   * from the picture as it was before the stroke: each dab covers 90% of the last, so it took up mostly its own colour.
+   */
+  const mixDab = (s: Session, pen: Pen, x: number, y: number, pressure: number) => {
+    const m = s.mixer!;
+    const work = s.work!;
+    const under = s.from ?? s.base;
+    const n = s.tip!.width;
+    const [x0, y0] = [Math.round(x - n / 2), Math.round(y - n / 2)];
+    // What it picks up is mixed paint, not the picture's fine detail (crisp, it read as a see-through film over it).
+    const soft = `blur(${(n / 10).toFixed(1)}px)`;
+    if (!pen.finger) {
+      pen.finger = canvasOf(n, n)[0];
+      const f = pen.finger.getContext("2d")!;
+      f.filter = soft;
+      f.drawImage(under, x0, y0, n, n, 0, 0, n, n);
+      f.filter = "none";
+      pen.paint = 1;
+    } else if (m.pickup > 0) {
+      // As Smudge: premultiplied, so see-through pixels mix in too.
+      const f = pen.finger.getContext("2d")!;
+      f.globalAlpha = 1 - m.keep;
+      f.globalCompositeOperation = "destination-out";
+      f.fillRect(0, 0, n, n);
+      f.globalCompositeOperation = "lighter";
+      f.filter = soft;
+      f.drawImage(under, x0, y0, n, n, 0, 0, n, n);
+      f.filter = "none";
+      f.globalAlpha = 1;
+      f.globalCompositeOperation = "source-over";
+    }
+    const paint = pen.paint ?? 1;
+    const picked = m.pickup > 0 ? m.mix + (1 - m.mix) * (1 - paint) : 0;
+    const fx = (s.fx ??= canvasOf(n, n)[0]).getContext("2d")!;
+    fx.globalCompositeOperation = "copy";
+    if (picked > 0) {
+      fx.drawImage(pen.finger, 0, 0);
+      fx.globalCompositeOperation = "source-over";
+    }
+    fx.globalAlpha = 1 - picked;
+    fx.fillStyle = m.colour;
+    fx.fillRect(0, 0, n, n);
+    fx.globalAlpha = 1;
+    fx.globalCompositeOperation = "destination-in";
+    fx.drawImage(keptTip(s, x0, y0), 0, 0);
+    fx.globalCompositeOperation = "source-over";
+    const w = work.getContext("2d")!;
+    w.globalAlpha = m.alpha * (m.pressured ? Math.max(0.05, pressure) : 1) * (m.pickup > 0 ? 1 : paint);
+    w.drawImage(fx.canvas, x0, y0);
+    w.globalAlpha = 1;
+    pen.paint = paint * m.dry;
   };
 
   /** Blur, Sharpen or Smudge at one dab (layer px): changes `s.work` under the tip, from what it shows now. */
@@ -430,16 +509,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const n = tip.width;
     // Whole pixels: a dab drawn between them would soften what it copies a little every time.
     const [x0, y0] = [Math.round(x - n / 2), Math.round(y - n / 2)];
-    let mask: HTMLCanvasElement = tip;
-    if (s.keep) {
-      mask = s.mark ??= canvasOf(n, n)[0];
-      const m = mask.getContext("2d")!;
-      m.globalCompositeOperation = "copy";
-      m.drawImage(tip, 0, 0);
-      m.globalCompositeOperation = "destination-in";
-      m.drawImage(s.keep, x0, y0, n, n, 0, 0, n, n);
-      m.globalCompositeOperation = "source-over";
-    }
+    const mask = keptTip(s, x0, y0);
     let alpha = strength;
     // What the dab lays down, `pad` px round the tip so a blur or sharpen sees the real pixels at its edge.
     let pad = 0;
@@ -499,7 +569,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       // The pressure eases from the last point's to this one's along the way; lighter dabs are smaller, so closer.
       const [from, last, length] = [pen.pressure ?? pressure, pen.last, Math.hypot(q[0] - pen.last[0], q[1] - pen.last[1]) || 1];
       const scale = s.shape!.settings.pressureSize ? 0.15 + 0.85 * Math.min(from, pressure) : 1;
-      const { dabs, carry } = dabsAlong(last, q, s.retouch === "smudge" ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!, scale), pen.carry);
+      const { dabs, carry } = dabsAlong(last, q, s.retouch === "smudge" || s.mixer ? Math.max(1, s.width / SMUDGE_STEPS) : spacingOf(s.shape!, scale), pen.carry);
       for (const d of dabs) dab(s, d, from + (pressure - from) * Math.min(1, Math.hypot(d[0] - last[0], d[1] - last[1]) / length), mirror);
       pen.carry = carry;
     }
@@ -516,7 +586,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       return;
     }
     // Spot healing shows where it will heal as dark see-through paint, as photo editors do; the Healing brush copies fully.
-    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" || retouches(tool) ? 1 : now.current.painting.settings[tool].opacity;
+    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" || retouches(tool) || s.mixer ? 1 : now.current.painting.settings[tool].opacity;
     const [x0, y0] = [Math.max(0, Math.floor(s.dirty[0])), Math.max(0, Math.floor(s.dirty[1]))];
     const [x1, y1] = [Math.min(s.live.width, Math.ceil(s.dirty[2])), Math.min(s.live.height, Math.ceil(s.dirty[3]))];
     s.dirty = undefined;
@@ -642,6 +712,30 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.grain = tip.grain;
       s.wet = tip.wet;
       s.darken = tip.darken && !s.mask && o.tool === "brush";
+      if (s.work && o.tool === "brush") {
+        // Mixer: each dab per tenth of the tip, so Flow is what one tip width lays, and Load is how many widths its own
+        // colour lasts (about 1 at 10%, 16 at 50%, 60 at 100%). Its tip is laid turned and flattened already.
+        s.mixer = {
+          colour,
+          pickup: tip.pickup,
+          mix: tip.mix,
+          keep: Math.min(0.97, tip.pickup) ** (1.5 / SMUDGE_STEPS),
+          dry: Math.exp(-1 / (SMUDGE_STEPS * (0.5 + 60 * tip.load ** 2))),
+          // Flow 100% would make each dab replace the last one, its edge showing as a step: one width lays 99% at most.
+          alpha: 1 - (1 - Math.min(0.99, flow)) ** (1 / SMUDGE_STEPS),
+          pressured: tip.pressureOpacity,
+        };
+        if (!tip.crisp) {
+          // A spray's tip is one dot: the Mixer uses the whole round tip.
+          const whole = tip.dot > 0 ? tipCanvas(s.width, hardness, colour, { ...tip, dot: 0 }) : s.shape.tip;
+          const n = whole.width;
+          const [turned, t] = canvasOf(n, n);
+          const a = (tip.angle * Math.PI) / 180;
+          t.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a) * tip.roundness, Math.cos(a) * tip.roundness, n / 2, n / 2);
+          t.drawImage(whole, -n / 2, -n / 2);
+          s.tip = turned;
+        }
+      }
       if (o.tool === "brush" || o.tool === "eraser") s.mirrors = mirrorsOf(now.current.painting.settings.symmetry, W, H).map((m) => ({ ...m, carry: 0 }));
       s.dabs = canvasOf(s.base.width, s.base.height)[0];
       if (!s.mask) show(s);
@@ -823,7 +917,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const o: Op = { tool, start: p, end: p, waiting: line ? [] : [ink], ended: false, shift, line };
     const { settings } = now.current.painting;
     // Not the Airbrush: holding still is how it builds up.
-    if (!line && (tool === "brush" || tool === "eraser") && settings.tidy && !settings[tool].tip.buildUp) {
+    // shortcut: not the Mixer either: it changes the layer dab by dab, so a stroke can't be drawn again as a shape; would
+    // need the covered part put back from `base` (and `work` from the shown picture) before restroke.
+    if (!line && (tool === "brush" || tool === "eraser") && settings.tidy && !settings[tool].tip.buildUp && !(tool === "brush" && settings.brush.tip.mixer)) {
       o.path = [ink];
       waitForHold(o, p);
     }
@@ -851,6 +947,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
           s.retouch = o.tool;
           // A layer mask always changes itself.
           s.work = !s.mask && now.current.painting.settings[o.tool].allLayers ? await shownIn(s) : s.live;
+        }
+        const brush = now.current.painting.settings.brush.tip;
+        if (o.tool === "brush" && brush.mixer) {
+          // Sample all layers: picks up from the picture as shown, painted on a copy of it.
+          if (!s.mask && brush.mixAll) s.from = await shownIn(s);
+          s.work = s.from ? copyOf(s.from) : s.live;
         }
         ready(o, s);
       },

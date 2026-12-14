@@ -7,7 +7,7 @@ const kept = new Map<string, string>();
   removeItem: (k: string) => void kept.delete(k),
 };
 const { BRUSHES, keepMyBrushes, myBrushes, randomFrom, reachOf, spacingOf } = await import("../src/lib/brushes");
-const { PAINT_START, ROUND, likeStart } = await import("../src/lib/paint");
+const { MIXES, PAINT_START, ROUND, likeStart } = await import("../src/lib/paint");
 
 beforeEach(() => kept.clear());
 
@@ -22,6 +22,14 @@ test("brush settings saved before the Brush picker get a round tip; newer tip fi
   expect(partial.eraser.tip.crisp).toBe(false);
   expect(partial.eraser.tip.spacing).toBe(ROUND.spacing);
   expect(partial.heal).toEqual(PAINT_START.heal);
+});
+
+test("the Mixer is off until picked; its ready-made settings differ and Dry picks up nothing", () => {
+  expect(ROUND.mixer).toBe(false);
+  expect(likeStart(PAINT_START, { brush: { tip: { mixer: true, pickup: 0.9, load: "lots" } } }).brush.tip).toMatchObject({ mixer: true, pickup: 0.9, load: ROUND.load, mixAll: false });
+  expect(new Set(MIXES.map((m) => `${m.pickup} ${m.load} ${m.mix}`)).size).toBe(MIXES.length);
+  for (const m of MIXES) for (const v of [m.pickup, m.load, m.mix]) expect(v >= 0 && v <= 1 && Math.round(v * 100) / 100 === v).toBe(true);
+  expect(MIXES.find((m) => m.id === "dry")!.pickup).toBe(0);
 });
 
 test("every ready-made brush is complete, with its own id", () => {

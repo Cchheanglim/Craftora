@@ -89,6 +89,10 @@
   outlines on black, in the photo's own colours or one Neon colour you pick), Low poly (flat triangles), Pixel art
   (big square pixels in the photo's own colours, 2 to 32 of them, or a ready-made set: Green, 8-bit or black and
   white) and Cross-stitch (every square an X of thread on cream cloth). In the Effects tab (Art) and Filter > Artistic.
+- **Mixer brush in the Image editor**: Mixer in the Brush tool's bar turns any brush into one that picks up the colours
+  already on the picture and mixes them with yours, like real wet paint. Pick Dry (your colour only, running out as
+  you go), Moist, Wet or Very wet (long smears), or set Wet, Load and Mix yourself in the brush's settings. Sample all
+  layers lets it pick up from every layer while it paints on an empty one, so the photo stays as it was.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

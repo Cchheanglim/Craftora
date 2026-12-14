@@ -180,17 +180,27 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
               {slider("grain", "Grain", 0, 100, 100, pct)}
               {slider("wet", "Wet edges", 0, 100, 100, pct)}
               {slider("bristles", "Bristles", 0, 100, 100, pct)}
+              {tool === "brush" && tip.mixer && (
+                <>
+                  {slider("pickup", "Wet", 0, 100, 100, pct)}
+                  {slider("load", "Load", 0, 100, 100, pct)}
+                  {slider("mix", "Mix", 0, 100, 100, pct)}
+                </>
+              )}
               <div className="brush-pick__toggles">
                 <PaintToggle label="Crisp pixels" on={tip.crisp} onFlip={() => setTip({ crisp: !tip.crisp })} />
                 <PaintToggle label="Builds up while held" on={tip.buildUp} onFlip={() => setTip({ buildUp: !tip.buildUp })} />
                 {tool === "brush" && <PaintToggle label="Darken only" on={tip.darken} onFlip={() => setTip({ darken: !tip.darken })} />}
+                {tool === "brush" && <PaintToggle label="Mixer" on={tip.mixer} onFlip={() => setTip({ mixer: !tip.mixer })} />}
                 <PaintToggle label="Pen pressure: size" on={tip.pressureSize} onFlip={() => setTip({ pressureSize: !tip.pressureSize })} />
                 <PaintToggle label="Pen pressure: opacity" on={tip.pressureOpacity} onFlip={() => setTip({ pressureOpacity: !tip.pressureOpacity })} />
               </div>
               <p className="brush-pick__hint">
                 Gap: space between dabs. Round: 100% is round, less is flatter. Scatter and Dabs throw paint off the line; Spray dot sprays small dots
                 instead. Size mix and Angle mix vary each dab. Grain: paper texture. Wet edges: darker where paint pools. Darken only: like a highlighter,
-                never covers what's under it. Pen pressure needs a drawing pen; a mouse always paints at full.
+                never covers what's under it. Mixer: picks up the colours under the brush and mixes them with yours. Wet: how much it picks up and
+                smears. Load: how much of your colour it holds (less runs dry sooner). Mix: how much of what it picks up goes into your colour. Pen
+                pressure needs a drawing pen; a mouse always paints at full.
               </p>
               {naming === null ? (
                 <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => setNaming(`My ${picked?.name.toLowerCase() ?? "brush"}`)}>
