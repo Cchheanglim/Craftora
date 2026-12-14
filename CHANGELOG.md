@@ -99,6 +99,9 @@
   Zigzag or Waves in your front and back colours, lined up from stroke to stroke. Stamp brushes scatter leaves, grass,
   flowers, snow, clouds, confetti, stars, hearts, sparkles, balloons, dots, squares, triangles, rings, bubbles, bokeh,
   glow dots or fairy lights along the stroke, in their own colours or, with Use my colour, in shades of yours.
+- **Brushes from a picture**: select part of your picture and use Edit > Make brush from selection, or press Brush
+  from a picture in the brush picker and choose a file. The dark parts paint, the light parts don't, and the new brush
+  waits under My brushes.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

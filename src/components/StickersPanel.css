@@ -1,0 +1,32 @@
+/* The Image editor's Stickers tool (StickersPanel.tsx): FxPanel's tabs and tiles, the sticker whole in its tile. */
+
+.stickers__stage img {
+  object-fit: contain;
+  padding: 6px;
+}
+
+.stickers__hint {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.stickers__make {
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.stickers__mine {
+  position: relative;
+}
+
+.stickers__forget {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
