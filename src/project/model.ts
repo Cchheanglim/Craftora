@@ -265,6 +265,9 @@ export interface Clip {
   clipped?: boolean;
   /** Image editor: the W/H link (`keepsShape`): typed W or H, and a shape's corner drags, keep the layer's shape. */
   aspectLock?: boolean;
+  /** Image editor: a frame round the picture (Frames tool, lib/frames.ts): its style and the room it added (left, top,
+   * right, bottom px), taken back off with it. Clicks pass through it to the layers under it unless it's picked. */
+  frame?: { style: string; room: [number, number, number, number] };
   /** Image editor: the layer's own pixels' opacity, 0–1, leaving its layer style at full (1 when absent). */
   fillOpacity?: number;
   /** Image editor: an adjustment layer (adjustments.ts): no pixels of its own, it changes every layer under it. */

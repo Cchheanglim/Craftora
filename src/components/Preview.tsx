@@ -2063,8 +2063,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
         zIndex: viewingMask ? 99991 : z,
         filter: viewingMask || clipped ? undefined : styled(clip),
         rotate: clip.angle ? `${clip.angle}deg` : undefined,
-        // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it).
-        pointerEvents: clipped && !selected ? "none" : undefined,
+        // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it). A
+        // frame round the picture lets them through too (its middle is see-through).
+        pointerEvents: (clipped || clip.frame) && !selected ? "none" : undefined,
       }}
       onPointerDown={onPointerDown}
       onContextMenu={onContextMenu}
