@@ -520,6 +520,20 @@ export interface Project {
   name?: string;
   /** Image editor: layer groups (`Track.group`). */
   groups?: LayerGroup[];
+  /** Image editor: a live collage (lib/collage.ts): changing it places its photos again. */
+  collage?: Collage;
+}
+
+/** A live collage: its layout, the room between and round the photos, round corners and its photos in cell order. */
+export interface Collage {
+  /** lib/collage.ts `LAYOUTS` id, or "scattered". */
+  layout: string;
+  /** Room between the photos and round them, a share of the picture's shorter side. */
+  spacing: number;
+  /** Round corners, a share of each cell's shorter side (0: square). */
+  corner: number;
+  /** The photo layers (clip ids), in the layout's cell order. */
+  cells: string[];
 }
 
 /** `x`/`y` as for text clips; `size`: letter height as a fraction of the frame. The look is as for text clips. */

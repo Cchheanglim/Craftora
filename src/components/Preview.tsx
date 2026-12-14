@@ -1,7 +1,8 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Crop, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -161,6 +162,8 @@ type Edge = "n" | "s" | "e" | "w";
 /** A picture-in-picture, shape or text being moved or resized on the preview. */
 interface Gesture {
   clipId: string;
+  /** A live collage's grid photo: a drag slides it inside its cell (this was its crop), the cell staying put. */
+  pan?: Crop;
   /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
   mode: "move" | "turn" | Corner | Edge;
   originX: number;
@@ -765,6 +768,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       return;
     }
     const { stage, box } = g;
+    if (g.pan) {
+      drag(g.clipId, { crop: panCrop(g.pan, dx / box.width, dy / box.height) });
+      return;
+    }
     const left0 = box.left - stage.left;
     const top0 = box.top - stage.top;
     const change = (patch: { x: number; y: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
@@ -904,8 +911,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             return [{ id, x: other.x, y: other.y, freeX: stage.width - b.width, freeY: stage.height - b.height }];
           })
         : [];
+    const inCell = still && mode === "move" && project.collage && project.collage.layout !== SCATTERED && project.collage.cells.includes(clip.id);
     gestureRef.current = {
       clipId: clip.id,
+      pan: inCell ? clip.crop : undefined,
       mode,
       originX: e.clientX,
       originY: e.clientY,

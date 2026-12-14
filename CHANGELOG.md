@@ -107,6 +107,12 @@
   burst lines, in your front colour) and Faces. A click puts one in the middle of the picture. A badge's words are a
   text layer grouped with it, so you can change them and they move together. Mine makes a sticker from the picked
   photo: it cuts the photo out, gives it a white edge and keeps it there for next time.
+- **Frames in the Image editor**: a Frames tool puts a frame round the whole picture: Simple (thin, thick or double
+  line, rounded, shadow, in your front colour), Photo (Polaroid, film strip, stamp edge, old photo), Fancy (torn
+  paper, brush edge, photo corners, gold) or Seasonal (snow, flowers, hearts, confetti). The picture grows to make
+  room for it, so nothing of your photo is hidden, and clicks on the photo go through the frame. Picking another frame
+  swaps it, Remove the frame gives the room back, and each is one undo. Shapes shows the picked photo inside a circle,
+  rounded square, heart, star, hexagon, cloud, speech bubble or arch, with a white line round it.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

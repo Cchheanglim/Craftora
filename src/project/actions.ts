@@ -35,6 +35,7 @@ import {
   type Project,
   type Track,
   type Transition,
+  type Collage,
 } from "./model";
 import { STRAIGHTEN_MAX, boxOf, cropOf } from "./crop";
 import { cleanFx } from "./layerFx";
@@ -128,6 +129,7 @@ export type EditAction =
   | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; by?: PaintedBy }
   /** Image editor: layer `clipId`'s mask added or replaced (a greyscale PNG data URL), or deleted (null, which also clears `maskOff`). */
   | { type: "setMask"; clipId: string; mask: string | null }
+  | { type: "setCollage"; collage: Collage | undefined }
   /** Image editor: layer `clipId`'s mask kept but not used (`off`), or used again. */
   | { type: "maskOff"; clipId: string; off: boolean }
   /**
@@ -486,6 +488,9 @@ function edit(p: Project, action: EditAction): Project {
       }
       return { ...p, media: p.media.map((m) => (m.id !== mediaId ? m : change(m))) };
     }
+
+    case "setCollage":
+      return { ...p, collage: action.collage };
 
     case "setMask":
     case "maskOff":

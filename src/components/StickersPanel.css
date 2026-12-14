@@ -42,3 +42,11 @@
   height: 20px;
   padding: 0;
 }
+
+/* The Collage panel's background colours (CollagePanel.tsx). */
+.collage__colours {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
