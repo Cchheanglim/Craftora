@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { BRUSHES, BRUSH_GROUPS, drawSample, keepMyBrushes, myBrushes, type BrushPreset, type Sampled } from "../lib/brushes";
-import { TEXTURES, textureSwatch, type TextureId } from "../lib/brushTextures";
+import { BRUSHES, BRUSH_GROUPS, drawSample, keepMyBrushes, keepPictureBrush, myBrushes, pictureTipCode, type BrushPreset, type Sampled } from "../lib/brushes";
+import { photo } from "../lib/compose";
+import { pickPicture } from "../lib/engine";
+import { PATTERNS, TEXTURES, patternFill, textureSwatch, type PatternId, type TextureId } from "../lib/brushTextures";
 import type { TipBrush, TipSettings } from "../lib/paint";
 import { Icon } from "./Icon";
 import { PaintSlider, PaintToggle } from "./PaintOptions";
@@ -68,6 +70,19 @@ function swatchOf(id: TextureId, size: number, ink: string) {
   if (!url) swatches.set(key, (url = textureSwatch(id, size, ink).toDataURL()));
   return url;
 }
+function patternSwatchOf(id: PatternId, size: number, ink: string) {
+  const key = `pattern ${id} ${size} ${ink}`;
+  let url = swatches.get(key);
+  if (!url) {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = patternFill(ctx, id, ink, "rgba(0,0,0,0)", size / 64);
+    ctx.fillRect(0, 0, size, size);
+    swatches.set(key, (url = c.toDataURL()));
+  }
+  return url;
+}
 
 /**
  * The Brush and Eraser's brush (Image editor options bar, before Size): a button showing the brush picked and its
@@ -103,6 +118,21 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
     setMine(list);
     setNaming(null);
     onChange({ ...brush, preset: made.id });
+  };
+  // A brush from a picture file (Photoshop's Define Brush Preset, from a file): dark paints.
+  const [problem, setProblem] = useState<string | null>(null);
+  const fromFile = async () => {
+    setProblem(null);
+    const path = await pickPicture();
+    if (!path) return;
+    try {
+      const img = await photo(path);
+      const made = keepPictureBrush(pictureTipCode(img, img.naturalWidth, img.naturalHeight), Math.max(img.naturalWidth, img.naturalHeight));
+      setMine(myBrushes());
+      pick(made);
+    } catch (err) {
+      setProblem(`Couldn't make a brush from that picture: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
   const forget = (id: string) => {
     const list = mine.filter((b) => b.id !== id);
@@ -207,6 +237,23 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
               </div>
               {tip.texture && slider("textureScale", "Scale", 25, 400, 100, pct)}
               {tip.texture && slider("textureDepth", "Depth", 0, 100, 100, pct)}
+              {tool === "brush" && (
+                <>
+                  <div className="brush-pick__texture">
+                    <span className="paint-opts__label">Pattern</span>
+                    <span className="brush-pick__texture-name">{PATTERNS.find((p) => p.id === tip.pattern)?.label ?? "None"}</span>
+                  </div>
+                  <div className="brush-pick__textures" role="radiogroup" aria-label="Pattern">
+                    <button type="button" role="radio" aria-checked={!tip.pattern} aria-label="No pattern" className="brush-pick__swatch is-none" onClick={() => setTip({ pattern: "" })} />
+                    {PATTERNS.map((p) => (
+                      <button key={p.id} type="button" role="radio" aria-checked={tip.pattern === p.id} aria-label={p.label} className="brush-pick__swatch" onClick={() => setTip({ pattern: p.id })}>
+                        <img src={patternSwatchOf(p.id, 48, ink)} alt="" draggable={false} />
+                      </button>
+                    ))}
+                  </div>
+                  {tip.pattern && slider("patternScale", "Pattern size", 25, 400, 100, pct)}
+                </>
+              )}
               {tool === "brush" && tip.mixer && (
                 <>
                   {slider("pickup", "Wet", 0, 100, 100, pct)}
@@ -219,21 +266,34 @@ export function BrushPicker({ tool, brush, onChange }: { tool: "brush" | "eraser
                 <PaintToggle label="Builds up while held" on={tip.buildUp} onFlip={() => setTip({ buildUp: !tip.buildUp })} />
                 {tool === "brush" && !mixer && <PaintToggle label="Darken only" on={tip.darken} onFlip={() => setTip({ darken: !tip.darken })} />}
                 {tool === "brush" && <PaintToggle label="Mixer" on={tip.mixer} onFlip={() => setTip({ mixer: !tip.mixer })} />}
+                {tool === "brush" && tip.stamp && <PaintToggle label="Use my colour" on={tip.myColour} onFlip={() => setTip({ myColour: !tip.myColour })} />}
                 {!mixer && <PaintToggle label="Pen pressure: size" on={tip.pressureSize} onFlip={() => setTip({ pressureSize: !tip.pressureSize })} />}
                 <PaintToggle label="Pen pressure: opacity" on={tip.pressureOpacity} onFlip={() => setTip({ pressureOpacity: !tip.pressureOpacity })} />
               </div>
               <p className="brush-pick__hint">
                 Gap: space between dabs. Round: 100% is round, less is flatter. Scatter and Dabs throw paint off the line; Spray dot sprays small dots
                 instead. Size mix and Angle mix vary each dab. Grain: paper texture. Texture: a surface the stroke shows, Scale its size, Depth how
-                much its dips stay bare. Wet edges: darker where paint pools. Darken only: like a highlighter,
+                much its dips stay bare. Pattern: paints a pattern in your front and back colours. Use my colour: a stamp brush in shades of
+                your colour instead of its own. Brush from a picture: dark parts of it paint, light parts don't (or select part of your
+                picture and use Edit &gt; Make brush from selection). Wet edges: darker where paint pools. Darken only: like a highlighter,
                 never covers what's under it. Mixer: picks up the colours under the brush and mixes them with yours. Wet: how much it picks up and
                 smears. Load: how much of your colour it holds (less runs dry sooner). Mix: how much of what it picks up goes into your colour. Pen
                 pressure needs a drawing pen; a mouse always paints at full.
               </p>
               {naming === null ? (
-                <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => setNaming(`My ${picked?.name.toLowerCase() ?? "brush"}`)}>
-                  Save as my brush
-                </button>
+                <>
+                  <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => setNaming(`My ${picked?.name.toLowerCase() ?? "brush"}`)}>
+                    Save as my brush
+                  </button>
+                  <button type="button" className="btn btn--secondary brush-pick__save" onClick={() => void fromFile()}>
+                    Brush from a picture…
+                  </button>
+                  {problem && (
+                    <p className="brush-pick__hint" role="alert">
+                      {problem}
+                    </p>
+                  )}
+                </>
               ) : (
                 <form
                   className="brush-pick__naming"

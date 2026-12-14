@@ -158,6 +158,7 @@ import {
   selectAll,
   selectionFromAlpha,
   selectionBounds,
+  selectionCanvas,
   selectionInLayer,
   selectionMask,
   wandSelection,
@@ -166,6 +167,9 @@ import {
   type SelectTool,
 } from "./lib/selection";
 import { pngOf, type Painting } from "./components/PaintSurface";
+import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
+import { stickerCanvas, stickerEdge, type Sticker } from "./lib/stickers";
+import { StickersPanel } from "./components/StickersPanel";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
@@ -265,6 +269,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "wand", label: "Magic wand", icon: "wand", hint: "Click a colour to select it", group: "select", key: "W" },
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
+  { id: "stickers", label: "Stickers", icon: "smile", hint: "Add badges, doodles and faces", group: "content" },
   { id: "media", label: "Photos", icon: "image", hint: "Add photos from this PC as layers", group: "content" },
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
@@ -506,6 +511,17 @@ export default function App() {
   const [paintSettings, setPaintSettings] = useState(rememberedPaint);
   useEffect(() => store("craftora.paintSettings", JSON.stringify(paintSettings)), [paintSettings]);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
+  // Stickers the user made (Stickers > Mine): PNG files Craftora keeps, oldest first.
+  const [myStickers, setMyStickers] = useState<string[]>(() => {
+    try {
+      const list: unknown = JSON.parse(stored("craftora.myStickers") ?? "[]");
+      return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => store("craftora.myStickers", JSON.stringify(myStickers)), [myStickers]);
+  const [stickerNote, setStickerNote] = useState<string | null>(null);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
   selectSettingsRef.current = selectSettings;
@@ -2546,6 +2562,84 @@ export default function App() {
     else await paintLayer(clip.id, await pngOf(canvas));
   };
   const runSelectionEdit = (op: Parameters<typeof selectionEdit>[0]) => void selectionEdit(op).catch((err) => setError(`Couldn't change the pixels: ${errorText(err)}`));
+  /**
+   * Stickers tool: picture `png` (or a file Craftora keeps) as a new layer named `name` in the middle, `share` of the
+   * picture's width across, picked. A badge's `words` go on it as a text layer, the two grouped and picked together (they
+   * move as one). One undo step.
+   */
+  const addStickerLayer = async (png: Blob | string, name: string, share: number, words?: Sticker["text"]) => {
+    const image = projectRef.current.image;
+    if (!image) return;
+    const source = await openLocal(typeof png === "string" ? png : await savePicture(png));
+    const shown = new Image();
+    shown.src = source.previewUrl;
+    await shown.decode();
+    const aspect = shown.naturalHeight / shown.naturalWidth;
+    const item = { ...mediaFromSource(source), name };
+    const clipId = crypto.randomUUID();
+    let next = applyEdit(projectRef.current, { type: "importMedia", item });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 });
+    // A picture's size 1 fits the frame.
+    const fit = Math.min(image.width, image.height / aspect);
+    next = applyEdit(next, { type: "updateClip", clipId, patch: { name, size: (share * image.width) / fit, x: 0.5, y: 0.5 } });
+    let textId: string | undefined;
+    if (words) {
+      textId = crypto.randomUUID();
+      // Letters `words.size` of the badge's height, their middle where the badge leaves room for them.
+      const tall = share * image.width * aspect;
+      const letters = tall * words.size;
+      const box = letters * 1.25 * words.words.split("\n").length;
+      const middle = image.height / 2 + ((words.y ?? 0.5) - 0.5) * tall;
+      next = applyEdit(next, { type: "addText", clipId: textId, at: 0, text: words.words });
+      const y = Math.min(1, Math.max(0, (middle - box / 2) / Math.max(1, image.height - box)));
+      next = applyEdit(next, { type: "updateClip", clipId: textId, patch: { size: letters / image.height, x: 0.5, y, color: words.colour, font: "impact" } });
+      const tracks = [clipId, textId].map((id) => next.clips.find((c) => c.id === id)!.trackId);
+      next = applyEdit(next, { type: "groupLayers", trackIds: tracks, groupId: crypto.randomUUID(), name });
+    }
+    api.commit(next, false, `Add ${name}`);
+    setSelectedId(textId ?? clipId);
+    setLayerPicks(textId ? [clipId, textId] : []);
+  };
+  const addSticker = (s: Sticker) =>
+    void (async () => {
+      // Doodles in the front colour; wide ones (a ribbon, an underline) a bit wider.
+      const canvas = stickerCanvas(s, 1200, paintColours.fg);
+      const copy = new OffscreenCanvas(canvas.width, canvas.height);
+      copy.getContext("2d")!.drawImage(canvas, 0, 0);
+      await addStickerLayer(await copy.convertToBlob({ type: "image/png" }), s.label, s.aspect < 0.5 ? 0.45 : 0.3, s.text);
+    })().catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`));
+  /** Stickers > Mine: the picked photo cut out (Remove background's model, on this PC) with a white edge, kept and added. */
+  const stickerPhoto = imageMode && inDesktopApp ? project.media.find((m) => m.id === selected?.mediaId && m.source.image && m.source.local) : undefined;
+  const makeSticker = async () => {
+    if (!stickerPhoto) return;
+    const img = await photo(await removeBackground(stickerPhoto.source.url, setStickerNote));
+    setStickerNote("Adding the white edge…");
+    const path = await savePicture(await stickerEdge(img));
+    setMyStickers((list) => [...list, path]);
+    await addStickerLayer(path, "My sticker", 0.4);
+  };
+  /**
+   * Edit > Make brush from selection (Photoshop's Define Brush Preset): what shows inside the selection becomes a brush
+   * tip (dark paints), kept under My brushes and picked, with the Brush.
+   */
+  const brushFromSelection = async () => {
+    const sel = selectionRef.current;
+    const p = projectRef.current;
+    const box = sel && p.image ? selectionBounds(sel, p.image.width, p.image.height) : null;
+    if (!sel || !p.image || !box) return;
+    const { width: W, height: H } = p.image;
+    const shown = await composeCanvas(p, { width: W, height: H });
+    const [x, y, w, h] = [Math.floor(box.left), Math.floor(box.top), Math.max(1, Math.ceil(box.width)), Math.max(1, Math.ceil(box.height))];
+    const cut = document.createElement("canvas");
+    [cut.width, cut.height] = [w, h];
+    const ctx = cut.getContext("2d")!;
+    ctx.drawImage(shown, x, y, w, h, 0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(selectionCanvas(sel), -x, -y, W, H);
+    const made = keepPictureBrush(pictureTipCode(cut, w, h), Math.max(w, h));
+    setPaintSettings((s) => ({ ...s, brush: { size: made.size, hardness: made.hardness, opacity: made.opacity, flow: made.flow, preset: made.id, tip: made.tip } }));
+    setImageTool("brush");
+  };
   /** Select → Modify: Feather, Expand or Contract the selection by `by` picture px. */
   const modifySelection = (kind: "feather" | "expand" | "contract", by: number) => {
     const sel = selectionRef.current;
@@ -3372,7 +3466,16 @@ export default function App() {
   // The editor's pieces, shared by the video editor's layout and the Image editor's (ImageWorkspace).
   const mediaPanel = (only?: MediaTab) => (
     <MediaPanel
-      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, size: (
+      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, stickers: (
+        <StickersPanel
+          mine={myStickers}
+          onAdd={addSticker}
+          onAddMine={(path) => void addStickerLayer(path, "My sticker", 0.4).catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`))}
+          onForget={(path) => setMyStickers((list) => list.filter((p) => p !== path))}
+          onMake={stickerPhoto ? () => void makeSticker().catch((err) => setError(`Couldn't make the sticker: ${errorText(err)}`)).finally(() => setStickerNote(null)) : undefined}
+          making={stickerNote}
+        />
+      ), size: (
           <>
             <button type="button" className="btn btn--secondary" onClick={() => void openPhoto()}>
               Open a photo as a new image
@@ -3697,6 +3800,12 @@ export default function App() {
             { id: "clear", label: "Clear", keys: "Delete", disabled: !selection, run: () => runSelectionEdit("clear") },
             { id: "fillfg", label: "Fill with foreground colour", keys: "Alt+Backspace", disabled: !selection, run: () => runSelectionEdit("fg") },
             { id: "fillbg", label: "Fill with background colour", keys: "Ctrl+Backspace", disabled: !selection, run: () => runSelectionEdit("bg") },
+            {
+              id: "brushfromsel",
+              label: "Make brush from selection",
+              disabled: !selection,
+              run: () => void brushFromSelection().catch((err) => setError(`Couldn't make a brush: ${errorText(err)}`)),
+            },
             "sep",
             { id: "search", label: "Search actions…", keys: "Ctrl+K", run: () => pressKey("k", true) },
           ],

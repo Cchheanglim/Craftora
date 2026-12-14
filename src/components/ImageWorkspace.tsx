@@ -252,7 +252,8 @@ export function ImageWorkspace(props: {
     const bar = optionsRef.current;
     if (!bar) return;
     const fit = () => {
-      const row = bar.querySelector<HTMLElement>(".image-options");
+      // The Move tool's row of actions, or the painting tools' whole bar.
+      const row = bar.querySelector<HTMLElement>(".image-options") ?? bar;
       bar.classList.remove("is-tight");
       const tight = Boolean(row && row.scrollWidth > row.clientWidth + 1);
       bar.classList.toggle("is-tight", tight);
