@@ -3061,7 +3061,9 @@ export default function App() {
     const img = new Image();
     img.src = source.previewUrl;
     await img.decode();
-    const swapped = applyEdit(p, { type: "paint", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
+    // The new photo, its layer named after it.
+    let swapped = applyEdit(p, { type: "paint", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
+    swapped = applyEdit(swapped, { type: "updateClip", clipId: clip.id, patch: { name: source.title } });
     const aspects = { ...(await collageAspects(p, c.cells)), [clip.id]: img.naturalWidth / img.naturalHeight };
     // Centred in its cell (the old photo's place in it means nothing for the new one).
     const fresh = { ...swapped, clips: swapped.clips.map((x) => (x.id === clip.id ? { ...x, crop: NO_CROP } : x)) };
