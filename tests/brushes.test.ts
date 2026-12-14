@@ -6,7 +6,8 @@ const kept = new Map<string, string>();
   setItem: (k: string, v: string) => void kept.set(k, v),
   removeItem: (k: string) => void kept.delete(k),
 };
-const { BRUSHES, keepMyBrushes, myBrushes, randomFrom, reachOf, spacingOf } = await import("../src/lib/brushes");
+const { BRUSHES, keepMyBrushes, myBrushes, reachOf, spacingOf } = await import("../src/lib/brushes");
+const { randomFrom } = await import("../src/lib/brushTextures");
 const { MIXES, PAINT_START, ROUND, likeStart } = await import("../src/lib/paint");
 
 beforeEach(() => kept.clear());

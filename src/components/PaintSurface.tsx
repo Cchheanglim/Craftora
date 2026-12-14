@@ -6,6 +6,7 @@ import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
+import { TEXTURES, texturePattern, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
 import type { Clip, Project } from "../project/model";
 
@@ -83,6 +84,8 @@ interface Session {
    *  darkening (multiply). */
   pressured?: boolean;
   grain?: number;
+  /** A texture inside the stroke (lib/brushTextures.ts). */
+  texture?: { id: TextureId; depth: number; scale: number };
   wet?: number;
   grained?: HTMLCanvasElement;
   darken?: boolean;
@@ -493,6 +496,18 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     fx.globalAlpha = 1;
     fx.globalCompositeOperation = "destination-in";
     fx.drawImage(keptTip(s, x0, y0), 0, 0);
+    // The paper grain and texture, fixed to the layer (each dab is its own square here).
+    if (s.grain) {
+      const grain = grainOf(fx, s.grain);
+      grain.setTransform(new DOMMatrix([1, 0, 0, 1, -x0, -y0]));
+      fx.fillStyle = grain;
+      fx.fillRect(0, 0, n, n);
+      grain.setTransform(new DOMMatrix());
+    }
+    if (s.texture) {
+      fx.fillStyle = texturePattern(fx, s.texture.id, s.texture.depth, s.texture.scale, x0, y0);
+      fx.fillRect(0, 0, n, n);
+    }
     fx.globalCompositeOperation = "source-over";
     const w = work.getContext("2d")!;
     w.globalAlpha = m.alpha * (m.pressured ? Math.max(0.05, pressure) : 1) * (m.pickup > 0 ? 1 : paint);
@@ -605,7 +620,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       k.drawImage(s.keep, x0, y0, w, h, x0, y0, w, h);
       k.globalCompositeOperation = "source-over";
     }
-    if (s.grain || s.wet) {
+    if (s.grain || s.wet || s.texture) {
       const g = (s.grained ??= canvasOf(s.base.width, s.base.height)[0]).getContext("2d")!;
       g.clearRect(x0, y0, w, h);
       // Wet edges: the stroke's middle let down, its soft border kept (lib/brushes.ts `wetFilter`).
@@ -616,6 +631,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         // The paper's dips stay bare (fixed to the layer, so every stroke meets the same paper).
         g.globalCompositeOperation = "destination-in";
         g.fillStyle = grainOf(g, s.grain);
+        g.fillRect(x0, y0, w, h);
+        g.globalCompositeOperation = "source-over";
+      }
+      if (s.texture) {
+        g.globalCompositeOperation = "destination-in";
+        g.fillStyle = texturePattern(g, s.texture.id, s.texture.depth, s.texture.scale);
         g.fillRect(x0, y0, w, h);
         g.globalCompositeOperation = "source-over";
       }
@@ -710,6 +731,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       s.tip = s.shape.tip;
       s.pressured = o.tool === "brush" || o.tool === "eraser";
       s.grain = tip.grain;
+      const texture = TEXTURES.find((t) => t.id === tip.texture);
+      if (texture) s.texture = { id: texture.id, depth: tip.textureDepth, scale: tip.textureScale };
       s.wet = tip.wet;
       s.darken = tip.darken && !s.mask && o.tool === "brush";
       if (s.work && o.tool === "brush") {

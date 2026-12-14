@@ -78,6 +78,11 @@ export interface TipSettings {
   mix: number;
   /** Mixer: picks up from every layer shown, not just the one painted on. */
   mixAll: boolean;
+  /** A texture inside the stroke (lib/brushTextures.ts `TEXTURES` id; "" for none), fixed to the layer like the grain. */
+  texture: string;
+  /** Its size (1: a 256 px square) and how much its dips stay bare (0..1). */
+  textureScale: number;
+  textureDepth: number;
 }
 
 /** The Mixer's ready-made settings (Photoshop's names). */
@@ -111,6 +116,9 @@ export const ROUND: TipSettings = {
   load: 0.5,
   mix: 0.5,
   mixAll: false,
+  texture: "",
+  textureScale: 1,
+  textureDepth: 0.6,
 };
 
 

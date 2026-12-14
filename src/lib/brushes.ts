@@ -1,5 +1,6 @@
 import { store, stored } from "./stored";
 import { ROUND, dabsAlong, rgbOf, tipStops, type TipSettings } from "./paint";
+import { TEXTURES, randomFrom, texturePattern } from "./brushTextures";
 
 /**
  * The Brush and Eraser's tip and how it's laid down (Image editor), and the ready-made brushes built from it: the Brush
@@ -60,18 +61,6 @@ export function keepMyBrushes(list: BrushPreset[]) {
   } catch {
     /* not kept: they last until the app closes */
   }
-}
-
-/** A seeded random 0..1 (mulberry32), so a sample stroke looks the same every time it's drawn. */
-export function randomFrom(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function canvas(width: number, height: number) {
@@ -307,6 +296,13 @@ export function drawSample(target: HTMLCanvasElement, brush: Sampled, colour: st
   if (brush.tip.grain > 0) {
     g.globalCompositeOperation = "destination-in";
     g.fillStyle = grainOf(g, brush.tip.grain);
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+  }
+  const texture = TEXTURES.find((t) => t.id === brush.tip.texture);
+  if (texture) {
+    g.globalCompositeOperation = "destination-in";
+    g.fillStyle = texturePattern(g, texture.id, brush.tip.textureDepth, brush.tip.textureScale * Math.min(1, width / brush.size));
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = "source-over";
   }
