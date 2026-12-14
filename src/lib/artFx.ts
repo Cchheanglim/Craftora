@@ -8,6 +8,8 @@ import { GLASS_LINES, NEON_COLOUR, type LayerFx, type PixelPalette } from "../pr
 
 let gl: WebGL2RenderingContext | null = null;
 const programs = new Map<string, WebGLProgram>();
+/** The canvases made while `artPicture` draws a look (emptied when it's done). */
+let scratch: HTMLCanvasElement[] | undefined;
 
 function context(): WebGL2RenderingContext {
   if (gl && !gl.isContextLost()) return gl;
@@ -682,6 +684,7 @@ function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
 function canvas(width: number, height: number) {
   const c = document.createElement("canvas");
   [c.width, c.height] = [width, height];
+  scratch?.push(c);
   return c;
 }
 
@@ -740,6 +743,20 @@ function filtered(img: HTMLCanvasElement, filter: string): HTMLCanvasElement {
 
 /** An artistic effect's look for `picture` (layerFx.ts `isArt`), solid, `picture`'s size. */
 export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+  // A look makes 5-8 full-size scratch canvases (160 MB each at 8000x5000): emptied here rather than whenever the
+  // browser cleans up, and the WebGL drawing (up to 2048 px square) shrunk back.
+  scratch = [];
+  let out: HTMLCanvasElement | undefined;
+  try {
+    return (out = drawLook(picture, f));
+  } finally {
+    for (const c of scratch) if (c !== out) [c.width, c.height] = [0, 0];
+    scratch = undefined;
+    if (gl) [gl.canvas.width, gl.canvas.height] = [1, 1];
+  }
+}
+
+function drawLook(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
   const g = context();
   const max = g.getParameter(g.MAX_TEXTURE_SIZE) as number;
   // shortcut: a layer bigger than the graphics card's biggest picture is drawn smaller and grown back (softer).
@@ -747,7 +764,7 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
     const k = max / Math.max(picture.width, picture.height);
     const small = canvas(Math.round(picture.width * k), Math.round(picture.height * k));
     small.getContext("2d")!.drawImage(picture, 0, 0, small.width, small.height);
-    const done = artPicture(small, f);
+    const done = drawLook(small, f);
     const big = canvas(picture.width, picture.height);
     big.getContext("2d")!.drawImage(done, 0, 0, big.width, big.height);
     return big;

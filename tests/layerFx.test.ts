@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { medianCut } from "../src/lib/artFx";
 import { cleanFx, fxFilter, fxRuns, hasPoint, isArt, isDrawn, lightPieces, newLayerFx, sizeLabel } from "../src/project/layerFx";
 
 test("a stack is kept clean: known kinds, numbers in range, ids once, none when empty", () => {
@@ -123,4 +124,34 @@ test("charcoal keeps its Colour, stained glass its line colour, mosaic its tiles
     { id: "n", kind: "mosaic", amount: 1, size: 0.3, tiles: "square" },
   ]);
   expect([sizeLabel("charcoal"), sizeLabel("pastel"), sizeLabel("glass"), sizeLabel("mosaic")]).toEqual(["Size", "Size", "Size", "Size"]);
+});
+
+test("the second art batch is drawn; pixel art keeps its colour set and count, neon and woodcut their Colour", () => {
+  for (const kind of ["crosshatch", "inkwash", "woodcut", "pointillism", "neon", "lowpoly", "pixel", "stitch"] as const) {
+    expect(isArt(kind)).toBe(true);
+    expect(fxFilter([newLayerFx(kind, "a")], 100, 100, () => "")).toBeUndefined();
+  }
+  expect(cleanFx([
+    { id: "p", kind: "pixel", amount: 1, size: 0.3, palette: "8bit", colours: 40 },
+    { id: "q", kind: "pixel", amount: 1, size: 0.3, palette: "console", colours: 7.6 },
+    { id: "r", kind: "pixel", amount: 1, size: 0.3 },
+    { id: "n", kind: "neon", amount: 1, size: 0.3, tint: 0.4, colour: "#00FFAA" },
+    { id: "w", kind: "woodcut", amount: 1, size: 0.3, tint: 2, palette: "bw" },
+  ])).toEqual([
+    { id: "p", kind: "pixel", amount: 1, size: 0.3, palette: "8bit", colours: 32 },
+    { id: "q", kind: "pixel", amount: 1, size: 0.3, palette: "photo", colours: 8 },
+    { id: "r", kind: "pixel", amount: 1, size: 0.3, palette: "photo", colours: 16 },
+    { id: "n", kind: "neon", amount: 1, size: 0.3, colour: "#00ffaa", tint: 0.4 },
+    { id: "w", kind: "woodcut", amount: 1, size: 0.3, tint: 1 },
+  ]);
+});
+
+test("median cut: the photo's own colours, never more than it has", () => {
+  const px = (...cs: number[][]) => new Uint8ClampedArray(cs.flatMap((c) => [...c, 255]));
+  const four = px([0, 0, 0], [0, 0, 0], [255, 0, 0], [255, 0, 0], [0, 255, 0], [0, 255, 0], [0, 0, 255], [0, 0, 255]);
+  expect(medianCut(four, 4).sort()).toEqual([[0, 0, 0], [0, 0, 255], [0, 255, 0], [255, 0, 0]].sort());
+  // Asked for 16 of a picture with 4 colours: 4.
+  expect(medianCut(four, 16)).toHaveLength(4);
+  // Two greys each side of the middle: each half's mean.
+  expect(medianCut(px([10, 10, 10], [30, 30, 30], [200, 200, 200], [240, 240, 240]), 2).sort()).toEqual([[20, 20, 20], [220, 220, 220]].sort());
 });
