@@ -99,6 +99,12 @@ const paths = {
   ),
   sliders: <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />,
   star: <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />,
+  frame: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="1" />
+      <rect x="7" y="7" width="10" height="10" />
+    </>
+  ),
   smile: (
     <>
       <circle cx="12" cy="12" r="9" />

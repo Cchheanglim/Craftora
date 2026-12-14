@@ -95,7 +95,7 @@ import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPrefe
 import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
-import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch } from "./project/actions";
+import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, planExport, type ExportPlan } from "./project/exportPlan";
 import {
@@ -170,6 +170,8 @@ import { pngOf, type Painting } from "./components/PaintSurface";
 import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
 import { stickerCanvas, stickerEdge, type Sticker } from "./lib/stickers";
 import { StickersPanel } from "./components/StickersPanel";
+import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
+import { frameCanvas, frameRoom, type FrameStyle } from "./lib/frames";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
@@ -270,6 +272,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
   { id: "stickers", label: "Stickers", icon: "smile", hint: "Add badges, doodles and faces", group: "content" },
+  { id: "frames", label: "Frames", icon: "frame", hint: "Put a frame round the picture, or a photo in a shape", group: "content" },
   { id: "media", label: "Photos", icon: "image", hint: "Add photos from this PC as layers", group: "content" },
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
@@ -2919,9 +2922,15 @@ export default function App() {
   };
   /** Canvas size: room added or cut round the layers from `anchor`, each layer keeping its pixel size and place. */
   const resizeCanvas = async (width: number, height: number, anchor: Anchor, background: string) => {
-    const p = projectRef.current;
+    const edits = await canvasEdits(projectRef.current, width, height, anchor, background);
+    // One undo step.
+    api.checkpoint();
+    for (const e of edits) api.editLive(e);
+  };
+  /** Canvas size's changes to `p` (its picture's new size, each layer's new place), to apply in order. */
+  const canvasEdits = async (p: Project, width: number, height: number, anchor: Anchor, background: string): Promise<EditAction[]> => {
     const image = p.image;
-    if (!image) return;
+    if (!image) return [];
     const { width: W, height: H } = image;
     const patches: [string, ClipPatch][] = [];
     for (const c of p.clips) {
@@ -2937,10 +2946,61 @@ export default function App() {
     }
     const [dx, dy] = [(width - W) * anchor[0], (height - H) * anchor[1]];
     const guides = image.guides && { x: image.guides.x.map((v) => v + dx), y: image.guides.y.map((v) => v + dy) };
-    // One undo step.
+    return [{ type: "setImage", patch: { width, height, background, ...(guides && { guides }) } }, ...patches.map(([clipId, patch]): EditAction => ({ type: "updateClip", clipId, patch }))];
+  };
+  /**
+   * Frames tool: the picture grows by frame `f`'s room (nothing of it hidden) and the frame goes over it as a layer
+   * (clicks pass through it); a frame there already goes first, with its room. `null` takes the frame off. One undo step.
+   */
+  const applyFrame = async (f: FrameStyle | null) => {
+    const p = projectRef.current;
+    const image = p.image;
+    if (!image) return;
+    const old = p.clips.find((c) => c.frame);
+    const [ol, ot, or, ob] = old?.frame?.room ?? [0, 0, 0, 0];
+    const [W, H] = [image.width - ol - or, image.height - ot - ob];
+    const room = f && frameRoom(f, W, H);
+    // The frame's picture first, so the edits go in together.
+    const source = f && room ? await openLocal(await savePicture(await pngOf(frameCanvas(f, W, H, room, paintColours.fg)))) : null;
+    let next = p;
+    if (old) {
+      next = applyEdit(next, { type: "deleteClip", clipId: old.id });
+      for (const e of await canvasEdits(next, W, H, [ol / Math.max(1, ol + or), ot / Math.max(1, ot + ob)], image.background)) next = applyEdit(next, e);
+    }
+    if (f && room && source) {
+      const [l, t, r, b] = room;
+      for (const e of await canvasEdits(next, W + l + r, H + t + b, [l / (l + r), t / (t + b)], image.background)) next = applyEdit(next, e);
+      const item = { ...mediaFromSource(source), name: `Frame: ${f.label}` };
+      const clipId = crypto.randomUUID();
+      next = applyEdit(next, { type: "importMedia", item });
+      next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 });
+      next = applyEdit(next, { type: "updateClip", clipId, patch: { name: item.name, size: 1, x: 0.5, y: 0.5, frame: { style: f.id, room } } });
+    }
+    api.commit(next, false, f ? `Frame: ${f.label}` : "Remove frame");
+  };
+  /** Frames > Shapes: the picked photo shown only inside shape `path` (0..100 box) as its layer mask (so it can be changed
+   *  or taken off later), with a white line round it. One undo step. */
+  const frameShape = async (path: string) => {
+    const p = projectRef.current;
+    const clip = p.clips.find((c) => c.id === selectedId);
+    if (!clip?.mediaId || !p.image || clip.frame) return;
+    const { width: W, height: H } = p.image;
+    const box = layerBox(clip, await photoAspectOf(clip, W, H), W, H);
+    const k = 1024 / Math.max(box.width, box.height);
+    const [mw, mh] = [Math.max(1, Math.round(box.width * k)), Math.max(1, Math.round(box.height * k))];
+    const mask = document.createElement("canvas");
+    [mask.width, mask.height] = [mw, mh];
+    const g = mask.getContext("2d")!;
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, mw, mh);
+    // The shape as big as the shorter side allows, in the middle.
+    const s = Math.min(mw, mh) / 100;
+    g.setTransform(s, 0, 0, s, (mw - 100 * s) / 2, (mh - 100 * s) / 2);
+    g.fillStyle = "#fff";
+    g.fill(new Path2D(path));
     api.checkpoint();
-    api.editLive({ type: "setImage", patch: { width, height, background, ...(guides && { guides }) } });
-    for (const [clipId, patch] of patches) api.editLive({ type: "updateClip", clipId, patch });
+    api.editLive({ type: "setMask", clipId: clip.id, mask: mask.toDataURL("image/png") });
+    api.editLive({ type: "updateClip", clipId: clip.id, patch: { style: { ...clip.style, stroke: { color: "#ffffff", size: 0.006 } } } });
   };
   const openCrop = (clip: Clip, time: number) => {
     const media = project.media.find((m) => m.id === clip.mediaId);
@@ -3466,7 +3526,17 @@ export default function App() {
   // The editor's pieces, shared by the video editor's layout and the Image editor's (ImageWorkspace).
   const mediaPanel = (only?: MediaTab) => (
     <MediaPanel
-      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, stickers: (
+      still={imageMode ? { text: <AddText onAdd={addText} still font={newTextFont} onFont={setNewTextFont} />, frames: (
+        <FramesPanel
+          framed={project.clips.find((c) => c.frame)?.frame?.style ?? null}
+          onFrame={(f) => void applyFrame(f).catch((err) => setError(`Couldn't put the frame on: ${errorText(err)}`))}
+          onShape={
+            imageMode && selected?.mediaId && !selected.frame
+              ? (shape) => void frameShape(SHAPE_FRAMES.find((f) => f.id === shape)!.path).catch((err) => setError(`Couldn't frame the photo: ${errorText(err)}`))
+              : undefined
+          }
+        />
+      ), stickers: (
         <StickersPanel
           mine={myStickers}
           onAdd={addSticker}

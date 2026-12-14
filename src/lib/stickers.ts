@@ -456,7 +456,19 @@ export function stickerTile(s: Sticker, size: number, ink: string) {
   let url = tiles.get(key);
   if (!url) {
     const k = Math.min(1, 1 / s.aspect);
-    tiles.set(key, (url = stickerCanvas(s, size * k, ink).toDataURL()));
+    const c = stickerCanvas(s, size * k, ink);
+    // A badge's tile shows its words (on the picture they're a text layer of their own).
+    if (s.text) {
+      const g = c.getContext("2d")!;
+      const lines = s.text.words.split("\n");
+      const px = c.height * s.text.size;
+      g.fillStyle = s.text.colour;
+      g.font = `${Math.round(px)}px Impact, "Arial Black", sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      lines.forEach((line, i) => g.fillText(line, c.width / 2, c.height * (s.text!.y ?? 0.5) + (i - (lines.length - 1) / 2) * px * 1.1, c.width * 0.8));
+    }
+    tiles.set(key, (url = c.toDataURL()));
   }
   return url;
 }

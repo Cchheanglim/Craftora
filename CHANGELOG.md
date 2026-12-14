@@ -102,6 +102,11 @@
 - **Brushes from a picture**: select part of your picture and use Edit > Make brush from selection, or press Brush
   from a picture in the brush picker and choose a file. The dark parts paint, the light parts don't, and the new brush
   waits under My brushes.
+- **Stickers in the Image editor**: a Stickers tool (the smiley in the tools) with Badges (Sale, New, Free tag, Best
+  seller, Price tag, Ribbon, Label, Seal), Doodles (arrows, circle, underline, squiggle, star, heart, sparkles, crown,
+  burst lines, in your front colour) and Faces. A click puts one in the middle of the picture. A badge's words are a
+  text layer grouped with it, so you can change them and they move together. Mine makes a sticker from the picked
+  photo: it cuts the photo out, gives it a white edge and keeps it there for next time.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

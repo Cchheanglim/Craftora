@@ -8,11 +8,8 @@ type Kind = StickerGroup | "My stickers";
 const KINDS: readonly Kind[] = [...STICKER_GROUPS, "My stickers"];
 const SHORT: Record<Kind, string> = { "Badges and labels": "Badges", "Doodles and arrows": "Doodles", Faces: "Faces", "My stickers": "Mine" };
 
-/** The panel's text colour, for the doodles' tiles (they're added in the front colour). */
-function inkColour() {
-  const text = getComputedStyle(document.documentElement).getPropertyValue("--text").trim();
-  return /^#[0-9a-f]{6}$/i.test(text) ? text : "#e6e6e6";
-}
+/** The doodles' tiles in dark ink on the tiles' light grey (they're added in the front colour). */
+const INK = "#1f1f1f";
 
 /**
  * The Image editor's Stickers tool: badges and labels (their words a text layer), doodles and arrows (in the front
@@ -38,7 +35,6 @@ export function StickersPanel({
 }) {
   const [kind, setKind] = useState<Kind>("Badges and labels");
   const [urls, setUrls] = useState<Record<string, string>>({});
-  const ink = inkColour();
 
   useEffect(() => {
     let stop = false;
@@ -95,7 +91,7 @@ export function StickersPanel({
           {STICKERS.filter((s) => s.group === kind).map((s) => (
             <button key={s.id} type="button" className="fx-tile is-filter" onClick={() => onAdd(s)}>
               <span className="fx-tile__stage stickers__stage">
-                <img src={stickerTile(s, 120, ink)} alt="" draggable={false} />
+                <img src={stickerTile(s, 160, INK)} alt="" draggable={false} />
               </span>
               <span className="fx-tile__name">{s.label}</span>
               <span className="fx-tile__add" aria-hidden="true">
