@@ -83,6 +83,12 @@
   them: lead, grey, gold, copper, white or any colour) and Mosaic (Square tiles in rows or uneven Stones, set in grout).
   Size sets how big the strokes, pieces or tiles are. They stack with the other effects and the saved picture matches
   the screen.
+- **Eight more artistic effects**: Crosshatch (an engraver's crossed lines, more of them where it's darker), Ink wash
+  (soft grey ink washes with brush lines), Woodcut (a black print cut in wavy ridges, with a Colour slider that puts
+  the photo's colours under the black), Pointillism (the picture made of small dots of colour), Neon lines (glowing
+  outlines on black, in the photo's own colours or one Neon colour you pick), Low poly (flat triangles), Pixel art
+  (big square pixels in the photo's own colours, 2 to 32 of them, or a ready-made set: Green, 8-bit or black and
+  white) and Cross-stitch (every square an X of thread on cream cloth). In the Effects tab (Art) and Filter > Artistic.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the
@@ -184,6 +190,10 @@
 
 **Faster**
 
+- **Art looks use less memory**: Oil paint, Sketch, Neon lines and the other art looks let go of their in-between
+  pictures as soon as each one is drawn, instead of leaving them for later. Saving a big photo with a look six times
+  in a row used to leave about 2 GB in the graphics card and 520 MB in Task Manager; now it's about half that on the
+  graphics card and 223 MB in Task Manager.
 - **Smoother dragging**: moving, resizing or turning a layer on the picture now redraws only the picture while
   you drag; the panels catch up when you pause or let go (before, every move redrew the whole window). Every move of a drag also used to stop and restart the captions' listeners in the background, and
   closed dropdowns and icons were redrawn with every change; none of that happens now.

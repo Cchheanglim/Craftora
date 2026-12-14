@@ -837,7 +837,7 @@ function drawLook(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
   if (f.kind === "pixel" || f.kind === "stitch") {
     const s = Math.max(2, (f.kind === "pixel" ? 0.004 + 0.03 * size : 0.004 + 0.02 * size) * w);
     const set = f.kind === "pixel" ? (f.palette ?? "photo") : "photo";
-    const colours = set === "photo" ? medianCut(sample(input), f.kind === "pixel" ? (f.colours ?? 16) : 24) : PALETTES[set].map(rgbOf);
+    const colours = set === "photo" ? photoColours(sample(input), 64, f.kind === "pixel" ? (f.colours ?? 16) : 24) : PALETTES[set].map(rgbOf);
     const numbers = { u_s: s, u_count: colours.length, u_mono: set === "green" || set === "bw" ? 1 : 0, u_spread: 0.35 / Math.cbrt(colours.length) };
     return run(f.kind === "pixel" ? PIXEL : STITCH, input, numbers, { u_soft: filtered(input, `blur(${(0.3 * s).toFixed(2)}px)`), u_pal: paletteCanvas(colours) });
   }
@@ -883,6 +883,35 @@ function sample(img: HTMLCanvasElement): Uint8ClampedArray {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, small.width, small.height);
   return ctx.getImageData(0, 0, small.width, small.height).data;
+}
+
+/** Colour lists picked lately, each with the coarse look of the picture it came from. */
+const picked: { look: number[]; count: number; colours: Rgb[] }[] = [];
+
+/**
+ * The photo's own `count` colours for `px` (RGBA, `w` px wide): the ones picked before when the picture's coarse look
+ * (8 x 5 average colours) is within 6 levels. Median cut jumps with the few-level differences between the screen's
+ * size and the saved picture's (1 block in 10 came out another colour); a real change (a mark 4% of the width: 7.7) gets
+ * new colours.
+ */
+export function photoColours(px: Uint8ClampedArray, w: number, count: number): Rgb[] {
+  const h = px.length / 4 / w;
+  const look = new Array<number>(8 * 5 * 3).fill(0);
+  const n = new Array<number>(8 * 5).fill(0);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [k, i] = [Math.floor((y * 5) / h) * 8 + Math.floor((x * 8) / w), (y * w + x) * 4];
+      for (let j = 0; j < 3; j++) look[k * 3 + j] += px[i + j];
+      n[k]++;
+    }
+  }
+  for (let i = 0; i < look.length; i++) look[i] /= Math.max(1, n[Math.floor(i / 3)]);
+  const same = picked.find((p) => p.count === count && p.look.every((v, i) => Math.abs(v - look[i]) <= 6));
+  if (same) return same.colours;
+  const colours = medianCut(px, count);
+  picked.unshift({ look, count, colours });
+  picked.length = Math.min(picked.length, 8);
+  return colours;
 }
 
 /**

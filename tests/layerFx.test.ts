@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { medianCut } from "../src/lib/artFx";
+import { medianCut, photoColours } from "../src/lib/artFx";
 import { cleanFx, fxFilter, fxRuns, hasPoint, isArt, isDrawn, lightPieces, newLayerFx, sizeLabel } from "../src/project/layerFx";
 
 test("a stack is kept clean: known kinds, numbers in range, ids once, none when empty", () => {
@@ -154,4 +154,16 @@ test("median cut: the photo's own colours, never more than it has", () => {
   expect(medianCut(four, 16)).toHaveLength(4);
   // Two greys each side of the middle: each half's mean.
   expect(medianCut(px([10, 10, 10], [30, 30, 30], [200, 200, 200], [240, 240, 240]), 2).sort()).toEqual([[20, 20, 20], [220, 220, 220]].sort());
+});
+
+test("the photo's colours stay the same for the same picture at another size, and change with the picture", () => {
+  // 16 x 10 of four colour bands; a copy a few levels off (as another size reads it), and one with a band repainted.
+  const band = (shift: number, fourth: number[]) =>
+    new Uint8ClampedArray(Array.from({ length: 160 }, (_, i) => [[200, 40, 40], [40, 200, 40], [40, 40, 200], fourth][Math.floor((i % 16) / 4)].map((v) => v + (i % 3) * shift).concat(255)).flat());
+  const first = photoColours(band(0, [230, 230, 230]), 16, 4);
+  expect(photoColours(band(2, [230, 230, 230]), 16, 4)).toBe(first);
+  expect(photoColours(band(0, [230, 230, 230]), 16, 8)).not.toBe(first);
+  const repainted = photoColours(band(0, [20, 20, 20]), 16, 4);
+  expect(repainted).not.toBe(first);
+  expect(repainted).toContainEqual([20, 20, 20]);
 });
