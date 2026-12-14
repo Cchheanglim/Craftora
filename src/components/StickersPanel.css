@@ -1,8 +1,20 @@
-/* The Image editor's Stickers tool (StickersPanel.tsx): FxPanel's tabs and tiles, the sticker whole in its tile. */
+/* The Image editor's Stickers tool (StickersPanel.tsx): FxPanel's tabs and tiles, the sticker whole in its tile, on a
+   light grey so dark and light stickers both show (as a sticker sheet). */
 
-.stickers__stage img {
+.stickers .fx-tile.is-filter .stickers__stage {
+  aspect-ratio: 4 / 3;
+  background: #cfd2d6;
+}
+
+/* Pinned to the tile's edges: a percentage height doesn't hold in the stage's grid (it grew past the tile). */
+.stickers .fx-tile.is-filter .stickers__stage img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
-  padding: 6px;
+  padding: 4px;
+  box-sizing: border-box;
 }
 
 .stickers__hint {
