@@ -36,6 +36,7 @@ import {
   type Track,
   type Transition,
   type Collage,
+  type TemplateUse,
 } from "./model";
 import { STRAIGHTEN_MAX, boxOf, cropOf } from "./crop";
 import { cleanFx } from "./layerFx";
@@ -130,6 +131,7 @@ export type EditAction =
   /** Image editor: layer `clipId`'s mask added or replaced (a greyscale PNG data URL), or deleted (null, which also clears `maskOff`). */
   | { type: "setMask"; clipId: string; mask: string | null }
   | { type: "setCollage"; collage: Collage | undefined }
+  | { type: "setTemplate"; template: TemplateUse | undefined }
   /** Image editor: layer `clipId`'s mask kept but not used (`off`), or used again. */
   | { type: "maskOff"; clipId: string; off: boolean }
   /**
@@ -491,6 +493,9 @@ function edit(p: Project, action: EditAction): Project {
 
     case "setCollage":
       return { ...p, collage: action.collage };
+
+    case "setTemplate":
+      return { ...p, template: action.template };
 
     case "setMask":
     case "maskOff":

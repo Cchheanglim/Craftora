@@ -312,7 +312,8 @@ function textFont(clip: Clip): CSSProperties {
   // A style preset's edge colour and strength (Preview.css reads them; project.rs draws the same).
   const edge = {
     ...(clip.edgeColor && { "--edge-color": clip.edgeColor }),
-    ...(clip.edgeSize && { "--edge-k": clip.edgeSize }),
+    // 0: no shadow (templates' plain text), as the saved picture draws it.
+    ...(clip.edgeSize !== undefined && { "--edge-k": clip.edgeSize }),
   } as CSSProperties;
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
