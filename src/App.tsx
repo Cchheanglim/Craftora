@@ -84,6 +84,9 @@ import {
   saveMediaLibrary,
   LIBRARY_LIMIT,
   type LibraryEntry,
+  loadMyTemplates,
+  saveMyTemplates,
+  type MyTemplate,
 } from "./lib/storage";
 import { captureFrame, captureThumbnail, coverFrame } from "./lib/thumbnail";
 import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/useQueue";
@@ -134,7 +137,7 @@ import {
   withImported,
   withOrigin,
 } from "./project/model";
-import { canvasPatch, cropInPlace, layerBox } from "./project/layerBox";
+import { canvasPatch, cropInPlace, layerBox, placeAt } from "./project/layerBox";
 import { layerText, textLayout } from "./lib/textPicture";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
@@ -174,7 +177,10 @@ import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, type FrameStyle } from "./lib/frames";
 import { CollagePanel } from "./components/CollagePanel";
-import { layCollage, layoutsFor } from "./lib/collage";
+import { cellCrop, layCollage, layoutsFor } from "./lib/collage";
+import { TemplatesPanel } from "./components/TemplatesPanel";
+import { recolour, spotBox, spotMask, templateOf, templateProject, type Template } from "./lib/templates";
+import { sampleCanvas } from "./lib/samples";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
@@ -277,6 +283,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "stickers", label: "Stickers", icon: "smile", hint: "Add badges, doodles and faces", group: "content" },
   { id: "frames", label: "Frames", icon: "frame", hint: "Put a frame round the picture, or a photo in a shape", group: "content" },
   { id: "collage", label: "Collage", icon: "grid", hint: "Lay the photos out in a grid, or scatter them", group: "content" },
+  { id: "templates", label: "Templates", icon: "template", hint: "Start from a ready-made design", group: "content" },
   { id: "media", label: "Photos", icon: "image", hint: "Add photos from this PC as layers", group: "content" },
   // Painting saves its pixels as files on this PC (as Remove background does), so not in the browser preview.
   { id: "brush", label: "Brush", icon: "brush", hint: "Paint on the picked layer", group: "paint", key: "B", disabled: !inDesktopApp },
@@ -528,6 +535,13 @@ export default function App() {
     }
   });
   useEffect(() => store("craftora.myStickers", JSON.stringify(myStickers)), [myStickers]);
+  // Templates > Mine: pictures kept as templates (lib/storage.ts; a file of their own in the desktop app).
+  const [myTemplates, setMyTemplates] = useState<MyTemplate[]>(loadMyTemplates);
+  const keepMyTemplates = (list: MyTemplate[]) => {
+    setMyTemplates(list);
+    saveMyTemplates(list);
+  };
+  const [templateOpening, setTemplateOpening] = useState(false);
   const [stickerNote, setStickerNote] = useState<string | null>(null);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
@@ -3079,6 +3093,73 @@ export default function App() {
     const fresh = { ...p, clips: p.clips.map((x) => (x.id === a || x.id === b ? { ...x, crop: NO_CROP } : x)) };
     api.commit(layCollage(fresh, { ...c, cells }, aspects, c), true, "Swap photos");
   };
+  /**
+   * Templates: template `t` opened as a new picture in its first colour set, its photo spots showing made-up sample
+   * photos (saved on this PC like a cut-out, so they can be painted on and saved), the Templates tool picked.
+   */
+  const openTemplate = async (t: Template) => {
+    setTemplateOpening(true);
+    try {
+      const photos: { item: MediaItem; aspect: number }[] = [];
+      const masks: (string | undefined)[] = [];
+      for (const item of t.items) {
+        if (!("photo" in item)) continue;
+        const box = spotBox(item.box, t.width, t.height);
+        // At most 1600 px on its long side: plenty for a spot, and quick to make.
+        const k = Math.min(1, 1600 / Math.max(box.width, box.height));
+        const canvas = sampleCanvas(item.photo, box.width * k, box.height * k);
+        const png = await new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("The sample photo wasn't made."))), "image/png"));
+        const source = await openLocal(await savePicture(png));
+        photos.push({ item: { ...mediaFromSource(source), name: "Sample photo" }, aspect: canvas.width / canvas.height });
+        masks.push(spotMask(item, box.width, box.height));
+      }
+      startProject(templateProject(t, 0, photos, masks));
+      setImageTool("templates");
+    } finally {
+      setTemplateOpening(false);
+    }
+  };
+  /** Templates > Mine: a kept picture opened as a new one (its photos found again where they are). */
+  const openMyTemplate = (t: MyTemplate) => {
+    const copy = upgradeProject(structuredClone(t.project));
+    startProject(copy);
+    reconnect(copy.media);
+    setImageTool("templates");
+  };
+  /** Templates > Mine > Save (and File > Save as template): this picture kept as a template, with a small picture of it. */
+  const saveAsTemplate = async () => {
+    const p = projectRef.current;
+    if (!p.image) return;
+    const { width: W, height: H } = p.image;
+    const k = 240 / Math.max(W, H);
+    const thumb = (await composeCanvas(p, { width: Math.max(1, Math.round(W * k)), height: Math.max(1, Math.round(H * k)) })).toDataURL("image/jpeg", 0.85);
+    const name = p.name ?? templateOf(p)?.label ?? `My template ${myTemplates.length + 1}`;
+    keepMyTemplates([...myTemplates, { id: crypto.randomUUID(), name, width: W, height: H, thumb, project: p }]);
+  };
+  /** Templates > Colours: the picture's template in colour set `palette` (background and every layer with a role). One undo step. */
+  const recolourTemplate = (palette: number) => api.commit(recolour(projectRef.current, palette), false, "Template colours");
+  /** Templates > Replace: another photo from this PC in the picked photo's place, filling its box as a photo spot does. One undo step. */
+  const replacePickedPhoto = async () => {
+    const p = projectRef.current;
+    const clip = p.clips.find((x) => x.id === selectedId);
+    if (!clip?.mediaId || !p.image) return;
+    const path = await pickPicture();
+    if (!path) return;
+    const { width: W, height: H } = p.image;
+    const box = layerBox(clip, await photoAspectOf(clip, W, H), W, H);
+    const source = await openLocal(path);
+    const img = new Image();
+    img.src = source.previewUrl;
+    await img.decode();
+    const aspect = img.naturalWidth / img.naturalHeight;
+    const now = projectRef.current;
+    let next = applyEdit(now, { type: "paint", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
+    // Upright and filling the box (the old photo's crop and quarter turn mean nothing for the new one).
+    const upright = { crop: cellCrop(aspect, box.width / box.height), rotate: undefined, aspect: undefined, fill: false };
+    const placed = { ...next.clips.find((x) => x.id === clip.id)!, ...upright };
+    next = applyEdit(next, { type: "updateClip", clipId: clip.id, patch: { name: source.title, ...upright, ...placeAt(placed, aspect, W, H, box) } });
+    api.commit(next, false, "Replace photo");
+  };
   /** Frames > Shapes: the picked photo shown only inside shape `path` (0..100 box) as its layer mask (so it can be changed
    *  or taken off later), with a white line round it. One undo step. */
   const frameShape = async (path: string) => {
@@ -3648,6 +3729,19 @@ export default function App() {
               : undefined
           }
         />
+      ), templates: (
+        <TemplatesPanel
+          palettes={templateOf(project)?.palettes ?? null}
+          palette={project.template?.palette ?? 0}
+          mine={myTemplates}
+          opening={templateOpening}
+          onOpen={(t) => void openTemplate(t).catch((err) => setError(`Couldn't open the template: ${errorText(err)}`))}
+          onOpenMine={openMyTemplate}
+          onForget={(id) => keepMyTemplates(myTemplates.filter((t) => t.id !== id))}
+          onSave={() => void saveAsTemplate().catch((err) => setError(`Couldn't save the template: ${errorText(err)}`))}
+          onColours={recolourTemplate}
+          onReplace={inDesktopApp && selected?.mediaId && !selected.frame ? () => void replacePickedPhoto().catch((err) => setError(`Couldn't replace the photo: ${errorText(err)}`)) : undefined}
+        />
       ), stickers: (
         <StickersPanel
           mine={myStickers}
@@ -3955,6 +4049,7 @@ export default function App() {
         { id: "bg", label: "Background colour", detail: "and the picture's size", icon: "fit", group: "Picture", run: () => (setSelectedId(null), pickTab("edit")) },
         { id: "export", label: "Export picture", detail: "PNG or JPG", icon: "upload", group: "Picture", run: () => setExportOpen(true) },
         { id: "new", label: "New image", keys: "Ctrl N", icon: "plus", group: "Picture", run: () => setNewImageOpen(true) },
+        { id: "savetemplate", label: "Save as template", detail: "under Templates > Mine", icon: "template", group: "Picture", run: () => void saveAsTemplate().then(() => setImageTool("templates"), (err) => setError(`Couldn't save the template: ${errorText(err)}`)) },
         { id: "newcollage", label: "New collage", detail: "from 2 to 9 photos", icon: "grid", group: "Picture", disabled: !inDesktopApp, run: () => void newCollage().catch((err) => setError(`Couldn't make the collage: ${errorText(err)}`)) },
         { id: "open", label: "Open a photo", detail: "as a new picture", keys: "Ctrl O", icon: "folder", group: "Picture", disabled: !inDesktopApp, run: () => void openPhoto() },
         { id: "fit", label: "Zoom to fit", keys: "Ctrl 0", icon: "fit", group: "View", run: imageView.fit },
@@ -3971,7 +4066,7 @@ export default function App() {
   const imageMenus: Menu[] = !imageMode
     ? []
     : [
-        { label: "File", items: [menuItem("new", "New image…"), menuItem("newcollage", "New collage…"), menuItem("open", "Open a photo…"), "sep", menuItem("export", "Export picture…")] },
+        { label: "File", items: [menuItem("new", "New image…"), menuItem("newcollage", "New collage…"), menuItem("open", "Open a photo…"), "sep", menuItem("savetemplate", "Save as template"), menuItem("export", "Export picture…")] },
         {
           label: "Edit",
           items: [
@@ -4535,6 +4630,18 @@ export default function App() {
           setNewImageOpen(false);
           // The open one just stays (reopening it would drop its undo steps).
           if (id !== projectId || !project.image) void openProject(id);
+        }}
+        templates={{
+          mine: myTemplates,
+          opening: templateOpening,
+          onOpen: (t) => {
+            setNewImageOpen(false);
+            void openTemplate(t).catch((err) => setError(`Couldn't open the template: ${errorText(err)}`));
+          },
+          onOpenMine: (t) => {
+            setNewImageOpen(false);
+            openMyTemplate(t);
+          },
         }}
         onClose={() => setNewImageOpen(false)}
       />
