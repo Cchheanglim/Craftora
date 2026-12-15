@@ -181,7 +181,7 @@ import { cellCrop, layCollage, layoutsFor } from "./lib/collage";
 import { TemplatesPanel } from "./components/TemplatesPanel";
 import { recolour, spotBox, spotMask, templateOf, templateProject, type Template } from "./lib/templates";
 import { sampleCanvas } from "./lib/samples";
-import { PortraitPanel } from "./components/PortraitPanel";
+import { PORTRAIT_LOOKS, PortraitPanel, portraitFx } from "./components/PortraitPanel";
 import { findFaces, findParts } from "./lib/face";
 import { keptFaces } from "./lib/portrait";
 import { ColourSquares } from "./components/ColourSquares";
@@ -392,7 +392,8 @@ function rememberedPaint(): PaintSettings {
     return PAINT_START;
   }
 }
-function rememberText(key: string, value: string) {
+/** `null` forgets it (back to how it comes). */
+function rememberText(key: string, value: string | null) {
   try {
     store(key, value);
   } catch {
@@ -613,6 +614,13 @@ export default function App() {
     setPanelWidth(width);
     rememberText("craftora.panelWidth", String(width));
   };
+  // Settings > Appearance: every dragged panel size back to how it comes (the editors read theirs when they open).
+  const resetPanels = () => {
+    for (const key of ["craftora.timelineHeight", "craftora.sideWidth", "craftora.panelWidth", "craftora.trackHeadsCompact", "craftora.imageLayersHeight"]) rememberText(key, null);
+    setTimelineHeight(null);
+    setSideWidth(SIDE_WIDTH.usual);
+    setPanelWidth(PANEL_WIDTH.usual);
+  };
   // Settings → Theme; main.tsx already put the saved one on the page.
   const [theme, setTheme] = useState(savedTheme);
   const chooseTheme = (next: Theme) => {
@@ -648,6 +656,8 @@ export default function App() {
   // Media library: what's said in the files of every saved project and the open one, read when the page opens.
   const [said, setSaid] = useState<SaidSource[]>([]);
   const projectsLoad = useRef<Promise<ProjectEntry[]>>(null);
+  // `openProject` for the start-up effect above it (set once it's made).
+  const openLatest = useRef<(id: string) => Promise<void>>(async () => {});
   const [history, setHistory] = useState<Job[] | null>(null);
   /** Links fetched before, newest first. */
   const [fetchHistory, setFetchHistory] = useState<FetchEntry[]>(loadFetchHistory);
@@ -835,7 +845,12 @@ export default function App() {
       void siteCheckAvailable().then(setSiteChecks).catch(() => {});
     }
     projectsLoad.current = listProjects().catch(() => []);
-    void projectsLoad.current.then(setProjects);
+    void projectsLoad.current.then((list) => {
+      setProjects(list);
+      // Settings > General "When Craftora opens": straight into the last project instead of Home.
+      const last = list.find((p) => !p.broken);
+      if (inDesktopApp && last && !preference("startOnHome")) void openLatest.current(last.id);
+    });
     void loadHistory().then(setHistory);
     void getOutputDir().then(setOutputDirState).catch(() => {});
     void getDownloadsDir().then(setDownloadsDirState).catch(() => {});
@@ -1889,6 +1904,7 @@ export default function App() {
       setError(`Couldn't open the project: ${errorText(err)}`);
     }
   };
+  openLatest.current = openProject;
 
   const startProject = (next: Project) => {
     void pendingSave.current?.();
@@ -1937,7 +1953,7 @@ export default function App() {
     if (next === "editor" && project.image) {
       // Right after start the list may not be in yet.
       const list = projects.length ? projects : await (projectsLoad.current ?? Promise.resolve(projects));
-      const last = list.find((p) => Boolean(p.image) === image);
+      const last = list.find((p) => Boolean(p.image) === image && !p.broken);
       if (last) void openProject(last.id);
       else newProject(image);
       return;
@@ -2967,16 +2983,33 @@ export default function App() {
           ? "No face found in this photo. Faces looking at the camera, not too small, work best."
           : !facesFound
             ? `Couldn't look for faces: ${"error" in pickedFaces ? pickedFaces.error : ""}`
-            : `${facesFound.faces.length === 1 ? "1 face" : `${facesFound.faces.length} faces`} found. Each slider changes ${facesFound.faces.length === 1 ? "it" : "all of them"}.`;
-  /** Portrait panel: effect `kind` changed by `patch` on the picked photo (Amount 0 takes it away), its faces kept on the layer. */
+            : `${facesFound.faces.length === 1 ? "1 face" : `${facesFound.faces.length} faces`} found.`;
+  // Portrait panel: the face its sliders change (null: every face), and Compare held (the photo shown without them).
+  const [portraitFace, setPortraitFace] = useState<number | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const shownFace = facesFound && portraitFace !== null && portraitFace < facesFound.faces.length ? portraitFace : null;
+  /** Portrait panel: effect `kind` (for the face picked) changed by `patch` on the picked photo (Amount 0 takes it away),
+   *  its faces kept on the layer. */
   const setPortrait = (kind: LayerFxKind, patch: Partial<LayerFx>, step: boolean) => {
     if (!fxLayer || !facesFound) return;
     const stack = fxLayer.fx ?? [];
-    const had = stack.find((f) => f.kind === kind);
-    const next = { ...(had ?? newLayerFx(kind, crypto.randomUUID())), ...patch };
-    const fx = next.amount <= 0 ? stack.filter((f) => f.kind !== kind) : had ? stack.map((f) => (f.kind === kind ? next : f)) : [...stack, next];
+    const had = portraitFx(stack, kind, shownFace);
+    const next = { ...(had ?? { ...newLayerFx(kind, crypto.randomUUID()), ...(shownFace !== null && { face: shownFace }) }), ...patch };
+    const fx = next.amount <= 0 ? stack.filter((f) => f !== had) : had ? stack.map((f) => (f === had ? next : f)) : [...stack, next];
     if (step) api.checkpoint();
     api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx, faces: facesFound.faces, parts: facesFound.parts } });
+  };
+  /** Portrait panel > a look (its effects in place of the face's portrait effects there), or Reset all (null). One step. */
+  const portraitLook = (look: (typeof PORTRAIT_LOOKS)[number] | null) => {
+    if (!fxLayer || !facesFound) return;
+    const kept = (fxLayer.fx ?? []).filter((f) => !isPortrait(f.kind) || (f.face ?? null) !== shownFace);
+    const added = Object.entries(look?.set ?? {}).map(([kind, amount]) => ({
+      ...newLayerFx(kind as LayerFxKind, crypto.randomUUID()),
+      amount: amount!,
+      ...(look?.colours?.[kind as LayerFxKind] && { colour: look.colours[kind as LayerFxKind] }),
+      ...(shownFace !== null && { face: shownFace }),
+    }));
+    api.edit({ type: "updateClip", clipId: fxLayer.id, patch: { fx: [...kept, ...added], faces: facesFound.faces, parts: facesFound.parts } });
   };
   const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
@@ -3779,7 +3812,21 @@ export default function App() {
               : undefined
           }
         />
-      ), portrait: <PortraitPanel status={portraitStatus} ready={Boolean(facesFound)} parts={Boolean(facesFound?.parts)} stack={fxLayer?.fx ?? []} onChange={setPortrait} />, templates: (
+      ), portrait: (
+        <PortraitPanel
+          status={portraitStatus}
+          ready={Boolean(facesFound)}
+          parts={Boolean(facesFound?.parts)}
+          stack={fxLayer?.fx ?? []}
+          faces={facesFound?.faces.length ?? 0}
+          face={shownFace}
+          onFace={setPortraitFace}
+          onChange={setPortrait}
+          onLook={portraitLook}
+          onCompare={setComparing}
+          onTool={setImageTool}
+        />
+      ), templates: (
         <TemplatesPanel
           palettes={templateOf(project)?.palettes ?? null}
           palette={project.template?.palette ?? 0}
@@ -3893,14 +3940,15 @@ export default function App() {
       picking={picking ? { clipId: picking.clipId, onPicked: (color) => endPick(color), onCancel: (unreadable) => endPick(undefined, unreadable) } : undefined}
       // Background tab → hold to see the original: that photo drawn as it was before its cut-out; live mask during a mask stroke.
       project={
-        peek || liveMask
+        peek || liveMask || (comparing && fxLayer)
           ? {
               ...project,
               ...(peek && !imageMode ? { media: project.media.map((m) => (m.id === peek && m.original ? { ...m, source: m.original } : m)) } : {}),
-              ...(liveMask || (peek && imageMode)
+              ...(liveMask || (peek && imageMode) || comparing
                 ? {
                     clips: project.clips.map((c) => ({
                       ...c,
+                      ...(comparing && c.id === fxLayer?.id ? { fx: c.fx?.filter((f) => !isPortrait(f.kind)) } : {}),
                       ...(liveMask && c.id === liveMask.clipId ? { mask: liveMask.url } : {}),
                       ...(peek && imageMode && c.id === peek ? { maskOff: true } : {}),
                     })),
@@ -3931,6 +3979,7 @@ export default function App() {
           : undefined
       }
       maskView={imageMode ? maskView : null}
+      faceMarks={imageTool === "portrait" && fxLayer && facesFound && facesFound.faces.length > 1 ? { clipId: fxLayer.id, faces: facesFound.faces, picked: shownFace, onPick: setPortraitFace } : undefined}
       selecting={selectTool ? { tool: selectTool, settings: selectSettings, selection, onChange: changeSelection, onWand: (p, mode) => void wand(p, mode).catch((err) => setError(`Couldn't select: ${errorText(err)}`)) } : undefined}
       selection={imageMode ? selection : null}
       duration={duration}
@@ -4874,6 +4923,7 @@ export default function App() {
             onMaxRunning={chooseMaxRunning}
             links={linkSettings}
             updates={updates}
+            onResetPanels={resetPanels}
           />
         )}
         {view === "library" && (

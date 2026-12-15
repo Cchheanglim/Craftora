@@ -472,7 +472,8 @@
 .preview__buttons {
   display: flex;
   align-items: center;
-  gap: 2px;
+  /* Owner: the frame-step buttons sat too close to Play. */
+  gap: var(--space-4);
 }
 
 .preview__play {

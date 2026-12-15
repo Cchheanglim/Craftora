@@ -284,6 +284,11 @@
     opacity: 0.35;
   }
 }
+.less-motion .queue__bar.is-indeterminate > span {
+  animation: none;
+  width: 100%;
+  opacity: 0.35;
+}
 
 .queue__failed {
   display: flex;

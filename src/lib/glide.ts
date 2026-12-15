@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { lessMotion } from "./preferences";
 
 /**
  * Mouse-wheel scrolling that glides, like a phone: each notch moves a target and the list eases
@@ -7,11 +8,11 @@ import { useEffect } from "react";
  */
 export function useGlideScroll() {
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // `at`: where the glide last put the list, to notice when something else moves it.
     const glides = new WeakMap<HTMLElement, { target: number; running: boolean; at: number }>();
     const onWheel = (e: WheelEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+      // Asked each time: Settings' Less movement can change while Craftora runs.
+      if (e.defaultPrevented || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || lessMotion()) return;
       // A wheel notch is about 100; a touchpad sends many small steps of its own.
       if (e.deltaMode !== 0 || Math.abs(e.deltaY) < 50 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       const box = scroller(e.target, Math.sign(e.deltaY));

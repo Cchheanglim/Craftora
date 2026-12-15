@@ -106,6 +106,9 @@ interface PreviewProps {
   selection?: Selection | null;
   /** Opens the right-click menu for a picture, video, shape or text on the stage. */
   onItemMenu?: (clipId: string, x: number, y: number) => void;
+  /** The Image editor's Portrait tool: the faces found on photo `clipId` (shares of its picture, flat), outlined and
+   *  numbered; a click picks one. */
+  faceMarks?: { clipId: string; faces: number[][]; picked: number | null; onPick: (face: number) => void };
 }
 
 const WAVE_BARS = 140;
@@ -318,7 +321,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -1232,6 +1235,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 viewingMask={viewingMaskClip?.id === clip.id}
                 clipTo={clipTo(clip)}
                 drawnFrom={still && media.source.image && media.source.local ? media.source.url : undefined}
+                faceMarks={faceMarks?.clipId === clip.id ? faceMarks : undefined}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
                 handles={isSelected && !still ? handles(clip) : null}
@@ -2003,6 +2007,7 @@ interface PictureLayerProps {
   clipTo?: { id: string; alpha?: ClipAlpha; W: number; H: number };
   /** The Image editor: the photo's file on this PC, for an effect stack the page draws itself (`DrawnPicture`). */
   drawnFrom?: string;
+  faceMarks?: PreviewProps["faceMarks"];
   onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
   handles: ReactNode;
@@ -2016,7 +2021,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, drawnFrom, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2166,6 +2171,31 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
           {children(onShape, video, onReady, onLoadedMetadata)}
         </div>
         {drawn && <DrawnPicture clip={clip} path={drawnFrom!} width={boxWidth} height={boxWidth / aspect} onDrawn={setDrawnIn} />}
+        {faceMarks && (
+          // Over the whole photo as it sits in the crop window, so each face's box is in shares of the photo.
+          <div className="preview__faces" style={video}>
+            {faceMarks.faces.map((flat, i) => {
+              const [xs, ys] = [flat.filter((_, k) => k % 2 === 0), flat.filter((_, k) => k % 2 === 1)];
+              const [x0, x1] = clip.mirror ? [1 - Math.max(...xs), 1 - Math.min(...xs)] : [Math.min(...xs), Math.max(...xs)];
+              const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  className={`preview__face${faceMarks.picked === i ? " is-picked" : ""}`}
+                  style={{ left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` }}
+                  aria-label={`Face ${i + 1}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    faceMarks.onPick(i);
+                  }}
+                >
+                  <span>Face {i + 1}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
       {/* A flash transition whitens the clip itself (the export fades its picture to white). */}
       {white > 0 && <span className="preview__fx-layer" style={{ background: "#fff", opacity: white }} aria-hidden="true" />}

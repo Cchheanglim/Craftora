@@ -567,6 +567,10 @@ export const quitApp = () => invoke<void>("quit_app");
 
 export const revealFile = (path: string) => revealItemInDir(path);
 export const openFile = (path: string) => invoke<void>("open_file", { path });
+/** Settings > About: the folder with the projects, settings and lists. */
+export const openDataFolder = () => invoke<void>("open_data_folder");
+/** Settings > About: what fetching and playing did lately, web addresses hidden (diag.rs). */
+export const problemReport = () => invoke<string>("diagnostics");
 /** Renames a finished download in the Downloads folder; resolves its new path. */
 export const renameDownload = (path: string, name: string) => invoke<string>("rename_download", { path, name });
 /** The proxy Craftora's connections use now, and the one its window started with (null: direct). */

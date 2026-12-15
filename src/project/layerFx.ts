@@ -39,11 +39,17 @@ export const LAYER_FX = [
   { kind: "mosaic", label: "Mosaic", group: "art" },
   { kind: "stitch", label: "Cross-stitch", group: "art" },
   { kind: "smoothskin", label: "Smooth skin", group: "portrait" },
-  { kind: "teeth", label: "Whiten teeth", group: "portrait" },
-  { kind: "eyes", label: "Brighten eyes", group: "portrait" },
-  { kind: "iris", label: "Eye colour", group: "portrait" },
-  { kind: "lips", label: "Lip colour", group: "portrait" },
+  { kind: "tone", label: "Even skin tone", group: "portrait" },
+  { kind: "shine", label: "Remove shine", group: "portrait" },
   { kind: "blush", label: "Blush", group: "portrait" },
+  { kind: "eyes", label: "Brighten eyes", group: "portrait" },
+  { kind: "undereye", label: "Lighter under-eyes", group: "portrait" },
+  { kind: "iris", label: "Eye colour", group: "portrait" },
+  { kind: "brows", label: "Darker brows", group: "portrait" },
+  { kind: "lashes", label: "Lashes", group: "portrait" },
+  { kind: "liner", label: "Eyeliner", group: "portrait" },
+  { kind: "teeth", label: "Whiten teeth", group: "portrait" },
+  { kind: "lips", label: "Lip colour", group: "portrait" },
   { kind: "hair", label: "Hair colour", group: "portrait" },
   { kind: "slim", label: "Slimmer face", group: "portrait" },
   { kind: "bigeyes", label: "Bigger eyes", group: "portrait" },
@@ -84,6 +90,8 @@ export interface LayerFx {
   colours?: number;
   /** Mosaic: neat square tiles in rows, or uneven stones. */
   tiles?: "square" | "stones";
+  /** Portrait effects: only face number `face` of the layer's faces (`Clip.faces`); every face when absent. */
+  face?: number;
   /** Switched off (the eye in the stack). */
   off?: boolean;
 }
@@ -140,6 +148,12 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   lips: { amount: 0.5, size: 0, colour: "#c2556b" },
   blush: { amount: 0.5, size: 0, colour: "#e8879b" },
   hair: { amount: 0.7, size: 0, colour: "#b5562b" },
+  tone: { amount: 0.5, size: 0 },
+  shine: { amount: 0.6, size: 0 },
+  undereye: { amount: 0.5, size: 0 },
+  brows: { amount: 0.5, size: 0 },
+  lashes: { amount: 0.6, size: 0 },
+  liner: { amount: 0.7, size: 0, colour: "#141414" },
   slim: { amount: 0.4, size: 0 },
   bigeyes: { amount: 0.3, size: 0 },
   smile: { amount: 0.4, size: 0 },
@@ -157,7 +171,7 @@ export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind
 /** Portrait tools' automatic effects (lib/portrait.ts): they change only the faces found in the photo (`Clip.faces`). */
 export const isPortrait = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "portrait");
 /** Portrait effects with a colour of their own (lib/portrait.ts). */
-export const hasFaceColour = (kind: LayerFxKind) => kind === "iris" || kind === "lips" || kind === "blush" || kind === "hair";
+export const hasFaceColour = (kind: LayerFxKind) => kind === "iris" || kind === "lips" || kind === "blush" || kind === "hair" || kind === "liner";
 /** Moves pixels (lib/portrait.ts `reshape`): its Amount is how far, not how much of it is mixed in. */
 export const isWarp = (kind: LayerFxKind) => kind === "slim" || kind === "bigeyes" || kind === "smile";
 /** Needs the person's parts found (`Clip.parts`), not only the face's points. */
@@ -200,6 +214,7 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
           palette: PIXEL_PALETTES.find((p) => p.id === f.palette)?.id ?? "photo",
           colours: Math.round(clamp(f.colours ?? 16, 2, 32)),
         }),
+        ...(isPortrait(f.kind) && Number.isInteger(f.face) && f.face >= 0 && { face: f.face }),
         ...(f.off && { off: true }),
       },
     ];

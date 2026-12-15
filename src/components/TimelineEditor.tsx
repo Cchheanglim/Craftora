@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { store, stored } from "../lib/stored";
+import { preference } from "../lib/preferences";
 import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
@@ -462,6 +463,8 @@ export function TimelineEditor({
   /** Snaps to the playhead and to other clips' edges when within a few pixels. */
   // `playhead`: also the playhead itself (not when it's the playhead being dragged: it would stick to itself).
   const snap = (t: number, ignore: string, playhead = true) => {
+    // Settings > Video editor: snapping off places everything freely.
+    if (!preference("timelineSnap")) return t;
     const targets = playhead ? [0, playback.time] : [0];
     for (const c of project.clips) if (c.id !== ignore) targets.push(c.start, clipEnd(c));
     let best = t;

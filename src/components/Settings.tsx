@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { cacheSize, checkAddress, clearCache, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type CacheSize, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { cacheSize, checkAddress, clearCache, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, openDataFolder, problemReport, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type CacheSize, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
 import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
@@ -53,6 +53,8 @@ interface SettingsProps {
   /** Settings for fetching links; absent in the browser preview. */
   links?: LinkSettings;
   updates: Updates;
+  /** Puts every dragged panel size back. */
+  onResetPanels: () => void;
 }
 
 type Category = "general" | "look" | "files" | "editor" | "image" | "captions" | "notifications" | "assistant" | "privacy" | "network" | "shortcuts" | "about";
@@ -60,9 +62,9 @@ type Category = "general" | "look" | "files" | "editor" | "image" | "captions" |
 /** The tabs, in order; `intro` heads the category. */
 const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "general", label: "General", intro: "How Craftora starts and keeps itself up to date." },
-  { id: "look", label: "Appearance", intro: "Colours, the see-through glass look and the size of everything." },
+  { id: "look", label: "Appearance", intro: "Colours, the see-through glass look, the size of everything and how much moves on screen." },
   { id: "files", label: "Files", intro: "Where finished videos (exports) and downloads are saved, and how many Craftora works on at once." },
-  { id: "editor", label: "Video editor", intro: "Importing files and the editor's GIFs and Sound FX tabs." },
+  { id: "editor", label: "Video editor", intro: "Importing files, lining clips up on the timeline, and the editor's GIFs and Sound FX tabs." },
   { id: "image", label: "Image editor", intro: "What the Image editor shows over the picture and how layers move. The View menu changes the same choices." },
   { id: "captions", label: "Captions", intro: "Captions are the words shown on screen. Craftora writes them from what people say in the video." },
   { id: "notifications", label: "Notifications", intro: "What Craftora tells you when something finishes." },
@@ -70,7 +72,7 @@ const CATEGORIES: { id: Category; label: string; intro: string }[] = [
   { id: "privacy", label: "Privacy", intro: "What you've hidden, ads on websites you open in Craftora, the websites you've logged in to, and Craftora's temporary files." },
   { id: "network", label: "Network", intro: "Sending Craftora's internet traffic through another computer (a proxy). Most people don't need this." },
   { id: "shortcuts", label: "Shortcuts", intro: "Every keyboard shortcut, by where it works. Click a key to change it, then press the new keys. Shortcuts don't act while you type in a box." },
-  { id: "about", label: "About", intro: "This copy of Craftora, its updates and its licences." },
+  { id: "about", label: "About", intro: "This copy of Craftora: a report for when something goes wrong, where it keeps your work, its licences, and putting every setting back." },
 ];
 
 /** One setting on the page: what search reads (name, hint, extra words) and how it shows; `reset` puts it back. */
@@ -147,6 +149,8 @@ function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Prefer
 // The Export picture window keeps its own two (imageEnhance, imageAi); the Image editor's View menu its rulers and guides,
 // its Move bar Auto-select.
 const PREFERENCES: [Category, Preference, string, string, [string, string]][] = [
+  ["look", "lessMotion", "Less movement on screen", "Turns off sliding, fading and moving pictures, like the previews that play when you point at a card. For anyone who finds movement distracting or gets dizzy from it. Craftora does this by itself when Windows' animation effects are off.", ["On", "Off"]],
+  ["editor", "timelineSnap", "Clips jump into line on the timeline", "While you drag a clip, its edge or the playhead, it jumps to the nearest cut, clip edge or the playhead so they meet exactly. Turn it off to place things anywhere. A track's Magnet is something else: it keeps clips back to back.", ["On", "Off"]],
   ["notifications", "finishSound", "Sound when a download or export finishes", "So you know it's done without watching. Plays even while you're using another program.", ["On", "Off"]],
   ["notifications", "notifyWindows", "Pop-up message when something finishes", "A message in the corner of the screen when a download or export finishes or fails while you're using another program. Click it to go to Craftora.", ["On", "Off"]],
   ["image", "imageRulers", "Rulers", "Measuring bars along the top and left of the picture, in pixels, for placing things exactly (View > Rulers, Ctrl+R).", ["Show", "Hide"]],
@@ -172,7 +176,7 @@ function matches(item: Item, query: string) {
     .every((word) => text.includes(word));
 }
 
-export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, maxRunning, onMaxRunning, links, updates }: SettingsProps) {
+export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, maxRunning, onMaxRunning, links, updates, onResetPanels }: SettingsProps) {
   const [category, setCategory] = useState<Category>("general");
   const [query, setQuery] = useState("");
   // Bumped by Reset to defaults, so the rows read their settings again.
@@ -199,6 +203,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       words: "start startup tips intro help",
       show: () => <WelcomeRow />,
       reset: () => setWelcomeHidden(false),
+    },
+    {
+      category: "general",
+      label: "What you see when Craftora opens",
+      hint: START_PAGE_HINT,
+      words: "start page home last project reopen resume continue",
+      show: () => <PreferenceRow name="startOnHome" label="What you see when Craftora opens" hint={START_PAGE_HINT} choices={["Home", "Your last project"]} />,
+      reset: () => resetPreference("startOnHome"),
     },
     {
       category: "general",
@@ -329,6 +341,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       show: () => <PreferenceRow name={name} label={label} hint={hint} choices={choices} />,
       reset: () => resetPreference(name),
     })),
+    {
+      category: "look",
+      label: "Panel sizes",
+      hint: PANELS_HINT,
+      words: "reset width height drag layout timeline side panel layers",
+      show: () => <PanelsRow onReset={onResetPanels} />,
+      reset: onResetPanels,
+    },
     ...(inDesktopApp
       ? [
           { category: "captions", label: "How accurate captions are (speech model)", words: "whisper speech model download delete", show: () => <CaptionsModelRow /> },
@@ -347,6 +367,12 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       show: () => <ShortcutList query={query} />,
       reset: resetKeys,
     },
+    ...(inDesktopApp
+      ? [
+          { category: "about", label: "Copy a problem report", hint: REPORT_HINT, words: "report problem bug diagnostics help support log error", show: () => <ReportRow /> },
+          { category: "about", label: "Where Craftora keeps your projects", hint: FOLDER_HINT, words: "folder data backup files location appdata", show: () => <FolderRow /> },
+        ] satisfies Item[]
+      : []),
     {
       category: "about",
       label: "Licences and privacy",
@@ -367,6 +393,20 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
         </Row>
       ),
     },
+    {
+      category: "about",
+      label: "Put every setting back",
+      hint: RESET_ALL_HINT,
+      words: "reset defaults factory restore everything all",
+      show: () => (
+        <Row label="Put every setting back" hint={RESET_ALL_HINT}>
+          <button type="button" className="btn btn--secondary" onClick={() => void resetAll()}>
+            <Icon name="undo" size={14} />
+            Reset everything
+          </button>
+        </Row>
+      ),
+    },
   ];
 
   const searching = query.trim() !== "";
@@ -383,6 +423,17 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     });
     if (!ok) return;
     for (const item of resettable) item.reset!();
+    setRound((n) => n + 1);
+  };
+  const resetAll = async () => {
+    const ok = await ask({
+      title: "Reset every setting?",
+      message: "Colours, text size, panel sizes, shortcuts, notifications, the editors' choices and the rest go back to how Craftora comes. Opening when your PC starts is turned off.",
+      note: "Projects, media, save folders, website logins, AI keys and hidden items aren't touched.",
+      confirmLabel: "Reset everything",
+    });
+    if (!ok) return;
+    for (const item of items) item.reset?.();
     setRound((n) => n + 1);
   };
 
@@ -679,6 +730,79 @@ function StartRow() {
     </Row>
   );
 }
+
+const START_PAGE_HINT =
+  "Home shows your recent projects and exports. Your last project opens the video or picture you worked on last, ready to carry on: handy if you usually pick up where you left off.";
+
+const PANELS_HINT =
+  "Puts back the panels you made wider, narrower, taller or shorter by dragging their edges: the timeline, the side panels, the track buttons and the Image editor's Layers list.";
+
+/** Dragged panel sizes back to how they come. */
+function PanelsRow({ onReset }: { onReset: () => void }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Row label="Panel sizes" hint={<>{PANELS_HINT}{done && <p>Done. Every panel is back to its usual size.</p>}</>}>
+      <button
+        type="button"
+        className="btn btn--secondary"
+        onClick={() => {
+          onReset();
+          setDone(true);
+        }}
+      >
+        <Icon name="undo" size={14} />
+        Put back
+      </button>
+    </Row>
+  );
+}
+
+const REPORT_HINT =
+  "If fetching a link or playing a video goes wrong, this copies a short record of what Craftora just did. Paste it in a message to whoever helps you. Web addresses are left out, so it doesn't say which websites you used.";
+
+/** The fetch-and-play record (diag.rs) on the clipboard, for whoever helps. */
+function ReportRow() {
+  const [note, setNote] = useState<string | null>(null);
+  const copy = async () => {
+    try {
+      const report = await problemReport();
+      // Only its title line: nothing was fetched or played since Craftora opened.
+      if (report.trim().split("\n").length < 2) {
+        setNote("Nothing in it yet. Craftora writes it while it fetches links and plays videos: do the thing that went wrong once more, then copy the report.");
+        return;
+      }
+      await navigator.clipboard.writeText(report);
+      setNote("Copied. Paste it into your message with Ctrl+V.");
+    } catch (err) {
+      setNote(`Couldn't copy the report: ${errorText(err)}`);
+    }
+  };
+  return (
+    <Row label="Copy a problem report" hint={<>{REPORT_HINT}{note && <p>{note}</p>}</>}>
+      <button type="button" className="btn btn--secondary" onClick={() => void copy()}>
+        <Icon name="copy" size={14} />
+        Copy report
+      </button>
+    </Row>
+  );
+}
+
+const FOLDER_HINT = "Opens the folder on this PC with your projects, settings and lists, for example to copy them somewhere safe as a backup.";
+
+function FolderRow() {
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <Row label="Where Craftora keeps your projects" hint={<>{FOLDER_HINT}{note && <p>{note}</p>}</>}>
+      <button type="button" className="btn btn--secondary" onClick={() => void openDataFolder().catch((err) => setNote(errorText(err)))}>
+        <Icon name="folder" size={14} />
+        Open folder
+      </button>
+    </Row>
+  );
+}
+
+const RESET_ALL_HINT =
+  "Every setting on these pages goes back to how Craftora comes, for when something looks or works oddly after changing things. Your projects, media, save folders, website logins, AI keys and hidden items stay.";
 
 const CACHE_HINT = "Files Craftora keeps so previews play smoothly and websites open faster.";
 const sizeText = (bytes: number) => formatSize(bytes / 1e6);

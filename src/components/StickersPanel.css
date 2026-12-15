@@ -89,14 +89,97 @@
   display: block;
 }
 
-/* The Portrait panel's sliders (PortraitPanel.tsx): a plain group, greyed while no face is found. */
-.portrait__sliders {
-  margin: 0;
+/* The Portrait panel (PortraitPanel.tsx): sections with a small heading; every slider's name in one column so the tracks
+   line up; colours as a row of swatches under their slider (the field's own name kept for screen readers only). */
+.portrait__group {
+  margin: 0 0 10px;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 
-.portrait__sliders:disabled {
+.portrait__group:disabled {
   opacity: 0.5;
+}
+
+.portrait__heading {
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  text-transform: none;
+}
+
+.portrait .paint-opts__slider {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr) 40px;
+  width: 100%;
+  margin: 0;
+}
+
+.portrait .paint-opts__range {
+  width: 100%;
+}
+
+.portrait__colour {
+  margin: 0 0 6px 108px;
+}
+
+.portrait__colour legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.portrait__looks,
+.portrait__brushes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.portrait__looks .btn,
+.portrait__brushes .btn {
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.portrait__faces {
+  margin-bottom: 8px;
+}
+
+/* Face outlines on the picture while the Portrait tool shows several faces (Preview.tsx): click one to pick it. */
+.preview__faces {
+  position: absolute;
+  pointer-events: none;
+}
+
+.preview__face {
+  position: absolute;
+  padding: 0;
+  border: 1.5px solid rgb(255 255 255 / 0.75);
+  border-radius: 2px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.preview__face.is-picked {
+  border-color: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
+}
+
+.preview__face span {
+  position: absolute;
+  left: -1.5px;
+  bottom: 100%;
+  padding: 1px 5px;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
 }

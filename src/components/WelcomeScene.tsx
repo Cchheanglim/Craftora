@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { lessMotion } from "../lib/preferences";
 
 const SAYS = "Fetch everything, meowwwww";
 /** When the words start (ms after the guide opens; just after the bubble pops, see WelcomeDialog.css) and how fast they come. */
@@ -30,7 +31,7 @@ export function WelcomeScene() {
     fit();
     // Again once the UI font is in: at start-up it can still be loading, and the narrower fallback cut the bubble short.
     void document.fonts.load(getComputedStyle(words).font, SAYS).then(fit);
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (lessMotion()) return;
     words.textContent = "";
     const timers: number[] = [];
     const at = (ms: number, then: () => void) => timers.push(window.setTimeout(then, ms));

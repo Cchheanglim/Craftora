@@ -52,14 +52,14 @@
   touch-action: none;
 }
 
+/* No grip line, not even on hover (owner): the row-resize pointer shows the edge; keyboard focus still shows it. */
 .app__divider::before {
   content: "";
   width: 36px;
   height: 3px;
-  background: var(--line-strong);
+  background: transparent;
 }
 
-.app__divider:hover::before,
 .app__divider:focus-visible::before {
   background: var(--text-3);
 }
