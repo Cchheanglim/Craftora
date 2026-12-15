@@ -136,7 +136,14 @@
   iris to the colour you pick while keeping its pattern and the dark pupil. Each has a brush too, and the Colour brush
   paints your front colour onto eyes, lips, cheeks or hair keeping their light and shade. Lip colour, Blush and Hair
   colour come with ready colours (lipsticks, blushes, hair dyes) or any colour you pick; Hair colour finds the hair by
-  itself with a second built-in Google model, which also lets Smooth skin reach the neck and arms. Reshaping follows.
+  itself with a second built-in Google model, which also lets Smooth skin reach the neck and arms. Slimmer face,
+  Bigger eyes and Smile reshape the face (their slider is how far), and the Liquify brush pushes, grows or shrinks what
+  you paint over. Also: Even skin tone, Remove shine, Lighter under-eyes, Darker brows, Lashes and Eyeliner. The panel
+  is grouped into Skin, Eyes, Mouth, Hair and Shape, with one-click looks (Natural, Soft, Glam, Fresh), Reset all,
+  Hold to compare (the photo as it was), buttons for the brushes, and, in a photo with several faces, a face picker:
+  each face is outlined and numbered on the picture, and the sliders can change one face or all of them.
+- **No scrollbar line beside the Image editor's tools**: the tool strip fits the window again (its buttons are a pixel
+  shorter) and never shows a scrollbar.
 - **Faster pinch zoom in the Image editor**: pinching on a touchpad zooms 4 times as far as before, so one pinch does
   what took several; a mouse wheel notch still zooms about 10%.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it

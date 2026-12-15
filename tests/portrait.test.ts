@@ -18,3 +18,14 @@ test("a layer keeps the faces found in it", () => {
   p = applyEdit(p, { type: "updateClip", clipId: "t", patch: { faces: [[0.1, 0.2]] } });
   expect(p.clips[0].faces).toEqual([[0.1, 0.2]]);
 });
+
+test("a portrait effect may be for one face, warps count their Amount as how far, and colours are kept", async () => {
+  const { isWarp, hasFaceColour, needsParts } = await import("../src/project/layerFx");
+  expect(cleanFx([{ id: "a", kind: "lips", amount: 0.5, size: 0, face: 1, colour: "#B8222D" }])).toEqual([{ id: "a", kind: "lips", amount: 0.5, size: 0, face: 1, colour: "#b8222d" }]);
+  // Not a whole number, or on an effect that isn't a portrait one: dropped.
+  expect(cleanFx([{ id: "b", kind: "smoothskin", amount: 0.5, size: 0, face: 1.5 }, { id: "c", kind: "grain", amount: 0.5, size: 0.3, face: 0 }])).toEqual([
+    { id: "b", kind: "smoothskin", amount: 0.5, size: 0 },
+    { id: "c", kind: "grain", amount: 0.5, size: 0.3 },
+  ]);
+  expect([isWarp("slim"), isWarp("lips"), hasFaceColour("liner"), hasFaceColour("teeth"), needsParts("hair"), needsParts("lips")]).toEqual([true, false, true, false, true, false]);
+});

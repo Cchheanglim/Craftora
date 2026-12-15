@@ -128,10 +128,13 @@ export function PaintOptions(props: {
         />}
         {retouches(tool) && (
           <>
-            <div className="paint-opts__slider">
-              <span className="paint-opts__label">Mode</span>
-              <Select<RetouchMode> value={settings[tool].mode} options={MODE_OPTIONS} title="Mode" onChange={(mode) => patch({ mode })} />
-            </div>
+            {/* Liquify moves pixels: there's nothing to blend. */}
+            {tool !== "liquify" && (
+              <div className="paint-opts__slider">
+                <span className="paint-opts__label">Mode</span>
+                <Select<RetouchMode> value={settings[tool].mode} options={MODE_OPTIONS} title="Mode" onChange={(mode) => patch({ mode })} />
+              </div>
+            )}
             <PaintSlider
               id={`paint-opts-${tool}-strength`}
               label="Strength"

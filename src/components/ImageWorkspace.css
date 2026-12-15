@@ -215,11 +215,13 @@
   border-right: 1px solid var(--line);
   min-height: 0;
   overflow-y: auto;
+  /* No scrollbar line beside the tools (owner); a very short window still scrolls them with the wheel. */
+  scrollbar-width: none;
 }
 
 .image-ws__tool {
   width: 28px;
-  height: 26px;
+  height: 25px;
   flex: none;
   display: grid;
   place-items: center;

@@ -439,6 +439,164 @@ export function liquifyDab(c: HTMLCanvasElement, r: number, pull: { dx?: number;
   warpIn(g, { left: 0, top: 0, width: c.width, height: c.height }, [{ x: c.width / 2, y: c.height / 2, r, ...pull }]);
 }
 
+/** The skin of `face` as a soft mask over `box`: the parts finder's face skin when found, else its outline; eyes, brows
+ *  and lips left out. */
+function skinMask(face: FacePoints, box: { left: number; top: number; width: number; height: number }, size: number, parts?: HTMLCanvasElement) {
+  const [hard, hg] = sheet(box.width, box.height);
+  if (parts) {
+    const found = parts.getContext("2d", { willReadFrequently: true })!.getImageData(box.left, box.top, box.width, box.height).data;
+    const skin = new ImageData(box.width, box.height);
+    for (let i = 0; i < found.length; i += 4) {
+      skin.data[i] = skin.data[i + 1] = skin.data[i + 2] = found[i + 1];
+      skin.data[i + 3] = 255;
+    }
+    hg.putImageData(skin, 0, 0);
+  } else {
+    hg.fillStyle = "#fff";
+    region(hg, face, "oval", box.left, box.top);
+  }
+  hg.fillStyle = hg.strokeStyle = "#000";
+  for (const part of ["leftEye", "rightEye"] as const) region(hg, face, part, box.left, box.top, size * 0.05);
+  for (const part of ["leftBrow", "rightBrow"] as const) region(hg, face, part, box.left, box.top, size * 0.03);
+  region(hg, face, "lips", box.left, box.top, size * 0.025);
+  const [soft, sg] = sheet(box.width, box.height);
+  sg.filter = `blur(${Math.max(1, size * 0.02)}px)`;
+  sg.drawImage(hard, 0, 0);
+  [hard.width, hard.height] = [0, 0];
+  return soft;
+}
+
+/**
+ * Remove shine: on the skin, the shiny spots (much lighter than the skin round them, and pale) go back toward the skin
+ * round them; Even skin tone: the skin's colour (not its light and shade) evened toward its own colour nearby.
+ */
+function skinTone(g: CanvasRenderingContext2D, input: HTMLCanvasElement, face: FacePoints, kind: "shine" | "tone", parts?: HTMLCanvasElement) {
+  const { width: W, height: H } = input;
+  const size = faceSize(face, W, H);
+  const box = bounds(outline(face, "oval"), size * 0.05, W, H);
+  if (box.width < 8 || box.height < 8) return;
+  const mask = skinMask(face, box, size, parts);
+  const r = size * (kind === "shine" ? 0.03 : 0.05);
+  const pad = Math.ceil(r * 2);
+  const [near, ng] = sheet(box.width, box.height);
+  ng.filter = `blur(${r}px)`;
+  ng.drawImage(input, box.left - pad, box.top - pad, box.width + 2 * pad, box.height + 2 * pad, -pad, -pad, box.width + 2 * pad, box.height + 2 * pad);
+  if (kind === "tone") {
+    // The nearby colour laid on in "color" through the skin mask: the light and shade stay.
+    ng.filter = "none";
+    ng.globalCompositeOperation = "destination-in";
+    ng.drawImage(alphaOf(mask.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, box.width, box.height).data, box.width, box.height), 0, 0);
+    g.save();
+    g.globalAlpha = 0.8;
+    g.globalCompositeOperation = "color";
+    g.drawImage(near, box.left, box.top);
+    g.restore();
+  } else {
+    const m = mask.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, box.width, box.height).data;
+    const around = ng.getImageData(0, 0, box.width, box.height).data;
+    const shown = g.getImageData(box.left, box.top, box.width, box.height);
+    const px = shown.data;
+    for (let i = 0; i < px.length; i += 4) {
+      if (m[i] <= 0) continue;
+      const light = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
+      const skin = around[i] * 0.3 + around[i + 1] * 0.59 + around[i + 2] * 0.11;
+      const pale = 1 - (Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2])) / 255;
+      const k = (m[i] / 255) * smoothstep(8, 40, light - skin) * smoothstep(0.6, 0.85, pale) * 0.85;
+      for (let c = 0; c < 3; c++) px[i + c] += (around[i + c] - px[i + c]) * k;
+    }
+    g.putImageData(shown, box.left, box.top);
+  }
+  for (const c of [mask, near]) [c.width, c.height] = [0, 0];
+}
+
+/** Lighter under-eyes: a soft oval just under each eye a little lighter and less purple. */
+function underEyes(g: CanvasRenderingContext2D, face: FacePoints) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  for (const [inner, outer, low] of [[133, 33, 145], [362, 263, 374]] as const) {
+    const width = Math.hypot(face[inner][0] - face[outer][0], face[inner][1] - face[outer][1]);
+    const [x, y] = [(face[inner][0] + face[outer][0]) / 2, face[low][1] + size * 0.045];
+    const [rx, ry] = [width * 0.6, size * 0.04];
+    const box = bounds([[x - rx, y - ry], [x + rx, y + ry]], 1, W, H);
+    const [spot, sg] = sheet(box.width, box.height);
+    sg.translate(x - box.left, y - box.top);
+    sg.scale(rx / ry, 1);
+    const soft = sg.createRadialGradient(0, 0, 0, 0, 0, ry);
+    soft.addColorStop(0, "#fff");
+    soft.addColorStop(1, "rgba(255,255,255,0)");
+    sg.fillStyle = soft;
+    sg.fillRect(-ry * 2, -ry * 2, ry * 4, ry * 4);
+    const mask = sg.getImageData(0, 0, box.width, box.height).data;
+    const shown = g.getImageData(box.left, box.top, box.width, box.height);
+    const px = shown.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const m = mask[i + 3] / 255;
+      if (m <= 0) continue;
+      // A fifth of the way to white, with the blue (the dark circles' purple) eased a little more.
+      px[i] += (255 - px[i]) * 0.2 * m;
+      px[i + 1] += (255 - px[i + 1]) * 0.2 * m;
+      px[i + 2] += ((255 - px[i + 2]) * 0.2 - px[i + 2] * 0.04) * m;
+    }
+    g.putImageData(shown, box.left, box.top);
+    [spot.width, spot.height] = [0, 0];
+  }
+}
+
+/** The upper lid's line of each eye, outer corner to inner (Face Mesh points). */
+const LIDS = [
+  [33, 246, 161, 160, 159, 158, 157, 173, 133],
+  [263, 466, 388, 387, 386, 385, 384, 398, 362],
+] as const;
+
+/** Darker brows: the brows deepened (multiplied with a warm grey), their own colour and hairs kept. */
+function darkerBrows(g: CanvasRenderingContext2D, face: FacePoints) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  const box = bounds([...outline(face, "leftBrow"), ...outline(face, "rightBrow")], size * 0.02, W, H);
+  if (box.width < 2 || box.height < 2) return;
+  const mask = alphaOf(partsMask(face, ["leftBrow", "rightBrow"], box, size * 0.004), box.width, box.height);
+  const [tint, tg] = sheet(box.width, box.height);
+  tg.drawImage(mask, 0, 0);
+  tg.globalCompositeOperation = "source-in";
+  tg.fillStyle = "#8a7d74";
+  tg.fillRect(0, 0, box.width, box.height);
+  g.save();
+  g.globalCompositeOperation = "multiply";
+  g.drawImage(tint, box.left, box.top);
+  g.restore();
+  for (const c of [mask, tint]) [c.width, c.height] = [0, 0];
+}
+
+/** Lashes (a soft dark line along each upper lid, as mascara thickens it) or Eyeliner (a crisp line in `colour` with a
+ *  small wing past the outer corner). */
+function lidLine(g: CanvasRenderingContext2D, face: FacePoints, kind: "lashes" | "liner", colour: string) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  g.save();
+  g.lineCap = g.lineJoin = "round";
+  g.strokeStyle = colour;
+  if (kind === "lashes") {
+    g.globalAlpha = 0.75;
+    g.globalCompositeOperation = "multiply";
+    g.filter = `blur(${Math.max(0.5, size * 0.002)}px)`;
+    g.lineWidth = Math.max(1, size * 0.007);
+  } else g.lineWidth = Math.max(1, size * 0.006);
+  for (const lid of LIDS) {
+    const pts = lid.map((i) => face[i]);
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    if (kind === "liner") {
+      // The wing: on from the outer corner, the way the lid runs there, and up.
+      const [[ox, oy], [nx, ny]] = [pts[0], pts[1]];
+      const d = Math.hypot(ox - nx, oy - ny) || 1;
+      g.moveTo(ox, oy);
+      g.lineTo(ox + ((ox - nx) / d) * size * 0.035, oy + ((oy - ny) / d) * size * 0.035 - size * 0.015);
+    }
+    g.stroke();
+  }
+  g.restore();
+}
+
 /** Portrait effect `f` at full strength on `input` (a copy), for every face in `faces` (`input`'s own pixels); `parts`:
  *  where the person's hair and skin are, placed over `input` (lib/face.ts `findParts`), when found. */
 export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[], parts?: HTMLCanvasElement): HTMLCanvasElement {
@@ -448,14 +606,18 @@ export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePo
     if (parts) hairColour(g, parts, f.colour ?? "#b5562b");
     return out;
   }
-  if (f.kind === "smoothskin" && parts && faces.length) {
+  if (f.kind === "smoothskin" && parts && faces.length && f.face === undefined) {
     skinEverywhere(g, input, faces, parts);
     return out;
   }
-  for (const face of faces) {
+  for (const face of faces.filter((_, i) => f.face === undefined || f.face === i)) {
     if (f.kind === "smoothskin") smoothSkin(g, input, face);
     else if (f.kind === "lips") lipColour(g, face, f.colour ?? "#c2556b");
     else if (f.kind === "blush") blush(g, face, f.colour ?? "#e8879b");
+    else if (f.kind === "shine" || f.kind === "tone") skinTone(g, input, face, f.kind, parts);
+    else if (f.kind === "undereye") underEyes(g, face);
+    else if (f.kind === "brows") darkerBrows(g, face);
+    else if (f.kind === "lashes" || f.kind === "liner") lidLine(g, face, f.kind, f.kind === "lashes" ? "#1a1412" : (f.colour ?? "#141414"));
     // Shapes move pixels: their Amount is how far (compose.ts lays them on whole).
     else if (f.kind === "slim" || f.kind === "bigeyes" || f.kind === "smile") reshape(g, face, f.kind, f.amount);
     // A closed mouth shows no teeth (the lips fill its outline).
