@@ -78,6 +78,15 @@ High-Resolution Dichotomous Image Segmentation", [ZhengPeng7/BiRefNet](https://g
 the ONNX conversion is published by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
 on Hugging Face.
 
+## MediaPipe Face Landmarker model and MediaPipe Tasks Vision (Apache 2.0)
+
+The Image editor's portrait tools find faces with Google's MediaPipe Face Landmarker model (BlazeFace short-range
+detector, Face Mesh V2 and Blendshape V2; Apache License 2.0), shipped as `models/face_landmarker.task` from
+[litert-community/MediaPipe-FaceLandmarker](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker), and run
+by Google's [@mediapipe/tasks-vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) library (Apache-2.0),
+built into the app. Craftora uses them only to place retouching on a face in your own pictures; nothing recognises
+who someone is. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
 ## Real-ESRGAN x4plus model (BSD-3-Clause)
 
 The AI sharpen model in Export picture ships with Craftora as `models/real_esrgan_x4plus.onnx` and
