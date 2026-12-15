@@ -392,7 +392,8 @@ function rememberedPaint(): PaintSettings {
     return PAINT_START;
   }
 }
-function rememberText(key: string, value: string) {
+/** `null` forgets it (back to how it comes). */
+function rememberText(key: string, value: string | null) {
   try {
     store(key, value);
   } catch {
@@ -613,6 +614,13 @@ export default function App() {
     setPanelWidth(width);
     rememberText("craftora.panelWidth", String(width));
   };
+  // Settings > Appearance: every dragged panel size back to how it comes (the editors read theirs when they open).
+  const resetPanels = () => {
+    for (const key of ["craftora.timelineHeight", "craftora.sideWidth", "craftora.panelWidth", "craftora.trackHeadsCompact", "craftora.imageLayersHeight"]) rememberText(key, null);
+    setTimelineHeight(null);
+    setSideWidth(SIDE_WIDTH.usual);
+    setPanelWidth(PANEL_WIDTH.usual);
+  };
   // Settings → Theme; main.tsx already put the saved one on the page.
   const [theme, setTheme] = useState(savedTheme);
   const chooseTheme = (next: Theme) => {
@@ -648,6 +656,8 @@ export default function App() {
   // Media library: what's said in the files of every saved project and the open one, read when the page opens.
   const [said, setSaid] = useState<SaidSource[]>([]);
   const projectsLoad = useRef<Promise<ProjectEntry[]>>(null);
+  // `openProject` for the start-up effect above it (set once it's made).
+  const openLatest = useRef<(id: string) => Promise<void>>(async () => {});
   const [history, setHistory] = useState<Job[] | null>(null);
   /** Links fetched before, newest first. */
   const [fetchHistory, setFetchHistory] = useState<FetchEntry[]>(loadFetchHistory);
@@ -835,7 +845,12 @@ export default function App() {
       void siteCheckAvailable().then(setSiteChecks).catch(() => {});
     }
     projectsLoad.current = listProjects().catch(() => []);
-    void projectsLoad.current.then(setProjects);
+    void projectsLoad.current.then((list) => {
+      setProjects(list);
+      // Settings > General "When Craftora opens": straight into the last project instead of Home.
+      const last = list.find((p) => !p.broken);
+      if (inDesktopApp && last && !preference("startOnHome")) void openLatest.current(last.id);
+    });
     void loadHistory().then(setHistory);
     void getOutputDir().then(setOutputDirState).catch(() => {});
     void getDownloadsDir().then(setDownloadsDirState).catch(() => {});
@@ -1889,6 +1904,7 @@ export default function App() {
       setError(`Couldn't open the project: ${errorText(err)}`);
     }
   };
+  openLatest.current = openProject;
 
   const startProject = (next: Project) => {
     void pendingSave.current?.();
@@ -1937,7 +1953,7 @@ export default function App() {
     if (next === "editor" && project.image) {
       // Right after start the list may not be in yet.
       const list = projects.length ? projects : await (projectsLoad.current ?? Promise.resolve(projects));
-      const last = list.find((p) => Boolean(p.image) === image);
+      const last = list.find((p) => Boolean(p.image) === image && !p.broken);
       if (last) void openProject(last.id);
       else newProject(image);
       return;
@@ -4907,6 +4923,7 @@ export default function App() {
             onMaxRunning={chooseMaxRunning}
             links={linkSettings}
             updates={updates}
+            onResetPanels={resetPanels}
           />
         )}
         {view === "library" && (
