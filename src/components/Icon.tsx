@@ -105,6 +105,12 @@ const paths = {
       <rect x="7" y="7" width="10" height="10" />
     </>
   ),
+  template: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="1" />
+      <path d="M3 9h18M9 9v12" />
+    </>
+  ),
   smile: (
     <>
       <circle cx="12" cy="12" r="9" />

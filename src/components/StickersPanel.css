@@ -50,3 +50,37 @@
   gap: 6px;
   margin: 8px 0;
 }
+
+/* The Templates panel's colour sets (TemplatesPanel.tsx): four colours of each, the picked one outlined. */
+.templates__now {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.templates__palettes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.templates__palette {
+  display: grid;
+  grid-template-columns: repeat(4, 10px);
+  height: 24px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-panel);
+  cursor: pointer;
+}
+
+.templates__palette[aria-checked="true"] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.templates__palette span {
+  display: block;
+}
