@@ -1,7 +1,8 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Crop, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -85,7 +86,14 @@ interface PreviewProps {
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
-  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean; autoSelect?: boolean };
+  still?: {
+    background: string;
+    snap?: { x: number[]; y: number[] } | null;
+    smart?: boolean;
+    autoSelect?: boolean;
+    /** A live collage's grid photo dropped on another one's cell: they change places. */
+    onSwap?: (dragged: string, onto: string) => void;
+  };
   /** The Image editor: a light effect's dot on its layer (layerFx.ts `x`, `y`), dragged to move the light. */
   light?: LightHandle;
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
@@ -161,6 +169,8 @@ type Edge = "n" | "s" | "e" | "w";
 /** A picture-in-picture, shape or text being moved or resized on the preview. */
 interface Gesture {
   clipId: string;
+  /** A live collage's grid photo: a drag slides it inside its cell (this was its crop), the cell staying put. */
+  pan?: Crop;
   /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
   mode: "move" | "turn" | Corner | Edge;
   originX: number;
@@ -302,7 +312,8 @@ function textFont(clip: Clip): CSSProperties {
   // A style preset's edge colour and strength (Preview.css reads them; project.rs draws the same).
   const edge = {
     ...(clip.edgeColor && { "--edge-color": clip.edgeColor }),
-    ...(clip.edgeSize && { "--edge-k": clip.edgeSize }),
+    // 0: no shadow (templates' plain text), as the saved picture draws it.
+    ...(clip.edgeSize !== undefined && { "--edge-k": clip.edgeSize }),
   } as CSSProperties;
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
@@ -368,6 +379,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [smartLine, setSmartLine] = useState<{ x?: number; y?: number; px: number } | null>(null);
   // Image editor: a layer being turned from outside a corner: its angle, shown beside the pointer.
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
+  // A collage photo dragged over another cell: that cell (shares of the stage) is outlined, a drop swaps them.
+  const [swapTo, setSwapTo] = useState<{ id: string; left: number; top: number; width: number; height: number; px: number } | null>(null);
+  const cellUnder = (x: number, y: number, g: Gesture) => {
+    for (const id of project.collage?.cells ?? []) {
+      const el = id === g.clipId ? null : stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
+      const r = el?.getBoundingClientRect();
+      if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const s = g.stage;
+      return { id, left: (r.left - s.left) / s.width, top: (r.top - s.top) / s.height, width: r.width / s.width, height: r.height / s.height, px: (stageRef.current?.offsetWidth ?? s.width) / s.width };
+    }
+    return null;
+  };
   // Image editor: the text being typed on the picture (a Text tool click on it, a new one, or a double-click with Move).
   const [typing, setTyping] = useState<string | null>(null);
   // Where the cursor is in the text being typed (start, end of the picked letters), for a bent text's own cursor.
@@ -765,6 +788,14 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       return;
     }
     const { stage, box } = g;
+    if (g.pan) {
+      drag(g.clipId, { crop: panCrop(g.pan, dx / box.width, dy / box.height) });
+      if (still?.onSwap) {
+        const hit = cellUnder(e.clientX, e.clientY, g);
+        setSwapTo((old) => (old?.id === hit?.id ? old : hit));
+      }
+      return;
+    }
     const left0 = box.left - stage.left;
     const top0 = box.top - stage.top;
     const change = (patch: { x: number; y: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
@@ -904,8 +935,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             return [{ id, x: other.x, y: other.y, freeX: stage.width - b.width, freeY: stage.height - b.height }];
           })
         : [];
+    const inCell = still && mode === "move" && project.collage && project.collage.layout !== SCATTERED && project.collage.cells.includes(clip.id);
     gestureRef.current = {
       clipId: clip.id,
+      pan: inCell ? clip.crop : undefined,
       mode,
       originX: e.clientX,
       originY: e.clientY,
@@ -932,10 +965,14 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           : undefined,
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      const g = gestureRef.current;
+      const onto = g?.pan && g.moved && ev.type === "pointerup" ? cellUnder(ev.clientX, ev.clientY, g)?.id : undefined;
       settle();
       setSmartLine(null);
       setTurning(null);
+      setSwapTo(null);
+      if (g && onto) still?.onSwap?.(g.clipId, onto);
       if (gestureRef.current) {
         justDragged.current = true;
         window.setTimeout(() => (justDragged.current = false), 100);
@@ -1141,6 +1178,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {/* Smart guides: what the moved layer lined up on, one screen pixel wide whatever the zoom. */}
           {smartLine?.x !== undefined && <span className="preview__smart is-x" style={{ left: `${smartLine.x * 100}%`, width: smartLine.px }} aria-hidden="true" />}
           {smartLine?.y !== undefined && <span className="preview__smart is-y" style={{ top: `${smartLine.y * 100}%`, height: smartLine.px }} aria-hidden="true" />}
+          {swapTo && (
+            <span
+              className="preview__swap"
+              style={{ left: `${swapTo.left * 100}%`, top: `${swapTo.top * 100}%`, width: `${swapTo.width * 100}%`, height: `${swapTo.height * 100}%`, borderWidth: swapTo.px * 3 }}
+              aria-hidden="true"
+            />
+          )}
           {/* The angle while turning, beside the pointer (on the page itself: the zoomed stage would scale it). */}
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div

@@ -381,3 +381,46 @@
   border-radius: 6px;
   font-size: 13px;
 }
+
+/* Templates (lib/templates.ts): a row of small pictures under the sizes; a click opens one as a new picture. */
+.new-image__templates-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.new-image__templates {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.new-image__template {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.new-image__template:hover {
+  border-color: var(--line-hover);
+}
+
+.new-image__template img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: #cfd2d6;
+}
+
+.new-image__template .new-image__card-name {
+  font-size: 11.5px;
+  font-weight: 500;
+}

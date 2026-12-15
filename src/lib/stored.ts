@@ -13,7 +13,7 @@ const inDesktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in w
 /** The layout of `prefs`; a newer one moves older choices over in `loadStored`. */
 const VERSION = 1;
 /** Data, not choices: kept by lib/storage.ts in localStorage. */
-const DATA = new Set(["craftora.projects", "craftora.history", "craftora.fetchHistory", "craftora.pausedDownloads", "craftora.mediaLibrary", "craftora.libraryOrganize"]);
+const DATA = new Set(["craftora.projects", "craftora.history", "craftora.fetchHistory", "craftora.pausedDownloads", "craftora.mediaLibrary", "craftora.libraryOrganize", "craftora.myTemplates"]);
 
 /** Null until loaded (or in the browser preview): localStorage answers. */
 let prefs: Record<string, string> | null = null;
