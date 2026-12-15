@@ -196,8 +196,9 @@
   Craftora comes; projects, folders, logins and AI keys stay).
 - **A damaged project shows instead of vanishing**: a project file that can't be read now appears in Projects as
   "Damaged project", dated by its file. Opening it says what happened, and it can be deleted like any other.
-- **No line under the play buttons**: the grip for making the timeline taller only shows while the pointer is on that
-  edge.
+- **No line under the play buttons**: the grip line for making the timeline taller is gone, even under the pointer. The
+  edge still drags: the pointer turns into up-and-down arrows there.
+- **Roomier play buttons**: the previous-frame and next-frame buttons sit a little further from Play.
 - **Symmetry painting in the Image editor**: Symmetry in the Brush and Eraser bar mirrors every stroke left-right,
   top-bottom, four ways, or round the middle 2 to 16 times like a mandala. The mirror lines show on the picture; drag
   the small circle to move the middle, double-click it to centre it again. Flat brushes mirror their slant too.

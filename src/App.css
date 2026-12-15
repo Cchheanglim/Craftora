@@ -52,7 +52,7 @@
   touch-action: none;
 }
 
-/* The grip shows only under the mouse or keyboard focus (owner: the always-there line looked bad). */
+/* No grip line, not even on hover (owner): the row-resize pointer shows the edge; keyboard focus still shows it. */
 .app__divider::before {
   content: "";
   width: 36px;
@@ -60,7 +60,6 @@
   background: transparent;
 }
 
-.app__divider:hover::before,
 .app__divider:focus-visible::before {
   background: var(--text-3);
 }

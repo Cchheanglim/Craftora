@@ -78,9 +78,9 @@ export function Projects({ projects, currentId, onOpenProject, onNewProject, onN
       <PictureCard
         key={p.id}
         thumb={<Thumb src={p.thumbnail} icon={p.image ? "image" : "scissors"} play={() => projectVideo(p.id)} />}
-        tag={isOpen ? "Open now" : p.image ? "Picture" : "Video"}
+        tag={isOpen ? "Open now" : p.broken ? "Can't open" : p.image ? "Picture" : "Video"}
         tagOpen={isOpen}
-        badge={p.image ? undefined : formatClock(p.duration)}
+        badge={p.image || p.broken ? undefined : formatClock(p.duration)}
         name={p.name}
         meta={`Edited ${ago(p.savedAt)}`}
         onOpen={picking ? undefined : () => onOpenProject(p.id)}
