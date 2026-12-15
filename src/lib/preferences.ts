@@ -2,7 +2,7 @@ import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes.
@@ -34,7 +34,12 @@ const DEFAULTS: Record<Preference, boolean> = {
   // View > Smart guides: dragged layers line up with the other layers too, a magenta line showing where.
   imageSmartGuides: true,
   // The Move tool's Auto-select: a click on the picture picks the layer under it (off: dragging moves the picked one).
-  imageAutoSelect: true,
+  imageAutoSelect: true,  // Craftora opens on Home; off: straight into the last saved project (App's start).
+  startOnHome: true,
+  // Sliding and fading stops on top of Windows' own "animation effects" switch (base.css, `lessMotion()`).
+  lessMotion: false,
+  // Timeline clips, trims and the playhead jump to cuts, clip edges and the playhead when near (TimelineEditor `snap`).
+  timelineSnap: true,
 };
 
 export function preference(name: Preference): boolean {
@@ -58,7 +63,16 @@ export function setPreference(name: Preference, on: boolean) {
   } catch {
     /* not saved: the default stays */
   }
+  if (name === "lessMotion") showMotion();
   window.dispatchEvent(new CustomEvent<{ name: Preference; on: boolean }>("craftora:preference", { detail: { name, on } }));
+}
+
+/** Settings > Appearance "Less movement", or Windows' animation switch off: no sliding, fading or moving pictures. */
+export const lessMotion = () => preference("lessMotion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Puts Settings' "Less movement" on the page (base.css `.less-motion`); at start and when it changes. */
+export function showMotion() {
+  document.documentElement.classList.toggle("less-motion", preference("lessMotion"));
 }
 
 /** Smallest first. */

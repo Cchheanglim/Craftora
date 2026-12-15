@@ -21,6 +21,8 @@ export interface ProjectEntry {
   thumbnail?: string;
   /** Made in the Image editor (opens there, and shows as an image in Projects). */
   image?: boolean;
+  /** Its file couldn't be read (store.rs): shown so it can be deleted, never opened on its own. */
+  broken?: boolean;
 }
 
 export interface SavedProject extends ProjectEntry {
@@ -122,7 +124,14 @@ export async function listProjects(): Promise<ProjectEntry[]> {
 }
 
 export async function loadProject(id: string): Promise<SavedProject> {
-  if (inDesktopApp) return JSON.parse(await call<string>("load_project", { id })) as SavedProject;
+  if (inDesktopApp) {
+    const text = await call<string>("load_project", { id });
+    try {
+      return JSON.parse(text) as SavedProject;
+    } catch {
+      throw new Error("its file is damaged, so Craftora can't read it. The file stays in Craftora's folder (Settings > About) until you delete the project.");
+    }
+  }
   const saved = browserRead<Record<string, SavedProject>>(BROWSER_PROJECTS, {})[id];
   if (!saved) throw new Error("That project isn't there any more.");
   return saved;

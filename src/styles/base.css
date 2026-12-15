@@ -289,3 +289,11 @@ kbd {
     animation-duration: 0ms !important;
   }
 }
+
+/* Settings > Appearance "Less movement": the same as Windows' animation switch off. */
+.less-motion *,
+.less-motion *::before,
+.less-motion *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}

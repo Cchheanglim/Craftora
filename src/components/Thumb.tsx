@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "./Icon";
 import { fileThumbnail, inDesktopApp, playableFile } from "../lib/engine";
 import { playStream } from "../lib/thumbnail";
+import { lessMotion } from "../lib/preferences";
 import "./Thumb.css";
 
 /** Hovering a row this long starts its video, so passing over a list doesn't. */
@@ -22,7 +23,7 @@ export function Thumb({ src, icon, play }: { src?: string; icon: IconName; play?
   const canPlay = Boolean(play);
   useEffect(() => {
     const row = ref.current?.closest("li, tr") ?? ref.current;
-    if (!canPlay || !row || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!canPlay || !row || lessMotion()) return;
     let timer = 0;
     let hovering = false;
     const enter = () => {

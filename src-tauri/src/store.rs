@@ -51,7 +51,7 @@ fn read_text(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// The part of a saved project file the project list needs (the UI writes these fields).
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectEntry {
     #[serde(default)]
@@ -71,26 +71,44 @@ pub struct ProjectEntry {
     /// Made in the Image editor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     image: bool,
+    /// The file couldn't be read: listed (dated by the file) so it can be seen and deleted instead of vanishing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    broken: bool,
 }
 
 /// Saved projects, most recently saved first.
 #[tauri::command]
 pub fn list_projects(app: AppHandle) -> Result<Vec<ProjectEntry>, String> {
-    let dir = projects_dir(&app)?;
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Couldn't list projects: {e}"))?;
+    project_entries(&projects_dir(&app)?)
+}
+
+fn project_entries(dir: &Path) -> Result<Vec<ProjectEntry>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Couldn't list projects: {e}"))?;
     let mut projects: Vec<ProjectEntry> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|path| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            let mut entry: ProjectEntry = serde_json::from_str(&text).ok()?;
-            entry.id = path.file_stem()?.to_string_lossy().into_owned();
-            Some(entry)
+            let read = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<ProjectEntry>(&text).ok());
+            let entry = read.unwrap_or_else(|| {
+                let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                let ms = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64);
+                ProjectEntry { name: "Damaged project".into(), saved_at: ms, broken: true, ..ProjectEntry::default() }
+            });
+            Some(ProjectEntry { id: path.file_stem()?.to_string_lossy().into_owned(), ..entry })
         })
         .collect();
     projects.sort_by(|a, b| b.saved_at.total_cmp(&a.saved_at));
     Ok(projects)
+}
+
+/// Settings > About: opens the folder with the projects, settings and lists, e.g. to back them up.
+#[tauri::command]
+pub fn open_data_folder(app: AppHandle) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    tauri_plugin_opener::OpenerExt::opener(&app)
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Couldn't open the folder: {e}"))
 }
 
 #[tauri::command]
@@ -594,7 +612,22 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, deleted_files, list_at, on_screen, settings_at};
+    use super::{Place, deleted_files, list_at, on_screen, project_entries, settings_at};
+
+    #[test]
+    fn a_damaged_project_is_listed_not_hidden() {
+        let dir = std::env::temp_dir().join(format!("craftora-projects-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("good.json"), r#"{"name": "Trip", "savedAt": 5, "clips": 2}"#).unwrap();
+        std::fs::write(dir.join("bad.json"), "{ cut off").unwrap();
+        std::fs::write(dir.join("half.tmp"), "{").unwrap();
+        let list = project_entries(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let summary: Vec<_> = list.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.broken)).collect();
+        // The damaged one is dated by its file (now), so it comes first; a half-written save isn't a project.
+        assert_eq!(summary, [("bad", "Damaged project", true), ("good", "Trip", false)]);
+        assert!(list[0].saved_at > 1e12);
+    }
 
     #[test]
     fn a_window_place_opens_only_on_a_screen_still_there() {

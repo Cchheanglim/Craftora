@@ -141,6 +141,10 @@
     border-color: var(--accent);
   }
 }
+.less-motion .media-panel__card.is-landed .media-panel__pic {
+  animation: none;
+  border-color: var(--accent);
+}
 
 /* The list Thumb is a fixed 64×36: here it fills the card at 16:9. */
 .media-panel__pic .thumb {

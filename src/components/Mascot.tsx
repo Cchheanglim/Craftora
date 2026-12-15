@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createAnimatable, createScope, createTimeline, createTimer, utils } from "animejs";
 import "@fontsource/pixelify-sans/latin-400.css";
+import { lessMotion } from "../lib/preferences";
 import "./Mascot.css";
 
 /**
@@ -43,7 +44,7 @@ const EYES = [3, 11];
 
 type Phase = "talking" | "happy" | "idle" | "resting";
 export type MascotMood = "calm" | "excited" | "shy";
-const stillMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const stillMotion = () => typeof matchMedia === "function" && lessMotion();
 
 /**
  * `say`: one line, or several to pick from at random (never the same twice in a row). Without `cycle` the line stays up.
@@ -122,7 +123,7 @@ export function Mascot({ say, mood = "calm", cycle }: { say: string | string[]; 
     area.addEventListener("pointermove", follow);
     area.addEventListener("pointerleave", rest);
     const scope = createScope({ mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" } }).add((self) => {
-      if (self?.matches.reduce) return;
+      if (self?.matches.reduce || lessMotion()) return;
       createTimeline({ loop: true, loopDelay: 4200, delay: 1800 })
         .call(() => setBlinking(true))
         .call(() => setBlinking(false), 160);

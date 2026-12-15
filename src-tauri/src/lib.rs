@@ -296,6 +296,7 @@ pub fn run() {
             store::get_downloads_dir,
             store::set_downloads_dir,
             store::open_file,
+            store::open_data_folder,
             store::delete_file,
             store::deleted_files,
             store::get_proxy,

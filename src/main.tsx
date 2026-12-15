@@ -8,6 +8,7 @@ import "./styles/controls.css";
 import "./styles/themes.css";
 import { applyTheme, savedTheme } from "./lib/theme";
 import { loadStored } from "./lib/stored";
+import { showMotion } from "./lib/preferences";
 import { loadLists } from "./lib/storage";
 import App from "./App";
 import { CrashGuard } from "./components/CrashGuard";
@@ -23,6 +24,7 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
 // a glass theme doesn't flash the classic colours at startup.
 void Promise.all([loadStored(), loadLists()]).then(() => {
   applyTheme(savedTheme());
+  showMotion();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <CrashGuard place="app">
