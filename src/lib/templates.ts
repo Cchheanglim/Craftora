@@ -34,6 +34,7 @@ type Box = readonly [number, number, number, number];
 export type TemplateItem =
   /** A photo spot: `round` corners (a share of its shorter side) or a `circle` (a square box). */
   | { photo: SampleId; box: Box; round?: number; circle?: boolean }
+  /** A shape stretched over its box; "line": a bar as thick as the box is tall (a line with round ends, as the app draws). */
   | { shape: ShapeId; box: Box; fill: Role; outline?: number; angle?: number; opacity?: number }
   /** Text in a box `at` (left, top, width), lines centred in it unless `align`; `size`: letter height, a share of the
    *  picture's height; `leading` in letter heights (1.15 when absent). */
@@ -67,7 +68,7 @@ export const TEMPLATES: readonly Template[] = [
     { shape: "rect", box: [0.07, 0.07, 0.86, 0.86], fill: "soft" },
     { text: "“", at: [0.1, 0.1, 0.8], size: 0.24, font: "abril-fatface", colour: "accent", leading: 1 },
     { text: "Small steps\nevery day add up\nto big things.", at: [0.12, 0.35, 0.76], size: 0.065, font: "abril-fatface", colour: "ink", leading: 1.2 },
-    { shape: "rect", box: [0.44, 0.65, 0.12, 0.008], fill: "accent" },
+    { shape: "line", box: [0.44, 0.65, 0.12, 0.008], fill: "accent" },
     { text: "YOUR NAME", at: [0.2, 0.7, 0.6], size: 0.028, font: "poppins-bold", colour: "ink", spacing: 0.2 },
   ]),
   T("story-post", "Social", "New post story", 1080, 1920, [P.cream, P.navy, P.mint, P.blush], [
@@ -92,8 +93,8 @@ export const TEMPLATES: readonly Template[] = [
   ]),
   T("cover", "Social", "Page cover", 1640, 624, [P.cream, P.forest, P.mint, P.blush], [
     { photo: "meadow", box: [0.5, 0, 0.5, 1] },
-    { shape: "rect", box: [0.06, 0.2, 0.008, 0.6], fill: "accent" },
     { text: "Fresh from\nthe garden", at: [0.085, 0.2, 0.38], size: 0.17, font: "abril-fatface", colour: "ink", align: "left", leading: 1.05 },
+    { shape: "line", box: [0.085, 0.6, 0.06, 0.016], fill: "accent" },
     { text: "Open every weekend, 8 am to 2 pm", at: [0.085, 0.66, 0.4], size: 0.05, font: "lato-bold", colour: "ink", align: "left" },
   ]),
   // Print
@@ -127,13 +128,13 @@ export const TEMPLATES: readonly Template[] = [
     { text: "AB", at: [0, 0.3735, 0.36], size: 0.22, font: "abril-fatface", colour: "on", leading: 1.15 },
     { text: "Alex Brown", at: [0.42, 0.2, 0.54], size: 0.1, font: "abril-fatface", colour: "ink", align: "left" },
     { text: "PHOTOGRAPHER", at: [0.42, 0.34, 0.54], size: 0.04, font: "poppins-bold", colour: "accent", align: "left", spacing: 0.2 },
-    { shape: "rect", box: [0.42, 0.46, 0.08, 0.008], fill: "accent" },
+    { shape: "line", box: [0.42, 0.46, 0.08, 0.008], fill: "accent" },
     { text: "+1 555 0100\nalex@example.com\nexample.com", at: [0.42, 0.54, 0.54], size: 0.045, font: "lato-bold", colour: "ink", align: "left", leading: 1.45 },
   ]),
   T("thank-you", "Print", "Thank-you card", 2100, 1500, [P.cream, P.blush, P.mint, P.sky], [
     { photo: "meadow", box: [0, 0, 0.5, 1] },
     { text: "Thank\nyou", at: [0.55, 0.16, 0.4], size: 0.16, font: "great-vibes", colour: "accent", leading: 0.95 },
-    { shape: "rect", box: [0.7, 0.52, 0.1, 0.004], fill: "accent" },
+    { shape: "line", box: [0.7, 0.52, 0.1, 0.004], fill: "accent" },
     { text: "for being part of\nour special day", at: [0.55, 0.58, 0.4], size: 0.035, font: "lato-bold", colour: "ink", leading: 1.4 },
     { text: "SAM & JO", at: [0.55, 0.79, 0.4], size: 0.025, font: "poppins-bold", colour: "ink", spacing: 0.25 },
   ]),
@@ -147,7 +148,7 @@ export const TEMPLATES: readonly Template[] = [
     { text: "BREAKFAST", at: [0.08, 0.7, 0.84], size: 0.022, font: "poppins-bold", colour: "accent", align: "left", spacing: 0.2 },
     { text: "Toast and jam\nGranola bowl\nEggs on toast", at: [0.08, 0.74, 0.6], size: 0.024, font: "lato-bold", colour: "ink", align: "left", leading: 1.6 },
     { text: "4.50\n6.00\n7.50", at: [0.68, 0.74, 0.24], size: 0.024, font: "lato-bold", colour: "ink", align: "right", leading: 1.6 },
-    { shape: "rect", box: [0.08, 0.89, 0.84, 0.003], fill: "accent" },
+    { shape: "line", box: [0.08, 0.89, 0.84, 0.003], fill: "accent" },
     { text: "Open every day, 7 am to 4 pm", at: [0.08, 0.91, 0.84], size: 0.02, font: "lato-bold", colour: "ink" },
   ]),
   // Shop
@@ -204,13 +205,13 @@ export const TEMPLATES: readonly Template[] = [
   T("climb", "Wallpapers", "Mountain quote (phone)", 1080, 1920, [P.cream, P.sky, P.blush, P.mint], [
     { photo: "mountains", box: [0, 0, 1, 1] },
     { text: "Keep\nclimbing", at: [0.1, 0.15, 0.8], size: 0.06, font: "abril-fatface", colour: "ink", leading: 1.05 },
-    { shape: "rect", box: [0.45, 0.3, 0.1, 0.004], fill: "accent" },
+    { shape: "line", box: [0.45, 0.3, 0.1, 0.004], fill: "accent" },
   ]),
   T("shapes", "Wallpapers", "Shapes (desktop)", 1920, 1080, [P.cream, P.navy, P.mint, P.blush, P.forest], [
     { shape: "circle", box: [-0.08, -0.2, 0.35, 0.6222], fill: "soft" },
     { shape: "circle", box: [0.62, 0.18, 0.45, 0.8], fill: "accent" },
     { shape: "ring", box: [0.3, 0.12, 0.12, 0.2133], fill: "accent" },
-    { shape: "rect", box: [0.12, 0.66, 0.22, 0.012], fill: "ink" },
+    { shape: "line", box: [0.12, 0.66, 0.22, 0.012], fill: "ink" },
     { shape: "plus", box: [0.5, 0.7, 0.04, 0.0711], fill: "ink" },
   ]),
   T("be-kind", "Wallpapers", "Big words (phone)", 1080, 1920, [P.cream, P.blush, P.mint, P.sun, P.black], [
@@ -221,14 +222,14 @@ export const TEMPLATES: readonly Template[] = [
   T("sunset", "Wallpapers", "Sunset (desktop)", 1920, 1080, [P.sun, P.cream, P.blush, P.navy, P.forest], [
     { shape: "circle", box: [0.36, 0.3, 0.28, 0.4978], fill: "accent" },
     { shape: "rect", box: [0, 0.62, 1, 0.38], fill: "soft" },
-    { shape: "rect", box: [0.3, 0.7, 0.4, 0.012], fill: "accent", opacity: 0.6 },
-    { shape: "rect", box: [0.36, 0.75, 0.28, 0.012], fill: "accent", opacity: 0.45 },
-    { shape: "rect", box: [0.42, 0.8, 0.16, 0.012], fill: "accent", opacity: 0.3 },
+    { shape: "line", box: [0.3, 0.7, 0.4, 0.012], fill: "accent", opacity: 0.6 },
+    { shape: "line", box: [0.36, 0.75, 0.28, 0.012], fill: "accent", opacity: 0.45 },
+    { shape: "line", box: [0.42, 0.8, 0.16, 0.012], fill: "accent", opacity: 0.3 },
   ]),
   T("slow-down", "Wallpapers", "Beach (desktop)", 1920, 1080, [P.cream, P.sky, P.blush, P.mint], [
     { photo: "beach", box: [0, 0, 1, 1] },
     { text: "Slow down", at: [0.06, 0.08, 0.5], size: 0.09, font: "pacifico", colour: "ink", align: "left" },
-    { shape: "rect", box: [0.06, 0.24, 0.08, 0.008], fill: "accent" },
+    { shape: "line", box: [0.06, 0.24, 0.08, 0.008], fill: "accent" },
   ]),
   T("rainbow", "Wallpapers", "Rainbow (phone)", 1080, 1920, [P.cream, P.blush, P.mint, P.sky, P.forest], [
     { shape: "semicircle", box: [0.08, 0.3458, 0.84, 0.4725], fill: "accent" },
@@ -241,6 +242,17 @@ export const TEMPLATES: readonly Template[] = [
 
 /** A photo spot's box in pixels on its template's picture. */
 export const spotBox = (box: Box, W: number, H: number) => ({ left: box[0] * W, top: box[1] * H, width: box[2] * W, height: box[3] * H });
+
+/**
+ * A line shape's box for a bar `box` (its thickness the box's height): the line's ends pulled in by half its thickness
+ * (its round ends reach that far), the box kept tall enough for a shape (1:20) round the line's middle.
+ */
+export function lineBox(box: Box, W: number, H: number) {
+  const thick = box[3] * H;
+  const length = Math.max(1, box[2] * W - thick);
+  const height = Math.max(thick, length * 0.06);
+  return { left: box[0] * W + thick / 2, top: (box[1] + box[3] / 2) * H - height / 2, width: length, height };
+}
 
 /** The fonts a template's text uses (library fonts are fetched the first time). */
 export const templateFonts = (t: Template) => [...new Set(t.items.flatMap((i) => ("text" in i && i.font ? [i.font] : [])))];
@@ -264,18 +276,28 @@ export function templateProject(t: Template, palette: number, photos: readonly {
       p = applyEdit(p, { type: "importMedia", item: media });
       p = applyEdit(p, { type: "addClip", clipId, mediaId: media.id, at: 0 });
       const clip = p.clips.find((c) => c.id === clipId)!;
+      // On top of what's there (a photo may land on the empty bottom layer).
+      p = applyEdit(p, { type: "moveTrack", trackId: clip.trackId, to: 0 });
       const crop = cellCrop(aspect, box.width / box.height);
       p = applyEdit(p, { type: "updateClip", clipId, patch: { name: "Photo", crop, ...placeAt({ ...clip, crop }, aspect, W, H, box) } });
       if (masks[photo]) p = applyEdit(p, { type: "setMask", clipId, mask: masks[photo]! });
       photo++;
     } else if ("shape" in item) {
-      const [l, top, w, h] = item.box;
+      const { left, top, width, height } = item.shape === "line" ? lineBox(item.box, W, H) : spotBox(item.box, W, H);
       p = applyEdit(p, { type: "addShape", clipId, shape: item.shape, at: 0 });
-      // Placed straight from the box (a thin bar is taller than a drag may make a shape).
       p = applyEdit(p, {
         type: "updateClip",
         clipId,
-        patch: { size: w, aspect: (h * H) / (w * W), x: share(l, 1 - w, 0.5), y: share(top, 1 - h, 0.5), color: pal[item.fill], outline: item.outline, rotate: item.angle, opacity: item.opacity },
+        patch: {
+          size: width / W,
+          aspect: height / width,
+          x: share(left, W - width, 0.5),
+          y: share(top, H - height, 0.5),
+          color: pal[item.fill],
+          outline: item.shape === "line" ? item.box[3] : item.outline,
+          rotate: item.angle,
+          opacity: item.opacity,
+        },
       });
       roles[clipId] = item.fill;
     } else {
@@ -302,6 +324,8 @@ export function templateProject(t: Template, palette: number, photos: readonly {
       roles[clipId] = item.colour;
     }
   }
+  // Named after the template, not its first photo.
+  p = applyEdit(p, { type: "renameProject", name: t.label });
   return applyEdit(p, { type: "setTemplate", template: { id: t.id, palette: t.palettes.indexOf(pal), roles } });
 }
 
@@ -365,7 +389,15 @@ export function templateCanvas(t: Template, palette: number, width: number): HTM
       g.rotate(((item.angle ?? 0) * Math.PI) / 180);
       path.addPath(new Path2D(shape.path), new DOMMatrix([b.width / 100, 0, 0, b.height / 100, -b.width / 2, -b.height / 2]));
       g.globalAlpha = item.opacity ?? 1;
-      if (item.outline || shape.line) {
+      if (shape.line) {
+        g.strokeStyle = pal[item.fill];
+        g.lineWidth = item.box[3] * H;
+        g.lineCap = "round";
+        g.beginPath();
+        g.moveTo(-b.width / 2 + g.lineWidth / 2, 0);
+        g.lineTo(b.width / 2 - g.lineWidth / 2, 0);
+        g.stroke();
+      } else if (item.outline) {
         g.strokeStyle = pal[item.fill];
         g.lineWidth = Math.max(1, (item.outline ?? 0.01) * H);
         g.stroke(path);

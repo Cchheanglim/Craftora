@@ -34,6 +34,10 @@
   position: relative;
 }
 
+.stickers__mine > .fx-tile {
+  width: 100%;
+}
+
 .stickers__forget {
   position: absolute;
   top: 2px;
