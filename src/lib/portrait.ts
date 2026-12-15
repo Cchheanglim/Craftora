@@ -39,6 +39,42 @@ function region(g: CanvasRenderingContext2D, face: FacePoints, name: FaceOutline
 }
 
 /**
+ * Smooth skin over all the skin the parts finder found (face, neck, arms: `parts`' green and blue), the eyes, brows and
+ * lips of every face left out, at the biggest face's scale.
+ */
+function skinEverywhere(g: CanvasRenderingContext2D, input: HTMLCanvasElement, faces: FacePoints[], parts: HTMLCanvasElement) {
+  const { width: W, height: H } = input;
+  const size = Math.max(...faces.map((f) => faceSize(f, W, H)));
+  const found = parts.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, W, H).data;
+  const [hard, hg] = sheet(W, H);
+  const skin = new ImageData(W, H);
+  for (let i = 0; i < found.length; i += 4) {
+    const v = Math.max(found[i + 1], found[i + 2]);
+    skin.data[i] = skin.data[i + 1] = skin.data[i + 2] = v;
+    skin.data[i + 3] = 255;
+  }
+  hg.putImageData(skin, 0, 0);
+  hg.fillStyle = hg.strokeStyle = "#000";
+  for (const face of faces) {
+    const s = faceSize(face, W, H);
+    for (const part of ["leftEye", "rightEye"] as const) region(hg, face, part, 0, 0, s * 0.05);
+    for (const part of ["leftBrow", "rightBrow"] as const) region(hg, face, part, 0, 0, s * 0.03);
+    region(hg, face, "lips", 0, 0, s * 0.025);
+  }
+  const [soft, sg] = sheet(W, H);
+  sg.filter = `blur(${Math.max(1, size * 0.015)}px)`;
+  sg.drawImage(hard, 0, 0);
+  const mask = sg.getImageData(0, 0, W, H).data;
+  const [blur, bg] = sheet(W, H);
+  bg.filter = `blur(${Math.max(1, size * 0.012)}px)`;
+  bg.drawImage(input, 0, 0);
+  const shown = g.getImageData(0, 0, W, H);
+  likeSmooth(shown.data, bg.getImageData(0, 0, W, H).data, mask);
+  g.putImageData(shown, 0, 0);
+  for (const c of [hard, soft, blur]) [c.width, c.height] = [0, 0];
+}
+
+/**
  * Each pixel of `px` moved toward `smooth` (a blurred copy) only as far as it's like it, where `mask` lets it (all of it
  * without one): a speck or a pore is, an edge or a wrinkle's shadow isn't.
  */
@@ -110,13 +146,17 @@ const smoothstep = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Whiter teeth: the light pixels (teeth, not the mouth's dark inside or the tongue) lose most of their yellow and lighten. */
+/**
+ * Whiter teeth: the light pixels that aren't red (teeth, not the mouth's dark inside, the tongue, the gums or the lips)
+ * lose most of their yellow and lighten.
+ */
 function whitenPixels(px: Uint8ClampedArray, mask?: Uint8ClampedArray) {
   for (let i = 0; i < px.length; i += 4) {
     const m = mask ? mask[i] / 255 : 1;
     if (m <= 0) continue;
     const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
-    const w = m * smoothstep(0.28, 0.55, (Math.max(r, g, b) + Math.min(r, g, b)) / 510);
+    const red = (r - (g + b) / 2) / 255;
+    const w = m * smoothstep(0.28, 0.55, (Math.max(r, g, b) + Math.min(r, g, b)) / 510) * (1 - smoothstep(0.08, 0.16, red));
     if (w <= 0) continue;
     const grey = r * 0.3 + g * 0.59 + b * 0.11;
     // 70% less colour, a touch of blue against yellow, then a fifth of the way to white.
@@ -130,16 +170,18 @@ function whitenPixels(px: Uint8ClampedArray, mask?: Uint8ClampedArray) {
   }
 }
 
-/** Brighter eyes: lighter and a little crisper, the whites' red veins fading. */
+/** Brighter eyes: the whites lighter and less red, the iris a little lighter and crisper (lashes and lids stay). */
 function brightenPixels(px: Uint8ClampedArray, mask?: Uint8ClampedArray) {
   for (let i = 0; i < px.length; i += 4) {
-    const m = mask ? mask[i] / 255 : 1;
+    let m = mask ? mask[i] / 255 : 1;
     if (m <= 0) continue;
     let [r, g, b] = [px[i], px[i + 1], px[i + 2]];
     const grey = r * 0.3 + g * 0.59 + b * 0.11;
-    // Red in the light parts (the whites) halves.
-    if (grey > 100) r -= Math.max(0, r - (g + b) / 2) * 0.5 * smoothstep(100, 160, grey);
-    const lift = (v: number) => Math.min(255, 128 + (v + (255 - v) * 0.18 - 128) * 1.08);
+    // Mostly the light parts (the whites); the iris a little, the lashes not at all.
+    m *= 0.15 + 0.85 * smoothstep(70, 150, grey);
+    // Red in the whites halves.
+    r -= Math.max(0, r - (g + b) / 2) * 0.5 * smoothstep(100, 160, grey);
+    const lift = (v: number) => Math.min(255, 128 + (v + (255 - v) * 0.12 - 128) * 1.05);
     [r, g, b] = [lift(r), lift(g), lift(b)];
     px[i] += (r - px[i]) * m;
     px[i + 1] += (g - px[i + 1]) * m;
@@ -155,11 +197,21 @@ export function pixelDab(c: HTMLCanvasElement, kind: "whiten" | "brighten") {
   g.putImageData(shown, 0, 0);
 }
 
-/** A soft mask of `parts` of `face` over `box` (white inside), grown by `grow` px and softened by `soft` px. */
-function partsMask(face: FacePoints, parts: readonly FaceOutline[], box: { left: number; top: number; width: number; height: number }, grow: number, soft: number) {
+/** A soft mask of `parts` of `face` over `box` (white inside), softened by `soft` px inward, so it never spills past them. */
+function partsMask(face: FacePoints, parts: readonly FaceOutline[], box: { left: number; top: number; width: number; height: number }, soft: number) {
   const [hard, hg] = sheet(box.width, box.height);
-  hg.fillStyle = hg.strokeStyle = "#fff";
-  for (const part of parts) region(hg, face, part, box.left, box.top, grow);
+  hg.fillStyle = "#fff";
+  hg.strokeStyle = "#000";
+  for (const part of parts) region(hg, face, part, box.left, box.top);
+  // Pulled in from the outline, so the blur fades out inside it.
+  hg.globalCompositeOperation = "source-atop";
+  for (const part of parts) {
+    hg.beginPath();
+    outline(face, part).forEach(([x, y], i) => (i ? hg.lineTo(x - box.left, y - box.top) : hg.moveTo(x - box.left, y - box.top)));
+    hg.closePath();
+    hg.lineWidth = soft * 2;
+    hg.stroke();
+  }
   const [blurred, bg] = sheet(box.width, box.height);
   bg.filter = `blur(${Math.max(0.5, soft)}px)`;
   bg.drawImage(hard, 0, 0);
@@ -180,7 +232,7 @@ function insideParts(g: CanvasRenderingContext2D, face: FacePoints, parts: reado
   const size = faceSize(face, W, H);
   const box = bounds(parts.flatMap((p) => outline(face, p)), size * 0.03, W, H);
   if (box.width < 2 || box.height < 2) return;
-  const mask = partsMask(face, parts, box, 0, size * 0.006);
+  const mask = partsMask(face, parts, box, size * 0.004);
   const shown = g.getImageData(box.left, box.top, box.width, box.height);
   pixels(shown.data, mask);
   g.putImageData(shown, box.left, box.top);
@@ -212,6 +264,8 @@ function irisColour(g: CanvasRenderingContext2D, face: FacePoints, colour: strin
     tg.fillStyle = colour;
     tg.fillRect(0, 0, box.width, box.height);
     g.save();
+    // Most of the colour, so the iris keeps some of its own and its pattern shows.
+    g.globalAlpha = 0.7;
     g.globalCompositeOperation = "color";
     g.drawImage(tint, box.left, box.top);
     g.restore();
@@ -232,13 +286,100 @@ export function colourDab(c: HTMLCanvasElement, colour: string) {
 /** Eye colour's starting colour: a clear blue. */
 export const IRIS_COLOUR = "#3d7fc4";
 
-/** Portrait effect `f` at full strength on `input` (a copy), for every face in `faces` (`input`'s own pixels). */
-export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[]): HTMLCanvasElement {
+/** `colour` laid on `g` where `mask` (white or opaque) shows: its hue and strength ("color") at `alpha`, and `deep` of it
+ *  multiplied in so it reads as colour on the skin rather than a tint. */
+function colourIn(g: CanvasRenderingContext2D, mask: HTMLCanvasElement, left: number, top: number, colour: string, alpha: number, deep: number) {
+  const [tint, tg] = sheet(mask.width, mask.height);
+  tg.drawImage(mask, 0, 0);
+  tg.globalCompositeOperation = "source-in";
+  tg.fillStyle = colour;
+  tg.fillRect(0, 0, mask.width, mask.height);
+  g.save();
+  g.globalAlpha = alpha;
+  g.globalCompositeOperation = "color";
+  g.drawImage(tint, left, top);
+  if (deep > 0) {
+    g.globalAlpha = deep;
+    g.globalCompositeOperation = "multiply";
+    g.drawImage(tint, left, top);
+  }
+  g.restore();
+  [tint.width, tint.height] = [0, 0];
+}
+
+/** A see-through canvas the size of `box` with `data`'s brightness as how opaque it is (a mask to colour through). */
+function alphaOf(data: Uint8ClampedArray, w: number, h: number) {
+  const [c, g] = sheet(w, h);
+  const px = new ImageData(w, h);
+  for (let i = 0; i < data.length; i += 4) px.data[i + 3] = data[i];
+  g.putImageData(px, 0, 0);
+  return c;
+}
+
+/** Lip colour: the lips (their outline less the mouth's opening), edges kept soft and inside. */
+function lipColour(g: CanvasRenderingContext2D, face: FacePoints, colour: string) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  const box = bounds(outline(face, "lips"), size * 0.02, W, H);
+  if (box.width < 2 || box.height < 2) return;
+  const lips = partsMask(face, ["lips"], box, size * 0.004);
+  const mouth = partsMask(face, ["mouth"], box, 0.5);
+  for (let i = 0; i < lips.length; i += 4) lips[i] = Math.max(0, lips[i] - mouth[i]);
+  const mask = alphaOf(lips, box.width, box.height);
+  colourIn(g, mask, box.left, box.top, colour, 0.75, 0.25);
+  [mask.width, mask.height] = [0, 0];
+}
+
+/** Blush: a soft round of colour high on each cheek, between the eye's outer corner and the mouth's, a little outward. */
+function blush(g: CanvasRenderingContext2D, face: FacePoints, colour: string) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  const nose = face[1];
+  for (const [eye, mouth] of [[33, 61], [263, 291]] as const) {
+    let [x, y] = [face[eye][0] * 0.45 + face[mouth][0] * 0.55, face[eye][1] * 0.45 + face[mouth][1] * 0.55];
+    const d = Math.hypot(x - nose[0], y - nose[1]) || 1;
+    [x, y] = [x + ((x - nose[0]) / d) * size * 0.06, y + ((y - nose[1]) / d) * size * 0.06];
+    const r = size * 0.13;
+    const box = bounds([[x - r, y - r], [x + r, y + r]], 1, W, H);
+    const [spot, sg] = sheet(box.width, box.height);
+    const soft = sg.createRadialGradient(x - box.left, y - box.top, 0, x - box.left, y - box.top, r);
+    soft.addColorStop(0, "#000");
+    soft.addColorStop(1, "rgba(0,0,0,0)");
+    sg.fillStyle = soft;
+    sg.fillRect(0, 0, box.width, box.height);
+    colourIn(g, spot, box.left, box.top, colour, 0.35, 0.3);
+    [spot.width, spot.height] = [0, 0];
+  }
+}
+
+/** Hair colour: the hair the parts finder found (`parts`' red) in `colour`'s hue, a little of it multiplied in for depth. */
+function hairColour(g: CanvasRenderingContext2D, parts: HTMLCanvasElement, colour: string) {
+  const { width: W, height: H } = g.canvas;
+  const data = parts.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, W, H).data;
+  const mask = alphaOf(data, W, H);
+  colourIn(g, mask, 0, 0, colour, 0.85, 0.2);
+  [mask.width, mask.height] = [0, 0];
+}
+
+/** Portrait effect `f` at full strength on `input` (a copy), for every face in `faces` (`input`'s own pixels); `parts`:
+ *  where the person's hair and skin are, placed over `input` (lib/face.ts `findParts`), when found. */
+export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[], parts?: HTMLCanvasElement): HTMLCanvasElement {
   const [out, g] = sheet(input.width, input.height);
   g.drawImage(input, 0, 0);
+  if (f.kind === "hair") {
+    if (parts) hairColour(g, parts, f.colour ?? "#b5562b");
+    return out;
+  }
+  if (f.kind === "smoothskin" && parts && faces.length) {
+    skinEverywhere(g, input, faces, parts);
+    return out;
+  }
   for (const face of faces) {
     if (f.kind === "smoothskin") smoothSkin(g, input, face);
-    else if (f.kind === "teeth") insideParts(g, face, ["mouth"], whitenPixels);
+    else if (f.kind === "lips") lipColour(g, face, f.colour ?? "#c2556b");
+    else if (f.kind === "blush") blush(g, face, f.colour ?? "#e8879b");
+    // A closed mouth shows no teeth (the lips fill its outline).
+    else if (f.kind === "teeth") Math.hypot(face[13][0] - face[14][0], face[13][1] - face[14][1]) > faceSize(face, g.canvas.width, g.canvas.height) * 0.015 && insideParts(g, face, ["mouth"], whitenPixels);
     else if (f.kind === "eyes") insideParts(g, face, ["leftEye", "rightEye"], brightenPixels);
     else if (f.kind === "iris") irisColour(g, face, f.colour ?? IRIS_COLOUR);
   }

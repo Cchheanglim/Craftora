@@ -269,6 +269,22 @@ if ($Force -or -not (Test-Path $faceFile)) {
   Write-Host "Face Landmarker model already present (use -Force to replace)"
 }
 
+# The person parts finder (hair, face and body skin, clothes) for Hair colour and Smooth skin on the neck and arms.
+$partsFile = Join-Path $modelsDir "selfie_multiclass.tflite"
+$partsSize = 16371837
+$partsSha256 = "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
+if ($Force -or -not (Test-Path $partsFile)) {
+  Write-Host "MediaPipe multiclass selfie segmentation model (portrait tools)"
+  $partsTmp = Join-Path $tmp "selfie_multiclass.tflite"
+  Get-File "https://huggingface.co/litert-community/MediaPipe-Selfie-Segmentation/resolve/d22c1f5ea6f5bf3643fb267c04b9a800ad393483/selfie_multiclass.tflite" $partsTmp
+  $size = (Get-Item $partsTmp).Length
+  if ($size -ne $partsSize) { throw "Size mismatch for selfie_multiclass.tflite (expected $partsSize bytes, got $size)" }
+  Assert-Sha256 $partsTmp $partsSha256 "selfie_multiclass.tflite"
+  Move-Item $partsTmp $partsFile -Force
+} else {
+  Write-Host "Selfie segmentation model already present (use -Force to replace)"
+}
+
 # --- Reduce noise (RNNoise's original model for FFmpeg's arnndn) ---------------
 $rnnFile = Join-Path $modelsDir "rnnoise.rnnn"
 $rnnSha256 = "6b8943dc4a9b6b24425873992a44f29c0577503276456af46a8854774faeb294"

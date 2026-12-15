@@ -1,4 +1,4 @@
-import { GLASS_LINES, LAYER_FX, LIGHT_COLOUR, NEON_COLOUR, PIXEL_PALETTES, hasAngle, hasPoint, hasTint, isLight, isSpin, sizeLabel, type LayerFx } from "../project/layerFx";
+import { GLASS_LINES, LAYER_FX, LIGHT_COLOUR, NEON_COLOUR, PIXEL_PALETTES, hasAngle, hasFaceColour, hasPoint, hasTint, isLight, isSpin, sizeLabel, type LayerFx } from "../project/layerFx";
 import { Icon } from "./Icon";
 import { ColorField, Slider } from "./Inspector";
 import "./LayerFxStack.css";
@@ -151,6 +151,7 @@ export function FxSettings({ fx, onChange, onCheckpoint }: { fx: LayerFx; onChan
         <ColorField label="Neon colour" swatches={NEON_SWATCHES} color={fx.colour ?? NEON_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour, ...((fx.tint ?? 1) === 1 && { tint: 0 }) }, live)} />
       )}
       {fx.kind === "glass" && <ColorField label="Line colour" swatches={GLASS_SWATCHES} color={fx.colour ?? GLASS_LINES} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
+      {hasFaceColour(fx.kind) && <ColorField label="Colour" color={fx.colour ?? "#3d7fc4"} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
       {isLight(fx.kind) && <ColorField label="Light colour" swatches={LIGHT_SWATCHES} color={fx.colour ?? LIGHT_COLOUR} onCheckpoint={onCheckpoint} onChange={(colour, live) => onChange({ colour }, live)} />}
       {hasPoint(fx.kind) && <p className="fx-stack__hint">{isLight(fx.kind) ? "Drag the light's dot on the picture to move it." : isSpin(fx.kind) ? "Drag the dot on the picture to move its middle." : "Drag the dot on the picture to move the sharp part."}</p>}
     </>

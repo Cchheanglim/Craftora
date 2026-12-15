@@ -84,7 +84,10 @@ The Image editor's portrait tools find faces with Google's MediaPipe Face Landma
 detector, Face Mesh V2 and Blendshape V2; Apache License 2.0), shipped as `models/face_landmarker.task` from
 [litert-community/MediaPipe-FaceLandmarker](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker), and run
 by Google's [@mediapipe/tasks-vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) library (Apache-2.0),
-built into the app. Craftora uses them only to place retouching on a face in your own pictures; nothing recognises
+built into the app, with Google's multiclass selfie segmentation model (Apache License 2.0, shipped as
+`models/selfie_multiclass.tflite` from
+[litert-community/MediaPipe-Selfie-Segmentation](https://huggingface.co/litert-community/MediaPipe-Selfie-Segmentation))
+to find hair and skin. Craftora uses them only to place retouching on a face in your own pictures; nothing recognises
 who someone is. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 
 ## Real-ESRGAN x4plus model (BSD-3-Clause)

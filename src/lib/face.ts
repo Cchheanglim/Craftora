@@ -40,7 +40,7 @@ export function iris(face: FacePoints, side: "left" | "right"): { x: number; y: 
 let finder: Promise<FaceLandmarker> | undefined;
 function faceFinder() {
   finder ??= (async () => {
-    const [{ FaceLandmarker }, model] = await Promise.all([import("@mediapipe/tasks-vision"), invoke<ArrayBuffer>("face_model")]);
+    const [{ FaceLandmarker }, model] = await Promise.all([import("@mediapipe/tasks-vision"), invoke<ArrayBuffer>("portrait_model", { which: "face" })]);
     return FaceLandmarker.createFromOptions({ wasmLoaderPath, wasmBinaryPath }, { baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 6 });
   })();
   finder.catch(() => (finder = undefined));
@@ -56,4 +56,50 @@ export async function findFaces(picture: HTMLCanvasElement | HTMLImageElement): 
     return Math.max(...xs) - Math.min(...xs);
   };
   return found.sort((a, b) => size(b) - size(a));
+}
+
+let parter: Promise<import("@mediapipe/tasks-vision").ImageSegmenter> | undefined;
+function partsFinder() {
+  parter ??= (async () => {
+    const [{ ImageSegmenter }, model] = await Promise.all([import("@mediapipe/tasks-vision"), invoke<ArrayBuffer>("portrait_model", { which: "parts" })]);
+    return ImageSegmenter.createFromOptions({ wasmLoaderPath, wasmBinaryPath }, { baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: "CPU" }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false });
+  })();
+  parter.catch(() => (parter = undefined));
+  return parter;
+}
+
+/**
+ * Where the person's parts are in `picture` (Google's multiclass selfie model): a picture at most `long` px on its long
+ * side, red = hair, green = face skin, blue = body skin (each 0-255 by how sure it is), as a PNG data URL.
+ */
+export async function findParts(picture: HTMLCanvasElement | HTMLImageElement, long = 256): Promise<string> {
+  const finder = await partsFinder();
+  const labels = finder.getLabels().map((l) => l.toLowerCase());
+  // Its classes: background, hair, body-skin, face-skin, clothes, others (by name when the model names them).
+  const index = (name: string, fallback: number) => (labels.indexOf(name) >= 0 ? labels.indexOf(name) : fallback);
+  const result = finder.segment(picture);
+  try {
+    const masks = result.confidenceMasks ?? [];
+    const [hair, face, body] = [masks[index("hair", 1)], masks[index("face-skin", 3)], masks[index("body-skin", 2)]];
+    if (!hair || !face || !body) throw new Error("The parts finder gave no answer.");
+    const [w, h] = [hair.width, hair.height];
+    const [a, b, c] = [hair.getAsFloat32Array(), face.getAsFloat32Array(), body.getAsFloat32Array()];
+    const pixels = new ImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      pixels.data[i * 4] = a[i] * 255;
+      pixels.data[i * 4 + 1] = b[i] * 255;
+      pixels.data[i * 4 + 2] = c[i] * 255;
+      pixels.data[i * 4 + 3] = 255;
+    }
+    const full = document.createElement("canvas");
+    [full.width, full.height] = [w, h];
+    full.getContext("2d")!.putImageData(pixels, 0, 0);
+    const k = Math.min(1, long / Math.max(w, h));
+    const out = document.createElement("canvas");
+    [out.width, out.height] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+    out.getContext("2d")!.drawImage(full, 0, 0, out.width, out.height);
+    return out.toDataURL("image/png");
+  } finally {
+    result.close();
+  }
 }

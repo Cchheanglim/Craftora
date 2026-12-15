@@ -182,7 +182,7 @@ import { TemplatesPanel } from "./components/TemplatesPanel";
 import { recolour, spotBox, spotMask, templateOf, templateProject, type Template } from "./lib/templates";
 import { sampleCanvas } from "./lib/samples";
 import { PortraitPanel } from "./components/PortraitPanel";
-import { findFaces } from "./lib/face";
+import { findFaces, findParts } from "./lib/face";
 import { keptFaces } from "./lib/portrait";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
@@ -2937,9 +2937,9 @@ export default function App() {
     setShownFx(fx.id);
   };
   const windowFx = fxWindow && project.clips.find((c) => c.id === fxWindow.clipId)?.fx?.find((f) => f.id === fxWindow.fxId);
-  // Portrait tool: the faces in the picked photo, found once per picture (lib/face.ts) and kept on the layer with its
-  // first portrait effect; "none" when there's no face, an error's words when it couldn't look.
-  const [foundFaces, setFoundFaces] = useState<Record<string, number[][] | "finding" | "none" | { error: string }>>({});
+  // Portrait tool: the faces in the picked photo and where its hair and skin are, found once per picture (lib/face.ts) and
+  // kept on the layer with its first portrait effect; "none" when there's no face, an error's words when it couldn't look.
+  const [foundFaces, setFoundFaces] = useState<Record<string, { faces: number[][]; parts?: string } | "finding" | "none" | { error: string }>>({});
   const portraitPhoto = imageMode && imageTool === "portrait" && fxLayer ? project.media.find((m) => m.id === fxLayer.mediaId && m.source.image && m.source.local) : undefined;
   const faceKey = portraitPhoto && `${portraitPhoto.id} ${portraitPhoto.source.url}`;
   useEffect(() => {
@@ -2948,11 +2948,14 @@ export default function App() {
     void photo(portraitPhoto.source.url)
       .then(async (img) => {
         const faces = await findFaces(img);
-        setFoundFaces((old) => ({ ...old, [faceKey]: faces.length ? keptFaces(faces, img.naturalWidth, img.naturalHeight) : "none" }));
+        // The parts are a help (Hair colour, skin past the face): the face tools work without them.
+        const parts = faces.length ? await findParts(img).catch(() => undefined) : undefined;
+        setFoundFaces((old) => ({ ...old, [faceKey]: faces.length ? { faces: keptFaces(faces, img.naturalWidth, img.naturalHeight), parts } : "none" }));
       })
       .catch((err) => setFoundFaces((old) => ({ ...old, [faceKey]: { error: errorText(err) } })));
   }, [portraitPhoto, faceKey, fxLayer?.faces, foundFaces]);
-  const pickedFaces = fxLayer?.faces?.length ? fxLayer.faces : faceKey ? foundFaces[faceKey] : undefined;
+  const pickedFaces = fxLayer?.faces?.length ? { faces: fxLayer.faces, parts: fxLayer.parts } : faceKey ? foundFaces[faceKey] : undefined;
+  const facesFound = pickedFaces && typeof pickedFaces === "object" && "faces" in pickedFaces ? pickedFaces : undefined;
   const portraitStatus = !fxLayer
     ? "Pick a photo layer with a face."
     : !portraitPhoto
@@ -2961,18 +2964,18 @@ export default function App() {
         ? "Finding the face…"
         : pickedFaces === "none"
           ? "No face found in this photo. Faces looking at the camera, not too small, work best."
-          : !Array.isArray(pickedFaces)
-            ? `Couldn't look for faces: ${pickedFaces.error}`
-            : `${pickedFaces.length === 1 ? "1 face" : `${pickedFaces.length} faces`} found. Each slider changes ${pickedFaces.length === 1 ? "it" : "all of them"}.`;
+          : !facesFound
+            ? `Couldn't look for faces: ${"error" in pickedFaces ? pickedFaces.error : ""}`
+            : `${facesFound.faces.length === 1 ? "1 face" : `${facesFound.faces.length} faces`} found. Each slider changes ${facesFound.faces.length === 1 ? "it" : "all of them"}.`;
   /** Portrait panel: effect `kind` changed by `patch` on the picked photo (Amount 0 takes it away), its faces kept on the layer. */
   const setPortrait = (kind: LayerFxKind, patch: Partial<LayerFx>, step: boolean) => {
-    if (!fxLayer || !Array.isArray(pickedFaces)) return;
+    if (!fxLayer || !facesFound) return;
     const stack = fxLayer.fx ?? [];
     const had = stack.find((f) => f.kind === kind);
     const next = { ...(had ?? newLayerFx(kind, crypto.randomUUID())), ...patch };
     const fx = next.amount <= 0 ? stack.filter((f) => f.kind !== kind) : had ? stack.map((f) => (f.kind === kind ? next : f)) : [...stack, next];
     if (step) api.checkpoint();
-    api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx, faces: pickedFaces } });
+    api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx, faces: facesFound.faces, parts: facesFound.parts } });
   };
   const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
@@ -3775,7 +3778,7 @@ export default function App() {
               : undefined
           }
         />
-      ), portrait: <PortraitPanel status={portraitStatus} ready={Array.isArray(pickedFaces)} stack={fxLayer?.fx ?? []} onChange={setPortrait} />, templates: (
+      ), portrait: <PortraitPanel status={portraitStatus} ready={Boolean(facesFound)} parts={Boolean(facesFound?.parts)} stack={fxLayer?.fx ?? []} onChange={setPortrait} />, templates: (
         <TemplatesPanel
           palettes={templateOf(project)?.palettes ?? null}
           palette={project.template?.palette ?? 0}

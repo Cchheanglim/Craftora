@@ -112,6 +112,7 @@ export type ClipPatch = Partial<
     | "straighten"
     | "fx"
     | "faces"
+    | "parts"
   >
 >;
 

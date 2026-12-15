@@ -42,6 +42,9 @@ export const LAYER_FX = [
   { kind: "teeth", label: "Whiten teeth", group: "portrait" },
   { kind: "eyes", label: "Brighten eyes", group: "portrait" },
   { kind: "iris", label: "Eye colour", group: "portrait" },
+  { kind: "lips", label: "Lip colour", group: "portrait" },
+  { kind: "blush", label: "Blush", group: "portrait" },
+  { kind: "hair", label: "Hair colour", group: "portrait" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -131,6 +134,9 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   teeth: { amount: 0.6, size: 0 },
   eyes: { amount: 0.5, size: 0 },
   iris: { amount: 0.6, size: 0, colour: "#3d7fc4" },
+  lips: { amount: 0.5, size: 0, colour: "#c2556b" },
+  blush: { amount: 0.5, size: 0, colour: "#e8879b" },
+  hair: { amount: 0.7, size: 0, colour: "#b5562b" },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
@@ -145,7 +151,9 @@ export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind
 /** Portrait tools' automatic effects (lib/portrait.ts): they change only the faces found in the photo (`Clip.faces`). */
 export const isPortrait = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "portrait");
 /** Portrait effects with a colour of their own (lib/portrait.ts). */
-export const hasFaceColour = (kind: LayerFxKind) => kind === "iris";
+export const hasFaceColour = (kind: LayerFxKind) => kind === "iris" || kind === "lips" || kind === "blush" || kind === "hair";
+/** Needs the person's parts found (`Clip.parts`), not only the face's points. */
+export const needsParts = (kind: LayerFxKind) => kind === "hair";
 /** Turns or grows the picture, is artistic or works on faces: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
 export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind) || isPortrait(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";

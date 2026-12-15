@@ -131,7 +131,13 @@
   nothing leaves your computer) and offers sliders that change every face found. Smooth skin softens pores, spots and
   blotches but keeps the eyes, brows, lips and the face's edges sharp; it stays a live effect on the layer, so you can
   turn it down or off later, and the saved picture matches the screen. Hold or right-click the Portrait button for the
-  Smooth skin brush, to soften just where you paint. More portrait tools (teeth, eyes, makeup, hair, reshaping) follow.
+  Smooth skin brush, to soften just where you paint. Whiten teeth takes the yellow out of teeth only (lips, gums and a
+  closed mouth are left alone), Brighten eyes clears the whites and lifts the iris a little, and Eye colour changes the
+  iris to the colour you pick while keeping its pattern and the dark pupil. Each has a brush too, and the Colour brush
+  paints your front colour onto eyes, lips, cheeks or hair keeping their light and shade. More portrait tools (makeup,
+  hair, reshaping) follow.
+- **Faster pinch zoom in the Image editor**: pinching on a touchpad zooms 4 times as far as before, so one pinch does
+  what took several; a mouse wheel notch still zooms about 10%.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

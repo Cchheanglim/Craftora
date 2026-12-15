@@ -67,10 +67,16 @@ pub async fn cutout_model(app: AppHandle) -> Result<Response, String> {
     std::fs::read(&path).map(Response::new).map_err(|e| format!("Couldn't read the AI model: {e}"))
 }
 
-/// The portrait tools' face finder (Google MediaPipe Face Landmarker, shipped in `models`), for lib/face.ts.
+/// The portrait tools' models (Google MediaPipe, shipped in `models`), for lib/face.ts: the face finder ("face") or the
+/// person parts finder ("parts": hair, face and body skin, clothes).
 #[tauri::command]
-pub fn face_model(app: AppHandle) -> Result<Response, String> {
-    let path = app.path().resource_dir().map_err(|e| e.to_string())?.join("models").join("face_landmarker.task");
+pub fn portrait_model(app: AppHandle, which: String) -> Result<Response, String> {
+    let file = match which.as_str() {
+        "face" => "face_landmarker.task",
+        "parts" => "selfie_multiclass.tflite",
+        _ => return Err("Craftora has no such portrait model.".into()),
+    };
+    let path = app.path().resource_dir().map_err(|e| e.to_string())?.join("models").join(file);
     std::fs::read(&path).map(Response::new).map_err(|_| "Craftora's face finder is missing: reinstall Craftora to get it back.".to_string())
 }
 
