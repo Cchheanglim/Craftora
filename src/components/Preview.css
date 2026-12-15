@@ -76,6 +76,14 @@
   pointer-events: none;
 }
 
+.preview__swap {
+  position: absolute;
+  z-index: 99992;
+  box-sizing: border-box;
+  border: solid var(--accent, #4c8dff);
+  pointer-events: none;
+}
+
 .preview__smart.is-x {
   top: 0;
   bottom: 0;

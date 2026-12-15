@@ -86,7 +86,14 @@ interface PreviewProps {
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
-  still?: { background: string; snap?: { x: number[]; y: number[] } | null; smart?: boolean; autoSelect?: boolean };
+  still?: {
+    background: string;
+    snap?: { x: number[]; y: number[] } | null;
+    smart?: boolean;
+    autoSelect?: boolean;
+    /** A live collage's grid photo dropped on another one's cell: they change places. */
+    onSwap?: (dragged: string, onto: string) => void;
+  };
   /** The Image editor: a light effect's dot on its layer (layerFx.ts `x`, `y`), dragged to move the light. */
   light?: LightHandle;
   /** The Image editor's painting tools: strokes go onto the picture instead of moving layers. */
@@ -371,6 +378,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [smartLine, setSmartLine] = useState<{ x?: number; y?: number; px: number } | null>(null);
   // Image editor: a layer being turned from outside a corner: its angle, shown beside the pointer.
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
+  // A collage photo dragged over another cell: that cell (shares of the stage) is outlined, a drop swaps them.
+  const [swapTo, setSwapTo] = useState<{ id: string; left: number; top: number; width: number; height: number; px: number } | null>(null);
+  const cellUnder = (x: number, y: number, g: Gesture) => {
+    for (const id of project.collage?.cells ?? []) {
+      const el = id === g.clipId ? null : stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
+      const r = el?.getBoundingClientRect();
+      if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const s = g.stage;
+      return { id, left: (r.left - s.left) / s.width, top: (r.top - s.top) / s.height, width: r.width / s.width, height: r.height / s.height, px: (stageRef.current?.offsetWidth ?? s.width) / s.width };
+    }
+    return null;
+  };
   // Image editor: the text being typed on the picture (a Text tool click on it, a new one, or a double-click with Move).
   const [typing, setTyping] = useState<string | null>(null);
   // Where the cursor is in the text being typed (start, end of the picked letters), for a bent text's own cursor.
@@ -770,6 +789,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const { stage, box } = g;
     if (g.pan) {
       drag(g.clipId, { crop: panCrop(g.pan, dx / box.width, dy / box.height) });
+      if (still?.onSwap) {
+        const hit = cellUnder(e.clientX, e.clientY, g);
+        setSwapTo((old) => (old?.id === hit?.id ? old : hit));
+      }
       return;
     }
     const left0 = box.left - stage.left;
@@ -941,10 +964,14 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           : undefined,
     };
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      const g = gestureRef.current;
+      const onto = g?.pan && g.moved && ev.type === "pointerup" ? cellUnder(ev.clientX, ev.clientY, g)?.id : undefined;
       settle();
       setSmartLine(null);
       setTurning(null);
+      setSwapTo(null);
+      if (g && onto) still?.onSwap?.(g.clipId, onto);
       if (gestureRef.current) {
         justDragged.current = true;
         window.setTimeout(() => (justDragged.current = false), 100);
@@ -1150,6 +1177,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {/* Smart guides: what the moved layer lined up on, one screen pixel wide whatever the zoom. */}
           {smartLine?.x !== undefined && <span className="preview__smart is-x" style={{ left: `${smartLine.x * 100}%`, width: smartLine.px }} aria-hidden="true" />}
           {smartLine?.y !== undefined && <span className="preview__smart is-y" style={{ top: `${smartLine.y * 100}%`, height: smartLine.px }} aria-hidden="true" />}
+          {swapTo && (
+            <span
+              className="preview__swap"
+              style={{ left: `${swapTo.left * 100}%`, top: `${swapTo.top * 100}%`, width: `${swapTo.width * 100}%`, height: `${swapTo.height * 100}%`, borderWidth: swapTo.px * 3 }}
+              aria-hidden="true"
+            />
+          )}
           {/* The angle while turning, beside the pointer (on the page itself: the zoomed stage would scale it). */}
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div

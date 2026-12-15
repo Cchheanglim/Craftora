@@ -3069,6 +3069,16 @@ export default function App() {
     const fresh = { ...swapped, clips: swapped.clips.map((x) => (x.id === clip.id ? { ...x, crop: NO_CROP } : x)) };
     api.commit(layCollage(fresh, c, aspects, c), false, "Replace photo");
   };
+  /** A grid photo dropped on another cell: the two change places, each centred in its new cell (in the drag's undo step). */
+  const swapCells = async (a: string, b: string) => {
+    const c = projectRef.current.collage;
+    if (!c) return;
+    const cells = c.cells.map((id) => (id === a ? b : id === b ? a : id));
+    const aspects = await collageAspects(projectRef.current, cells);
+    const p = projectRef.current;
+    const fresh = { ...p, clips: p.clips.map((x) => (x.id === a || x.id === b ? { ...x, crop: NO_CROP } : x)) };
+    api.commit(layCollage(fresh, { ...c, cells }, aspects, c), true);
+  };
   /** Frames > Shapes: the picked photo shown only inside shape `path` (0..100 box) as its layer mask (so it can be changed
    *  or taken off later), with a white line round it. One undo step. */
   const frameShape = async (path: string) => {
@@ -3772,6 +3782,7 @@ export default function App() {
                 : null,
               smart: snap && smartGuides,
               autoSelect,
+              onSwap: (a, b) => void swapCells(a, b).catch((err) => setError(`Couldn't swap the photos: ${errorText(err)}`)),
             }
           : undefined
       }
