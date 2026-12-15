@@ -3007,7 +3007,7 @@ export default function App() {
     let next = layCollage(p, c, aspects, p.collage);
     if (background !== undefined && next.image) next = applyEdit(next, { type: "setImage", patch: { background } });
     if (step) api.checkpoint();
-    api.commit(next, true);
+    api.commit(next, true, "Collage");
   };
   /** The photo layers a collage can be made of (not frames, nor ones in a collage already), top first, at most 9. */
   const collagePhotos = (p: Project) =>
@@ -3077,7 +3077,7 @@ export default function App() {
     const aspects = await collageAspects(projectRef.current, cells);
     const p = projectRef.current;
     const fresh = { ...p, clips: p.clips.map((x) => (x.id === a || x.id === b ? { ...x, crop: NO_CROP } : x)) };
-    api.commit(layCollage(fresh, { ...c, cells }, aspects, c), true);
+    api.commit(layCollage(fresh, { ...c, cells }, aspects, c), true, "Swap photos");
   };
   /** Frames > Shapes: the picked photo shown only inside shape `path` (0..100 box) as its layer mask (so it can be changed
    *  or taken off later), with a white line round it. One undo step. */

@@ -80,7 +80,8 @@
   position: absolute;
   z-index: 99992;
   box-sizing: border-box;
-  border: solid var(--accent, #4c8dff);
+  border: solid var(--text);
+  background: rgba(255, 255, 255, 0.25);
   pointer-events: none;
 }
 

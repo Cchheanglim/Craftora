@@ -35,3 +35,14 @@ test("a checkpoint nothing followed (a slider pressed, not moved) is no step: Un
   s = reducer(s, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { x: 0.1 } }, transient: false });
   expect(listed(s)).toEqual(["Open", "New text layer", "Opacity change", "Move"]);
 });
+
+test("a named change landing in the open step renames it (a collage drag that ended as a swap)", () => {
+  let s = reducer({ project: newImageProject(1600, 900), past: [], future: [], name: "Open" }, { type: "edit", edit: { type: "addText", clipId: "t", at: 0, text: "Hi" }, transient: false });
+  s = reducer(s, { type: "checkpoint" });
+  s = reducer(s, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { x: 0.2 } }, transient: true });
+  s = reducer(s, { type: "commit", project: { ...s.project }, transient: true, name: "Swap photos" });
+  expect([listed(s), s.past.length]).toEqual([["Open", "New text layer", "Swap photos"], 2]);
+  // Unnamed, it keeps the step's name.
+  s = reducer(s, { type: "commit", project: { ...s.project }, transient: true });
+  expect(s.name).toBe("Swap photos");
+});

@@ -123,7 +123,8 @@ export function reducer(state: State, action: Action): State {
     }
     case "commit":
       if (action.project === state.project) return state;
-      if (action.transient) return { ...state, project: action.project };
+      // Into the open step; a name renames it (a drag that ended as a swap).
+      if (action.transient) return { ...state, project: action.project, ...(action.name && { name: action.name }) };
       return pushed(state, action.project, action.name ?? "Several changes");
     case "reset":
       return { project: action.project, past: [], future: [], name: OPENED };
