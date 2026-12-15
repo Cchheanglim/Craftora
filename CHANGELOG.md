@@ -188,6 +188,16 @@
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
   cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
   downloads aren't touched.
+- **More in Settings**: General > What you see when Craftora opens (Home, or straight into your last project);
+  Appearance > Less movement on screen (no sliding, fading or hover previews) and Panel sizes > Put back (every
+  dragged panel back to its usual size); Video editor > Clips jump into line on the timeline (turn snapping off to
+  place clips anywhere); About > Copy a problem report (what fetching and playing just did, web addresses left out),
+  Open folder (where your projects and settings are kept, for backups) and Reset everything (every setting back to how
+  Craftora comes; projects, folders, logins and AI keys stay).
+- **A damaged project shows instead of vanishing**: a project file that can't be read now appears in Projects as
+  "Damaged project", dated by its file. Opening it says what happened, and it can be deleted like any other.
+- **No line under the play buttons**: the grip for making the timeline taller only shows while the pointer is on that
+  edge.
 - **Symmetry painting in the Image editor**: Symmetry in the Brush and Eraser bar mirrors every stroke left-right,
   top-bottom, four ways, or round the middle 2 to 16 times like a mandala. The mirror lines show on the picture; drag
   the small circle to move the middle, double-click it to centre it again. Flat brushes mirror their slant too.

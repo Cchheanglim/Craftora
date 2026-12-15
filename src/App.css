@@ -52,11 +52,12 @@
   touch-action: none;
 }
 
+/* The grip shows only under the mouse or keyboard focus (owner: the always-there line looked bad). */
 .app__divider::before {
   content: "";
   width: 36px;
   height: 3px;
-  background: var(--line-strong);
+  background: transparent;
 }
 
 .app__divider:hover::before,

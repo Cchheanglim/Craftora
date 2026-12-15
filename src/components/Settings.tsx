@@ -291,14 +291,6 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       reset: () => changeSize(100),
     },
     {
-      category: "look",
-      label: "Panel sizes",
-      hint: PANELS_HINT,
-      words: "reset width height drag layout timeline side panel layers",
-      show: () => <PanelsRow onReset={onResetPanels} />,
-      reset: onResetPanels,
-    },
-    {
       category: "files",
       label: "Save finished videos and pictures in",
       hint: outputDir,
@@ -349,6 +341,14 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       show: () => <PreferenceRow name={name} label={label} hint={hint} choices={choices} />,
       reset: () => resetPreference(name),
     })),
+    {
+      category: "look",
+      label: "Panel sizes",
+      hint: PANELS_HINT,
+      words: "reset width height drag layout timeline side panel layers",
+      show: () => <PanelsRow onReset={onResetPanels} />,
+      reset: onResetPanels,
+    },
     ...(inDesktopApp
       ? [
           { category: "captions", label: "How accurate captions are (speech model)", words: "whisper speech model download delete", show: () => <CaptionsModelRow /> },
@@ -765,7 +765,13 @@ function ReportRow() {
   const [note, setNote] = useState<string | null>(null);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(await problemReport());
+      const report = await problemReport();
+      // Only its title line: nothing was fetched or played since Craftora opened.
+      if (report.trim().split("\n").length < 2) {
+        setNote("Nothing in it yet. Craftora writes it while it fetches links and plays videos: do the thing that went wrong once more, then copy the report.");
+        return;
+      }
+      await navigator.clipboard.writeText(report);
       setNote("Copied. Paste it into your message with Ctrl+V.");
     } catch (err) {
       setNote(`Couldn't copy the report: ${errorText(err)}`);
