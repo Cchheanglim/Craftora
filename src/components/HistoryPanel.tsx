@@ -24,6 +24,7 @@ const ICONS: [RegExp, IconName][] = [
   [/^Blur$/, "drop"],
   [/^Sharpen$/, "sharpen"],
   [/^Smudge$/, "smudge"],
+  [/^Smooth skin$/, "skin"],
   [/^Remove background$/, "scissors"],
   [/^(Duplicate layer|Paste|Merge down|Merge visible|Flatten image)$/, "copy"],
   [/group/i, "folder"],

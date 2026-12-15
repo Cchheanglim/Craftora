@@ -7,7 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter, fxRuns, isArt, isDrawn, type LayerFx } from "../project/layerFx";
+import { fxFilter, fxRuns, isArt, isDrawn, isPortrait, type LayerFx } from "../project/layerFx";
+import type { FacePoints } from "./face";
+import { portraitLook } from "./portrait";
 import { artPicture } from "./artFx";
 import { lightPicture } from "./lightOverlay";
 import { adjustmentFilter } from "../project/adjustments";
@@ -132,6 +134,16 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
     pctx.translate(-(px + pw / 2), -(py + ph / 2));
   }
   pctx.drawImage(img, px, py, pw, ph);
+  // The faces found in the photo (portrait effects), placed as the picture is in the window.
+  const placed = pctx.getTransform();
+  const faces = (clip.faces ?? []).map((flat) => {
+    const face: FacePoints = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      const q = placed.transformPoint({ x: px + flat[i] * pw, y: py + flat[i + 1] * ph });
+      face.push([q.x, q.y]);
+    }
+    return face;
+  });
 
   // `.preview__clip-fx`: its filter, then its mirror (CSS filters before transforms).
   const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], 0, bw, bh) : undefined;
@@ -161,7 +173,7 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
   // Then the stack's drawn effects, each one's following SVG run after it.
   for (const run of runs) {
     if (isDrawn(run[0].kind)) {
-      inner = drawnFx(inner, run[0]);
+      inner = drawnFx(inner, run[0], faces);
       continue;
     }
     const after = fxFilter(run, iw, ih, lightPicture)!;
@@ -183,14 +195,14 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
  * radial or zoom blur (`spinZoom`). Then made solid and kept on the layer's own pixels, as the SVG blurs are, so a
  * see-through edge stays as see-through.
  */
-export function drawnFx(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+export function drawnFx(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[] = []): HTMLCanvasElement {
   const { width: w, height: h } = input;
   let look: HTMLCanvasElement;
-  if (isArt(f.kind)) {
+  if (isArt(f.kind) || isPortrait(f.kind)) {
     const [mix, mctx] = sheet(w, h);
     mctx.drawImage(input, 0, 0);
     mctx.globalAlpha = f.amount;
-    const art = artPicture(input, f);
+    const art = isPortrait(f.kind) ? portraitLook(input, f, faces) : artPicture(input, f);
     mctx.drawImage(art, 0, 0);
     [art.width, art.height] = [0, 0];
     look = mix;

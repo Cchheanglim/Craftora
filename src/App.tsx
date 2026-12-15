@@ -181,6 +181,9 @@ import { cellCrop, layCollage, layoutsFor } from "./lib/collage";
 import { TemplatesPanel } from "./components/TemplatesPanel";
 import { recolour, spotBox, spotMask, templateOf, templateProject, type Template } from "./lib/templates";
 import { sampleCanvas } from "./lib/samples";
+import { PortraitPanel } from "./components/PortraitPanel";
+import { findFaces } from "./lib/face";
+import { keptFaces } from "./lib/portrait";
 import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
@@ -195,7 +198,7 @@ import { NewImageDialog } from "./components/NewImageDialog";
 import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
 import { LayerFxStack } from "./components/LayerFxStack";
 import { FxWindow } from "./components/FxWindow";
-import { FX_GROUPS, LAYER_FX, hasPoint, newLayerFx, type LayerFxKind } from "./project/layerFx";
+import { FX_GROUPS, LAYER_FX, hasPoint, isPortrait, newLayerFx, type LayerFxKind } from "./project/layerFx";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -294,6 +297,9 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "blur", label: "Blur", icon: "drop", hint: "Paint to soften", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
   { id: "sharpen", label: "Sharpen", icon: "sharpen", hint: "Paint to bring out detail", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
   { id: "smudge", label: "Smudge", icon: "smudge", hint: "Drag colours along, like a finger in wet paint", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
+  // The face finder reads the photo's file on this PC (as Remove background does).
+  { id: "portrait", label: "Portrait", icon: "portrait", hint: "Smooth skin and more on the faces in a photo", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
+  { id: "skin", label: "Smooth skin brush", icon: "skin", hint: "Paint over skin to soften it, keeping its edges", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
@@ -519,7 +525,7 @@ export default function App() {
   const [imageTool, setImageTool] = useState("move");
   const lastRetouch = useRef<(typeof RETOUCH_TOOLS)[number]>("blur");
   useEffect(() => {
-    if (retouches(imageTool as PaintTool)) lastRetouch.current = imageTool as (typeof RETOUCH_TOOLS)[number];
+    if ((RETOUCH_TOOLS as readonly string[]).includes(imageTool)) lastRetouch.current = imageTool as (typeof RETOUCH_TOOLS)[number];
   }, [imageTool]);
   // The painting tools' settings and the foreground/background colours (for this session).
   const [paintSettings, setPaintSettings] = useState(rememberedPaint);
@@ -2928,6 +2934,41 @@ export default function App() {
     setShownFx(fx.id);
   };
   const windowFx = fxWindow && project.clips.find((c) => c.id === fxWindow.clipId)?.fx?.find((f) => f.id === fxWindow.fxId);
+  // Portrait tool: the faces in the picked photo, found once per picture (lib/face.ts) and kept on the layer with its
+  // first portrait effect; "none" when there's no face, an error's words when it couldn't look.
+  const [foundFaces, setFoundFaces] = useState<Record<string, number[][] | "finding" | "none" | { error: string }>>({});
+  const portraitPhoto = imageMode && imageTool === "portrait" && fxLayer ? project.media.find((m) => m.id === fxLayer.mediaId && m.source.image && m.source.local) : undefined;
+  const faceKey = portraitPhoto && `${portraitPhoto.id} ${portraitPhoto.source.url}`;
+  useEffect(() => {
+    if (!portraitPhoto || !faceKey || fxLayer?.faces?.length || foundFaces[faceKey]) return;
+    setFoundFaces((old) => ({ ...old, [faceKey]: "finding" }));
+    void photo(portraitPhoto.source.url)
+      .then(async (img) => {
+        const faces = await findFaces(img);
+        setFoundFaces((old) => ({ ...old, [faceKey]: faces.length ? keptFaces(faces, img.naturalWidth, img.naturalHeight) : "none" }));
+      })
+      .catch((err) => setFoundFaces((old) => ({ ...old, [faceKey]: { error: errorText(err) } })));
+  }, [portraitPhoto, faceKey, fxLayer?.faces, foundFaces]);
+  const pickedFaces = fxLayer?.faces?.length ? fxLayer.faces : faceKey ? foundFaces[faceKey] : undefined;
+  const portraitStatus = !fxLayer
+    ? "Pick a photo layer with a face."
+    : !portraitPhoto
+      ? "Portrait tools work on photos from this PC."
+      : pickedFaces === "finding" || pickedFaces === undefined
+        ? "Finding the face…"
+        : pickedFaces === "none"
+          ? "No face found in this photo. Faces looking at the camera, not too small, work best."
+          : !Array.isArray(pickedFaces)
+            ? `Couldn't look for faces: ${pickedFaces.error}`
+            : `${pickedFaces.length === 1 ? "1 face" : `${pickedFaces.length} faces`} found. Each slider changes ${pickedFaces.length === 1 ? "it" : "all of them"}.`;
+  /** Portrait panel: effect `kind` at `amount` on the picked photo (0 takes it away), its faces kept on the layer. */
+  const setPortrait = (kind: LayerFxKind, amount: number, step: boolean) => {
+    if (!fxLayer || !Array.isArray(pickedFaces)) return;
+    const stack = fxLayer.fx ?? [];
+    const fx = amount <= 0 ? stack.filter((f) => f.kind !== kind) : stack.some((f) => f.kind === kind) ? stack.map((f) => (f.kind === kind ? { ...f, amount } : f)) : [...stack, { ...newLayerFx(kind, crypto.randomUUID()), amount }];
+    if (step) api.checkpoint();
+    api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx, faces: pickedFaces } });
+  };
   const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
   /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
@@ -3729,7 +3770,7 @@ export default function App() {
               : undefined
           }
         />
-      ), templates: (
+      ), portrait: <PortraitPanel status={portraitStatus} ready={Array.isArray(pickedFaces)} stack={fxLayer?.fx ?? []} onChange={setPortrait} />, templates: (
         <TemplatesPanel
           palettes={templateOf(project)?.palettes ?? null}
           palette={project.template?.palette ?? 0}
@@ -4214,7 +4255,8 @@ export default function App() {
               id: `fx-${g.id}`,
               label: g.label,
               run: () => {},
-              items: LAYER_FX.filter((l) => l.group === g.id).map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => openFxWindow(l.kind) })),
+              // Portrait effects need the face found first: the Portrait tool's sliders.
+              items: LAYER_FX.filter((l) => l.group === g.id).map((l) => ({ id: `fx-${l.kind}`, label: `${l.label}…`, disabled: !fxLayer, run: () => (isPortrait(l.kind) ? setImageTool("portrait") : openFxWindow(l.kind)) })),
             })),
           ],
         },

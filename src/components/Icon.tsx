@@ -105,6 +105,18 @@ const paths = {
       <rect x="7" y="7" width="10" height="10" />
     </>
   ),
+  skin: (
+    <>
+      <circle cx="10" cy="9" r="4" />
+      <path d="M3 21c0-4.2 3.1-7 7-7s7 2.8 7 7M19 2.5v5M16.5 5h5" />
+    </>
+  ),
+  portrait: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
+    </>
+  ),
   template: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="1" />

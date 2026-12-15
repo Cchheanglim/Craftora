@@ -4,7 +4,8 @@ import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RETOUCH_TOOLS, type StrokeTool, type SymmetrySettings } from "../lib/paint";
+import { smoothDab } from "../lib/portrait";
+import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
@@ -107,7 +108,7 @@ interface Session {
   kept?: HTMLCanvasElement;
   /** Blur, Sharpen and Smudge: the pixels each dab changes in turn (the layer's own = `live`, or with Sample all layers
    *  the whole picture in the layer's pixels), Smudge's carried pixels, and one dab's scratch canvases. */
-  retouch?: (typeof RETOUCH_TOOLS)[number];
+  retouch?: RetouchTool;
   work?: HTMLCanvasElement;
   finger?: HTMLCanvasElement;
   fx?: HTMLCanvasElement;
@@ -153,6 +154,8 @@ const SMUDGE_STEPS = 10;
 
 /** Blur's softening per dab for a tip `width` px across (its blur radius, px). */
 const blurOf = (width: number) => Math.max(0.6, width / 24);
+/** The Smooth skin brush's blur: about a pore's size for the tip, smoothing what's like it (lib/portrait.ts `smoothDab`). */
+const skinBlurOf = (width: number) => Math.max(1.5, width / 20);
 
 function copyOf(source: HTMLCanvasElement) {
   const [canvas, ctx] = canvasOf(source.width, source.height);
@@ -553,12 +556,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       f.globalAlpha = 1;
       f.globalCompositeOperation = "source-over";
       alpha = 1;
-    } else pad = retouch === "blur" ? Math.ceil(3 * blurOf(n)) : 2;
+    } else pad = retouch === "blur" ? Math.ceil(3 * blurOf(n)) : retouch === "skin" ? Math.ceil(3 * skinBlurOf(n)) : 2;
     const size = n + 2 * pad;
     const fx = (s.fx ??= canvasOf(size, size)[0]).getContext("2d")!;
     fx.globalCompositeOperation = "copy";
     if (s.finger) fx.drawImage(s.finger, 0, 0);
-    else {
+    else if (retouch === "skin") {
+      fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
+      smoothDab(fx.canvas, skinBlurOf(n));
+    } else {
       fx.filter = retouch === "blur" ? `blur(${blurOf(n)}px)` : sharpenFilter(0.35);
       fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
       fx.filter = "none";
