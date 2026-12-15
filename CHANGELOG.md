@@ -126,6 +126,12 @@
   recolours the whole design. Its photos are made-up samples until you pick one and press Replace the picked photo,
   which puts your photo in the same spot, cropped to fill it. File > Save as template keeps any picture under
   Templates > Mine, to start new ones from.
+- **Portrait tools in the Image editor (first part: Smooth skin)**: a new Portrait button in the tool strip finds the
+  faces in the picked photo on this PC (Google's MediaPipe face model ships with Craftora, so it works offline and
+  nothing leaves your computer) and offers sliders that change every face found. Smooth skin softens pores, spots and
+  blotches but keeps the eyes, brows, lips and the face's edges sharp; it stays a live effect on the layer, so you can
+  turn it down or off later, and the saved picture matches the screen. Hold or right-click the Portrait button for the
+  Smooth skin brush, to soften just where you paint. More portrait tools (teeth, eyes, makeup, hair, reshaping) follow.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

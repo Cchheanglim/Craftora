@@ -4,7 +4,7 @@ import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { smoothDab } from "../lib/portrait";
+import { colourDab, pixelDab, smoothDab } from "../lib/portrait";
 import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
@@ -561,9 +561,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const fx = (s.fx ??= canvasOf(size, size)[0]).getContext("2d")!;
     fx.globalCompositeOperation = "copy";
     if (s.finger) fx.drawImage(s.finger, 0, 0);
-    else if (retouch === "skin") {
+    else if (retouch === "skin" || retouch === "whiten" || retouch === "brighten" || retouch === "tint") {
       fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
-      smoothDab(fx.canvas, skinBlurOf(n));
+      if (retouch === "skin") smoothDab(fx.canvas, skinBlurOf(n));
+      else if (retouch === "tint") colourDab(fx.canvas, s.mask ? greyHex(colours.fg) : colours.fg);
+      else pixelDab(fx.canvas, retouch);
     } else {
       fx.filter = retouch === "blur" ? `blur(${blurOf(n)}px)` : sharpenFilter(0.35);
       fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);

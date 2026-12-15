@@ -360,11 +360,13 @@ export function ImageWorkspace(props: {
       const v = viewRef.current;
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect();
-        // As far as it scrolled: a mouse notch (100 px) is about 10%, a touchpad pinch's many small events stay small.
+        // As far as it scrolled: a mouse notch (a line, or a whole 100 px) is about 10%; a touchpad pinch's many small
+        // steps count 4 times as much, so one pinch zooms about as far as the fingers move (owner: it took 2 to 4 pinches).
+        const notch = e.deltaMode === 1 || (Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 50);
         const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
         // From the room the picture has, which starts after the rulers (the work area's padding).
         const ruler = rulerRef.current;
-        v.zoomAround(Math.exp(-Math.max(-300, Math.min(300, dy)) / 1000), e.clientX - rect.left - ruler, e.clientY - rect.top - ruler);
+        v.zoomAround(Math.exp(-Math.max(-300, Math.min(300, dy)) / (notch ? 1000 : 250)), e.clientX - rect.left - ruler, e.clientY - rect.top - ruler);
       } else {
         const dx = e.shiftKey ? (e.deltaX !== 0 ? e.deltaX : e.deltaY) : e.deltaX;
         const dy = e.shiftKey ? 0 : e.deltaY;

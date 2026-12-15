@@ -39,6 +39,9 @@ export const LAYER_FX = [
   { kind: "mosaic", label: "Mosaic", group: "art" },
   { kind: "stitch", label: "Cross-stitch", group: "art" },
   { kind: "smoothskin", label: "Smooth skin", group: "portrait" },
+  { kind: "teeth", label: "Whiten teeth", group: "portrait" },
+  { kind: "eyes", label: "Brighten eyes", group: "portrait" },
+  { kind: "iris", label: "Eye colour", group: "portrait" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -125,6 +128,9 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   glass: { amount: 1, size: 0.3, colour: GLASS_LINES },
   mosaic: { amount: 1, size: 0.3, tiles: "square" },
   smoothskin: { amount: 0.6, size: 0 },
+  teeth: { amount: 0.6, size: 0 },
+  eyes: { amount: 0.5, size: 0 },
+  iris: { amount: 0.6, size: 0, colour: "#3d7fc4" },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
@@ -138,6 +144,8 @@ export const isSpin = (kind: LayerFxKind) => kind === "radial" || kind === "zoom
 export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "art");
 /** Portrait tools' automatic effects (lib/portrait.ts): they change only the faces found in the photo (`Clip.faces`). */
 export const isPortrait = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "portrait");
+/** Portrait effects with a colour of their own (lib/portrait.ts). */
+export const hasFaceColour = (kind: LayerFxKind) => kind === "iris";
 /** Turns or grows the picture, is artistic or works on faces: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
 export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind) || isPortrait(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
@@ -169,7 +177,7 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         size: round3(clamp(f.size, 0, 1)),
         ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
         ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
-        ...((light || f.kind === "glass" || f.kind === "neon") && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
+        ...((light || f.kind === "glass" || f.kind === "neon" || hasFaceColour(f.kind)) && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
         ...(hasTint(f.kind) && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
         ...(f.kind === "mosaic" && { tiles: f.tiles === "stones" ? ("stones" as const) : ("square" as const) }),
         ...(f.kind === "pixel" && {

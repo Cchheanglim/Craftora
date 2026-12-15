@@ -198,7 +198,7 @@ import { NewImageDialog } from "./components/NewImageDialog";
 import { PictureSizeDialog, type Anchor } from "./components/PictureSizeDialog";
 import { LayerFxStack } from "./components/LayerFxStack";
 import { FxWindow } from "./components/FxWindow";
-import { FX_GROUPS, LAYER_FX, hasPoint, isPortrait, newLayerFx, type LayerFxKind } from "./project/layerFx";
+import { FX_GROUPS, LAYER_FX, hasPoint, isPortrait, newLayerFx, type LayerFx, type LayerFxKind } from "./project/layerFx";
 import { ColourRangePanel } from "./components/ColourRangePanel";
 import { MenuBar, type Menu, type MenuItem } from "./components/MenuBar";
 import { ContextMenu, type MenuItem as CtxMenuItem } from "./components/ContextMenu";
@@ -300,6 +300,9 @@ const IMAGE_TOOLS: ImageTool[] = [
   // The face finder reads the photo's file on this PC (as Remove background does).
   { id: "portrait", label: "Portrait", icon: "portrait", hint: "Smooth skin and more on the faces in a photo", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "skin", label: "Smooth skin brush", icon: "skin", hint: "Paint over skin to soften it, keeping its edges", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
+  { id: "whiten", label: "Whiten teeth brush", icon: "tooth", hint: "Paint over teeth to take the yellow out", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
+  { id: "brighten", label: "Brighten eyes brush", icon: "eye", hint: "Paint over eyes to make them clearer", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
+  { id: "tint", label: "Colour brush", icon: "tint", hint: "Paint your front colour onto eyes, lips, cheeks or hair, keeping their light and shade", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },
   { id: "eyedropper", label: "Eyedropper", icon: "eyedropper", hint: "Take a colour from the picture", group: "paint", key: "I", disabled: !inDesktopApp },
@@ -2961,11 +2964,13 @@ export default function App() {
           : !Array.isArray(pickedFaces)
             ? `Couldn't look for faces: ${pickedFaces.error}`
             : `${pickedFaces.length === 1 ? "1 face" : `${pickedFaces.length} faces`} found. Each slider changes ${pickedFaces.length === 1 ? "it" : "all of them"}.`;
-  /** Portrait panel: effect `kind` at `amount` on the picked photo (0 takes it away), its faces kept on the layer. */
-  const setPortrait = (kind: LayerFxKind, amount: number, step: boolean) => {
+  /** Portrait panel: effect `kind` changed by `patch` on the picked photo (Amount 0 takes it away), its faces kept on the layer. */
+  const setPortrait = (kind: LayerFxKind, patch: Partial<LayerFx>, step: boolean) => {
     if (!fxLayer || !Array.isArray(pickedFaces)) return;
     const stack = fxLayer.fx ?? [];
-    const fx = amount <= 0 ? stack.filter((f) => f.kind !== kind) : stack.some((f) => f.kind === kind) ? stack.map((f) => (f.kind === kind ? { ...f, amount } : f)) : [...stack, { ...newLayerFx(kind, crypto.randomUUID()), amount }];
+    const had = stack.find((f) => f.kind === kind);
+    const next = { ...(had ?? newLayerFx(kind, crypto.randomUUID())), ...patch };
+    const fx = next.amount <= 0 ? stack.filter((f) => f.kind !== kind) : had ? stack.map((f) => (f.kind === kind ? next : f)) : [...stack, next];
     if (step) api.checkpoint();
     api.editLive({ type: "updateClip", clipId: fxLayer.id, patch: { fx, faces: pickedFaces } });
   };

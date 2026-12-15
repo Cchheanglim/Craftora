@@ -116,7 +116,7 @@ export type ClipPatch = Partial<
 >;
 
 /** The tool a painted step was made with, for its History name (brush, eraser, bucket and gradient: none). */
-export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin";
+export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint";
 
 export type EditAction =
   | { type: "importMedia"; item: MediaItem }
