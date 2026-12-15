@@ -34,6 +34,10 @@
   position: relative;
 }
 
+.stickers__mine > .fx-tile {
+  width: 100%;
+}
+
 .stickers__forget {
   position: absolute;
   top: 2px;
@@ -83,4 +87,16 @@
 
 .templates__palette span {
   display: block;
+}
+
+/* The Portrait panel's sliders (PortraitPanel.tsx): a plain group, greyed while no face is found. */
+.portrait__sliders {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.portrait__sliders:disabled {
+  opacity: 0.5;
 }

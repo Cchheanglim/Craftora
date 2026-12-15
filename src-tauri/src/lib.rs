@@ -321,6 +321,7 @@ pub fn run() {
             fonts::font_file,
             fonts::pc_fonts,
             cutout::cutout_model,
+            cutout::portrait_model,
             cutout::save_cutout,
             cutout::cutout_source,
             cutout::cutout_run,

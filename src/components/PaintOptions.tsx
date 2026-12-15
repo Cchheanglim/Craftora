@@ -146,6 +146,21 @@ export function PaintOptions(props: {
         {copies(tool) && toggle("Aligned", settings[tool].aligned, () => patch({ aligned: !settings[tool].aligned }))}
         {tool !== "brush" && tool !== "eraser" && toggle("Sample all layers", settings[tool].allLayers, () => patch({ allLayers: !settings[tool].allLayers }))}
         {tool === "smudge" && toggle("Finger painting", settings.smudge.finger, () => patch({ finger: !settings.smudge.finger }))}
+        {tool === "liquify" && (
+          <div className="segmented" role="group" aria-label="Liquify">
+            {(
+              [
+                ["push", "Push"],
+                ["grow", "Grow"],
+                ["shrink", "Shrink"],
+              ] as const
+            ).map(([warp, label]) => (
+              <button key={warp} type="button" aria-pressed={(settings.liquify.warp ?? "push") === warp} onClick={() => patch({ warp })}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {/* The healing tools always heal fully; Blur, Sharpen and Smudge go by Strength. */}
         {(tool === "brush" || tool === "eraser" || tool === "clone") && (
           <>

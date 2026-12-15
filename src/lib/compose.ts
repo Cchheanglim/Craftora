@@ -7,7 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter, fxRuns, isArt, isDrawn, type LayerFx } from "../project/layerFx";
+import { fxFilter, fxRuns, isArt, isDrawn, isPortrait, isWarp, type LayerFx } from "../project/layerFx";
+import type { FacePoints } from "./face";
+import { portraitLook } from "./portrait";
 import { artPicture } from "./artFx";
 import { lightPicture } from "./lightOverlay";
 import { adjustmentFilter } from "../project/adjustments";
@@ -31,6 +33,9 @@ export interface ComposeOptions {
   /** AI sharpen (upscale.rs): its progress shows on this queue job ("" for none). */
   sharpen?: { job: string };
 }
+
+/** A photo layer's parts picture (`Clip.parts`), when a portrait effect is on it that uses them. */
+export const partsOf = (clip: Clip) => (clip.parts && clip.fx?.some((f) => isPortrait(f.kind)) ? load(clip.parts).catch(() => undefined) : Promise.resolve(undefined));
 
 function load(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -106,7 +111,7 @@ async function masked(ctx: CanvasRenderingContext2D, clip: Clip, box: MaskBox) {
  * itself when the stack has a drawn effect), for a `bw` × `bh` box: the crop window (its sides swapped by a quarter
  * turn), and the look whose colour layers and bars go over the box.
  */
-export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, bh: number) {
+export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, bh: number, parts?: HTMLImageElement) {
   const rotate = clip.rotate ?? 0;
   const sideways = rotate === 90 || rotate === 270;
   // The crop box: the box itself, or turned a quarter inside it.
@@ -132,6 +137,24 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
     pctx.translate(-(px + pw / 2), -(py + ph / 2));
   }
   pctx.drawImage(img, px, py, pw, ph);
+  // The faces found in the photo (portrait effects), placed as the picture is in the window.
+  const placed = pctx.getTransform();
+  const faces = (clip.faces ?? []).map((flat) => {
+    const face: FacePoints = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      const q = placed.transformPoint({ x: px + flat[i] * pw, y: py + flat[i + 1] * ph });
+      face.push([q.x, q.y]);
+    }
+    return face;
+  });
+  // The person's parts (hair, skin) the same way, for the portrait effects.
+  let partsIn: HTMLCanvasElement | undefined;
+  if (parts) {
+    const [pc, pg] = sheet(iw, ih);
+    pg.setTransform(placed);
+    pg.drawImage(parts, px, py, pw, ph);
+    partsIn = pc;
+  }
 
   // `.preview__clip-fx`: its filter, then its mirror (CSS filters before transforms).
   const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], 0, bw, bh) : undefined;
@@ -161,7 +184,7 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
   // Then the stack's drawn effects, each one's following SVG run after it.
   for (const run of runs) {
     if (isDrawn(run[0].kind)) {
-      inner = drawnFx(inner, run[0]);
+      inner = drawnFx(inner, run[0], faces, partsIn);
       continue;
     }
     const after = fxFilter(run, iw, ih, lightPicture)!;
@@ -183,14 +206,15 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, b
  * radial or zoom blur (`spinZoom`). Then made solid and kept on the layer's own pixels, as the SVG blurs are, so a
  * see-through edge stays as see-through.
  */
-export function drawnFx(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
+export function drawnFx(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[] = [], parts?: HTMLCanvasElement): HTMLCanvasElement {
   const { width: w, height: h } = input;
   let look: HTMLCanvasElement;
-  if (isArt(f.kind)) {
+  if (isArt(f.kind) || isPortrait(f.kind)) {
     const [mix, mctx] = sheet(w, h);
     mctx.drawImage(input, 0, 0);
-    mctx.globalAlpha = f.amount;
-    const art = artPicture(input, f);
+    // A moved copy mixed over the original would show both: a reshape is laid on whole, its Amount being how far.
+    mctx.globalAlpha = isWarp(f.kind) ? 1 : f.amount;
+    const art = isPortrait(f.kind) ? portraitLook(input, f, faces, parts) : artPicture(input, f);
     mctx.drawImage(art, 0, 0);
     [art.width, art.height] = [0, 0];
     look = mix;
@@ -266,11 +290,11 @@ function spinZoom(input: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
 
 /** One photo layer as `PictureLayer` draws it: crop window, mirror, filter and effects, quarter turn, then its box. */
 async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Clip, path: string, W: number, H: number) {
-  const img = await photo(path);
+  const [img, parts] = await Promise.all([photo(path), partsOf(clip)]);
   const box = layerBox(clip, img.naturalWidth / img.naturalHeight, W, H);
   const [bw, bh] = [Math.round(box.width), Math.round(box.height)];
   const rotate = clip.rotate ?? 0;
-  const { inner, own } = filteredPicture(clip, img, bw, bh);
+  const { inner, own } = filteredPicture(clip, img, bw, bh, parts);
 
   // `.preview__picture`: the crop box turned in it, then the effect's colour layers and cinema bars over the box.
   const [layer, lctx] = sheet(bw, bh);

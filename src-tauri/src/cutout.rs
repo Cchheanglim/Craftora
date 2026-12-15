@@ -67,6 +67,19 @@ pub async fn cutout_model(app: AppHandle) -> Result<Response, String> {
     std::fs::read(&path).map(Response::new).map_err(|e| format!("Couldn't read the AI model: {e}"))
 }
 
+/// The portrait tools' models (Google MediaPipe, shipped in `models`), for lib/face.ts: the face finder ("face") or the
+/// person parts finder ("parts": hair, face and body skin, clothes).
+#[tauri::command]
+pub fn portrait_model(app: AppHandle, which: String) -> Result<Response, String> {
+    let file = match which.as_str() {
+        "face" => "face_landmarker.task",
+        "parts" => "selfie_multiclass.tflite",
+        _ => return Err("Craftora has no such portrait model.".into()),
+    };
+    let path = app.path().resource_dir().map_err(|e| e.to_string())?.join("models").join(file);
+    std::fs::read(&path).map(Response::new).map_err(|_| "Craftora's face finder is missing: reinstall Craftora to get it back.".to_string())
+}
+
 /// A photo opened in Craftora (only those), for the editor to cut out: its pixels can't be read through the preview's address.
 #[tauri::command]
 pub fn cutout_source(app: AppHandle, path: String) -> Result<Response, String> {

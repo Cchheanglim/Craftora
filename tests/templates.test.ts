@@ -52,8 +52,13 @@ test("a template becomes layers in their boxes: photos fill their spots, text an
         expect(clip.color).toBe(pal[item.fill]);
         expect(p.template?.roles[clip.id]).toBe(item.fill);
         const box = layerBox(clip, 1, t.width, t.height);
-        expect(box.left).toBeCloseTo(item.box[0] * t.width, 0);
-        expect(box.top).toBeCloseTo(item.box[1] * t.height, 0);
+        // A bar: a line through its middle, as thick as the bar (the app keeps a shape's sides within 1:20).
+        if (item.shape === "line") expect([box.top + box.height / 2, clip.outline]).toEqual([expect.closeTo((item.box[1] + item.box[3] / 2) * t.height, 0), item.box[3]]);
+        else {
+          expect(box.left).toBeCloseTo(item.box[0] * t.width, 0);
+          expect(box.top).toBeCloseTo(item.box[1] * t.height, 0);
+          expect(box.height).toBeCloseTo(item.box[3] * t.height, 0);
+        }
       } else {
         expect([clip.text, clip.color, clip.wrap, clip.edgeSize]).toEqual([item.text, pal[item.colour], item.at[2], 0]);
         // Its box's left edge where the template puts it.

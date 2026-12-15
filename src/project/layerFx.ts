@@ -38,12 +38,23 @@ export const LAYER_FX = [
   { kind: "glass", label: "Stained glass", group: "art" },
   { kind: "mosaic", label: "Mosaic", group: "art" },
   { kind: "stitch", label: "Cross-stitch", group: "art" },
+  { kind: "smoothskin", label: "Smooth skin", group: "portrait" },
+  { kind: "teeth", label: "Whiten teeth", group: "portrait" },
+  { kind: "eyes", label: "Brighten eyes", group: "portrait" },
+  { kind: "iris", label: "Eye colour", group: "portrait" },
+  { kind: "lips", label: "Lip colour", group: "portrait" },
+  { kind: "blush", label: "Blush", group: "portrait" },
+  { kind: "hair", label: "Hair colour", group: "portrait" },
+  { kind: "slim", label: "Slimmer face", group: "portrait" },
+  { kind: "bigeyes", label: "Bigger eyes", group: "portrait" },
+  { kind: "smile", label: "Smile", group: "portrait" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
   { id: "light", label: "Light and texture" },
   { id: "blur", label: "Blur" },
   { id: "art", label: "Artistic" },
+  { id: "portrait", label: "Portrait" },
 ] as const;
 export type LayerFxKind = (typeof LAYER_FX)[number]["kind"];
 
@@ -122,6 +133,16 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   popart: { amount: 1, size: 0 },
   glass: { amount: 1, size: 0.3, colour: GLASS_LINES },
   mosaic: { amount: 1, size: 0.3, tiles: "square" },
+  smoothskin: { amount: 0.6, size: 0 },
+  teeth: { amount: 0.6, size: 0 },
+  eyes: { amount: 0.5, size: 0 },
+  iris: { amount: 0.6, size: 0, colour: "#3d7fc4" },
+  lips: { amount: 0.5, size: 0, colour: "#c2556b" },
+  blush: { amount: 0.5, size: 0, colour: "#e8879b" },
+  hair: { amount: 0.7, size: 0, colour: "#b5562b" },
+  slim: { amount: 0.4, size: 0 },
+  bigeyes: { amount: 0.3, size: 0 },
+  smile: { amount: 0.4, size: 0 },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
@@ -133,14 +154,22 @@ export const hasPoint = (kind: LayerFxKind) => isLight(kind) || isSpin(kind) || 
 export const isSpin = (kind: LayerFxKind) => kind === "radial" || kind === "zoom";
 /** Drawn by the graphics card (lib/artFx.ts). */
 export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "art");
-/** Turns or grows the picture, or is artistic: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
-export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind);
+/** Portrait tools' automatic effects (lib/portrait.ts): they change only the faces found in the photo (`Clip.faces`). */
+export const isPortrait = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "portrait");
+/** Portrait effects with a colour of their own (lib/portrait.ts). */
+export const hasFaceColour = (kind: LayerFxKind) => kind === "iris" || kind === "lips" || kind === "blush" || kind === "hair";
+/** Moves pixels (lib/portrait.ts `reshape`): its Amount is how far, not how much of it is mixed in. */
+export const isWarp = (kind: LayerFxKind) => kind === "slim" || kind === "bigeyes" || kind === "smile";
+/** Needs the person's parts found (`Clip.parts`), not only the face's points. */
+export const needsParts = (kind: LayerFxKind) => kind === "hair";
+/** Turns or grows the picture, is artistic or works on faces: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
+export const isDrawn = (kind: LayerFxKind) => isSpin(kind) || isArt(kind) || isPortrait(kind);
 export const hasAngle = (kind: LayerFxKind) => kind === "motion" || kind === "tiltshift";
 /** Has a Colour slider (`tint`). */
 export const hasTint = (kind: LayerFxKind) => kind === "sketch" || kind === "charcoal" || kind === "neon" || kind === "woodcut";
 /** What its Size slider is called; none: it has no Size. */
 export const sizeLabel = (kind: LayerFxKind) =>
-  kind === "blur" || kind === "motion" || kind === "popart"
+  kind === "blur" || kind === "motion" || kind === "popart" || isPortrait(kind)
     ? undefined
     : ({ tiltshift: "Band", lens: "Focus", radial: "Focus", zoom: "Focus", sketch: "Lines", cartoon: "Lines", oil: "Brush", watercolour: "Brush", comic: "Dots" } as Partial<Record<LayerFxKind, string>>)[kind] ?? "Size";
 
@@ -164,7 +193,7 @@ export function cleanFx(stack: unknown): LayerFx[] | undefined {
         size: round3(clamp(f.size, 0, 1)),
         ...(point && { x: round3(clamp(f.x ?? 0.5, -1, 2)), y: round3(clamp(f.y ?? 0.5, -1, 2)) }),
         ...(hasAngle(f.kind) && { angle: round3(clamp(f.angle ?? 0, -180, 180)) }),
-        ...((light || f.kind === "glass" || f.kind === "neon") && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
+        ...((light || f.kind === "glass" || f.kind === "neon" || hasFaceColour(f.kind)) && typeof f.colour === "string" && /^#[0-9a-f]{6}$/i.test(f.colour) && { colour: f.colour.toLowerCase() }),
         ...(hasTint(f.kind) && { tint: round3(clamp(f.tint ?? 0, 0, 1)) }),
         ...(f.kind === "mosaic" && { tiles: f.tiles === "stones" ? ("stones" as const) : ("square" as const) }),
         ...(f.kind === "pixel" && {

@@ -6,7 +6,7 @@ import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isTex
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
-import { filteredPicture, photo } from "../lib/compose";
+import { filteredPicture, partsOf, photo } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -2223,11 +2223,11 @@ function DrawnPicture({ clip, path, width, height, onDrawn }: { clip: Clip; path
   latest.current = clip;
   useEffect(() => {
     let stop = false;
-    drawnPhoto(path)
-      .then((img) => {
+    Promise.all([drawnPhoto(path), partsOf(latest.current)])
+      .then(([img, parts]) => {
         const c = canvas.current;
         if (stop || !c) return;
-        const { inner } = filteredPicture(latest.current, img, bw, bh);
+        const { inner } = filteredPicture(latest.current, img, bw, bh, parts);
         [c.width, c.height] = [inner.width, inner.height];
         c.getContext("2d")!.drawImage(inner, 0, 0);
         onDrawn(true);

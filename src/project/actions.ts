@@ -111,11 +111,13 @@ export type ClipPatch = Partial<
     | "crop"
     | "straighten"
     | "fx"
+    | "faces"
+    | "parts"
   >
 >;
 
 /** The tool a painted step was made with, for its History name (brush, eraser, bucket and gradient: none). */
-export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge";
+export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify";
 
 export type EditAction =
   | { type: "importMedia"; item: MediaItem }

@@ -118,6 +118,27 @@
   Scattered (turned prints with a white border and a soft shadow), and set the spacing, round corners and background
   colour; every change lays the photos out again. Drag a photo to slide it inside its box, or drop it on another box
   to swap the two. Replace the picked photo puts a different one from your PC in its place. Each change is one undo.
+- **Templates in the Image editor**: 24 ready-made designs in Social (sale post, quote, story, video thumbnail, travel
+  post, page cover), Print (poster, flyer, invitation, business card, thank-you card, menu), Shop (product card, new
+  arrival, sale banner, gift voucher, flash sale story, shop banner) and Wallpapers (phone and desktop). Pick one from
+  the new Templates tool or the Templates row in the New image window and it opens as a new picture made of normal
+  layers: its text, shapes and photos are all yours to change. Each template has 4 or 5 colour sets; one click
+  recolours the whole design. Its photos are made-up samples until you pick one and press Replace the picked photo,
+  which puts your photo in the same spot, cropped to fill it. File > Save as template keeps any picture under
+  Templates > Mine, to start new ones from.
+- **Portrait tools in the Image editor (first part: Smooth skin)**: a new Portrait button in the tool strip finds the
+  faces in the picked photo on this PC (Google's MediaPipe face model ships with Craftora, so it works offline and
+  nothing leaves your computer) and offers sliders that change every face found. Smooth skin softens pores, spots and
+  blotches but keeps the eyes, brows, lips and the face's edges sharp; it stays a live effect on the layer, so you can
+  turn it down or off later, and the saved picture matches the screen. Hold or right-click the Portrait button for the
+  Smooth skin brush, to soften just where you paint. Whiten teeth takes the yellow out of teeth only (lips, gums and a
+  closed mouth are left alone), Brighten eyes clears the whites and lifts the iris a little, and Eye colour changes the
+  iris to the colour you pick while keeping its pattern and the dark pupil. Each has a brush too, and the Colour brush
+  paints your front colour onto eyes, lips, cheeks or hair keeping their light and shade. Lip colour, Blush and Hair
+  colour come with ready colours (lipsticks, blushes, hair dyes) or any colour you pick; Hair colour finds the hair by
+  itself with a second built-in Google model, which also lets Smooth skin reach the neck and arms. Reshaping follows.
+- **Faster pinch zoom in the Image editor**: pinching on a touchpad zooms 4 times as far as before, so one pinch does
+  what took several; a mouse wheel notch still zooms about 10%.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it
   disappears, filled from the photo around it. Lines and edges that run through the spot carry on through it, busy
   textures like grass stay textured, and the fill's light and colour blend into the edge. Size and Hardness are in the

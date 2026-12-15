@@ -268,6 +268,12 @@ export interface Clip {
   /** Image editor: a frame round the picture (Frames tool, lib/frames.ts): its style and the room it added (left, top,
    * right, bottom px), taken back off with it. Clicks pass through it to the layers under it unless it's picked. */
   frame?: { style: string; room: [number, number, number, number] };
+  /** Image editor photos: the faces found in it for the portrait effects (lib/face.ts, lib/portrait.ts `keptFaces`), each
+   *  its points flat (x0, y0, x1, y1…) in shares of the photo's own picture. */
+  faces?: number[][];
+  /** Image editor photos: where the person's parts are (lib/face.ts `findParts`): a small PNG data URL over the photo's own
+   *  picture, red = hair, green = face skin, blue = body skin. */
+  parts?: string;
   /** Image editor: the layer's own pixels' opacity, 0–1, leaving its layer style at full (1 when absent). */
   fillOpacity?: number;
   /** Image editor: an adjustment layer (adjustments.ts): no pixels of its own, it changes every layer under it. */
