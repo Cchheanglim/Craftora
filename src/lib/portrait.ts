@@ -361,6 +361,84 @@ function hairColour(g: CanvasRenderingContext2D, parts: HTMLCanvasElement, colou
   [mask.width, mask.height] = [0, 0];
 }
 
+/** A warp's pull: inside radius `r` of `x`, `y`, pixels move by `dx`, `dy` (or, with `grow`, away from the middle by that
+ *  share of their distance; less toward the edge), as Liquify's Push, Grow and Shrink. */
+interface Pull {
+  x: number;
+  y: number;
+  r: number;
+  dx?: number;
+  dy?: number;
+  grow?: number;
+}
+
+/**
+ * `src` (`w` × `h` pixels) with `pulls` applied, into `dst`: each pixel takes the colour from where the pulls move it
+ * from (blended between the four pixels round that spot), so it stays smooth.
+ */
+function warpPixels(src: Uint8ClampedArray, dst: Uint8ClampedArray, w: number, h: number, pulls: Pull[]) {
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let [sx, sy] = [x, y];
+      for (const p of pulls) {
+        const t = Math.hypot(sx - p.x, sy - p.y) / p.r;
+        if (t >= 1) continue;
+        const f = (1 - t * t) ** 2;
+        if (p.grow) [sx, sy] = [p.x + (sx - p.x) * (1 - p.grow * f), p.y + (sy - p.y) * (1 - p.grow * f)];
+        else [sx, sy] = [sx - (p.dx ?? 0) * f, sy - (p.dy ?? 0) * f];
+      }
+      const i = (y * w + x) * 4;
+      const [x0, y0] = [Math.max(0, Math.min(w - 1, Math.floor(sx))), Math.max(0, Math.min(h - 1, Math.floor(sy)))];
+      const [x1, y1] = [Math.min(w - 1, x0 + 1), Math.min(h - 1, y0 + 1)];
+      const [fx, fy] = [Math.max(0, Math.min(1, sx - x0)), Math.max(0, Math.min(1, sy - y0))];
+      const [a, b, c, d] = [(y0 * w + x0) * 4, (y0 * w + x1) * 4, (y1 * w + x0) * 4, (y1 * w + x1) * 4];
+      for (let k = 0; k < 4; k++) dst[i + k] = (src[a + k] * (1 - fx) + src[b + k] * fx) * (1 - fy) + (src[c + k] * (1 - fx) + src[d + k] * fx) * fy;
+    }
+}
+
+/** `pulls` applied to `g`'s pixels inside `box` (the pulls in `g`'s own pixels). */
+function warpIn(g: CanvasRenderingContext2D, box: { left: number; top: number; width: number; height: number }, pulls: Pull[]) {
+  if (box.width < 2 || box.height < 2 || !pulls.length) return;
+  const from = g.getImageData(box.left, box.top, box.width, box.height);
+  const to = new ImageData(box.width, box.height);
+  warpPixels(from.data, to.data, box.width, box.height, pulls.map((p) => ({ ...p, x: p.x - box.left, y: p.y - box.top })));
+  g.putImageData(to, box.left, box.top);
+}
+
+/** Face shape at `amount` (0..1): a slimmer jaw and cheeks, bigger eyes, or the mouth's corners lifted into a smile. */
+function reshape(g: CanvasRenderingContext2D, face: FacePoints, kind: "slim" | "bigeyes" | "smile", amount: number) {
+  const { width: W, height: H } = g.canvas;
+  const size = faceSize(face, W, H);
+  const pulls: Pull[] = [];
+  if (kind === "slim") {
+    const middle = face[1][0];
+    // The cheeks and the jaw down to the chin, each side toward the face's middle.
+    for (const i of [234, 93, 132, 58, 172, 136, 150, 454, 323, 361, 288, 397, 365, 379]) {
+      const [x, y] = face[i];
+      pulls.push({ x, y, r: size * 0.16, dx: Math.sign(middle - x) * size * 0.022 * amount, dy: 0 });
+    }
+  } else if (kind === "bigeyes") {
+    for (const [iris, inner, outer] of [[468, 133, 33], [473, 362, 263]] as const) {
+      const r = Math.hypot(face[inner][0] - face[outer][0], face[inner][1] - face[outer][1]) * 0.9;
+      pulls.push({ x: face[iris][0], y: face[iris][1], r, grow: 0.22 * amount });
+    }
+  } else {
+    // Each corner up and a little outward.
+    for (const [corner, dir] of [[61, -1], [291, 1]] as const) {
+      const [x, y] = face[corner];
+      pulls.push({ x, y, r: size * 0.1, dx: dir * size * 0.008 * amount, dy: -size * 0.022 * amount });
+    }
+  }
+  const reach = Math.max(...pulls.map((p) => p.r));
+  warpIn(g, bounds(pulls.map((p): [number, number] => [p.x, p.y]), reach, W, H), pulls);
+}
+
+/** The Liquify brush's dab: `c` (what's under the tip, `pad` past it) pushed by `dx`, `dy`, or grown or shrunk at `grow`. */
+export function liquifyDab(c: HTMLCanvasElement, r: number, pull: { dx?: number; dy?: number; grow?: number }) {
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  warpIn(g, { left: 0, top: 0, width: c.width, height: c.height }, [{ x: c.width / 2, y: c.height / 2, r, ...pull }]);
+}
+
 /** Portrait effect `f` at full strength on `input` (a copy), for every face in `faces` (`input`'s own pixels); `parts`:
  *  where the person's hair and skin are, placed over `input` (lib/face.ts `findParts`), when found. */
 export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[], parts?: HTMLCanvasElement): HTMLCanvasElement {
@@ -378,6 +456,8 @@ export function portraitLook(input: HTMLCanvasElement, f: LayerFx, faces: FacePo
     if (f.kind === "smoothskin") smoothSkin(g, input, face);
     else if (f.kind === "lips") lipColour(g, face, f.colour ?? "#c2556b");
     else if (f.kind === "blush") blush(g, face, f.colour ?? "#e8879b");
+    // Shapes move pixels: their Amount is how far (compose.ts lays them on whole).
+    else if (f.kind === "slim" || f.kind === "bigeyes" || f.kind === "smile") reshape(g, face, f.kind, f.amount);
     // A closed mouth shows no teeth (the lips fill its outline).
     else if (f.kind === "teeth") Math.hypot(face[13][0] - face[14][0], face[13][1] - face[14][1]) > faceSize(face, g.canvas.width, g.canvas.height) * 0.015 && insideParts(g, face, ["mouth"], whitenPixels);
     else if (f.kind === "eyes") insideParts(g, face, ["leftEye", "rightEye"], brightenPixels);

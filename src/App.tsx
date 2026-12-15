@@ -302,6 +302,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "skin", label: "Smooth skin brush", icon: "skin", hint: "Paint over skin to soften it, keeping its edges", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "whiten", label: "Whiten teeth brush", icon: "tooth", hint: "Paint over teeth to take the yellow out", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "brighten", label: "Brighten eyes brush", icon: "eye", hint: "Paint over eyes to make them clearer", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
+  { id: "liquify", label: "Liquify", icon: "liquify", hint: "Push pixels along, or grow or shrink what's under the brush", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "tint", label: "Colour brush", icon: "tint", hint: "Paint your front colour onto eyes, lips, cheeks or hair, keeping their light and shade", group: "paint", disabled: !inDesktopApp, stack: "portrait" },
   { id: "bucket", label: "Paint bucket", icon: "bucket", hint: "Fill an area with the colour", group: "paint", key: "G", disabled: !inDesktopApp, stack: "fill" },
   { id: "gradient", label: "Gradient", icon: "gradient", hint: "Fill with two colours blending into each other", group: "paint", key: "Shift+G", disabled: !inDesktopApp, stack: "fill" },

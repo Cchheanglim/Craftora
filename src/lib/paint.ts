@@ -6,9 +6,9 @@ import { straightenZoom } from "../project/crop";
  * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush and Healing brush (J / Shift+J), Clone
  * stamp (S), Blur, Sharpen and Smudge (R), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
  */
-export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "bucket" | "gradient" | "eyedropper";
-export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "skin", "whiten", "brighten", "tint", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
-export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint";
+export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify" | "bucket" | "gradient" | "eyedropper";
+export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "skin", "whiten", "brighten", "tint", "liquify", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify";
 /** Painted in strokes with a round tip. */
 export const strokes = (tool: PaintTool): tool is StrokeTool => tool !== "bucket" && tool !== "gradient" && tool !== "eyedropper";
 /** Copies from a spot Alt-clicked first (Clone stamp, Healing brush). */
@@ -16,7 +16,7 @@ export const copies = (tool: PaintTool): tool is "healbrush" | "clone" => tool =
 /** Change the pixels under each dab from what's there (Blur, Sharpen, Smudge), so each dab sees the ones before it. */
 export const RETOUCH_TOOLS = ["blur", "sharpen", "smudge"] as const;
 /** The Portrait tool's brushes: they work as the retouch brushes do, kept out of R's Blur / Sharpen / Smudge turn. */
-export const PORTRAIT_BRUSHES = ["skin", "whiten", "brighten", "tint"] as const;
+export const PORTRAIT_BRUSHES = ["skin", "whiten", "brighten", "tint", "liquify"] as const;
 export type RetouchTool = (typeof RETOUCH_TOOLS)[number] | (typeof PORTRAIT_BRUSHES)[number];
 export const retouches = (tool: PaintTool): tool is RetouchTool => (RETOUCH_TOOLS as readonly string[]).includes(tool) || (PORTRAIT_BRUSHES as readonly string[]).includes(tool);
 
@@ -168,6 +168,8 @@ export interface RetouchSettings extends HealSettings {
   mode: RetouchMode;
   /** Smudge: each stroke starts with the foreground colour instead of what's under its first dab. */
   finger: boolean;
+  /** Liquify: push the pixels along the stroke, or grow or shrink what's under the brush. */
+  warp?: "push" | "grow" | "shrink";
 }
 
 export interface BucketSettings {
@@ -250,6 +252,7 @@ export interface PaintSettings {
   whiten: RetouchSettings;
   brighten: RetouchSettings;
   tint: RetouchSettings;
+  liquify: RetouchSettings;
   bucket: BucketSettings;
   gradient: GradientSettings;
   /** Shared by the Brush and Eraser. */
@@ -271,6 +274,7 @@ export const PAINT_START: PaintSettings = {
   whiten: { size: 30, hardness: 0.3, opacity: 1, flow: 1, allLayers: false, strength: 0.4, mode: "source-over", finger: false },
   brighten: { size: 30, hardness: 0.3, opacity: 1, flow: 1, allLayers: false, strength: 0.4, mode: "source-over", finger: false },
   tint: { size: 40, hardness: 0.2, opacity: 1, flow: 1, allLayers: false, strength: 0.3, mode: "source-over", finger: false },
+  liquify: { size: 120, hardness: 0, opacity: 1, flow: 1, allLayers: false, strength: 0.5, mode: "source-over", finger: false, warp: "push" },
   bucket: { tolerance: 32, contiguous: true, opacity: 1 },
   gradient: { kind: "linear", to: "background", opacity: 1 },
   symmetry: { kind: "off", count: 6, x: 0.5, y: 0.5 },

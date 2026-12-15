@@ -134,8 +134,9 @@
   Smooth skin brush, to soften just where you paint. Whiten teeth takes the yellow out of teeth only (lips, gums and a
   closed mouth are left alone), Brighten eyes clears the whites and lifts the iris a little, and Eye colour changes the
   iris to the colour you pick while keeping its pattern and the dark pupil. Each has a brush too, and the Colour brush
-  paints your front colour onto eyes, lips, cheeks or hair keeping their light and shade. More portrait tools (makeup,
-  hair, reshaping) follow.
+  paints your front colour onto eyes, lips, cheeks or hair keeping their light and shade. Lip colour, Blush and Hair
+  colour come with ready colours (lipsticks, blushes, hair dyes) or any colour you pick; Hair colour finds the hair by
+  itself with a second built-in Google model, which also lets Smooth skin reach the neck and arms. Reshaping follows.
 - **Faster pinch zoom in the Image editor**: pinching on a touchpad zooms 4 times as far as before, so one pinch does
   what took several; a mouse wheel notch still zooms about 10%.
 - **Spot healing brush (J)** in the Image editor: paint over a speck, a blemish, a stray wire or a small object and it

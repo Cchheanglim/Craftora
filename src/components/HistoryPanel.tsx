@@ -28,6 +28,7 @@ const ICONS: [RegExp, IconName][] = [
   [/^Whiten teeth$/, "tooth"],
   [/^Brighten eyes$/, "eye"],
   [/^Colour brush$/, "tint"],
+  [/^Liquify$/, "liquify"],
   [/^Remove background$/, "scissors"],
   [/^(Duplicate layer|Paste|Merge down|Merge visible|Flatten image)$/, "copy"],
   [/group/i, "folder"],

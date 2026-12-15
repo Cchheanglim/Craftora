@@ -4,7 +4,7 @@ import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
-import { colourDab, pixelDab, smoothDab } from "../lib/portrait";
+import { colourDab, liquifyDab, pixelDab, smoothDab } from "../lib/portrait";
 import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
@@ -109,6 +109,8 @@ interface Session {
   /** Blur, Sharpen and Smudge: the pixels each dab changes in turn (the layer's own = `live`, or with Sample all layers
    *  the whole picture in the layer's pixels), Smudge's carried pixels, and one dab's scratch canvases. */
   retouch?: RetouchTool;
+  /** Liquify: where its last dab was (Push moves the pixels as far as the brush moved). */
+  liquifyFrom?: [number, number];
   work?: HTMLCanvasElement;
   finger?: HTMLCanvasElement;
   fx?: HTMLCanvasElement;
@@ -556,14 +558,22 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       f.globalAlpha = 1;
       f.globalCompositeOperation = "source-over";
       alpha = 1;
-    } else pad = retouch === "blur" ? Math.ceil(3 * blurOf(n)) : retouch === "skin" ? Math.ceil(3 * skinBlurOf(n)) : 2;
+    } else pad = retouch === "blur" ? Math.ceil(3 * blurOf(n)) : retouch === "skin" ? Math.ceil(3 * skinBlurOf(n)) : retouch === "liquify" ? Math.ceil(n / 4) : 2;
     const size = n + 2 * pad;
     const fx = (s.fx ??= canvasOf(size, size)[0]).getContext("2d")!;
     fx.globalCompositeOperation = "copy";
     if (s.finger) fx.drawImage(s.finger, 0, 0);
-    else if (retouch === "skin" || retouch === "whiten" || retouch === "brighten" || retouch === "tint") {
+    else if (retouch === "skin" || retouch === "whiten" || retouch === "brighten" || retouch === "tint" || retouch === "liquify") {
       fx.drawImage(work, x0 - pad, y0 - pad, size, size, 0, 0, size, size);
-      if (retouch === "skin") smoothDab(fx.canvas, skinBlurOf(n));
+      if (retouch === "liquify") {
+        // Push: as far as the brush moved since its last dab; Grow and Shrink a little more each dab.
+        const warp = settings.liquify.warp ?? "push";
+        const [px, py] = s.liquifyFrom ?? [x, y];
+        s.liquifyFrom = [x, y];
+        liquifyDab(fx.canvas, n / 2, warp === "push" ? { dx: (x - px) * strength * 1.6, dy: (y - py) * strength * 1.6 } : { grow: (warp === "grow" ? 1 : -1) * 0.06 * strength });
+        // The warp fades out at the tip's edge by itself: laid on whole.
+        alpha = 1;
+      } else if (retouch === "skin") smoothDab(fx.canvas, skinBlurOf(n));
       else if (retouch === "tint") colourDab(fx.canvas, s.mask ? greyHex(colours.fg) : colours.fg);
       else pixelDab(fx.canvas, retouch);
     } else {

@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENHANCE, adjustSteps, blocksStyle, clarityDefs, effectStrength, keyLine, stepDefs, stepsFilter, vignetteStops } from "../project/effects";
 import { layerBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
-import { fxFilter, fxRuns, isArt, isDrawn, isPortrait, type LayerFx } from "../project/layerFx";
+import { fxFilter, fxRuns, isArt, isDrawn, isPortrait, isWarp, type LayerFx } from "../project/layerFx";
 import type { FacePoints } from "./face";
 import { portraitLook } from "./portrait";
 import { artPicture } from "./artFx";
@@ -212,7 +212,8 @@ export function drawnFx(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[
   if (isArt(f.kind) || isPortrait(f.kind)) {
     const [mix, mctx] = sheet(w, h);
     mctx.drawImage(input, 0, 0);
-    mctx.globalAlpha = f.amount;
+    // A moved copy mixed over the original would show both: a reshape is laid on whole, its Amount being how far.
+    mctx.globalAlpha = isWarp(f.kind) ? 1 : f.amount;
     const art = isPortrait(f.kind) ? portraitLook(input, f, faces, parts) : artPicture(input, f);
     mctx.drawImage(art, 0, 0);
     [art.width, art.height] = [0, 0];

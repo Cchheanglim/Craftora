@@ -45,6 +45,9 @@ export const LAYER_FX = [
   { kind: "lips", label: "Lip colour", group: "portrait" },
   { kind: "blush", label: "Blush", group: "portrait" },
   { kind: "hair", label: "Hair colour", group: "portrait" },
+  { kind: "slim", label: "Slimmer face", group: "portrait" },
+  { kind: "bigeyes", label: "Bigger eyes", group: "portrait" },
+  { kind: "smile", label: "Smile", group: "portrait" },
 ] as const;
 /** The Effects tab's and the Filter menu's groups of them. */
 export const FX_GROUPS = [
@@ -137,6 +140,9 @@ const STARTS: Record<LayerFxKind, Omit<LayerFx, "id" | "kind">> = {
   lips: { amount: 0.5, size: 0, colour: "#c2556b" },
   blush: { amount: 0.5, size: 0, colour: "#e8879b" },
   hair: { amount: 0.7, size: 0, colour: "#b5562b" },
+  slim: { amount: 0.4, size: 0 },
+  bigeyes: { amount: 0.3, size: 0 },
+  smile: { amount: 0.4, size: 0 },
 };
 
 export const newLayerFx = (kind: LayerFxKind, id: string): LayerFx => ({ id, kind, ...STARTS[kind] });
@@ -152,6 +158,8 @@ export const isArt = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind
 export const isPortrait = (kind: LayerFxKind) => LAYER_FX.some((l) => l.kind === kind && l.group === "portrait");
 /** Portrait effects with a colour of their own (lib/portrait.ts). */
 export const hasFaceColour = (kind: LayerFxKind) => kind === "iris" || kind === "lips" || kind === "blush" || kind === "hair";
+/** Moves pixels (lib/portrait.ts `reshape`): its Amount is how far, not how much of it is mixed in. */
+export const isWarp = (kind: LayerFxKind) => kind === "slim" || kind === "bigeyes" || kind === "smile";
 /** Needs the person's parts found (`Clip.parts`), not only the face's points. */
 export const needsParts = (kind: LayerFxKind) => kind === "hair";
 /** Turns or grows the picture, is artistic or works on faces: drawn on a canvas (lib/compose.ts `drawnFx`), not by the SVG filter. */
