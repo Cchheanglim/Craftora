@@ -338,7 +338,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       fileName,
       quality: settings.quality,
       background: still?.background,
-      transparent: still && container !== "jpg" && settings.transparent ? true : undefined,
+      transparent: still && container !== "jpg" && container !== "bmp" && settings.transparent ? true : undefined,
       imageQuality: still && (container === "jpg" || container === "webp") ? settings.imageQuality : undefined,
       // A GIF has no cover; one inside its in-between video could be taken for the picture.
       cover: isVideo && !gif ? project.cover : undefined,

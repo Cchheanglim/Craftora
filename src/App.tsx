@@ -2887,6 +2887,7 @@ export default function App() {
               width: plan.spec.width,
               height: plan.spec.height,
               transparent: plan.spec.transparent,
+              // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
               type: plan.spec.container === "jpg" ? "image/jpeg" : plan.spec.container === "webp" ? "image/webp" : "image/png",
               quality: plan.spec.imageQuality,
               enhance: effective.imageEnhance,

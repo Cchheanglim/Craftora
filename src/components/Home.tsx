@@ -66,7 +66,7 @@ const PROJECT_TABS: { id: ProjectTab; label: string }[] = [
 
 function exportKind(job: Job, name: string): { label: string; tone: "video" | "picture" | "link" } {
   if (job.kind === "audio") return { label: "Sound", tone: "link" };
-  if (/\.(png|jpe?g|webp)$/i.test(name)) return { label: "Picture", tone: "picture" };
+  if (job.render?.output === "image" || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(name)) return { label: "Picture", tone: "picture" };
   return { label: "Video", tone: "video" };
 }
 

@@ -528,10 +528,11 @@ struct ImageHead {
     ext: String,
 }
 
-/// The first bytes of each file type the Image editor saves.
+/// The first bytes of each file type the Image editor saves. The page can't write BMP, TIFF or GIF: it sends a PNG
+/// and `converted` makes the file.
 fn image_kind(ext: &str, bytes: &[u8]) -> bool {
     match ext {
-        "png" => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "png" | "bmp" | "tiff" | "gif" => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
         "jpg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
         "webp" => bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
         _ => false,
@@ -559,11 +560,35 @@ pub fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<()
     let ImageHead { id, name, ext } = head;
     let tmp = dir.join(format!(".craftora-image-{id}.{ext}"));
     crate::jobs::spawn_job(app, id, async move {
+        let file = converted(file, &ext)?;
         std::fs::write(&tmp, &file).map_err(|e| format!("Couldn't save the picture: {e}"))?;
         crate::jobs::deliver(&tmp, &dir, &crate::jobs::safe_stem(&name), &ext).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
     })
+}
+
+/// The page's PNG as the file type asked for (PNG, JPG and WebP come from the page as they are). BMP drops the
+/// see-through areas (most programs ignore them there); a picture with none is saved without them in TIFF and GIF too.
+fn converted(png: Vec<u8>, ext: &str) -> Result<Vec<u8>, String> {
+    use image::ImageFormat;
+    let format = match ext {
+        "bmp" => ImageFormat::Bmp,
+        "tiff" => ImageFormat::Tiff,
+        "gif" => ImageFormat::Gif,
+        _ => return Ok(png),
+    };
+    let failed = |e: image::ImageError| format!("Couldn't make the {} file: {e}", ext.to_uppercase());
+    let picture = image::load_from_memory_with_format(&png, ImageFormat::Png).map_err(failed)?;
+    let clear = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let picture = if clear && format != ImageFormat::Bmp {
+        image::DynamicImage::ImageRgba8(picture.to_rgba8())
+    } else {
+        image::DynamicImage::ImageRgb8(picture.to_rgb8())
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, format).map_err(failed)?;
+    Ok(out.into_inner())
 }
 
 /// The longest voice-over take accepted: about 5 hours at the recorder's 128 kbit/s.
@@ -612,7 +637,34 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, deleted_files, list_at, on_screen, project_entries, settings_at};
+    use super::{Place, converted, deleted_files, image_kind, list_at, on_screen, project_entries, settings_at};
+
+    #[test]
+    fn makes_bmp_tiff_and_gif_from_the_pages_png() {
+        let png = |clear: bool| {
+            let mut picture = image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 40, 30, 255]));
+            if clear {
+                picture.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+            }
+            let mut out = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        for (ext, format) in [("bmp", image::ImageFormat::Bmp), ("tiff", image::ImageFormat::Tiff), ("gif", image::ImageFormat::Gif)] {
+            assert!(image_kind(ext, &png(true)), "{ext} accepts the page's PNG");
+            let made = converted(png(true), ext).unwrap();
+            assert_eq!(image::guess_format(&made).unwrap(), format);
+            let back = image::load_from_memory(&made).unwrap().to_rgba8();
+            assert_eq!(back.dimensions(), (4, 3));
+            let [r, g, b, _] = back.get_pixel(2, 1).0;
+            assert!(r.abs_diff(200) < 8 && g.abs_diff(40) < 8 && b.abs_diff(30) < 8, "{ext} keeps the colour");
+            // BMP has no see-through; TIFF and GIF keep the clear corner, and an opaque picture stays opaque.
+            assert_eq!(back.get_pixel(0, 0).0[3], if ext == "bmp" { 255 } else { 0 }, "{ext} corner");
+            let solid = image::load_from_memory(&converted(png(false), ext).unwrap()).unwrap();
+            assert!(!solid.color().has_alpha() || solid.to_rgba8().pixels().all(|p| p.0[3] == 255), "{ext} solid");
+        }
+        assert!(!image_kind("gif", b"GIF89a not from the page"));
+    }
 
     #[test]
     fn a_damaged_project_is_listed_not_hidden() {

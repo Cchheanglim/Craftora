@@ -43,7 +43,7 @@ const jobName = (job: Job) => job.outputPath?.split(/[\\/]/).pop() ?? job.fileNa
 
 function exportKind(job: Job, name: string): { id: Exclude<ExportTab, "all">; label: string } {
   if (job.kind === "audio") return { id: "audio", label: "Sound" };
-  if (/\.(png|jpe?g|webp)$/i.test(name)) return { id: "picture", label: "Picture" };
+  if (job.render?.output === "image" || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(name)) return { id: "picture", label: "Picture" };
   return { id: "video", label: "Video" };
 }
 
