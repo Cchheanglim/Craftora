@@ -2887,6 +2887,7 @@ export default function App() {
               width: plan.spec.width,
               height: plan.spec.height,
               transparent: plan.spec.transparent,
+              // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
               type: plan.spec.container === "jpg" ? "image/jpeg" : plan.spec.container === "webp" ? "image/webp" : "image/png",
               quality: plan.spec.imageQuality,
               enhance: effective.imageEnhance,
@@ -4696,9 +4697,10 @@ export default function App() {
       {fullScreen && (
         // No title bar in full screen: the way back shows at the top edge, as in a browser's full screen.
         <div className="fullscreen-exit">
-          <button type="button" className="btn" onClick={() => toggleFullScreen(false)}>
+          <button type="button" className="fullscreen-exit__btn" onClick={() => toggleFullScreen(false)}>
             <Icon name="minimize" size={14} />
             Exit full screen
+            <kbd>Esc</kbd>
           </button>
         </div>
       )}

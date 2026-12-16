@@ -90,6 +90,18 @@ test("an image layer may go past the picture's edges, a video clip stays inside;
   expect([plan.spec.container, plan.spec.transparent, plan.spec.imageQuality]).toEqual(["webp", true, 70]);
 });
 
+test("BMP, TIFF and GIF: named after their type, BMP alone loses see-through areas, none has a quality", () => {
+  const p = imageProject();
+  const made = (imageContainer: "bmp" | "tiff" | "gif") => {
+    const plan = planExport(p, { ...settings, imageContainer, transparent: true, imageQuality: 70 });
+    if (plan.kind !== "render") throw new Error(plan.kind);
+    return [plan.fileName.split(".").pop(), plan.spec.transparent, plan.spec.imageQuality, plan.sizeMb > 0];
+  };
+  expect(made("bmp")).toEqual(["bmp", undefined, undefined, true]);
+  expect(made("tiff")).toEqual(["tiff", true, undefined, true]);
+  expect(made("gif")).toEqual(["gif", true, undefined, true]);
+});
+
 test("painting a layer swaps its photo and keeps the cut-out's original; a shared photo gets its own copy", () => {
   let p = imageProject();
   const photoId = p.clips.find((c) => c.id === "photo")!.mediaId!;

@@ -32,14 +32,15 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// `ofl/<family>/<File>.ttf` (or `apache/…`): nothing but letters, digits, `-` and `_` in the names.
+/// `ofl/<family>/<File>.ttf` (or `apache/…`): nothing but letters, digits, `-` and `_` in the names, and a variable
+/// font's axes in brackets (`Inter[opsz,wght].ttf`).
 fn valid_path(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     let named = |s: &str, extra: &[char]| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
     parts.len() == 3
         && ["ofl", "apache"].contains(&parts[0])
         && named(parts[1], &[])
-        && parts[2].strip_suffix(".ttf").is_some_and(|stem| named(stem, &['-', '_']))
+        && parts[2].strip_suffix(".ttf").is_some_and(|stem| named(stem, &['-', '_', '[', ']', ',']))
 }
 
 /// TrueType or OpenType.
@@ -62,7 +63,7 @@ pub async fn font_file(id: String, path: String) -> Result<Response, String> {
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make a folder for fonts: {e}"))?;
     let client = crate::privacy::client_builder().build().map_err(|e| e.to_string())?;
-    let response = client.get(format!("{SOURCE}{path}")).send().await.map_err(|e| format!("Couldn't download the font: {e}"))?;
+    let response = client.get(format!("{SOURCE}{}", path.replace('[', "%5B").replace(']', "%5D").replace(',', "%2C"))).send().await.map_err(|e| format!("Couldn't download the font: {e}"))?;
     if !response.status().is_success() {
         return Err(format!("Couldn't download the font: its server answered {}.", response.status()));
     }
@@ -206,7 +207,8 @@ mod tests {
     fn only_library_fonts_are_fetched() {
         assert!(valid_path("ofl/bebasneue/BebasNeue-Regular.ttf"));
         assert!(valid_path("apache/permanentmarker/PermanentMarker-Regular.ttf"));
-        for bad in ["ofl/../x.ttf", "ofl/a/b.exe", "https://evil/a.ttf", "ofl/a/b/c.ttf", "other/a/b.ttf", "ofl/a/.ttf", "ofl/a b/c.ttf"] {
+        assert!(valid_path("ofl/inter/Inter[opsz,wght].ttf"));
+        for bad in ["ofl/../x.ttf", "ofl/a/b.exe", "https://evil/a.ttf", "ofl/a/b/c.ttf", "other/a/b.ttf", "ofl/a/.ttf", "ofl/a b/c.ttf", "ofl/a/b[../c].ttf", "ofl/a/b?x.ttf"] {
             assert!(!valid_path(bad), "{bad}");
         }
         assert!(valid_id("bebas-neue") && !valid_id("../x") && !valid_id("A") && !valid_id(""));
