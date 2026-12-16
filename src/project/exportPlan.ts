@@ -274,7 +274,8 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   // Rough: a GIF takes about 0.35 bytes a pixel each frame.
   const canHdr = isVideo && !gif && used.some((m) => m.source.hdr);
   const gifMb = gif ? (gif.width * Math.round((gif.width * frame.height) / frame.width) * gif.fps * duration * 0.35) / 1e6 : 0;
-  const sizeMb = still ? pixels * (container === "png" ? 3 : 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
+  // A picture per 1080p of pixels: BMP and TIFF keep 3 bytes a pixel unsqueezed.
+  const sizeMb = still ? pixels * (({ png: 3, bmp: 6.2, tiff: 6.2, gif: 1 } as Record<string, number>)[container] ?? 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
 
   const counts = {
     clips: project.clips.filter((c) => c.mediaId).length,

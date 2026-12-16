@@ -167,6 +167,10 @@ select.field {
   --count: 5;
 }
 
+.segmented:has(> button:nth-child(6)) {
+  --count: 6;
+}
+
 .segmented:has(> button:nth-child(2)[aria-pressed="true"]) {
   --at: 1;
 }
@@ -181,6 +185,10 @@ select.field {
 
 .segmented:has(> button:nth-child(5)[aria-pressed="true"]) {
   --at: 4;
+}
+
+.segmented:has(> button:nth-child(6)[aria-pressed="true"]) {
+  --at: 5;
 }
 
 .segmented:not(:has(> button[aria-pressed="true"]))::before {

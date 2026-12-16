@@ -7,6 +7,15 @@ import { setPreference } from "../lib/preferences";
 import { Slider } from "./Inspector";
 import "./ImageExportOptions.css";
 
+const HINTS = {
+  png: "Sharpest, keeps see-through areas.",
+  jpg: "Smaller file, for photos.",
+  webp: "Smallest file, keeps see-through areas; for the web.",
+  bmp: "Every pixel, nothing squeezed: a big file, for older programs.",
+  tiff: "Every pixel, keeps see-through areas: for printing and photo programs.",
+  gif: "256 colours at most, so smooth shading can look stripy; see-through edges come out hard.",
+};
+
 /** 4× only with AI sharpen. */
 const SCALES = [0.5, 1, 2, 4] as const;
 
@@ -23,9 +32,9 @@ export function ImageExportOptions({
   picture?: () => Promise<HTMLCanvasElement>;
 }) {
   const format = settings.imageContainer ?? "png";
-  const png = format === "png";
-  // PNG and WebP keep see-through areas; JPG and WebP have a quality.
-  const clear = format !== "jpg";
+  // JPG and WebP have a quality; all but JPG and BMP keep see-through areas.
+  const squeezed = format === "jpg" || format === "webp";
+  const clear = format !== "jpg" && format !== "bmp";
   const ai = Boolean(settings.imageAi) && inDesktopApp;
   const enhance = Boolean(settings.imageEnhance);
   const scale = settings.imageScale === 4 && !ai ? 2 : (settings.imageScale ?? 1);
@@ -44,14 +53,14 @@ export function ImageExportOptions({
       <fieldset>
         <legend className="section-label">Format</legend>
         <div className="segmented" role="group" aria-label="Format">
-          {(["png", "jpg", "webp"] as const).map((f) => (
+          {(["png", "jpg", "webp", "bmp", "tiff", "gif"] as const).map((f) => (
             <button key={f} type="button" aria-pressed={format === f} onClick={() => onChange({ imageContainer: f })}>
               {f === "webp" ? "WebP" : f.toUpperCase()}
             </button>
           ))}
         </div>
         <p className="image-export__hint">
-          {png ? "Sharpest, keeps see-through areas." : format === "jpg" ? "Smaller file, for photos." : "Smallest file, keeps see-through areas; for the web."}
+          {HINTS[format]}
         </p>
       </fieldset>
 
@@ -69,13 +78,13 @@ export function ImageExportOptions({
         <p className="image-export__hint">
           {clear
             ? "Saves without the background colour: only the layers."
-            : "PNG or WebP only: JPG can't keep see-through areas."}
+            : "JPG and BMP can't keep see-through areas: pick PNG, WebP, TIFF or GIF."}
         </p>
       </fieldset>
 
       <fieldset>
         <legend className="section-label">Quality</legend>
-        {!png ? (
+        {squeezed ? (
           <Slider
             id="image-quality"
             label="Quality"
@@ -88,7 +97,7 @@ export function ImageExportOptions({
             onChange={(v) => onChange({ imageQuality: v })}
           />
         ) : (
-          <p className="image-export__hint">PNG keeps every pixel (100%).</p>
+          <p className="image-export__hint">{format === "gif" ? "GIF has no quality setting: 256 colours at most." : `${format.toUpperCase()} keeps every pixel (100%).`}</p>
         )}
       </fieldset>
 
