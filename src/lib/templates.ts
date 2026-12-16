@@ -89,7 +89,7 @@ export const TEMPLATES: readonly Template[] = [
   T("thumbnail", "Social", "Video thumbnail", 1280, 720, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
     { photo: "social-thumb", box: [0.42, 0, 0.58, 1] },
     { text: "MORNING ROUTINE", at: [0.055, 0.16, 0.34], size: 0.03, font: "inter", colour: "accent", align: "left", spacing: 0.22 },
-    { text: "My five-\nminute skin\ncare routine", at: [0.055, 0.24, 0.36], size: 0.105, font: "dm-serif-display", colour: "ink", align: "left", leading: 1.02 },
+    { text: "My 5-minute\nskin care\nroutine", at: [0.055, 0.24, 0.36], size: 0.105, font: "dm-serif-display", colour: "ink", align: "left", leading: 1.02 },
     { shape: "line", box: [0.055, 0.66, 0.05, 0.007], fill: "accent" },
     { text: "Three steps, no fuss", at: [0.055, 0.71, 0.36], size: 0.06, font: "instrument-serif", colour: "ink", align: "left" },
   ]),
