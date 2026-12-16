@@ -202,6 +202,15 @@
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
+- **12 more free fonts**: DM Serif Display, Instrument Serif, Playfair Display, Gloock, Young Serif, Inter, DM Sans,
+  Bricolage Grotesque, Barlow Condensed, Fraunces, Caveat and Shrikhand join the font library. Like the others they
+  download the first time you pick one, and the saved video or picture draws them exactly as the screen does.
+- **New picture window fits the screen**: on a small screen its middle scrolls while the title, Cancel and Create stay
+  in view (before, the whole window scrolled and hid them). Its X is a small flat one, like the Image editor's other
+  windows.
+- **No red glow in the Image editor**: Create, OK and Export there are flat red buttons, like the rest of the editor.
+- **A neater "Exit full screen"**: a solid bar with square corners and the Esc key on it, sliding down from the top
+  edge, instead of a grey rounded pill.
 - **Symmetry painting in the Image editor**: Symmetry in the Brush and Eraser bar mirrors every stroke left-right,
   top-bottom, four ways, or round the middle 2 to 16 times like a mandala. The mirror lines show on the picture; drag
   the small circle to move the middle, double-click it to centre it again. Flat brushes mirror their slant too.

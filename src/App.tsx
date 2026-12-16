@@ -4697,9 +4697,10 @@ export default function App() {
       {fullScreen && (
         // No title bar in full screen: the way back shows at the top edge, as in a browser's full screen.
         <div className="fullscreen-exit">
-          <button type="button" className="btn" onClick={() => toggleFullScreen(false)}>
+          <button type="button" className="fullscreen-exit__btn" onClick={() => toggleFullScreen(false)}>
             <Icon name="minimize" size={14} />
             Exit full screen
+            <kbd>Esc</kbd>
           </button>
         </div>
       )}

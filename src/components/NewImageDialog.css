@@ -12,6 +12,8 @@
   font-size: 13px;
   width: 820px;
   max-width: calc(100vw - 32px);
+  /* Never taller than the window: the title, X, Cancel and Create stay put and only the middle scrolls. */
+  max-height: calc(100vh - 32px);
   box-sizing: border-box;
 }
 
@@ -57,7 +59,13 @@
 }
 
 .new-image__body {
+  flex: 1;
+  min-height: 0;
   display: flex;
+}
+
+.new-image__body > * {
+  overflow-y: auto;
 }
 
 .new-image__left {
@@ -104,13 +112,13 @@
 }
 
 .new-image__card {
-  min-height: 104px;
+  min-height: 84px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 10px 8px;
+  gap: 3px;
+  padding: 8px;
   background: var(--bg-panel);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -132,7 +140,7 @@
 
 .new-image__card-preview {
   width: 56px;
-  height: 46px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -375,11 +383,35 @@
   box-sizing: border-box;
 }
 
-.new-image__foot .btn {
+.new-image__foot .btn,
+:root[data-theme] .new-image__foot .btn {
   height: 32px;
   padding: 0 16px;
   border-radius: 6px;
   font-size: 13px;
+  /* The Image editor's windows are flat: no glass shine, no red glow under Create. */
+  box-shadow: none;
+}
+
+/* A small square X like the Image editor's other windows, not the app's round glass button. */
+.new-image__head .btn--icon,
+:root[data-theme] .new-image__head .btn--icon {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: none;
+}
+
+.new-image__head .btn--icon:hover:not(:disabled),
+:root[data-theme] .new-image__head .btn--icon:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 /* Templates (lib/templates.ts): a row of small pictures under the sizes; a click opens one as a new picture. */
