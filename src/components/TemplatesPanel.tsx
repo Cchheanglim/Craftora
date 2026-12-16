@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { loadFont } from "../lib/fonts";
+import { loadSamplePhotos } from "../lib/samples";
 import type { MyTemplate } from "../lib/storage";
 import { TEMPLATES, TEMPLATE_KINDS, templateCanvas, templateFonts, type Palette, type Template, type TemplateKind } from "../lib/templates";
 import { Icon } from "./Icon";
@@ -21,14 +22,14 @@ export function templateTile(t: Template, fonts: boolean) {
 }
 
 let fontsLoaded = false;
-/** Whether the templates' fonts are in (they're fetched the first time a template list shows). */
+/** Whether the templates' fonts and studio photos are in (fetched the first time a template list shows). */
 export function useTemplateFonts() {
   const [ready, setReady] = useState(fontsLoaded);
   useEffect(() => {
     if (ready) return;
     let stop = false;
     const fonts = [...new Set(TEMPLATES.flatMap(templateFonts))];
-    void Promise.all(fonts.map((f) => loadFont(f).catch(() => {}))).then(() => {
+    void Promise.all([...fonts.map((f) => loadFont(f).catch(() => {})), loadSamplePhotos()]).then(() => {
       fontsLoaded = true;
       if (!stop) setReady(true);
     });

@@ -180,7 +180,7 @@ import { CollagePanel } from "./components/CollagePanel";
 import { cellCrop, layCollage, layoutsFor } from "./lib/collage";
 import { TemplatesPanel } from "./components/TemplatesPanel";
 import { recolour, spotBox, spotMask, templateOf, templateProject, type Template } from "./lib/templates";
-import { sampleCanvas } from "./lib/samples";
+import { loadSamplePhotos, sampleCanvas } from "./lib/samples";
 import { PORTRAIT_LOOKS, PortraitPanel, portraitFx } from "./components/PortraitPanel";
 import { findFaces, findParts } from "./lib/face";
 import { keptFaces } from "./lib/portrait";
@@ -3186,6 +3186,7 @@ export default function App() {
     try {
       const photos: { item: MediaItem; aspect: number }[] = [];
       const masks: (string | undefined)[] = [];
+      await loadSamplePhotos();
       for (const item of t.items) {
         if (!("photo" in item)) continue;
         const box = spotBox(item.box, t.width, t.height);

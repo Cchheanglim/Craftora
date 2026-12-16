@@ -26,6 +26,12 @@ const P = {
   sky: { name: "Sky", bg: "#eaf2fb", ink: "#11294a", accent: "#2f6fe0", on: "#ffffff", soft: "#cddff5" },
   forest: { name: "Forest", bg: "#1e3a2f", ink: "#f4efe1", accent: "#e9b949", on: "#1e3a2f", soft: "#2d5244" },
   sun: { name: "Sun", bg: "#ffd23f", ink: "#1b1b1b", accent: "#e4572e", on: "#ffffff", soft: "#ffe47e" },
+  // Quiet magazine colours that sit with the studio photos (all light but Cocoa, whose text is light).
+  linen: { name: "Linen", bg: "#efe7dc", ink: "#2a231e", accent: "#9c5a2c", on: "#ffffff", soft: "#e4d8c8" },
+  stone: { name: "Stone", bg: "#e6e3dd", ink: "#22211e", accent: "#6d6658", on: "#ffffff", soft: "#d8d3ca" },
+  sage: { name: "Sage", bg: "#e5e7dd", ink: "#232a20", accent: "#5f6f4f", on: "#ffffff", soft: "#d3d8c6" },
+  rose: { name: "Rose", bg: "#f1e6e1", ink: "#2d2222", accent: "#a8584f", on: "#ffffff", soft: "#e6d4cd" },
+  cocoa: { name: "Cocoa", bg: "#2b231e", ink: "#f2ebe1", accent: "#d6a46a", on: "#2b231e", soft: "#3a2f28" },
 } satisfies Record<string, Palette>;
 
 /** Left, top, width, height: shares of the picture's width (left, width) and height (top, height). */
@@ -55,47 +61,50 @@ export interface Template {
 const T = (id: string, kind: TemplateKind, label: string, width: number, height: number, palettes: Palette[], items: TemplateItem[]): Template => ({ id, kind, label, width, height, palettes, items });
 
 export const TEMPLATES: readonly Template[] = [
-  // Social
-  T("big-sale", "Social", "Big sale", 1080, 1080, [P.cream, P.navy, P.mint, P.blush, P.black], [
-    { photo: "bottle", box: [0.5, 0, 0.5, 1] },
-    { text: "LIMITED TIME", at: [0.06, 0.12, 0.42], size: 0.03, font: "poppins-bold", colour: "accent", align: "left", spacing: 0.15 },
-    { text: "BIG\nSALE", at: [0.06, 0.17, 0.42], size: 0.17, font: "anton", colour: "ink", align: "left", leading: 1 },
-    { shape: "circle", box: [0.06, 0.58, 0.24, 0.24], fill: "accent" },
-    { text: "50%\nOFF", at: [0.06, 0.645, 0.24], size: 0.055, font: "anton", colour: "on", leading: 1 },
-    { text: "shop.example.com", at: [0.06, 0.89, 0.42], size: 0.026, font: "lato-bold", colour: "ink", align: "left" },
+  // Social: one made-up skin care brand, MAREN, photographed in our own 3D studio (rendered in Blender).
+  T("big-sale", "Social", "Big sale", 1080, 1080, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
+    { photo: "social-sale", box: [0.5, 0, 0.5, 1] },
+    { text: "MAREN  ·  WINTER EDIT", at: [0.07, 0.1, 0.4], size: 0.022, font: "inter", colour: "accent", align: "left", spacing: 0.22 },
+    { text: "30% off\nevery\nserum", at: [0.07, 0.17, 0.4], size: 0.1, font: "dm-serif-display", colour: "ink", align: "left", leading: 1.02 },
+    { shape: "line", box: [0.07, 0.535, 0.08, 0.005], fill: "accent" },
+    { text: "Glow serum, night cream\nand cleansing milk, until\n24 December.", at: [0.07, 0.57, 0.4], size: 0.027, font: "inter", colour: "ink", align: "left", leading: 1.5 },
+    { shape: "rect", box: [0.07, 0.79, 0.27, 0.075], fill: "accent" },
+    { text: "SHOP THE EDIT", at: [0.07, 0.8155, 0.27], size: 0.021, font: "inter", colour: "on", spacing: 0.18 },
   ]),
-  T("quote", "Social", "Quote", 1080, 1080, [P.cream, P.sky, P.blush, P.forest, P.black], [
-    { shape: "rect", box: [0.07, 0.07, 0.86, 0.86], fill: "soft" },
-    { text: "“", at: [0.1, 0.1, 0.8], size: 0.24, font: "abril-fatface", colour: "accent", leading: 1 },
-    { text: "Small steps\nevery day add up\nto big things.", at: [0.12, 0.35, 0.76], size: 0.065, font: "abril-fatface", colour: "ink", leading: 1.2 },
-    { shape: "line", box: [0.44, 0.65, 0.12, 0.008], fill: "accent" },
-    { text: "YOUR NAME", at: [0.2, 0.7, 0.6], size: 0.028, font: "poppins-bold", colour: "ink", spacing: 0.2 },
+  T("quote", "Social", "Quote", 1080, 1080, [P.linen, P.stone, P.sage, P.rose], [
+    { photo: "social-quote", box: [0, 0, 1, 1] },
+    { text: "“", at: [0.1, 0.14, 0.8], size: 0.16, font: "instrument-serif", colour: "accent", leading: 1 },
+    { text: "Skin care is ten quiet\nminutes that belong\nonly to you.", at: [0.08, 0.3, 0.84], size: 0.066, font: "instrument-serif", colour: "ink", leading: 1.18 },
+    { text: "ANA REYES, FOUNDER OF MAREN", at: [0.1, 0.6, 0.8], size: 0.02, font: "inter", colour: "ink", spacing: 0.22 },
   ]),
-  T("story-post", "Social", "New post story", 1080, 1920, [P.cream, P.navy, P.mint, P.blush], [
-    { photo: "mountains", box: [0, 0, 1, 0.58] },
-    { text: "NEW ON THE BLOG", at: [0.08, 0.62, 0.84], size: 0.018, font: "poppins-bold", colour: "accent", align: "left", spacing: 0.2 },
-    { text: "A weekend\nin the hills", at: [0.08, 0.65, 0.84], size: 0.05, font: "abril-fatface", colour: "ink", align: "left", leading: 1.1 },
-    { text: "Five places to see, where to stay\nand what to pack.", at: [0.08, 0.78, 0.84], size: 0.018, font: "lato-bold", colour: "ink", align: "left", leading: 1.4 },
-    { shape: "rect", box: [0.08, 0.86, 0.4, 0.05], fill: "accent" },
-    { text: "READ MORE", at: [0.08, 0.8735, 0.4], size: 0.02, font: "poppins-bold", colour: "on", spacing: 0.15 },
+  T("story-post", "Social", "New post story", 1080, 1920, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
+    { photo: "social-story", box: [0, 0, 1, 0.6] },
+    { text: "NEW IN", at: [0.08, 0.64, 0.84], size: 0.014, font: "inter", colour: "accent", align: "left", spacing: 0.25 },
+    { text: "Cleansing milk", at: [0.08, 0.665, 0.84], size: 0.052, font: "dm-serif-display", colour: "ink", align: "left" },
+    { text: "A soft wash for morning and night,\nwith oat and rice water. 200 ml.", at: [0.08, 0.735, 0.84], size: 0.018, font: "inter", colour: "ink", align: "left", leading: 1.55 },
+    { shape: "rect", box: [0.08, 0.83, 0.36, 0.042], fill: "accent" },
+    { text: "SHOP NOW", at: [0.08, 0.8455, 0.36], size: 0.0135, font: "inter", colour: "on", spacing: 0.22 },
+    { text: "maren.example", at: [0.08, 0.925, 0.84], size: 0.014, font: "inter", colour: "ink", align: "left" },
   ]),
-  T("thumbnail", "Social", "Video thumbnail", 1280, 720, [P.sun, P.black, P.navy, P.mint], [
-    { photo: "city", box: [0.42, 0, 0.58, 1] },
-    { shape: "right-triangle", box: [0.418, 0, 0.12, 1], fill: "bg" },
-    { text: "HOW I\nEDIT\nPHOTOS", at: [0.05, 0.1, 0.45], size: 0.2, font: "anton", colour: "ink", align: "left", leading: 0.95 },
-    { shape: "rect", box: [0.05, 0.75, 0.32, 0.13], fill: "accent" },
-    { text: "IN 10 MINUTES", at: [0.05, 0.783, 0.32], size: 0.055, font: "anton", colour: "on" },
+  T("thumbnail", "Social", "Video thumbnail", 1280, 720, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
+    { photo: "social-thumb", box: [0.42, 0, 0.58, 1] },
+    { text: "MORNING ROUTINE", at: [0.055, 0.16, 0.34], size: 0.03, font: "inter", colour: "accent", align: "left", spacing: 0.22 },
+    { text: "My five-\nminute skin\ncare routine", at: [0.055, 0.24, 0.36], size: 0.105, font: "dm-serif-display", colour: "ink", align: "left", leading: 1.02 },
+    { shape: "line", box: [0.055, 0.66, 0.05, 0.007], fill: "accent" },
+    { text: "Three steps, no fuss", at: [0.055, 0.71, 0.36], size: 0.06, font: "instrument-serif", colour: "ink", align: "left" },
   ]),
-  T("travel-post", "Social", "Travel post", 1080, 1350, [P.cream, P.sky, P.blush, P.mint], [
-    { photo: "beach", box: [0.06, 0.05, 0.88, 0.66], round: 0.04 },
-    { text: "Summer\nis calling", at: [0.06, 0.735, 0.88], size: 0.058, font: "pacifico", colour: "ink", leading: 1.25 },
-    { text: "SAVE THIS FOR YOUR NEXT TRIP", at: [0.06, 0.9, 0.88], size: 0.02, font: "poppins-bold", colour: "accent", spacing: 0.15 },
+  T("giveaway", "Social", "Giveaway", 1080, 1350, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
+    { photo: "social-giveaway", box: [0.06, 0.05, 0.88, 0.6], round: 0.02 },
+    { text: "GIVEAWAY", at: [0.06, 0.69, 0.88], size: 0.017, font: "inter", colour: "accent", align: "left", spacing: 0.25 },
+    { text: "Win the whole\nwinter set", at: [0.06, 0.718, 0.88], size: 0.056, font: "dm-serif-display", colour: "ink", align: "left", leading: 1.05 },
+    { text: "Follow us, like this post and tag a friend.\nWinner picked on 20 December.", at: [0.06, 0.86, 0.88], size: 0.019, font: "inter", colour: "ink", align: "left", leading: 1.55 },
   ]),
-  T("cover", "Social", "Page cover", 1640, 624, [P.cream, P.forest, P.mint, P.blush], [
-    { photo: "meadow", box: [0.5, 0, 0.5, 1] },
-    { text: "Fresh from\nthe garden", at: [0.085, 0.2, 0.38], size: 0.17, font: "abril-fatface", colour: "ink", align: "left", leading: 1.05 },
-    { shape: "line", box: [0.085, 0.6, 0.06, 0.016], fill: "accent" },
-    { text: "Open every weekend, 8 am to 2 pm", at: [0.085, 0.66, 0.4], size: 0.05, font: "lato-bold", colour: "ink", align: "left" },
+  T("cover", "Social", "Page cover", 1640, 624, [P.linen, P.stone, P.sage, P.rose, P.cocoa], [
+    { photo: "social-cover", box: [0.5, 0, 0.5, 1] },
+    { text: "MAREN", at: [0.07, 0.17, 0.38], size: 0.1, font: "dm-serif-display", colour: "ink", align: "left", spacing: 0.25 },
+    { shape: "line", box: [0.07, 0.36, 0.04, 0.009], fill: "accent" },
+    { text: "Small-batch skin care,\nmade slowly in Lisbon.", at: [0.07, 0.43, 0.4], size: 0.085, font: "instrument-serif", colour: "ink", align: "left", leading: 1.15 },
+    { text: "New every season  ·  maren.example", at: [0.07, 0.8, 0.4], size: 0.038, font: "inter", colour: "accent", align: "left" },
   ]),
   // Print
   T("poster", "Print", "Event poster", 1800, 2400, [P.black, P.navy, P.sun, P.blush], [
