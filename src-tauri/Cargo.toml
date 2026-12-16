@@ -37,7 +37,9 @@ tauri-plugin-clipboard-manager = "2"
 # (fetch-sidecars) and loaded at run time; `image` is already in the build through Tauri.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "directml", "api-24"] }
 ndarray = "0.17"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif", "color_quant"] }
+# The Image editor's GIF export picks its 256 colours itself to dither them (store.rs `dithered`); already in the build through `gif`.
+color_quant = "1.1"
 # The voice alone from a song (vocals.rs): its spectrogram needs a Fourier transform of 7680 samples.
 realfft = "3"
 # Opening Craftora again while it downloads from the tray brings back the one running, instead of a second copy

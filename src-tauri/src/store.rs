@@ -560,7 +560,9 @@ pub fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<()
     let ImageHead { id, name, ext } = head;
     let tmp = dir.join(format!(".craftora-image-{id}.{ext}"));
     crate::jobs::spawn_job(app, id, async move {
-        let file = converted(file, &ext)?;
+        // Seconds for a big GIF: off the shared async threads.
+        let kind = ext.clone();
+        let file = tauri::async_runtime::spawn_blocking(move || converted(file, &kind)).await.map_err(|e| e.to_string())??;
         std::fs::write(&tmp, &file).map_err(|e| format!("Couldn't save the picture: {e}"))?;
         crate::jobs::deliver(&tmp, &dir, &crate::jobs::safe_stem(&name), &ext).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
@@ -580,15 +582,42 @@ fn converted(png: Vec<u8>, ext: &str) -> Result<Vec<u8>, String> {
     };
     let failed = |e: image::ImageError| format!("Couldn't make the {} file: {e}", ext.to_uppercase());
     let picture = image::load_from_memory_with_format(&png, ImageFormat::Png).map_err(failed)?;
-    let clear = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
-    let picture = if clear && format != ImageFormat::Bmp {
-        image::DynamicImage::ImageRgba8(picture.to_rgba8())
-    } else {
-        image::DynamicImage::ImageRgb8(picture.to_rgb8())
+    let rgba = picture.to_rgba8();
+    let clear = rgba.pixels().any(|p| p.0[3] < 255);
+    let picture = match format {
+        ImageFormat::Gif => image::DynamicImage::ImageRgba8(dithered(rgba)),
+        _ if clear && format != ImageFormat::Bmp => image::DynamicImage::ImageRgba8(rgba),
+        _ => image::DynamicImage::ImageRgb8(picture.to_rgb8()),
     };
     let mut out = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut out, format).map_err(failed)?;
     Ok(out.into_inner())
+}
+
+/// GIF's 256 colours picked from the picture, the rounding error spread in fine dots (Floyd-Steinberg) so shading
+/// doesn't turn into patches. GIF has no half see-through: under half becomes clear, the rest solid. Never more than
+/// 256 colours in all, so the GIF writer keeps them as they are instead of picking its own.
+fn dithered(mut rgba: image::RgbaImage) -> image::RgbaImage {
+    let clear: Vec<bool> = rgba.pixels().map(|p| p.0[3] < 128).collect();
+    let solid: Vec<u8> = rgba.pixels().zip(&clear).filter(|(_, c)| !**c).flat_map(|(p, _)| [p.0[0], p.0[1], p.0[2], 255]).collect();
+    let all_clear = solid.is_empty();
+    // One place left for the clear colour when there is one.
+    let colours = color_quant::NeuQuant::new(10, if clear.contains(&true) { 255 } else { 256 }, if all_clear { &[0, 0, 0, 255] } else { &solid });
+    // Clear pixels take a colour of the set, so they pass on no error of their own.
+    let filler = colours.lookup(0).unwrap_or([0, 0, 0, 255]);
+    for (p, &c) in rgba.pixels_mut().zip(&clear) {
+        p.0 = if c { [filler[0], filler[1], filler[2], 255] } else { [p.0[0], p.0[1], p.0[2], 255] };
+    }
+    // Floyd-Steinberg reaches a pixel to the right and one below: a 1 px wide or tall picture just takes the nearest.
+    if rgba.width() > 1 && rgba.height() > 1 {
+        image::imageops::dither(&mut rgba, &colours);
+    } else {
+        rgba.pixels_mut().for_each(|p| colours.map_pixel(&mut p.0));
+    }
+    for (p, &c) in rgba.pixels_mut().zip(&clear) {
+        p.0[3] = if c { 0 } else { 255 };
+    }
+    rgba
 }
 
 /// The longest voice-over take accepted: about 5 hours at the recorder's 128 kbit/s.
@@ -664,6 +693,43 @@ mod tests {
             assert!(!solid.color().has_alpha() || solid.to_rgba8().pixels().all(|p| p.0[3] == 255), "{ext} solid");
         }
         assert!(!image_kind("gif", b"GIF89a not from the page"));
+    }
+
+    #[test]
+    fn zz_time_big_gif() {
+        let p = image::RgbaImage::from_fn(4000, 3000, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        p.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        let t = std::time::Instant::now();
+        let g = super::converted(out.into_inner(), "gif").unwrap();
+        eprintln!("BIGGIF {:?} {} bytes", t.elapsed(), g.len());
+    }
+
+    #[test]
+    fn a_gif_dithers_shading_into_its_256_colours() {
+        let png = |w: u32, h: u32| {
+            // Far more than 256 colours, a see-through strip on the left.
+            let picture = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 120, if x < 10 { 0 } else { 255 }]));
+            let mut out = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            (picture, out.into_inner())
+        };
+        let (before, made) = png(300, 200);
+        let gif = converted(made, "gif").unwrap();
+        let after = image::load_from_memory(&gif).unwrap().to_rgba8();
+        assert!((0..10).all(|x| after.get_pixel(x, 50).0[3] == 0), "the strip stays clear");
+        // Dots, not patches: each 10 x 10 block mixes several colours of the set and keeps its average colour.
+        let block = |x0: u32, y0: u32| (0..10).flat_map(move |y| (0..10).map(move |x| (x0 + x, y0 + y)));
+        let mean = |p: &image::RgbaImage, x0: u32, y0: u32, c: usize| block(x0, y0).map(|(x, y)| p.get_pixel(x, y).0[c] as f64).sum::<f64>() / 100.0;
+        for (x, y) in [(40, 20), (150, 100), (280, 180)] {
+            let mixed: std::collections::HashSet<[u8; 4]> = block(x, y).map(|(x, y)| after.get_pixel(x, y).0).collect();
+            assert!(mixed.len() > 1, "block {x},{y} is one flat patch");
+            for c in 0..3 {
+                assert!((mean(&before, x, y, c) - mean(&after, x, y, c)).abs() < 6.0, "block {x},{y} channel {c}");
+            }
+        }
+        // A 1 px wide picture has no neighbour to spread to.
+        assert!(converted(png(1, 400).1, "gif").is_ok());
     }
 
     #[test]
