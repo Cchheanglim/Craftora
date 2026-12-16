@@ -696,16 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn zz_time_big_gif() {
-        let p = image::RgbaImage::from_fn(4000, 3000, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255]));
-        let mut out = std::io::Cursor::new(Vec::new());
-        p.write_to(&mut out, image::ImageFormat::Png).unwrap();
-        let t = std::time::Instant::now();
-        let g = super::converted(out.into_inner(), "gif").unwrap();
-        eprintln!("BIGGIF {:?} {} bytes", t.elapsed(), g.len());
-    }
-
-    #[test]
     fn a_gif_dithers_shading_into_its_256_colours() {
         let png = |w: u32, h: u32| {
             // Far more than 256 colours, a see-through strip on the left.

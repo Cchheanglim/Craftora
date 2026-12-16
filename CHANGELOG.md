@@ -199,6 +199,9 @@
 - **No line under the play buttons**: the grip line for making the timeline taller is gone, even under the pointer. The
   edge still drags: the pointer turns into up-and-down arrows there.
 - **Roomier play buttons**: the previous-frame and next-frame buttons sit a little further from Play.
+- **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
+  TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
+  blends them in fine dots, so shading stays smooth instead of breaking into patches.
 - **Symmetry painting in the Image editor**: Symmetry in the Brush and Eraser bar mirrors every stroke left-right,
   top-bottom, four ways, or round the middle 2 to 16 times like a mandala. The mirror lines show on the picture; drag
   the small circle to move the middle, double-click it to centre it again. Flat brushes mirror their slant too.
