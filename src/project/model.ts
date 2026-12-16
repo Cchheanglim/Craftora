@@ -401,7 +401,8 @@ export const TEXT_FONTS = [
   { id: "georgia", label: "Georgia", css: "Georgia", group: "On this PC" },
   { id: "comic", label: "Comic Sans", css: '"Comic Sans MS"', group: "On this PC" },
   // The font library: free fonts (OFL / Apache) from Google's collection, downloaded the first time one is picked
-  // (fonts.rs). `file` is its path there. One weight each, so the preview and the export draw the same letters. `width`:
+  // (fonts.rs). `file` is its path there. One weight each (a variable font stays at its own default: fonts.ts
+  // `defaultAxes`), so the preview and the export draw the same letters. `width`:
   // its average letter width over its size, measured (Segoe UI bold, the default, is 0.473), for `textLines`.
   ...([
     ["bebas-neue", "Bebas Neue", "Bold titles", "ofl/bebasneue/BebasNeue-Regular.ttf", 0.339],
@@ -411,17 +412,29 @@ export const TEXT_FONTS = [
     ["bowlby-one", "Bowlby One", "Bold titles", "ofl/bowlbyone/BowlbyOne-Regular.ttf", 0.614],
     ["alfa-slab-one", "Alfa Slab One", "Bold titles", "ofl/alfaslabone/AlfaSlabOne-Regular.ttf", 0.538],
     ["black-ops-one", "Black Ops One", "Bold titles", "ofl/blackopsone/BlackOpsOne-Regular.ttf", 0.536],
+    ["bricolage-grotesque", "Bricolage Grotesque", "Bold titles", "ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf", 0.439],
+    ["barlow-condensed", "Barlow Condensed", "Bold titles", "ofl/barlowcondensed/BarlowCondensed-Bold.ttf", 0.36],
+    ["fraunces", "Fraunces", "Bold titles", "ofl/fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf", 0.503],
     ["poppins-bold", "Poppins Bold", "Clean", "ofl/poppins/Poppins-Bold.ttf", 0.503],
     ["lato-bold", "Lato Bold", "Clean", "ofl/lato/Lato-Bold.ttf", 0.446],
     ["kanit-bold", "Kanit Bold", "Clean", "ofl/kanit/Kanit-Bold.ttf", 0.462],
     ["righteous", "Righteous", "Clean", "ofl/righteous/Righteous-Regular.ttf", 0.468],
+    ["inter", "Inter", "Clean", "ofl/inter/Inter[opsz,wght].ttf", 0.472],
+    ["dm-sans", "DM Sans", "Clean", "ofl/dmsans/DMSans[opsz,wght].ttf", 0.465],
     ["bangers", "Bangers", "Fun", "ofl/bangers/Bangers-Regular.ttf", 0.368],
     ["lobster", "Lobster", "Fun", "ofl/lobster/Lobster-Regular.ttf", 0.379],
     ["permanent-marker", "Permanent Marker", "Fun", "apache/permanentmarker/PermanentMarker-Regular.ttf", 0.512],
+    ["shrikhand", "Shrikhand", "Fun", "ofl/shrikhand/Shrikhand-Regular.ttf", 0.514],
     ["pacifico", "Pacifico", "Hand-written", "ofl/pacifico/Pacifico-Regular.ttf", 0.424],
     ["shadows-into-light", "Shadows Into Light", "Hand-written", "ofl/shadowsintolight/ShadowsIntoLight.ttf", 0.386],
     ["great-vibes", "Great Vibes", "Hand-written", "ofl/greatvibes/GreatVibes-Regular.ttf", 0.302],
+    ["caveat", "Caveat", "Hand-written", "ofl/caveat/Caveat[wght].ttf", 0.332],
     ["abril-fatface", "Abril Fatface", "Elegant", "ofl/abrilfatface/AbrilFatface-Regular.ttf", 0.456],
+    ["dm-serif-display", "DM Serif Display", "Elegant", "ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf", 0.437],
+    ["instrument-serif", "Instrument Serif", "Elegant", "ofl/instrumentserif/InstrumentSerif-Regular.ttf", 0.333],
+    ["playfair-display", "Playfair Display", "Elegant", "ofl/playfairdisplay/PlayfairDisplay[wght].ttf", 0.442],
+    ["gloock", "Gloock", "Elegant", "ofl/gloock/Gloock-Regular.ttf", 0.439],
+    ["young-serif", "Young Serif", "Elegant", "ofl/youngserif/YoungSerif-Regular.ttf", 0.493],
   ] as const).map(([id, label, group, file, width]) => ({ id, label, css: `"Craftora ${label}"`, group, file, width })),
 ] as const;
 /** A font from the library (downloaded when picked), not one Windows has. */
