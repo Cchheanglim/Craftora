@@ -518,7 +518,13 @@ export async function saveImage(id: string, fileName: string, picture: Blob, dir
 
 export const cancelJob = (id: string) => invoke<boolean>("cancel_job", { id });
 
-/** Bytes a second the export's encoder makes for each sample (project.rs `measure_video`); null: unreadable. */
+/** What the export's encoder makes of each sample (project.rs `measure_video`): bytes a second once settled, and the
+ *  extra bytes a file's first frames cost; null: unreadable. */
+export interface Measured {
+  rate: number;
+  start: number;
+}
+/** Measures `samples` as the export would encode them. */
 export async function measureVideo(args: {
   samples: { src: string; at: number; image: boolean; fill: boolean }[];
   width: number;
@@ -526,9 +532,9 @@ export async function measureVideo(args: {
   fps: number;
   quality: "fast" | "best";
   hdr: boolean;
-}): Promise<(number | null)[]> {
+}): Promise<(Measured | null)[]> {
   try {
-    return await invoke<(number | null)[]>("measure_video", args);
+    return await invoke<(Measured | null)[]>("measure_video", args);
   } catch (err) {
     throw new Error(message(err));
   }

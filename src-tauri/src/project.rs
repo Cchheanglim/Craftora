@@ -893,11 +893,11 @@ const SAMPLE_SECS: f64 = 1.0;
 /// which a real export only makes this often.
 const KEYFRAME_EVERY: f64 = 250.0;
 
-/// Bytes a second of picture the export would make for each sample, encoded exactly as the export encodes (this PC's
+/// What the export would make for each sample (`Measured`), encoded exactly as the export encodes (this PC's
 /// encoder for `quality`, HDR or not) at its size and frame rate. The Export panel weights them by how long each clip
 /// lasts, so the size it shows follows Fast and Best and what's in the video. `None` for a sample that couldn't be read.
 #[tauri::command]
-pub async fn measure_video(app: AppHandle, samples: Vec<Sample>, width: u32, height: u32, fps: u32, quality: Quality, hdr: bool) -> Result<Vec<Option<f64>>, String> {
+pub async fn measure_video(app: AppHandle, samples: Vec<Sample>, width: u32, height: u32, fps: u32, quality: Quality, hdr: bool) -> Result<Vec<Option<Measured>>, String> {
     if samples.len() > 8 || !(16..=4096).contains(&width) || !(16..=4096).contains(&height) || !(1..=120).contains(&fps) {
         return Err("Couldn't measure the export's size.".into());
     }
@@ -917,7 +917,7 @@ pub async fn measure_video(app: AppHandle, samples: Vec<Sample>, width: u32, hei
     Ok(rates)
 }
 
-async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u32, fps: u32, codec: &[String]) -> Result<f64, String> {
+async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u32, fps: u32, codec: &[String]) -> Result<Measured, String> {
     let out = std::env::temp_dir().join(format!("craftora-measure-{}.mkv", uuid_like()));
     let place = if sample.fill {
         format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
@@ -947,7 +947,7 @@ async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u3
     };
     let _ = std::fs::remove_file(&out);
     let packets = packets?;
-    steady_rate(&String::from_utf8_lossy(&packets.stdout), fps).ok_or_else(|| "The sample made no picture.".into())
+    sample_bytes(&String::from_utf8_lossy(&packets.stdout), fps).ok_or_else(|| "The sample made no picture.".into())
 }
 
 /// A name no other measuring run is using at the same moment.
@@ -957,25 +957,45 @@ fn uuid_like() -> String {
     format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Bytes a second from FFprobe's `size,flags` packet lines: the in-between frames at the frame rate, plus keyframes
-/// as often as a real export makes them (not one a second, as in a one-second sample).
-fn steady_rate(csv: &str, fps: u32) -> Option<f64> {
-    let (mut key, mut keys, mut rest, mut others) = (0.0, 0, 0.0, 0);
-    for line in csv.lines() {
-        let mut cells = line.split(',');
-        let Some(Ok(size)) = cells.next().map(|s| s.trim().parse::<f64>()) else { continue };
-        if cells.next().is_some_and(|f| f.contains('K')) {
-            key += size;
-            keys += 1;
-        } else {
-            rest += size;
-            others += 1;
-        }
+/// Frames at the start of a run that the encoder spends more on while it settles (NVENC: about 10 at 30 fps, measured
+/// on a busy video: ~94 KB each against 48 KB after).
+const SETTLING_FRAMES: usize = 10;
+
+/// From FFprobe's `size,flags` packet lines of a sample: the bytes a second once the encoder has settled (frames after
+/// `SETTLING_FRAMES`, plus a keyframe as often as an export makes one) and the extra bytes its first frames cost, which
+/// an export pays once at its start.
+fn sample_bytes(csv: &str, fps: u32) -> Option<Measured> {
+    let packets: Vec<(f64, bool)> = csv
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line.split(',');
+            let size = cells.next()?.trim().parse::<f64>().ok()?;
+            Some((size, cells.next().is_some_and(|f| f.contains('K'))))
+        })
+        .collect();
+    if packets.is_empty() {
+        return None;
     }
+    let settling = SETTLING_FRAMES.min(packets.len() / 3);
+    let mean = |list: Vec<f64>| (!list.is_empty()).then(|| list.iter().sum::<f64>() / list.len() as f64);
+    let key = mean(packets.iter().filter(|p| p.1).map(|p| p.0).collect());
+    let frame = mean(packets[settling..].iter().filter(|p| !p.1).map(|p| p.0).collect())
+        .or_else(|| mean(packets.iter().filter(|p| !p.1).map(|p| p.0).collect()))
+        .or(key)?;
+    let key_extra = (key.unwrap_or(frame) - frame).max(0.0);
     let fps = f64::from(fps);
-    let keyframe = if keys > 0 { key / f64::from(keys) } else { 0.0 };
-    let frame = if others > 0 { rest / f64::from(others) } else { keyframe };
-    (keys + others > 0).then(|| frame * fps + (keyframe - frame).max(0.0) * fps / KEYFRAME_EVERY)
+    let first: f64 = packets[..settling].iter().map(|p| p.0).sum();
+    Some(Measured {
+        rate: frame * fps + key_extra * fps / KEYFRAME_EVERY,
+        start: (first - settling as f64 * frame - key_extra).max(0.0),
+    })
+}
+
+/// What `measure_video` finds for a sample: bytes a second, and the extra bytes an export's first frames cost.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Measured {
+    rate: f64,
+    start: f64,
 }
 
 /// Starts rendering a timeline; progress arrives as `job-event` events.
@@ -2518,7 +2538,7 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, part_args, parts, piece_frames, pieces, pq_colour, secs, steady_rate, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
+        look_filter, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
         PART_INPUTS,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
@@ -2539,12 +2559,14 @@ mod tests {
     }
 
     #[test]
-    fn a_samples_keyframe_counts_as_often_as_an_export_makes_one() {
-        // 30 fps: one 9000-byte keyframe, 29 frames of 1000 bytes.
-        let csv = format!("9000,K__\n{}", "1000,___\n".repeat(29));
-        let rate = steady_rate(&csv, 30).unwrap();
-        assert!((rate - (30_000.0 + 8000.0 * 30.0 / 250.0)).abs() < 1e-6, "{rate}");
-        assert_eq!(steady_rate("", 30), None);
+    fn a_samples_settling_frames_count_once_and_its_keyframe_as_often_as_an_export_makes_one() {
+        // 30 fps: a 9000-byte keyframe, 9 settling frames of 3000, then 20 of 1000.
+        let csv = format!("9000,K__\n{}{}", "3000,___\n".repeat(9), "1000,___\n".repeat(20));
+        let m = sample_bytes(&csv, 30).unwrap();
+        assert!((m.rate - (30_000.0 + 8000.0 * 30.0 / 250.0)).abs() < 1e-6, "{m:?}");
+        // 36000 bytes in the first 10 frames: 10 steady frames (10000) and the keyframe's extra (8000) are counted already.
+        assert!((m.start - 18_000.0).abs() < 1e-6, "{m:?}");
+        assert_eq!(sample_bytes("", 30), None);
     }
 
     #[test]

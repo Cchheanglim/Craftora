@@ -62,6 +62,7 @@ import {
   type HandedDownload,
   setWindowFullscreen,
   measureVideo as measureVideoSamples,
+  type Measured,
 } from "./lib/engine";
 import {
   DEFAULT_OUTPUT_DIR,
@@ -666,7 +667,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   // The Export window's video size: one measuring after another, and each sample's bytes a second kept.
   const sizeRuns = useRef(Promise.resolve());
-  const sizeCache = useRef(new Map<string, number | null>());
+  const sizeCache = useRef(new Map<string, Measured | null>());
   // Export window > Save to: this export's own folder (null: the usual one) and the folders picked before.
   const [exportFolder, setExportFolder] = useState<string | null>(null);
   const [recentExportFolders, setRecentExportFolders] = useState(recentFolders);
@@ -2867,7 +2868,7 @@ export default function App() {
     const plan = planExport(toExport, effective);
     if (plan.kind !== "render" || plan.spec.output !== "video" || plan.spec.container === "gif") return Promise.resolve(null);
     const { spec } = plan;
-    const { samples, other, covered } = sizeSamples(spec);
+    const { samples, other } = sizeSamples(spec);
     if (!samples.length) return Promise.resolve(null);
     const hdr = Boolean(spec.hdr);
     const keyOf = (s: SizeSample) => JSON.stringify([s.src, s.at, s.image, s.fill, spec.width, spec.height, spec.fps, spec.quality, hdr]);
@@ -2878,7 +2879,7 @@ export default function App() {
         const rates = await measureVideoSamples({ samples: missing.map(({ src, at, image, fill }) => ({ src, at, image, fill })), width: spec.width, height: spec.height, fps: spec.fps, quality: spec.quality, hdr });
         missing.forEach((s, i) => sizeCache.current.set(keyOf(s), rates[i] ?? null));
       }
-      const mb = videoSizeMb(samples, samples.map((s) => sizeCache.current.get(keyOf(s)) ?? null), other, covered, sound ? projectDuration(toExport) : 0);
+      const mb = videoSizeMb(samples, samples.map((s) => sizeCache.current.get(keyOf(s)) ?? null), other, sound ? projectDuration(toExport) : 0, projectDuration(toExport), spec.fps);
       return mb === null ? null : { mb, exact: false };
     });
     sizeRuns.current = run.then(

@@ -1,0 +1,208 @@
+import type { Clip } from "./model";
+
+/**
+ * Keyframes (video editor, owner 2026-12-17): a clip's place, size, angle, opacity and volume set at moments of it and
+ * moving between them. Each property has its own keys; a key's `ease` shapes the way to the next one. Times are
+ * seconds from the clip's start on the timeline, so keys stay put when the clip moves.
+ */
+export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume";
+export type Ease = "smooth" | "linear" | "in" | "out" | "hold";
+export interface Key {
+  t: number;
+  v: number;
+  /** The way to the next key; smooth (ease in and out) when absent. */
+  ease?: Ease;
+}
+export type Keys = Partial<Record<KeyProp, Key[]>>;
+
+/** The groups the right panel and the toolbar set together: Position is x and y. */
+export const KEY_GROUPS = {
+  position: ["x", "y"],
+  size: ["size"],
+  angle: ["angle"],
+  opacity: ["opacity"],
+  volume: ["volume"],
+} as const satisfies Record<string, readonly KeyProp[]>;
+export type KeyGroup = keyof typeof KEY_GROUPS;
+
+export const EASES: { ease: Ease; label: string }[] = [
+  { ease: "smooth", label: "Smooth" },
+  { ease: "linear", label: "Linear" },
+  { ease: "in", label: "Ease in" },
+  { ease: "out", label: "Ease out" },
+  { ease: "hold", label: "Hold" },
+];
+
+/** Two keys this close (half a frame at 30 fps) are the same moment. */
+export const SAME_MOMENT = 1 / 60;
+
+/** 0–1 of the way from one key to the next, as `ease` shapes it. */
+export function eased(ease: Ease | undefined, p: number): number {
+  switch (ease) {
+    case "linear":
+      return p;
+    case "in":
+      return p * p * p;
+    case "out":
+      return 1 - (1 - p) ** 3;
+    case "hold":
+      return p < 1 ? 0 : 1;
+    default:
+      return p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2;
+  }
+}
+
+/** The value `u` seconds into the clip: before the first key its value, after the last its value; `base` without keys. */
+export function keyValue(keys: Key[] | undefined, u: number, base: number): number {
+  if (!keys?.length) return base;
+  const next = keys.findIndex((k) => u < k.t);
+  if (next === 0) return keys[0].v;
+  if (next < 0) return keys[keys.length - 1].v;
+  const [a, b] = [keys[next - 1], keys[next]];
+  return a.v + (b.v - a.v) * eased(a.ease, (u - a.t) / (b.t - a.t));
+}
+
+/** Each property's value with no keys: the clip's own. */
+export function baseValue(clip: Clip, prop: KeyProp): number {
+  switch (prop) {
+    case "x":
+      return clip.x;
+    case "y":
+      return clip.y;
+    case "size":
+      return clip.size;
+    case "angle":
+      return clip.angle ?? 0;
+    case "opacity":
+      return clip.opacity ?? 1;
+    case "volume":
+      return clip.volume;
+  }
+}
+
+/** The clip as it is `u` seconds into it: every property with keys at its value then (the clip itself without keys). */
+export function keyedClip(clip: Clip, u: number): Clip {
+  if (!clip.keys) return clip;
+  const out: Clip = { ...clip };
+  for (const prop of Object.keys(clip.keys) as KeyProp[]) {
+    const keys = clip.keys[prop];
+    if (keys?.length) out[prop] = keyValue(keys, u, baseValue(clip, prop));
+  }
+  return out;
+}
+
+/** Whether the clip has keys for any of `props`. */
+export const isKeyed = (clip: Clip, props: readonly KeyProp[]) => props.some((p) => Boolean(clip.keys?.[p]?.length));
+
+/** The key of `prop` at `u` (within `SAME_MOMENT`), if there is one. */
+export const keyAt = (clip: Clip, prop: KeyProp, u: number) => clip.keys?.[prop]?.find((k) => Math.abs(k.t - u) < SAME_MOMENT);
+
+/** Every moment with a key, in order (the diamonds on the timeline). */
+export function keyMoments(clip: Clip): number[] {
+  const times = Object.values(clip.keys ?? {}).flatMap((keys) => keys?.map((k) => k.t) ?? []).sort((a, b) => a - b);
+  return times.filter((t, i) => i === 0 || t - times[i - 1] >= SAME_MOMENT);
+}
+
+/** `keys` with a key at `u` set to `v` (the one there replaced, keeping its ease), in time order. */
+function withKey(keys: Key[] | undefined, u: number, v: number): Key[] {
+  const t = Math.round(u * 1000) / 1000;
+  const old = keys?.find((k) => Math.abs(k.t - t) < SAME_MOMENT);
+  return [...(keys ?? []).filter((k) => k !== old), { ...old, t, v }].sort((a, b) => a.t - b.t);
+}
+
+/** Keys for `props` at `u` holding their values then (as the clip shows them, or `values`): a keyframe added. */
+export function addKeys(clip: Clip, props: readonly KeyProp[], u: number, values: Partial<Record<KeyProp, number>> = {}): Keys {
+  const shown = keyedClip(clip, u);
+  const keys: Keys = { ...clip.keys };
+  for (const prop of props) keys[prop] = withKey(keys[prop], u, values[prop] ?? baseValue(shown, prop));
+  return keys;
+}
+
+/** The keys for `props` at `u` taken off (a property left with none goes back to its own value). */
+export function removeKeys(clip: Clip, props: readonly KeyProp[], u: number): Keys | undefined {
+  const keys: Keys = { ...clip.keys };
+  for (const prop of props) {
+    const left = keys[prop]?.filter((k) => Math.abs(k.t - u) >= SAME_MOMENT);
+    if (left?.length) keys[prop] = left;
+    else delete keys[prop];
+  }
+  return Object.keys(keys).length ? keys : undefined;
+}
+
+/** Every key at `u` given `ease` (the way to the next one). */
+export function easeKeys(clip: Clip, u: number, ease: Ease): Keys | undefined {
+  if (!clip.keys) return undefined;
+  const keys: Keys = {};
+  for (const [prop, list] of Object.entries(clip.keys) as [KeyProp, Key[]][]) {
+    keys[prop] = list.map((k) => (Math.abs(k.t - u) < SAME_MOMENT ? { ...k, ease: ease === "smooth" ? undefined : ease } : k));
+  }
+  return keys;
+}
+
+/**
+ * A change to a clip (`patch`) made at `u` seconds into it: a property that has keys gets a key at `u` with the new
+ * value instead of changing for the whole clip (like the popular editor); the rest change as usual.
+ */
+export function keyedPatch<P extends Partial<Clip>>(clip: Clip, patch: P, u: number): P {
+  if (!clip.keys || u < -SAME_MOMENT) return patch;
+  const next: Partial<Clip> = { ...patch };
+  let keys: Keys | undefined;
+  for (const prop of Object.keys(clip.keys) as KeyProp[]) {
+    const v = patch[prop];
+    if (typeof v !== "number" || !clip.keys[prop]?.length) continue;
+    keys = { ...(keys ?? clip.keys), [prop]: withKey((keys ?? clip.keys)[prop], u, v) };
+    delete next[prop];
+  }
+  return (keys ? { ...next, keys } : next) as P;
+}
+
+/** Keys moved `by` seconds later (a clip's start trimmed by -`by`). */
+export function shiftKeys(keys: Keys | undefined, by: number): Keys | undefined {
+  if (!keys || !by) return keys;
+  const out: Keys = {};
+  for (const [prop, list] of Object.entries(keys) as [KeyProp, Key[]][]) out[prop] = list.map((k) => ({ ...k, t: Math.round((k.t + by) * 1000) / 1000 }));
+  return out;
+}
+
+/**
+ * A clip's keys split at `at` seconds into it: the first part keeps those before, the second those after (moved to its
+ * own start), each with a key at the cut holding the value there, so neither part jumps.
+ */
+export function splitKeys(clip: Clip, at: number): [Keys | undefined, Keys | undefined] {
+  if (!clip.keys) return [undefined, undefined];
+  const first: Keys = {};
+  const second: Keys = {};
+  for (const [prop, list] of Object.entries(clip.keys) as [KeyProp, Key[]][]) {
+    if (!list.length) continue;
+    const there = keyValue(list, at, 0);
+    const before = list.filter((k) => k.t < at - SAME_MOMENT);
+    const after = list.filter((k) => k.t > at + SAME_MOMENT).map((k) => ({ ...k, t: Math.round((k.t - at) * 1000) / 1000 }));
+    const ease = [...before].reverse()[0]?.ease;
+    first[prop] = [...before, { t: Math.round(at * 1000) / 1000, v: there }];
+    second[prop] = [{ t: 0, v: there, ...(ease && { ease }) }, ...after];
+  }
+  return [first, second];
+}
+
+/**
+ * Keys as points for the export: [seconds from the clip's start, value], straight lines between them (project.rs
+ * `lerp`); each eased stretch sampled `steps` times so it moves as the preview moves; a hold steps at the next key.
+ */
+export function keyPoints(keys: Key[] | undefined, steps = 12): [number, number][] | undefined {
+  if (!keys?.length) return undefined;
+  const r = (n: number) => Math.round(n * 10_000) / 10_000;
+  const points: [number, number][] = [[r(keys[0].t), r(keys[0].v)]];
+  for (let i = 0; i + 1 < keys.length; i++) {
+    const [a, b] = [keys[i], keys[i + 1]];
+    const length = b.t - a.t;
+    if (length <= 0) continue;
+    if (a.ease === "hold") {
+      points.push([r(b.t - 0.0001), r(a.v)], [r(b.t), r(b.v)]);
+    } else if (a.ease === "linear") {
+      points.push([r(b.t), r(b.v)]);
+    } else {
+      for (let s = 1; s <= steps; s++) points.push([r(a.t + (length * s) / steps), r(a.v + (b.v - a.v) * eased(a.ease, s / steps))]);
+    }
+  }
+  return points.filter((p, i) => i === 0 || p[0] > points[i - 1][0]);
+}

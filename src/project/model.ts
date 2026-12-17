@@ -3,6 +3,7 @@
  * Plain data, so it can be undone, saved, and edited by an AI agent through the
  * same actions the UI uses (see `actions.ts`).
  */
+import type { Keys } from "./keyframes";
 import type { VoiceId } from "../lib/voiceFx";
 import type { Caption, MediaSource } from "../types";
 import type { LibraryEntry } from "../lib/storage";
@@ -239,7 +240,8 @@ export interface Clip {
   reverse: boolean;
   /** Pictures: turned clockwise by this many degrees (90, 180 or 270); shapes and Image editor text: any angle about the box centre; upright when absent. */
   rotate?: number;
-  /** Image editor photos: turned this many degrees clockwise about the box centre, on top of `rotate`'s quarter turns. */
+  /** Turned this many degrees clockwise about the box centre, on top of `rotate`'s quarter turns (Image editor photos; video
+   *  editor clips: Rotation, which keyframes can move). */
   angle?: number;
   /** Slowed down with in-between frames made in the export (Smooth slow-mo), not each frame shown longer. */
   smooth?: boolean;
@@ -370,6 +372,8 @@ export interface Clip {
   name?: string;
   /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */
   anim?: TextAnim;
+  /** Keyframes (video editor): place, size, angle, opacity and volume moving between set moments (keyframes.ts). */
+  keys?: Keys;
   /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
    * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
   wordTimes?: number[];

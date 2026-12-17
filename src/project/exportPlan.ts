@@ -380,27 +380,36 @@ export interface SizeSample {
 const SIZE_SAMPLES = 6;
 
 /**
- * The Export window's samples for a video's size: one-second stretches of the clips' files, longest clips first and
- * spread along them, each standing for its share of its clip. `other`: seconds of clips not sampled (links, past the
- * limit), which take the samples' average. `covered`: seconds with any picture (gaps are black, next to nothing).
+ * The Export window's samples for a video's size. Only what shows counts: from the top layer down, a clip at full size
+ * (not see-through or cropped) hides everything under it; a smaller one (picture in picture) counts for its share of
+ * the frame. Each sample is a second of a file on this PC from a part of its clip that shows, standing for its share of
+ * that clip's showing seconds; clips that show most get samples first (up to 3 each). `other`: showing seconds of clips
+ * not sampled (links, past the limit), which take the samples' average. Gaps are black: next to nothing.
  */
-export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample[]; other: number; covered: number } {
+export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample[]; other: number } {
   const len = (c: RenderClip) => Math.max(0, (c.out - c.in) / (c.speed || 1));
   const pictures = spec.clips.filter((c) => c.role === "video" && c.mediaId && len(c) > 0);
-  const spans = pictures.map((c) => [c.start, c.start + len(c)] as const).sort((a, b) => a[0] - b[0]);
-  let covered = 0;
-  let end = -Infinity;
-  for (const [a, b] of spans) {
-    covered += Math.max(0, b - Math.max(a, end));
-    end = Math.max(end, b);
+  const covers = (c: RenderClip) => c.size >= 0.999 && (c.opacity ?? 1) >= 0.999 && c.crop.every((v) => v < 0.001);
+  const times = [...new Set(pictures.flatMap((c) => [c.start, c.start + len(c)]))].sort((a, b) => a - b);
+  // Each clip's showing stretches: [timeline start, seconds, share of the frame].
+  const shown = new Map<RenderClip, [number, number, number][]>();
+  for (let i = 0; i + 1 < times.length; i++) {
+    const [a, b] = [times[i], times[i + 1]];
+    const mid = (a + b) / 2;
+    const on = pictures.filter((c) => c.start <= mid && mid < c.start + len(c)).sort((x, y) => y.layer - x.layer);
+    for (const c of on) {
+      shown.set(c, [...(shown.get(c) ?? []), [a, b - a, covers(c) ? 1 : Math.min(1, c.size * c.size)]]);
+      if (covers(c)) break;
+    }
   }
+  const seconds = (c: RenderClip) => (shown.get(c) ?? []).reduce((sum, [, d, share]) => sum + d * share, 0);
   const fileOf = (c: RenderClip) => spec.media.find((m) => m.id === c.mediaId && m.local);
-  const local = pictures.filter((c) => fileOf(c)).sort((a, b) => len(b) - len(a));
-  // One each for the longest clips, then more along the longest (up to 3 a clip; a still picture needs one).
+  const showing = (c: RenderClip) => (shown.get(c) ?? []).reduce((sum, [, d]) => sum + d, 0);
+  const local = [...shown.keys()].filter((c) => fileOf(c) && seconds(c) > 0).sort((a, b) => seconds(b) - seconds(a));
   const count = new Map(local.slice(0, SIZE_SAMPLES).map((c) => [c, 1]));
   for (let left = SIZE_SAMPLES - count.size, round = 1; left > 0 && round < 3; round++) {
     for (const c of local.slice(0, count.size)) {
-      if (left > 0 && !fileOf(c)!.image && len(c) > 2 * (round + 1)) {
+      if (left > 0 && !fileOf(c)!.image && showing(c) > 2 * (round + 1)) {
         count.set(c, round + 1);
         left--;
       }
@@ -408,37 +417,47 @@ export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample
   }
   const samples = [...count].flatMap(([c, n]) => {
     const file = fileOf(c)!;
-    return Array.from({ length: n }, (_, k): SizeSample => ({
-      src: file.src,
-      at: Math.max(c.in, Math.min(c.in + ((c.out - c.in) * (k + 0.5)) / n - 0.5, c.out - 1)),
-      image: file.image,
-      fill: c.fill,
-      seconds: len(c) / n,
-    }));
+    const parts = shown.get(c)!;
+    return Array.from({ length: n }, (_, k): SizeSample => {
+      // The timeline moment (k + ½) / n of the way through the clip's showing time, then the file's time there.
+      let left = (showing(c) * (k + 0.5)) / n;
+      const [start, d] = parts.find(([, d]) => (left -= d) < 0) ?? parts[parts.length - 1];
+      const at = c.in + (start + d + Math.min(0, left) - c.start) * (c.speed || 1);
+      return { src: file.src, at: Math.max(c.in, Math.min(at - 0.5, c.out - 1)), image: file.image, fill: c.fill, seconds: seconds(c) / n };
+    });
   });
-  const other = pictures.filter((c) => !count.has(c)).reduce((sum, c) => sum + len(c), 0);
-  return { samples, other, covered };
+  const other = [...shown.keys()].filter((c) => !count.has(c)).reduce((sum, c) => sum + seconds(c), 0);
+  return { samples, other };
 }
 
 /**
- * A video's size in MB from its samples' bytes a second (null: that sample couldn't be read), weighted by the seconds
- * each stands for, over the seconds with pictures, plus the sound (AAC at 192 kb/s). Null when nothing was measured.
+ * A video's size in MB: each sample's bytes a second (null: it couldn't be read) times the seconds it stands for, the
+ * rest at their average, once the extra the encoder spends on the file's first frames (the samples' average), plus the sound (AAC at 192 kb/s: 24,000 bytes a second, measured 24,026) and the file's index
+ * (about 16 bytes for each picture frame and each of the sound's ~47 frames a second; measured 18 KB for 15 s at 30
+ * fps). Null when nothing was measured.
  */
-export function videoSizeMb(samples: SizeSample[], rates: (number | null)[], other: number, covered: number, soundSeconds: number): number | null {
+export function videoSizeMb(
+  samples: SizeSample[],
+  found: ({ rate: number; start: number } | null)[],
+  other: number,
+  soundSeconds: number,
+  seconds: number,
+  fps: number,
+): number | null {
   let bytes = 0;
-  let seconds = 0;
+  let measured = 0;
+  let start = 0;
   samples.forEach((s, i) => {
-    const rate = rates[i];
-    if (rate == null) return;
-    bytes += rate * s.seconds;
-    seconds += s.seconds;
+    const m = found[i];
+    if (!m) return;
+    bytes += m.rate * s.seconds;
+    measured += s.seconds;
+    start += m.start;
   });
-  if (!seconds) return null;
-  const missed = samples.reduce((sum, s, i) => sum + (rates[i] == null ? s.seconds : 0), other);
-  const perSecond = bytes / seconds;
-  // Clips that overlap (picture in picture) are one picture: the sampled mix over the seconds that show something.
-  const picture = perSecond * Math.min(covered, seconds + missed);
-  return (picture + soundSeconds * 24_000) / 1e6;
+  if (!measured) return null;
+  const missed = samples.reduce((sum, s, i) => sum + (found[i] ? 0 : s.seconds), other);
+  const index = 16 * (seconds * fps + soundSeconds * 47);
+  return (bytes + (bytes / measured) * missed + start / found.filter(Boolean).length + soundSeconds * 24_000 + index) / 1e6;
 }
 
 export function formatSize(mb: number): string {

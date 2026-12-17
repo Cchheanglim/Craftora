@@ -3,6 +3,7 @@
  * `applyEdit`. The UI dispatches them; the AI assistant dispatches the same ones, and
  * Undo/Redo covers both.
  */
+import { shiftKeys, splitKeys } from "./keyframes";
 import {
   DEFAULT_IMAGE_LENGTH,
   DEFAULT_TEXT_LENGTH,
@@ -682,7 +683,12 @@ function edit(p: Project, action: EditAction): Project {
           ? rollCut(p, before, clip, action.time)
           : {
               ...p,
-              clips: p.clips.map((c) => (c.id === clip.id ? fitFades(trim(clip, action.edge, action.time, isStill(p, clip) ? null : (media?.source.duration ?? null))) : c)),
+              clips: p.clips.map((c) => {
+                if (c.id !== clip.id) return c;
+                const cut = fitFades(trim(clip, action.edge, action.time, isStill(p, clip) ? null : (media?.source.duration ?? null)));
+                // Keyframes stay on the moments they were set at: a later start moves them back by as much.
+                return clip.keys && cut.start !== clip.start ? { ...cut, keys: shiftKeys(clip.keys, clip.start - cut.start) } : cut;
+              }),
             };
       return isMagnetic(p, clip.trackId) ? packMagnetic(next) : next;
     }
@@ -710,6 +716,9 @@ function edit(p: Project, action: EditAction): Project {
         first = { ...clip, out: cut, ...curves[0] };
         second = { ...clip, id: action.newClipId, start: round(action.at), in: cut, ...curves[1] };
       }
+      // Keyframes: each part keeps its own, with one at the cut so neither jumps.
+      const [firstKeys, secondKeys] = splitKeys(clip, firstLength);
+      if (clip.keys) [first, second] = [{ ...first, keys: firstKeys }, { ...second, keys: secondKeys }];
       // The fade in (and a text's in-animation) stays with the first part, the fade out with the second.
       first = fitFades({ ...first, fadeOut: 0, soundFadeOut: 0, anim: clip.anim && { ...clip.anim, out: undefined } });
       second = fitFades({ ...second, fadeIn: 0, soundFadeIn: 0, transition: undefined, anim: clip.anim && { ...clip.anim, in: undefined } });
@@ -758,6 +767,8 @@ function edit(p: Project, action: EditAction): Project {
           in: segIn,
           out: segOut,
           ...piecePart(clip, segIn, segOut),
+          // Keys stay on the moments of the clip they were set at: back by where this piece began in it.
+          ...(clip.keys && { keys: shiftKeys(clip.keys, -round((clip.reverse ? clip.out - segOut : segIn - clip.in) / clip.speed)) }),
           fadeIn: i === 0 ? clip.fadeIn : 0,
           fadeOut: i === ordered.length - 1 ? clip.fadeOut : 0,
           soundFadeIn: i === 0 ? clip.soundFadeIn : 0,
@@ -792,6 +803,8 @@ function edit(p: Project, action: EditAction): Project {
           in: segIn,
           out: segOut,
           ...piecePart(clip, segIn, segOut),
+          // Keys stay on the moments of the clip they were set at: back by where this piece began in it.
+          ...(clip.keys && { keys: shiftKeys(clip.keys, -round((clip.reverse ? clip.out - segOut : segIn - clip.in) / clip.speed)) }),
           fadeIn: i === 0 ? clip.fadeIn : 0,
           fadeOut: i === ordered.length - 1 ? clip.fadeOut : 0,
           soundFadeIn: i === 0 ? clip.soundFadeIn : 0,
