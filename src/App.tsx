@@ -1,3 +1,5 @@
+import { KEY_GROUPS, SAME_MOMENT, addKeys, easeKeys, isKeyed, keyAt, keyedClip, keyMoments, removeKeys, type KeyGroup, type KeyProp, type Keys } from "./project/keyframes";
+import { KeyContext, type Keying } from "./components/KeyDiamond";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
 import { pressed, pressedIndex } from "./lib/shortcuts";
@@ -803,6 +805,8 @@ export default function App() {
   const imageView = useImageView(project.image ?? NO_IMAGE);
   const duration = projectDuration(project);
   const playback = usePlayback(duration);
+  // Keyframes: a keyed property changed at the playhead gets a key there (useProject `keyed`).
+  api.clock.current = () => playback.time;
   // The editor's players go away with its page, but the clock wouldn't: leaving the editor pauses.
   const { pause } = playback;
   useEffect(() => {
@@ -968,6 +972,51 @@ export default function App() {
   // Only while the Export window shows it: planned on every move of a drag, it made dragging lag.
   const plan = useMemo(() => (exportOpen ? planExport(toExport, effective) : null), [exportOpen, toExport, effective]);
   const selected = project.clips.find((c) => c.id === selectedId) ?? null;
+  // Keyframes (video editor): the picked clip at the playhead, for the right panel's ◇ and the timeline's ◇ button.
+  const keyU = selected ? playback.time - selected.start : 0;
+  const keyOnClip = Boolean(selected) && !imageMode && keyU >= -SAME_MOMENT && keyU <= (selected ? clipLength(selected) : 0) + SAME_MOMENT;
+  const keyClip = selected?.keys && !imageMode ? keyedClip(selected, keyU) : selected;
+  const keyGroupsOf = (clip: Clip): KeyGroup[] => {
+    const m = project.media.find((x) => x.id === clip.mediaId);
+    const sound = Boolean(m?.hasAudio && !m.source.image);
+    const picture = !clip.mediaId || Boolean(m?.hasVideo);
+    return [...(picture ? (["position", "size", "angle", "opacity"] as const) : []), ...(sound ? (["volume"] as const) : [])];
+  };
+  const setClipKeys = (clip: Clip, keys: Keys | undefined) => api.edit({ type: "updateClip", clipId: clip.id, patch: { keys } });
+  const keyHere = Boolean(selected && keyOnClip && keyMoments(selected).some((t) => Math.abs(t - keyU) < SAME_MOMENT));
+  const keying: Keying | null =
+    !selected || imageMode || isBlock(selected) || isAdjustment(selected)
+      ? null
+      : {
+          state: (group) => {
+            const props = KEY_GROUPS[group];
+            const on = keyOnClip && props.some((p) => keyAt(selected, p, keyU));
+            return { on, has: isKeyed(selected, props), toggle: keyOnClip ? () => setClipKeys(selected, on ? removeKeys(selected, props, keyU) : addKeys(selected, props, keyU)) : undefined };
+          },
+          any: Boolean(selected.keys),
+          here: keyHere
+            ? {
+                ease: Object.values(selected.keys ?? {}).flatMap((list) => list ?? []).find((k) => Math.abs(k.t - keyU) < SAME_MOMENT)?.ease ?? "smooth",
+                setEase: (ease) => setClipKeys(selected, easeKeys(selected, keyU, ease)),
+                remove: () => setClipKeys(selected, removeKeys(selected, KEY_PROPS, keyU)),
+              }
+            : null,
+          prev: (() => {
+            const t = keyMoments(selected).filter((m) => m < keyU - SAME_MOMENT).pop();
+            return t === undefined ? undefined : () => playback.seek(selected.start + t);
+          })(),
+          next: (() => {
+            const t = keyMoments(selected).find((m) => m > keyU + SAME_MOMENT);
+            return t === undefined ? undefined : () => playback.seek(selected.start + t);
+          })(),
+        };
+  const KEY_PROPS: KeyProp[] = ["x", "y", "size", "angle", "opacity", "volume"];
+  /** The timeline's ◇: a keyframe at the playhead for everything the picked clip can animate, or that one taken off. */
+  const toggleKeyframe = () => {
+    if (!selected || !keyOnClip || !keying) return;
+    const props = keyGroupsOf(selected).flatMap((g) => KEY_GROUPS[g]);
+    setClipKeys(selected, keyHere ? removeKeys(selected, KEY_PROPS, keyU) : addKeys(selected, props, keyU));
+  };
   const editingMask = Boolean(imageMode && selected && maskEdit === selected.id && selected.mask);
   const savedColours = useRef<PaintColours | null>(null);
   const paintColoursRef = useRef(paintColours);
@@ -4504,12 +4553,14 @@ export default function App() {
       ) : rightTab === "assistant" ? (
         <AssistantPanel api={api} current={currentProject} playhead={currentTime} seek={playback.seek} request={aiAsk} onRequested={() => setAiAsk(null)} />
       ) : rightTab === "sound" && selected?.mediaId ? (
-        <SoundPanel
-          clip={selected}
-          media={project.media.find((m) => m.id === selected.mediaId)}
-          onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
-          onCheckpoint={api.checkpoint}
-        />
+        <KeyContext.Provider value={keying}>
+          <SoundPanel
+            clip={keyClip ?? selected}
+            media={project.media.find((m) => m.id === selected.mediaId)}
+            onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
+            onCheckpoint={api.checkpoint}
+          />
+        </KeyContext.Provider>
       ) : rightTab === "voice" ? (
         <VoicePanel
           startAt={formatClock(playback.time)}
@@ -4575,10 +4626,11 @@ export default function App() {
           )}
           {imageMode && selected && isAdjustment(selected) && maskEdit === selected.id && selected.mask && maskPanel(selected)}
           {selected && selectedTrack && !isBlock(selected) && !isAdjustment(selected) && (
+            <KeyContext.Provider value={keying}>
             <Inspector
               key={selected.id}
               section={(CLIP_TABS as readonly string[]).includes(rightTab) ? (rightTab as ClipSection) : "edit"}
-              clip={selected}
+              clip={keyClip ?? selected}
               track={selectedTrack}
               media={project.media.find((m) => m.id === selected.mediaId)}
               onDownload={
@@ -4652,6 +4704,7 @@ export default function App() {
               onDelete={remove}
               canSplit={playback.time > selected.start && playback.time < clipEnd(selected)}
             />
+            </KeyContext.Provider>
           )}
           </div>
         </aside>
@@ -5045,6 +5098,7 @@ export default function App() {
               cuttingSilences={cuttingSilences}
               onDelete={remove}
               onAddText={() => addText()}
+              keyframe={keying ? { on: keyHere, disabled: !keyOnClip, toggle: toggleKeyframe } : null}
               onRecordVoice={inDesktopApp ? openVoice : undefined}
               recording={recording}
               onDropFx={applyFx}

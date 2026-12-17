@@ -142,6 +142,8 @@ const paths = {
   chevronUp: <path d="m6 15 6-6 6 6" />,
   chevronLeft: <path d="m15 6-6 6 6 6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
+  // A keyframe (the timeline's ◇ button).
+  diamond: <path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />,
   /** A clipped layer's arrow down to its base (Layers panel). */
   clipped: (
     <>

@@ -1,0 +1,82 @@
+/* Keyframes (KeyDiamond.tsx): a small ◇ after a setting; filled = a keyframe at the playhead, outlined = keyframes elsewhere. */
+.key-diamond {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.key-diamond::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  rotate: 45deg;
+  border: 1.5px solid var(--text-3);
+  border-radius: 1px;
+}
+
+.key-diamond.is-keyed::before {
+  border-color: var(--text);
+}
+
+.key-diamond.is-on::before {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.key-diamond:hover:not(:disabled)::before {
+  border-color: var(--text);
+}
+
+.key-diamond:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* A slider with a ◇: one more narrow column at the end. */
+.insp__slider.has-key {
+  grid-template-columns: 56px minmax(0, 1fr) 46px 16px;
+}
+
+/* Above a keyframed clip's settings: ‹ › to the keyframe before / after, then the one here's way on. */
+.key-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.key-bar__title {
+  margin-right: auto;
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+
+.key-bar__step {
+  width: 24px;
+  height: 24px;
+}
+
+.key-bar .select {
+  width: 104px;
+}
+
+.key-bar__hint {
+  max-width: 170px;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  line-height: 1.3;
+}
+
+/* A setting's name with its ◇ at the end of the line (Place). */
+.insp__field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

@@ -62,6 +62,13 @@ export function keyValue(keys: Key[] | undefined, u: number, base: number): numb
   return a.v + (b.v - a.v) * eased(a.ease, (u - a.t) / (b.t - a.t));
 }
 
+/** Where a clip keeps its free angle: `angle` for videos and pictures (`rotate` is their quarter turns), `rotate` for
+ *  text and shapes. */
+export const angleField = (clip: Clip): "angle" | "rotate" => (clip.mediaId ? "angle" : "rotate");
+
+/** The clip's field a property lives in. */
+const fieldOf = (clip: Clip, prop: KeyProp) => (prop === "angle" ? angleField(clip) : prop);
+
 /** Each property's value with no keys: the clip's own. */
 export function baseValue(clip: Clip, prop: KeyProp): number {
   switch (prop) {
@@ -72,7 +79,7 @@ export function baseValue(clip: Clip, prop: KeyProp): number {
     case "size":
       return clip.size;
     case "angle":
-      return clip.angle ?? 0;
+      return clip[angleField(clip)] ?? 0;
     case "opacity":
       return clip.opacity ?? 1;
     case "volume":
@@ -86,7 +93,7 @@ export function keyedClip(clip: Clip, u: number): Clip {
   const out: Clip = { ...clip };
   for (const prop of Object.keys(clip.keys) as KeyProp[]) {
     const keys = clip.keys[prop];
-    if (keys?.length) out[prop] = keyValue(keys, u, baseValue(clip, prop));
+    if (keys?.length) out[fieldOf(clip, prop)] = keyValue(keys, u, baseValue(clip, prop));
   }
   return out;
 }
@@ -148,10 +155,11 @@ export function keyedPatch<P extends Partial<Clip>>(clip: Clip, patch: P, u: num
   const next: Partial<Clip> = { ...patch };
   let keys: Keys | undefined;
   for (const prop of Object.keys(clip.keys) as KeyProp[]) {
-    const v = patch[prop];
+    const field = fieldOf(clip, prop);
+    const v = patch[field];
     if (typeof v !== "number" || !clip.keys[prop]?.length) continue;
     keys = { ...(keys ?? clip.keys), [prop]: withKey((keys ?? clip.keys)[prop], u, v) };
-    delete next[prop];
+    delete next[field];
   }
   return (keys ? { ...next, keys } : next) as P;
 }
