@@ -142,6 +142,8 @@ const paths = {
   chevronUp: <path d="m6 15 6-6 6 6" />,
   chevronLeft: <path d="m15 6-6 6 6 6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
+  // A keyframe (the timeline's ◇ button).
+  diamond: <path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />,
   /** A clipped layer's arrow down to its base (Layers panel). */
   clipped: (
     <>
@@ -211,7 +213,14 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
   menu: <path d="M4 6h16M4 12h10M4 18h16" />,
-  wand: <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5" />,
+  // A stick and a sparkle, as much picture as the icons beside it (the old specks looked faint).
+  wand: (
+    <>
+      <path d="m3 21 9.5-9.5" />
+      <path d="M17 3c.4 2.5 1.5 3.6 4 4-2.5.4-3.6 1.5-4 4-.4-2.5-1.5-3.6-4-4 2.5-.4 3.6-1.5 4-4Z" />
+      <path d="M7 3.5v3M5.5 5h3" />
+    </>
+  ),
   upload: (
     <>
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -312,7 +321,8 @@ const paths = {
       <path d="M3 3l18 18" />
     </>
   ),
-  sparkle: <path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9Z" />,
+  // Centred and as big as its neighbours (owner 2026-12-17: it looked small beside Filters and Shapes).
+  sparkle: <path d="M12 2.5c.7 5.3 3.2 7.8 9.5 9.5-6.3 1.7-8.8 4.2-9.5 9.5-.7-5.3-3.2-7.8-9.5-9.5 6.3-1.7 8.8-4.2 9.5-9.5Z" />,
   blend: (
     <>
       <circle cx="9" cy="9" r="6" />
@@ -328,8 +338,9 @@ const paths = {
   ),
   gif: (
     <>
-      <rect x="2" y="5" width="20" height="14" rx="2" />
-      <path d="M9 10H7a1.5 1.5 0 0 0-1.5 1.5v1A1.5 1.5 0 0 0 7 14h2v-2H8M12 10v4M15 14v-4h3M15 12h2" />
+      {/* Letters 6 units tall, so they read at tab size. */}
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M9.5 9H8a2.5 2.5 0 0 0-2.5 2.5v1A2.5 2.5 0 0 0 8 15h1.5v-3H8M12.5 9v6M15.5 15V9h3M15.5 12h2.5" />
     </>
   ),
   lock: (

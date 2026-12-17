@@ -1,7 +1,9 @@
+import { KEY_GROUPS, SAME_MOMENT, addKeys, easeKeys, isKeyed, keyAt, keyedClip, keyMoments, removeKeys, type KeyGroup, type KeyProp, type Keys } from "./project/keyframes";
+import { KeyContext, type Keying } from "./components/KeyDiamond";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
 import { pressed, pressedIndex } from "./lib/shortcuts";
-import type { Caption, ExportSettings, Job, MediaSource } from "./types";
+import type { Caption, ExportSettings, Job, MediaSource, RenderSpec } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
   engineStatus,
@@ -61,6 +63,8 @@ import {
   quitApp,
   type HandedDownload,
   setWindowFullscreen,
+  measureVideo as measureVideoSamples,
+  type Measured,
 } from "./lib/engine";
 import {
   DEFAULT_OUTPUT_DIR,
@@ -78,6 +82,8 @@ import {
   saveProject,
   setDownloadsDir,
   setOutputDir,
+  recentFolders,
+  keepRecentFolder,
   type FetchEntry,
   type ProjectEntry,
   loadMediaLibrary,
@@ -97,7 +103,7 @@ import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
-import { cutModeApplies, formatSize, frameOf, planExport, type ExportPlan } from "./project/exportPlan";
+import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import {
   NO_CROP,
   mainTrack,
@@ -182,7 +188,7 @@ import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
-import { composeCanvas, composeImage, composeThumbnail, photo } from "./lib/compose";
+import { composeCanvas, composeImage, composeThumbnail, photo, type ComposeOptions } from "./lib/compose";
 import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, shapeMask, usedMask } from "./lib/mask";
 import { SHAPES } from "./project/shapes";
 import { MaskPanel } from "./components/MaskPanel";
@@ -661,6 +667,12 @@ export default function App() {
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
   /** The export pop-up (Export, next to Queue). */
   const [exportOpen, setExportOpen] = useState(false);
+  // The Export window's video size: one measuring after another, and each sample's bytes a second kept.
+  const sizeRuns = useRef(Promise.resolve());
+  const sizeCache = useRef(new Map<string, Measured | null>());
+  // Export window > Save to: this export's own folder (null: the usual one) and the folders picked before.
+  const [exportFolder, setExportFolder] = useState<string | null>(null);
+  const [recentExportFolders, setRecentExportFolders] = useState(recentFolders);
   // The whole app full screen (F11), apart from the preview's own.
   const [fullScreen, setFullScreen] = useState(false);
   // Image editor: View > Rulers, remembered on this PC.
@@ -793,6 +805,8 @@ export default function App() {
   const imageView = useImageView(project.image ?? NO_IMAGE);
   const duration = projectDuration(project);
   const playback = usePlayback(duration);
+  // Keyframes: a keyed property changed at the playhead gets a key there (useProject `keyed`).
+  api.clock.current = () => playback.time;
   // The editor's players go away with its page, but the clock wouldn't: leaving the editor pauses.
   const { pause } = playback;
   useEffect(() => {
@@ -958,6 +972,51 @@ export default function App() {
   // Only while the Export window shows it: planned on every move of a drag, it made dragging lag.
   const plan = useMemo(() => (exportOpen ? planExport(toExport, effective) : null), [exportOpen, toExport, effective]);
   const selected = project.clips.find((c) => c.id === selectedId) ?? null;
+  // Keyframes (video editor): the picked clip at the playhead, for the right panel's ◇ and the timeline's ◇ button.
+  const keyU = selected ? playback.time - selected.start : 0;
+  const keyOnClip = Boolean(selected) && !imageMode && keyU >= -SAME_MOMENT && keyU <= (selected ? clipLength(selected) : 0) + SAME_MOMENT;
+  const keyClip = selected?.keys && !imageMode ? keyedClip(selected, keyU) : selected;
+  const keyGroupsOf = (clip: Clip): KeyGroup[] => {
+    const m = project.media.find((x) => x.id === clip.mediaId);
+    const sound = Boolean(m?.hasAudio && !m.source.image);
+    const picture = !clip.mediaId || Boolean(m?.hasVideo);
+    return [...(picture ? (["position", "size", "angle", "opacity"] as const) : []), ...(sound ? (["volume"] as const) : [])];
+  };
+  const setClipKeys = (clip: Clip, keys: Keys | undefined) => api.edit({ type: "updateClip", clipId: clip.id, patch: { keys } });
+  const keyHere = Boolean(selected && keyOnClip && keyMoments(selected).some((t) => Math.abs(t - keyU) < SAME_MOMENT));
+  const keying: Keying | null =
+    !selected || imageMode || isBlock(selected) || isAdjustment(selected)
+      ? null
+      : {
+          state: (group) => {
+            const props = KEY_GROUPS[group];
+            const on = keyOnClip && props.some((p) => keyAt(selected, p, keyU));
+            return { on, has: isKeyed(selected, props), toggle: keyOnClip ? () => setClipKeys(selected, on ? removeKeys(selected, props, keyU) : addKeys(selected, props, keyU)) : undefined };
+          },
+          any: Boolean(selected.keys),
+          here: keyHere
+            ? {
+                ease: Object.values(selected.keys ?? {}).flatMap((list) => list ?? []).find((k) => Math.abs(k.t - keyU) < SAME_MOMENT)?.ease ?? "smooth",
+                setEase: (ease) => setClipKeys(selected, easeKeys(selected, keyU, ease)),
+                remove: () => setClipKeys(selected, removeKeys(selected, KEY_PROPS, keyU)),
+              }
+            : null,
+          prev: (() => {
+            const t = keyMoments(selected).filter((m) => m < keyU - SAME_MOMENT).pop();
+            return t === undefined ? undefined : () => playback.seek(selected.start + t);
+          })(),
+          next: (() => {
+            const t = keyMoments(selected).find((m) => m > keyU + SAME_MOMENT);
+            return t === undefined ? undefined : () => playback.seek(selected.start + t);
+          })(),
+        };
+  const KEY_PROPS: KeyProp[] = ["x", "y", "size", "angle", "opacity", "volume"];
+  /** The timeline's ◇: a keyframe at the playhead for everything the picked clip can animate, or that one taken off. */
+  const toggleKeyframe = () => {
+    if (!selected || !keyOnClip || !keying) return;
+    const props = keyGroupsOf(selected).flatMap((g) => KEY_GROUPS[g]);
+    setClipKeys(selected, keyHere ? removeKeys(selected, KEY_PROPS, keyU) : addKeys(selected, props, keyU));
+  };
   const editingMask = Boolean(imageMode && selected && maskEdit === selected.id && selected.mask);
   const savedColours = useRef<PaintColours | null>(null);
   const paintColoursRef = useRef(paintColours);
@@ -1993,6 +2052,18 @@ export default function App() {
     }
   };
 
+  /** Export window > Save to > Change: a folder for this export only (the usual one stays as set in Settings). */
+  const pickExportFolder = async (dir: string | null | "choose") => {
+    const picked = dir === "choose" ? await pickFolder("Choose where this export is saved") : dir;
+    if (dir === "choose" && !picked) return;
+    if (picked) setRecentExportFolders(keepRecentFolder(picked));
+    setExportFolder(picked && picked.toLowerCase() !== outputDir.toLowerCase() ? picked : null);
+  };
+  const closeExport = () => {
+    setExportOpen(false);
+    setExportFolder(null);
+  };
+
   const chooseOutputDir = async () => {
     const picked = await pickFolder("Choose where exports are saved");
     if (!picked) return;
@@ -2811,7 +2882,63 @@ export default function App() {
   };
 
   /** Queues `plan`, an export of `source` (the timeline, or one clip of it: Export this clip). */
-  const queueExport = async (plan: ExportPlan, source: Project) => {
+  /** How Save draws an Image editor picture for `spec` (lib/compose.ts). */
+  const pictureOptions = (spec: Omit<RenderSpec, "id">): ComposeOptions => ({
+    width: spec.width,
+    height: spec.height,
+    transparent: spec.transparent,
+    // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
+    type: spec.container === "jpg" ? "image/jpeg" : spec.container === "webp" ? "image/webp" : "image/png",
+    quality: spec.imageQuality,
+    enhance: effective.imageEnhance,
+  });
+  /**
+   * Export window: the picture's file size, made as Save makes it (AI sharpen left out, so then it's about); null over
+   * 16 MP (a second or two each time: the quick guess stays) and for GIF (its colours are picked in Rust).
+   */
+  const measurePicture = async (): Promise<{ mb: number; exact: boolean } | null> => {
+    const plan = planExport(toExport, effective);
+    if (plan.kind !== "render" || !project.image) return null;
+    const { width, height, container } = plan.spec;
+    if (width * height > 16e6 || container === "gif") return null;
+    // BMP: 3 bytes a pixel, each row padded to 4 bytes, after a 54-byte header.
+    if (container === "bmp") return { mb: (54 + Math.ceil((width * 3) / 4) * 4 * height) / 1e6, exact: true };
+    // TIFF: every pixel as it is; 4 bytes when something is see-through.
+    if (container === "tiff") return { mb: (width * height * (plan.spec.transparent ? 4 : 3)) / 1e6, exact: false };
+    const blob = await composeImage(project, pictureOptions(plan.spec));
+    return { mb: blob.size / 1e6, exact: !effective.imageAi };
+  };
+  /**
+   * Export window, a video: its size from real samples, encoded as Fast or Best would on this PC (project.rs
+   * `measure_video`), one measuring at a time; a sample measured once isn't measured again. Null keeps the guess (no
+   * file on this PC to sample, a GIF).
+   */
+  const measureVideo = (): Promise<{ mb: number; exact: boolean } | null> => {
+    const plan = planExport(toExport, effective);
+    if (plan.kind !== "render" || plan.spec.output !== "video" || plan.spec.container === "gif") return Promise.resolve(null);
+    const { spec } = plan;
+    const { samples, other } = sizeSamples(spec);
+    if (!samples.length) return Promise.resolve(null);
+    const hdr = Boolean(spec.hdr);
+    const keyOf = (s: SizeSample) => JSON.stringify([s.src, s.at, s.image, s.fill, spec.width, spec.height, spec.fps, spec.quality, hdr]);
+    const sound = project.clips.some((c) => c.volume > 0 && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
+    const run = sizeRuns.current.then(async () => {
+      const missing = samples.filter((s, i) => !sizeCache.current.has(keyOf(s)) && samples.findIndex((t) => keyOf(t) === keyOf(s)) === i);
+      if (missing.length) {
+        const rates = await measureVideoSamples({ samples: missing.map(({ src, at, image, fill }) => ({ src, at, image, fill })), width: spec.width, height: spec.height, fps: spec.fps, quality: spec.quality, hdr });
+        missing.forEach((s, i) => sizeCache.current.set(keyOf(s), rates[i] ?? null));
+      }
+      const mb = videoSizeMb(samples, samples.map((s) => sizeCache.current.get(keyOf(s)) ?? null), other, sound ? projectDuration(toExport) : 0, projectDuration(toExport), spec.fps);
+      return mb === null ? null : { mb, exact: false };
+    });
+    sizeRuns.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  /** `dir`: the folder picked for it in the Export window (the usual export folder when absent). */
+  const queueExport = async (plan: ExportPlan, source: Project, dir?: string) => {
     if (plan.kind === "empty") return;
     // A picture's card shows the picture (usually ready already: autosave made it for this project).
     const thumbnail = (source.image && !source.cover && (await composeThumbnail(source))) || coverOf(source);
@@ -2860,25 +2987,16 @@ export default function App() {
       sizeMb: plan.sizeMb,
       fileName: plan.fileName,
       command: plan.command,
-      spec: inDesktopApp && plan.kind === "simple" ? { ...plan.spec, id } : undefined,
+      spec: inDesktopApp && plan.kind === "simple" ? { ...plan.spec, id, dir } : undefined,
       render:
         inDesktopApp && plan.kind === "render"
-          ? { ...plan.spec, id, media: plan.spec.media.map((m) => (reused.has(m.id) ? { ...m, src: reused.get(m.id)!, local: true } : m)) }
+          ? { ...plan.spec, id, dir, media: plan.spec.media.map((m) => (reused.has(m.id) ? { ...m, src: reused.get(m.id)!, local: true } : m)) }
           : undefined,
       // The Image editor draws its picture as the preview shows it (lib/compose.ts) once the job starts, so AI sharpen
       // waits for a free slot like any export; Rust only saves it.
       picture:
         inDesktopApp && plan.kind === "render" && source.image
-          ? () => composeImage(source, {
-              width: plan.spec.width,
-              height: plan.spec.height,
-              transparent: plan.spec.transparent,
-              // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
-              type: plan.spec.container === "jpg" ? "image/jpeg" : plan.spec.container === "webp" ? "image/webp" : "image/png",
-              quality: plan.spec.imageQuality,
-              enhance: effective.imageEnhance,
-              sharpen: effective.imageAi ? { job: id } : undefined,
-            })
+          ? () => composeImage(source, { ...pictureOptions(plan.spec), sharpen: effective.imageAi ? { job: id } : undefined })
           : undefined,
       after: after.length ? after : undefined,
       sources: after.length || undefined,
@@ -2888,7 +3006,7 @@ export default function App() {
     setFreshId(id);
     setQueuedCount((n) => n + 1);
   };
-  const addToQueue = () => queueExport(planExport(toExport, effective), project);
+  const addToQueue = () => queueExport(planExport(toExport, effective), project, exportFolder ?? undefined);
 
   // A clip's right-click menu (and Ctrl+C, Ctrl+X, Ctrl+V).
   const clipboard = useRef<Clip | null>(null);
@@ -4435,12 +4553,14 @@ export default function App() {
       ) : rightTab === "assistant" ? (
         <AssistantPanel api={api} current={currentProject} playhead={currentTime} seek={playback.seek} request={aiAsk} onRequested={() => setAiAsk(null)} />
       ) : rightTab === "sound" && selected?.mediaId ? (
-        <SoundPanel
-          clip={selected}
-          media={project.media.find((m) => m.id === selected.mediaId)}
-          onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
-          onCheckpoint={api.checkpoint}
-        />
+        <KeyContext.Provider value={keying}>
+          <SoundPanel
+            clip={keyClip ?? selected}
+            media={project.media.find((m) => m.id === selected.mediaId)}
+            onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
+            onCheckpoint={api.checkpoint}
+          />
+        </KeyContext.Provider>
       ) : rightTab === "voice" ? (
         <VoicePanel
           startAt={formatClock(playback.time)}
@@ -4506,10 +4626,11 @@ export default function App() {
           )}
           {imageMode && selected && isAdjustment(selected) && maskEdit === selected.id && selected.mask && maskPanel(selected)}
           {selected && selectedTrack && !isBlock(selected) && !isAdjustment(selected) && (
+            <KeyContext.Provider value={keying}>
             <Inspector
               key={selected.id}
               section={(CLIP_TABS as readonly string[]).includes(rightTab) ? (rightTab as ClipSection) : "edit"}
-              clip={selected}
+              clip={keyClip ?? selected}
               track={selectedTrack}
               media={project.media.find((m) => m.id === selected.mediaId)}
               onDownload={
@@ -4583,6 +4704,7 @@ export default function App() {
               onDelete={remove}
               canSplit={playback.time > selected.start && playback.time < clipEnd(selected)}
             />
+            </KeyContext.Provider>
           )}
           </div>
         </aside>
@@ -4650,7 +4772,7 @@ export default function App() {
         />
       )}
       {exportOpen && inEditor && (
-        <ExportDialog sub={imageMode && !project.media.length ? "Untitled image" : projectName(project)} picture={imageMode} onClose={() => setExportOpen(false)}>
+        <ExportDialog sub={imageMode && !project.media.length ? "Untitled image" : projectName(project)} picture={imageMode} onClose={closeExport}>
           <ExportPanel
             settings={effective}
             onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
@@ -4662,7 +4784,7 @@ export default function App() {
             onAddToQueue={() => {
               addToQueue();
               // Queued: the Queue button next to Export shows it, so the pop-up's job is done.
-              setExportOpen(false);
+              closeExport();
             }}
             captionsDrawn={showCaptions && project.media.some((m) => m.captions)}
             onPreset={(frameId, fill) => {
@@ -4674,7 +4796,10 @@ export default function App() {
             }}
             queuedCount={queuedCount}
             outputDir={outputDir}
-            onChooseOutputDir={inDesktopApp ? () => void chooseOutputDir() : undefined}
+            folder={exportFolder ?? outputDir}
+            measure={!inDesktopApp ? undefined : imageMode ? measurePicture : measureVideo}
+            recentFolders={recentExportFolders}
+            onFolder={inDesktopApp ? (dir) => void pickExportFolder(dir).catch((err) => setError(errorText(err))) : undefined}
             fastEncoder={exportOnGpu ? fastEncoder : "the processor"}
           />
         </ExportDialog>
@@ -4973,6 +5098,7 @@ export default function App() {
               cuttingSilences={cuttingSilences}
               onDelete={remove}
               onAddText={() => addText()}
+              keyframe={keying ? { on: keyHere, disabled: !keyOnClip, toggle: toggleKeyframe } : null}
               onRecordVoice={inDesktopApp ? openVoice : undefined}
               recording={recording}
               onDropFx={applyFx}

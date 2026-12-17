@@ -145,6 +145,9 @@ pub struct ProbeInfo {
     pub turned: bool,
     /// An HDR video (`HDR_TO_SDR`): converted on the processor, so not exported on the graphics card either.
     pub hdr: bool,
+    /// The picture's size as it's shown (a video stored on its side, turned), when known: where a keyframed clip's box
+    /// sits in the export (project.rs `reference_box`).
+    pub size: Option<(u32, u32)>,
 }
 
 pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
@@ -156,6 +159,11 @@ pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
         fps: video.and_then(|v| v.avg_frame_rate.as_deref()).and_then(frame_rate),
         turned: video.is_some_and(|v| v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| r.rem_euclid(360.0) != 0.0))),
         hdr: video.is_some_and(ProbeStream::is_hdr),
+        size: video.and_then(|v| {
+            let (w, h) = (v.width?, v.height?);
+            let sideways = v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| (r.rem_euclid(180.0) - 90.0).abs() < 1.0));
+            Some(if sideways { (h, w) } else { (w, h) })
+        }),
     })
 }
 

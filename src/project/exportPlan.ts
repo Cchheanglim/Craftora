@@ -3,6 +3,7 @@
  * full timeline render (`RenderSpec`), with the size estimate, summary and the command
  * preview the Export panel shows.
  */
+import { keyPoints } from "./keyframes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
@@ -197,8 +198,20 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     const i = order.findIndex((o) => o.id === c.id);
     const next = i >= 0 ? order[i + 1] : undefined;
     const role: RenderClip["role"] = isBlock(c) ? "effect" : c.shape ? "shape" : !c.mediaId ? "text" : track?.hidden ? "audio" : "video";
+    // Keyframes (video editor): drawn at the clip's largest size, sizes sent as shares of it; opacity and volume keys are
+    // the values themselves (the clip's own then counts as 1).
+    const keys = !still && c.keys ? c.keys : undefined;
+    const largest = Math.max(c.size, ...(keys?.size?.map((k) => k.v) ?? []));
+    const keyed = keys && {
+      ...Object.fromEntries(Object.entries(keys).map(([prop, list]) => [prop, keyPoints(list)])),
+      ...(keys.size && { size: keyPoints(keys.size.map((k) => ({ ...k, v: k.v / largest }))) }),
+    };
     return {
       role,
+      keys: keyed,
+      // A free angle: videos and pictures keep theirs in `angle`, text and shapes in `rotate` (a shape's is drawn into its
+      // picture unless keyframes turn it).
+      angle: still ? undefined : (c.mediaId ? c.angle : c.shape && !keys ? undefined : c.rotate) || undefined,
       // Lower tracks first; on a track, later clips over earlier ones (for transitions).
       layer: (project.tracks.length - trackIndex) * 10_000 + Math.max(0, i),
       mediaId: steadyOf(c) ?? c.mediaId,
@@ -235,15 +248,15 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       transitionInVolume: c.transition?.volume ?? 1,
       transitionOutVolume: next?.transition?.volume ?? 1,
       // A shape's size is drawn into its picture; it may be wider than the frame, which the export's check refuses.
-      size: c.shape ? 1 : c.size,
+      size: c.shape ? 1 : keys?.size ? largest : c.size,
       fill: Boolean(c.fill),
       aspect: c.shape ? undefined : c.aspect,
-      opacity: c.shape ? undefined : c.opacity,
+      opacity: c.shape ? undefined : keys?.opacity ? 1 : c.opacity,
       x: c.x,
       y: c.y,
       text: layerText(c, frame.width, frame.height),
       motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : undefined,
-      shape: c.shape ? { shape: c.shape, color: c.color, size: c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: c.opacity, outline: c.outline, points: c.points } : undefined,
+      shape: c.shape ? { shape: c.shape, color: c.color, size: keys?.size ? largest : c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,
       edge: c.edge,
@@ -367,8 +380,103 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   };
 }
 
+/** A stretch of a file on this PC that `measure_video` encodes, and how many seconds of the video it stands for. */
+export interface SizeSample {
+  src: string;
+  at: number;
+  image: boolean;
+  fill: boolean;
+  seconds: number;
+}
+
+/** Samples at most (each about a second to encode at Best). */
+const SIZE_SAMPLES = 6;
+
+/**
+ * The Export window's samples for a video's size. Only what shows counts: from the top layer down, a clip at full size
+ * (not see-through or cropped) hides everything under it; a smaller one (picture in picture) counts for its share of
+ * the frame. Each sample is a second of a file on this PC from a part of its clip that shows, standing for its share of
+ * that clip's showing seconds; clips that show most get samples first (up to 3 each). `other`: showing seconds of clips
+ * not sampled (links, past the limit), which take the samples' average. Gaps are black: next to nothing.
+ */
+export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample[]; other: number } {
+  const len = (c: RenderClip) => Math.max(0, (c.out - c.in) / (c.speed || 1));
+  const pictures = spec.clips.filter((c) => c.role === "video" && c.mediaId && len(c) > 0);
+  const covers = (c: RenderClip) => c.size >= 0.999 && (c.opacity ?? 1) >= 0.999 && c.crop.every((v) => v < 0.001);
+  const times = [...new Set(pictures.flatMap((c) => [c.start, c.start + len(c)]))].sort((a, b) => a - b);
+  // Each clip's showing stretches: [timeline start, seconds, share of the frame].
+  const shown = new Map<RenderClip, [number, number, number][]>();
+  for (let i = 0; i + 1 < times.length; i++) {
+    const [a, b] = [times[i], times[i + 1]];
+    const mid = (a + b) / 2;
+    const on = pictures.filter((c) => c.start <= mid && mid < c.start + len(c)).sort((x, y) => y.layer - x.layer);
+    for (const c of on) {
+      shown.set(c, [...(shown.get(c) ?? []), [a, b - a, covers(c) ? 1 : Math.min(1, c.size * c.size)]]);
+      if (covers(c)) break;
+    }
+  }
+  const seconds = (c: RenderClip) => (shown.get(c) ?? []).reduce((sum, [, d, share]) => sum + d * share, 0);
+  const fileOf = (c: RenderClip) => spec.media.find((m) => m.id === c.mediaId && m.local);
+  const showing = (c: RenderClip) => (shown.get(c) ?? []).reduce((sum, [, d]) => sum + d, 0);
+  const local = [...shown.keys()].filter((c) => fileOf(c) && seconds(c) > 0).sort((a, b) => seconds(b) - seconds(a));
+  const count = new Map(local.slice(0, SIZE_SAMPLES).map((c) => [c, 1]));
+  for (let left = SIZE_SAMPLES - count.size, round = 1; left > 0 && round < 3; round++) {
+    for (const c of local.slice(0, count.size)) {
+      if (left > 0 && !fileOf(c)!.image && showing(c) > 2 * (round + 1)) {
+        count.set(c, round + 1);
+        left--;
+      }
+    }
+  }
+  const samples = [...count].flatMap(([c, n]) => {
+    const file = fileOf(c)!;
+    const parts = shown.get(c)!;
+    return Array.from({ length: n }, (_, k): SizeSample => {
+      // The timeline moment (k + ½) / n of the way through the clip's showing time, then the file's time there.
+      let left = (showing(c) * (k + 0.5)) / n;
+      const [start, d] = parts.find(([, d]) => (left -= d) < 0) ?? parts[parts.length - 1];
+      const at = c.in + (start + d + Math.min(0, left) - c.start) * (c.speed || 1);
+      return { src: file.src, at: Math.max(c.in, Math.min(at - 0.5, c.out - 1)), image: file.image, fill: c.fill, seconds: seconds(c) / n };
+    });
+  });
+  const other = [...shown.keys()].filter((c) => !count.has(c)).reduce((sum, c) => sum + seconds(c), 0);
+  return { samples, other };
+}
+
+/**
+ * A video's size in MB: each sample's bytes a second (null: it couldn't be read) times the seconds it stands for, the
+ * rest at their average, once the extra the encoder spends on the file's first frames (the samples' average), plus the sound (AAC at 192 kb/s: 24,000 bytes a second, measured 24,026) and the file's index
+ * (about 16 bytes for each picture frame and each of the sound's ~47 frames a second; measured 18 KB for 15 s at 30
+ * fps). Null when nothing was measured.
+ */
+export function videoSizeMb(
+  samples: SizeSample[],
+  found: ({ rate: number; start: number } | null)[],
+  other: number,
+  soundSeconds: number,
+  seconds: number,
+  fps: number,
+): number | null {
+  let bytes = 0;
+  let measured = 0;
+  let start = 0;
+  samples.forEach((s, i) => {
+    const m = found[i];
+    if (!m) return;
+    bytes += m.rate * s.seconds;
+    measured += s.seconds;
+    start += m.start;
+  });
+  if (!measured) return null;
+  const missed = samples.reduce((sum, s, i) => sum + (found[i] ? 0 : s.seconds), other);
+  const index = 16 * (seconds * fps + soundSeconds * 47);
+  return (bytes + (bytes / measured) * missed + start / found.filter(Boolean).length + soundSeconds * 24_000 + index) / 1e6;
+}
+
 export function formatSize(mb: number): string {
   if (mb >= 1000) return `${(mb / 1000).toFixed(1)} GB`;
   if (mb >= 10) return `${Math.round(mb)} MB`;
+  // A small picture is a few KB, not "0.0 MB".
+  if (mb < 1) return `${Math.max(1, Math.round(mb * 1000))} KB`;
   return `${mb.toFixed(1)} MB`;
 }

@@ -131,6 +131,8 @@ export type JobStatus = "waiting" | "downloading" | "encoding" | "paused" | "fin
 /** A single untouched cut (mirrors `JobSpec` in src-tauri/src/jobs.rs). */
 export interface JobSpec {
   id: string;
+  /** The folder picked for this export in the Export window; the usual save folder when absent. */
+  dir?: string;
   url: string;
   /** yt-dlp format selector. */
   format: string;
@@ -148,6 +150,8 @@ export interface JobSpec {
 /** A whole timeline (mirrors `RenderSpec` in src-tauri/src/project.rs). */
 export interface RenderSpec {
   id: string;
+  /** The folder picked for this export in the Export window; the usual save folder when absent. */
+  dir?: string;
   /** Video files: the cover picture (a JPEG data URL), built in as the file's cover. */
   cover?: string;
   /** `steady`: Stabilize's level; the export uses the file's steadied copy (local.rs `steadied`). */
@@ -281,6 +285,13 @@ export interface RenderClip {
   bend?: number;
   /** Pictures and text: an Image editor layer's opacity (shapes draw theirs into `picture`). */
   opacity?: number;
+  /** Video editor: turned this many degrees about its box's centre (videos and pictures: on top of `rotate`'s quarter turns). */
+  angle?: number;
+  /** Keyframes (keyframes.ts `keyPoints`): [seconds from the clip's start, value]; `size` as a share of the clip's
+   *  largest size, which it's drawn at. */
+  keys?: Partial<Record<"x" | "y" | "size" | "angle" | "opacity" | "volume", [number, number][]>>;
+  /** A keyframed shape or text drawn centred at its largest size, upright (`startRender`): that box, pixels. */
+  reference?: [number, number];
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */
   motion?: TextMotion;
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */

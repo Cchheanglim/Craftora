@@ -2,6 +2,7 @@ import type { ClipPatch } from "../project/actions";
 import { clipLength, type Clip, type MediaItem } from "../project/model";
 import { Icon } from "./Icon";
 import { DenoiseOption, DuckOption, Slider } from "./Inspector";
+import { KeyBar } from "./KeyDiamond";
 import "./SoundPanel.css";
 
 /** A settings panel's head: Back, its title over what it belongs to, and X. */
@@ -48,6 +49,7 @@ export function SoundPanel({
           {media?.name ?? "Clip"}
         </h2>
       </header>
+      <KeyBar />
       {!media?.hasAudio || media.source.image ? (
         <p className="insp__note">This clip has no sound.</p>
       ) : (
@@ -62,6 +64,7 @@ export function SoundPanel({
             format={(v) => `${Math.round(v * 100)}%`}
             onCheckpoint={onCheckpoint}
             onChange={(volume) => onChange({ volume }, true)}
+            keyGroup="volume"
           />
           <DenoiseOption clip={clip} media={media} onChange={onChange} />
           <DuckOption id="sound-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />

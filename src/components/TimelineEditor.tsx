@@ -1,3 +1,4 @@
+import { SAME_MOMENT, keyMoments } from "../project/keyframes";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { store, stored } from "../lib/stored";
 import { preference } from "../lib/preferences";
@@ -75,6 +76,8 @@ interface TimelineEditorProps {
   cuttingSilences?: boolean;
   onDelete: () => void;
   onAddText: () => void;
+  /** The ◇ button: a keyframe at the playhead for the picked clip (`on`: there is one; off the clip it's greyed). */
+  keyframe?: { on: boolean; disabled: boolean; toggle: () => void } | null;
   /** Opens the Voice-over recorder (desktop app only). */
   onRecordVoice?: () => void;
   /** A filter, effect or transition dropped on track `trackId` at `time`. */
@@ -160,6 +163,7 @@ export function TimelineEditor({
   cuttingSilences,
   onDelete,
   onAddText,
+  keyframe,
   onRecordVoice,
   onDropFx,
   revealed,
@@ -907,6 +911,25 @@ export function TimelineEditor({
                           const frac = (clip.reverse ? clip.out - ch.start : ch.start - clip.in) / Math.max(0.1, clip.out - clip.in);
                           return <span key={ch.start} className="tl__chapter" style={{ left: `${frac * 100}%` }} title={ch.title} />;
                         })}
+                      {/* Keyframes: a ◇ at each; a click takes the playhead there. */}
+                      {clip.keys &&
+                        keyMoments(clip)
+                          .filter((t) => t >= -SAME_MOMENT && t <= length + SAME_MOMENT)
+                          .map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              className="tl__key"
+                              style={{ left: t * pps }}
+                              aria-label={`Keyframe at ${formatClock(start + t)}`}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                live.current.onSelect(clip.id);
+                                playback.seek(start + t);
+                              }}
+                            />
+                          ))}
                       <span className="tl__trim is-start" title="Drag to trim start" onPointerDown={(e) => live.current.beginDrag(clip, "start")(e)} aria-hidden="true" />
                       {/* "#t=" marks a video's address (shown as a frame elsewhere), which an <img> can't draw. */}
                       {!strip && (media?.source.thumbnail || (media?.source.image && media.source.previewUrl)) && !media.source.thumbnail?.includes("#t=") && (
@@ -1033,6 +1056,10 @@ export function TimelineEditor({
         <button type="button" className="btn btn--ghost" title="Add text at the playhead (T)" onClick={onAddText}>
           <Icon name="text" size={14} />
           Text
+        </button>
+        <button type="button" className="btn btn--ghost" aria-pressed={Boolean(keyframe?.on)} disabled={!keyframe || keyframe.disabled} onClick={keyframe?.toggle}>
+          <Icon name="diamond" size={14} />
+          Keyframe
         </button>
         {onRecordVoice && (
           <button type="button" className="btn btn--ghost" title="Record your voice over the video, from the playhead" onClick={onRecordVoice}>

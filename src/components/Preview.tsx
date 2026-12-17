@@ -1,3 +1,4 @@
+import { keyedClip } from "../project/keyframes";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
@@ -327,7 +328,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
   const pending = useRef(moving);
   const pause = useRef(0);
-  const project = useMemo(() => (Object.keys(moving).length ? { ...saved, clips: saved.clips.map((c) => (moving[c.id] ? { ...c, ...moving[c.id] } : c)) } : saved), [saved, moving]);
+  // Keyframed clips as they are at the playhead (keyframes.ts), then a drag's live changes over them.
+  const keyTime = saved.clips.some((c) => c.keys) ? playback.time : 0;
+  const project = useMemo(() => {
+    const clips = saved.clips.map((c) => {
+      const at = c.keys ? keyedClip(c, keyTime - c.start) : c;
+      return moving[c.id] ? { ...at, ...moving[c.id] } : at;
+    });
+    return clips.some((c, i) => c !== saved.clips[i]) ? { ...saved, clips } : saved;
+  }, [saved, moving, keyTime]);
   const handOver = useCallback((all: Record<string, ClipPatch>) => {
     for (const [clipId, patch] of Object.entries(all)) api.editLive({ type: "updateClip", clipId, patch });
   }, [api.editLive]);

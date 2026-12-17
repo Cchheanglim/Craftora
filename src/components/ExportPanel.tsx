@@ -6,6 +6,7 @@ import { ImageExportOptions } from "./ImageExportOptions";
 import { useConfirm } from "./ConfirmDialog";
 import { Select } from "./Select";
 import { BrandIcon, type Brand } from "./BrandIcon";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import "./ExportPanel.css";
 
 interface ExportPanelProps {
@@ -21,10 +22,14 @@ interface ExportPanelProps {
   captionsDrawn: boolean;
   /** Bumps each time a job is queued, to replay the confirmation. */
   queuedCount: number;
-  /** Where exports are saved. */
+  /** The usual export folder (Settings > Files). */
   outputDir: string;
-  /** Absent in the browser preview. */
-  onChooseOutputDir?: () => void;
+  /** The folder picked for this export (Save to > Change); the usual one when absent. */
+  folder?: string;
+  /** Folders picked before, newest first. */
+  recentFolders?: string[];
+  /** Save to > Change: a folder for this export (null: the usual one), or "choose" to pick one. Absent in the browser preview. */
+  onFolder?: (dir: string | null | "choose") => void;
   /** What does the work for "Fast", e.g. "your NVIDIA graphics card"; null while checking. */
   fastEncoder: string | null;
   /** A preset: picks the frame and sets every picture to fill it (or to fit). */
@@ -33,7 +38,8 @@ interface ExportPanelProps {
   still?: { width: number; height: number };
   /** An image: the picture as it is now, for Enhance's before/after. */
   stillPicture?: () => Promise<HTMLCanvasElement>;
-  /** The selected clip's settings, shown above the export settings. */
+  /** The file's size measured (a picture: made as Save makes it; a video: from encoded samples), or null to keep the guess. */
+  measure?: () => Promise<{ mb: number; exact: boolean } | null>;
 }
 
 /** One click for the usual places a video goes. */
@@ -63,13 +69,53 @@ export function ExportPanel({
   captionsDrawn,
   queuedCount,
   outputDir,
-  onChooseOutputDir,
+  folder = outputDir,
+  recentFolders = [],
+  onFolder,
   fastEncoder,
   onPreset,
   still,
   stillPicture,
+  measure,
 }: ExportPanelProps) {
   const [copied, setCopied] = useState(false);
+  // The measured size, a moment after the last change: a picture's guess shows until then, a video says it's measuring.
+  const [measured, setMeasured] = useState<{ mb: number; exact: boolean; for: string } | null>(null);
+  const [measuring, setMeasuring] = useState<string | null>(null);
+  const sizeKey = JSON.stringify([
+    plan.kind === "render" && [plan.spec.width, plan.spec.height, plan.spec.fps, plan.spec.container, plan.spec.output, plan.spec.quality, plan.spec.hdr, plan.spec.imageQuality, plan.spec.transparent],
+    plan.kind !== "empty" && plan.sizeMb,
+    still && [settings.imageEnhance, settings.imageAi],
+  ]);
+  useEffect(() => {
+    if (!measure) return;
+    let live = true;
+    setMeasuring(sizeKey);
+    const timer = window.setTimeout(() => {
+      measure()
+        .then((m) => live && setMeasured(m && { ...m, for: sizeKey }))
+        .catch(() => live && setMeasured(null))
+        .finally(() => live && setMeasuring(null));
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+    // The function is new each render; the key says when the picture would change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sizeKey]);
+  const size = measured?.for === sizeKey ? measured : null;
+  const sizeText = !size && !still && measuring === sizeKey ? "Measuring…" : `${size?.exact ? "" : "≈ "}${formatSize(size?.mb ?? (plan.kind === "empty" ? 0 : plan.sizeMb))}`;
+  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; inside: Element | null } | null>(null);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const folderItems: MenuItem[] = onFolder
+    ? [
+        { label: outputDir, icon: "folder", shortcut: "Usual", current: same(folder, outputDir), onClick: () => onFolder(null) },
+        ...recentFolders.filter((d) => !same(d, outputDir)).map((d): MenuItem => ({ label: d, icon: "folder", current: same(folder, d), onClick: () => onFolder(d) })),
+        "sep",
+        { label: "Choose another folder…", onClick: () => onFolder("choose") },
+      ]
+    : [];
   const [moreBelow, setMoreBelow] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -111,8 +157,8 @@ export function ExportPanel({
       [isVideo ? "Picture" : "Sound", plan.quality],
       ["How", how],
       ["What", plan.summary],
-      ["File", `${plan.fileName} · ≈ ${formatSize(plan.sizeMb)}`],
-      ["Saves to", outputDir],
+      ["File", `${plan.fileName} · ${sizeText}`],
+      ["Saves to", folder],
     ];
     if (isVideo && captionsDrawn) rows.push(["Captions", "On: drawn into the picture. Turn CC off on the preview to leave them out."]);
     const ok = await ask({
@@ -365,14 +411,23 @@ export function ExportPanel({
               <span className="mono">.{plan.fileName.split(".").pop()}</span>
             </dd>
             <dt>Size</dt>
-            <dd className="mono">≈ {formatSize(plan.sizeMb)}</dd>
+            <dd className="mono">{sizeText}</dd>
             <dt>Save to</dt>
             <dd className="export__folder">
-              <span className="mono truncate" title={outputDir}>
-                {outputDir}
+              <span className="mono truncate" title={folder}>
+                {folder}
               </span>
-              {onChooseOutputDir && (
-                <button type="button" className="export__change" onClick={onChooseOutputDir}>
+              {onFolder && (
+                <button
+                  type="button"
+                  className="export__change"
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(folderMenu)}
+                  onClick={(e) => {
+                    const b = e.currentTarget.getBoundingClientRect();
+                    setFolderMenu({ x: b.left, y: b.bottom + 4, inside: e.currentTarget.closest("dialog") });
+                  }}
+                >
                   Change
                 </button>
               )}
@@ -388,6 +443,7 @@ export function ExportPanel({
         {plan.kind === "empty" && <p className="export__hint">{plan.reason}</p>}
       </div>
       {dialog}
+      {folderMenu && <ContextMenu x={folderMenu.x} y={folderMenu.y} inside={folderMenu.inside} label="Save to" items={folderItems} onClose={() => setFolderMenu(null)} />}
     </aside>
   );
 }

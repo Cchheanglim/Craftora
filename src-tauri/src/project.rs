@@ -323,7 +323,43 @@ struct ClipSpec {
     /// Pictures and text (an Image editor layer's opacity), 0–1.
     #[serde(default = "one")]
     opacity: f64,
+    /// Video editor: turned this many degrees about its box's centre, on top of `rotate`'s quarter turns.
+    #[serde(default)]
+    angle: f64,
+    /// Keyframes (keyframes.ts `keyPoints`): place, size, angle, opacity and volume moving over the clip's time.
+    #[serde(default)]
+    keys: Option<KeyPoints>,
+    /// A shape or text the page drew at its reference pose (centred, at its largest size, upright): that box in pixels.
+    #[serde(default)]
+    reference: Option<(f64, f64)>,
 }
+
+/// A clip's keyframes as [seconds from the clip's start, value] points, straight lines between them (keyframes.ts
+/// `keyPoints` samples the eased stretches). `size` is a share of the clip's own (largest) size.
+#[derive(Deserialize, Default, Clone)]
+struct KeyPoints {
+    #[serde(default)]
+    x: Vec<(f64, f64)>,
+    #[serde(default)]
+    y: Vec<(f64, f64)>,
+    #[serde(default)]
+    size: Vec<(f64, f64)>,
+    #[serde(default)]
+    angle: Vec<(f64, f64)>,
+    #[serde(default)]
+    opacity: Vec<(f64, f64)>,
+    #[serde(default)]
+    volume: Vec<(f64, f64)>,
+}
+
+impl KeyPoints {
+    fn all(&self) -> [&Vec<(f64, f64)>; 6] {
+        [&self.x, &self.y, &self.size, &self.angle, &self.opacity, &self.volume]
+    }
+}
+
+/// Room round a posed clip's layer, see-through, so turning or shrinking it never smears its edge pixels outwards.
+const POSE_MARGIN: u32 = 4;
 
 /// A text's animation (textMotion.ts `TextMotion`): [seconds from the clip's start, value] points joined by straight lines.
 #[derive(Deserialize, Default, Clone)]
@@ -391,6 +427,19 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
     }
     let mid = (lo + hi).div_ceil(2);
     format!("if(lt(t,{:.3}),{},{})", ms(points[mid - 1].0), duck_tree(points, lo, mid - 1), duck_tree(points, mid, hi))
+}
+
+/// `points`' value at `u` seconds, as `lerp`'s expression gives it (keyframes.ts `keyValue` for sampled points).
+fn points_at(points: &[(f64, f64)], u: f64) -> f64 {
+    let Some(&(_, last)) = points.last() else { return 1.0 };
+    match points.iter().position(|&(t, _)| u < t) {
+        Some(0) => points[0].1,
+        None => last,
+        Some(k) => {
+            let ((t0, v0), (t1, v1)) = (points[k - 1], points[k]);
+            v0 + (v1 - v0) * ((u - t0) / (t1 - t0)).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
@@ -624,6 +673,87 @@ impl ClipSpec {
         )
     }
 
+    /// Moved, sized, turned or faded by keyframes, or turned by a free angle: drawn by `pose`, not placed as it is.
+    fn posed(&self) -> bool {
+        self.angle.abs() > 0.01 || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
+    }
+
+    /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels;
+    /// cropped to the frame (`pose` cuts what spills over). `shown`: the file's picture size, when known.
+    fn reference_box(&self, shown: Option<(u32, u32)>, w: u32, h: u32) -> (f64, f64) {
+        let (fw, fh) = (f64::from(w), f64::from(h));
+        let (bw, bh) = match (self.aspect, shown) {
+            (Some(a), _) => {
+                let (box_aspect, frame_aspect) = (1.0 / a, fw / fh);
+                let wider = box_aspect >= frame_aspect;
+                let fit_w = match (self.fill, wider) {
+                    (true, true) | (false, false) => box_aspect / frame_aspect,
+                    _ => 1.0,
+                };
+                let bw = fw * fit_w * self.size;
+                (bw, bw * a)
+            }
+            (None, Some((sw, sh))) => {
+                let [l, t, r, b] = self.crop;
+                let (mut sw, mut sh) = (f64::from(sw) * (1.0 - l - r), f64::from(sh) * (1.0 - t - b));
+                if self.rotate == 90 || self.rotate == 270 {
+                    std::mem::swap(&mut sw, &mut sh);
+                }
+                let (bw, bh) = (fw * self.size, fh * self.size);
+                let k = if self.fill { (bw / sw).max(bh / sh) } else { (bw / sw).min(bh / sh) };
+                (sw * k, sh * k)
+            }
+            (None, None) => (fw * self.size, fh * self.size),
+        };
+        (bw.min(fw), bh.min(fh))
+    }
+
+    /// A posed clip, its layer `bw` × `bh` centred in a see-through frame-sized canvas: the filters that size, turn and
+    /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
+    /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
+    /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes.
+    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), (bw, bh): (f64, f64), work: &Path) -> Result<(String, String, String), String> {
+        let keys = self.keys.clone().unwrap_or_default();
+        let at = |points: &[(f64, f64)], u: &str, rest: f64| lerp(points, u).unwrap_or_else(|| format!("{rest:.4}"));
+        // Size keys are shares of the clip's largest size, the one its layer is drawn at.
+        let zoom = |u: &str| lerp(&keys.size, u).map_or_else(|| "1".to_string(), |share| format!("max(0.001,{share})"));
+        let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
+        let (cw, ch) = (w + 2 * POSE_MARGIN, h + 2 * POSE_MARGIN);
+        // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
+        let own = format!("(in/{fps})");
+        let (z, a) = (zoom(&own), turn(&own));
+        let corner = |px: &str, py: &str| {
+            let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
+            (format!("W/2+(cos({a})*{dx}+sin({a})*{dy})/{z}"), format!("H/2+(-sin({a})*{dx}+cos({a})*{dy})/{z}"))
+        };
+        let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
+        let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
+        let mut filters = format!(
+            ",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,perspective={perspective}:interpolation=linear:eval=frame"
+        );
+        if !keys.opacity.is_empty() {
+            let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
+            let value = |n: u64| points_at(&keys.opacity, n as f64 / f64::from(fps)).clamp(0.0, 1.0);
+            let mut commands = String::new();
+            let mut last = -1.0;
+            for n in 0..=frames {
+                let v = value(n);
+                if (v - last).abs() >= 0.002 {
+                    commands.push_str(&format!("{:.4} colorchannelmixer@a{i} aa {v:.3};\n", n as f64 / f64::from(fps)));
+                    last = v;
+                }
+            }
+            std::fs::write(work.join(format!("alpha{i}.cmd")), commands).map_err(|e| format!("Couldn't prepare a fade: {e}"))?;
+            filters.push_str(&format!(",format=rgba,sendcmd=f=alpha{i}.cmd,colorchannelmixer@a{i}=aa={:.3}", value(0)));
+        }
+        // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
+        let u = format!("(t-{})", secs(self.start));
+        let z = zoom(&u);
+        let x = format!("({})*(W-{bw:.2}*{z})+{bw:.2}*{z}/2-{:.1}", at(&keys.x, &u, self.x), f64::from(cw) / 2.0);
+        let y = format!("({})*(H-{bh:.2}*{z})+{bh:.2}*{z}/2-{:.1}", at(&keys.y, &u, self.y), f64::from(ch) / 2.0);
+        Ok((filters, x, y))
+    }
+
     /// Picture fades to transparent (what's below shows through; black at the bottom).
     fn picture_fades(&self) -> String {
         self.ramps(false)
@@ -776,7 +906,11 @@ impl ClipSpec {
         }
         chain.push_str(&self.tempo(i));
         chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
-        chain.push_str(&format!(",volume={:.2}", self.volume));
+        match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
+            // Keyframed: the keys are the volume (the clip's own is the first key's).
+            Some(volume) => chain.push_str(&format!(",volume='{volume}':eval=frame")),
+            None => chain.push_str(&format!(",volume={:.2}", self.volume)),
+        }
         for r in self.ramps(true) {
             chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
         }
@@ -873,6 +1007,131 @@ fn atempo(speed: f64) -> String {
     chain
 }
 
+/// A short stretch of a file on this PC for `measure_video`: from `at` seconds (a picture: shown still), fitted into the
+/// frame with black bars, or filling it (`fill`), as the export draws it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    src: String,
+    #[serde(default)]
+    at: f64,
+    #[serde(default)]
+    image: bool,
+    #[serde(default)]
+    fill: bool,
+}
+
+/// Seconds of each sample: long enough to see how the encoder treats the motion in it.
+const SAMPLE_SECS: f64 = 1.0;
+/// Frames between keyframes in an export (x264's and NVENC's default `-g`): a sample's first frame is a keyframe,
+/// which a real export only makes this often.
+const KEYFRAME_EVERY: f64 = 250.0;
+
+/// What the export would make for each sample (`Measured`), encoded exactly as the export encodes (this PC's
+/// encoder for `quality`, HDR or not) at its size and frame rate. The Export panel weights them by how long each clip
+/// lasts, so the size it shows follows Fast and Best and what's in the video. `None` for a sample that couldn't be read.
+#[tauri::command]
+pub async fn measure_video(app: AppHandle, samples: Vec<Sample>, width: u32, height: u32, fps: u32, quality: Quality, hdr: bool) -> Result<Vec<Option<Measured>>, String> {
+    if samples.len() > 8 || !(16..=4096).contains(&width) || !(16..=4096).contains(&height) || !(1..=120).contains(&fps) {
+        return Err("Couldn't measure the export's size.".into());
+    }
+    {
+        let opened = app.state::<OpenedFiles>();
+        if samples.iter().any(|s| !s.at.is_finite() || s.at < 0.0 || !normalize(Path::new(&s.src)).is_ok_and(|p| opened.contains(&p))) {
+            return Err("A file on the timeline isn't open any more. Import it again.".into());
+        }
+    }
+    let encoder = encoders::for_render(&app, quality).await;
+    let codec = if hdr { encoder.hdr_args(quality) } else { encoder.args(quality) };
+    let mut rates = Vec::with_capacity(samples.len());
+    // One after another: each encoder already uses every core (or the graphics card).
+    for sample in &samples {
+        rates.push(measure_sample(&app, sample, width, height, fps, &codec).await.ok());
+    }
+    Ok(rates)
+}
+
+async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u32, fps: u32, codec: &[String]) -> Result<Measured, String> {
+    let out = std::env::temp_dir().join(format!("craftora-measure-{}.mkv", uuid_like()));
+    let place = if sample.fill {
+        format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
+    } else {
+        format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
+    };
+    let frames = (SAMPLE_SECS * f64::from(fps)).round().max(2.0) as u64;
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-v".into(), "error".into(), "-y".into()];
+    if sample.image {
+        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string()]);
+    } else {
+        args.extend(["-ss".into(), secs(sample.at)]);
+    }
+    args.extend(["-i".into(), sample.src.clone(), "-an".into(), "-sn".into(), "-vf".into(), format!("{place},fps={fps},setsar=1")]);
+    args.extend(codec.iter().cloned());
+    args.extend(["-frames:v".into(), frames.to_string(), "-f".into(), "matroska".into(), out.to_string_lossy().into_owned()]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let made = crate::engine::run_to_end(app, FFMPEG, &refs).await;
+    let packets = match made {
+        Ok(o) if o.status.success() => {
+            let file = out.to_string_lossy().into_owned();
+            let probe_args = ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=size,flags", "-of", "csv=p=0", file.as_str()];
+            crate::engine::run_to_end(app, crate::local::FFPROBE, &probe_args).await
+        }
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_file(&out);
+    let packets = packets?;
+    sample_bytes(&String::from_utf8_lossy(&packets.stdout), fps).ok_or_else(|| "The sample made no picture.".into())
+}
+
+/// A name no other measuring run is using at the same moment.
+fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Frames at the start of a run that the encoder spends more on while it settles (NVENC: about 10 at 30 fps, measured
+/// on a busy video: ~94 KB each against 48 KB after).
+const SETTLING_FRAMES: usize = 10;
+
+/// From FFprobe's `size,flags` packet lines of a sample: the bytes a second once the encoder has settled (frames after
+/// `SETTLING_FRAMES`, plus a keyframe as often as an export makes one) and the extra bytes its first frames cost, which
+/// an export pays once at its start.
+fn sample_bytes(csv: &str, fps: u32) -> Option<Measured> {
+    let packets: Vec<(f64, bool)> = csv
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line.split(',');
+            let size = cells.next()?.trim().parse::<f64>().ok()?;
+            Some((size, cells.next().is_some_and(|f| f.contains('K'))))
+        })
+        .collect();
+    if packets.is_empty() {
+        return None;
+    }
+    let settling = SETTLING_FRAMES.min(packets.len() / 3);
+    let mean = |list: Vec<f64>| (!list.is_empty()).then(|| list.iter().sum::<f64>() / list.len() as f64);
+    let key = mean(packets.iter().filter(|p| p.1).map(|p| p.0).collect());
+    let frame = mean(packets[settling..].iter().filter(|p| !p.1).map(|p| p.0).collect())
+        .or_else(|| mean(packets.iter().filter(|p| !p.1).map(|p| p.0).collect()))
+        .or(key)?;
+    let key_extra = (key.unwrap_or(frame) - frame).max(0.0);
+    let fps = f64::from(fps);
+    let first: f64 = packets[..settling].iter().map(|p| p.0).sum();
+    Some(Measured {
+        rate: frame * fps + key_extra * fps / KEYFRAME_EVERY,
+        start: (first - settling as f64 * frame - key_extra).max(0.0),
+    })
+}
+
+/// What `measure_video` finds for a sample: bytes a second, and the extra bytes an export's first frames cost.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Measured {
+    rate: f64,
+    start: f64,
+}
+
 /// Starts rendering a timeline; progress arrives as `job-event` events.
 #[tauri::command]
 pub async fn start_render(app: AppHandle, spec: RenderSpec) -> Result<(), String> {
@@ -929,6 +1188,12 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
     }
     let finite = |v: f64| v.is_finite();
     for clip in &spec.clips {
+        let bad_keys = clip.keys.as_ref().is_some_and(|k| {
+            k.all().iter().any(|p| p.len() > 4000 || p.iter().any(|&(t, v)| !t.is_finite() || !v.is_finite()) || p.windows(2).any(|w| w[1].0 <= w[0].0))
+        });
+        if bad_keys || !clip.angle.is_finite() || clip.reference.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)) {
+            return Err("A keyframe on the timeline isn't one Craftora can export.".into());
+        }
         let [l, t, r, b] = clip.crop;
         let numbers = [
             clip.start, clip.in_point, clip.out, clip.speed, clip.volume, clip.fade_in, clip.fade_out, clip.sound_fade_in, clip.sound_fade_out, clip.transition_in,
@@ -1605,18 +1870,22 @@ fn draw<'a>(
                         .chain(clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)))
                         .chain(effect_filter(&clip.effect, 0.0, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| format!(",{f}")))
                         .collect();
+                    // Keyframes or a free angle: sized, turned and faded on a frame-sized canvas, then moved by the overlay.
+                    let (posing, x, y) = if clip.posed() {
+                        clip.pose(i, (w, h, fps), clip.reference_box(source.info.size, w, h), work)?
+                    } else {
+                        (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
+                    };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     graph.push(format!(
-                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{},setpts=PTS+{start}/TB[v{i}]",
+                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
                         clip.transition_moves(fps),
                         clip.picture_fades()
                     ));
                     graph.push(format!(
-                        "[{picture}][v{i}]overlay=x='{x}*(W-w){}':y='{y}*(H-h){}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
+                        "[{picture}][v{i}]overlay=x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
                         clip.slide('W'),
                         clip.slide('H'),
-                        x = clip.x,
-                        y = clip.y
                     ));
                     picture = format!("p{i}");
                 }
@@ -1624,12 +1893,17 @@ fn draw<'a>(
                     let Some(&k) = shape_of.get(&i) else { continue };
                     // One frame repeated for the clip's time, faded like a picture, then moved to where the clip starts.
                     let frames = (clip.length() * f64::from(fps)).ceil() as u64;
+                    // Keyframed: the page drew it centred at its largest size, upright (`reference`); posed like a picture.
+                    let (posing, x, y) = match clip.reference.filter(|_| clip.posed()) {
+                        Some(reference) => clip.pose(i, (w, h, fps), reference, work)?,
+                        None => (String::new(), "0".to_string(), "0".to_string()),
+                    };
                     graph.push(format!(
-                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{},setpts=PTS+{start}/TB[s{i}]",
+                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
                         clip.picture_fades(),
                         if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
                     ));
-                    graph.push(format!("[{picture}][s{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
+                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
                     picture = format!("p{i}");
                 }
                 Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix, hdr)?,
@@ -1819,6 +2093,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.info.hdr
         && !clip.reverse
         && !clip.smooth
+        && !clip.posed()
         && clip.curve.is_empty()
         // A filter or effect inside the clip is drawn on the processor.
         && clip.look.is_empty()
@@ -2413,7 +2688,7 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, part_args, parts, piece_frames, pieces, pq_colour, secs, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
+        look_filter, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
         PART_INPUTS,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
@@ -2423,7 +2698,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, size: None };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -2431,6 +2706,17 @@ mod tests {
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
         assert_eq!(clip_input_args(&clip, &photo, 30), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+    }
+
+    #[test]
+    fn a_samples_settling_frames_count_once_and_its_keyframe_as_often_as_an_export_makes_one() {
+        // 30 fps: a 9000-byte keyframe, 9 settling frames of 3000, then 20 of 1000.
+        let csv = format!("9000,K__\n{}{}", "3000,___\n".repeat(9), "1000,___\n".repeat(20));
+        let m = sample_bytes(&csv, 30).unwrap();
+        assert!((m.rate - (30_000.0 + 8000.0 * 30.0 / 250.0)).abs() < 1e-6, "{m:?}");
+        // 36000 bytes in the first 10 frames: 10 steady frames (10000) and the keyframe's extra (8000) are counted already.
+        assert!((m.start - 18_000.0).abs() < 1e-6, "{m:?}");
+        assert_eq!(sample_bytes("", 30), None);
     }
 
     #[test]
@@ -2461,7 +2747,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, size: None } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -2693,7 +2979,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, size: None } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2775,7 +3061,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, size: None } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);

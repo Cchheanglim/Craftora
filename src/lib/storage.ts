@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Job } from "../types";
 import { isWorkingFile, type Project } from "../project/model";
 import { errorText, inDesktopApp } from "./engine";
+import { store, stored } from "./stored";
 import { EMPTY_ORGANIZE, type Organize } from "./libraryOrganize";
 
 /** What the project list shows. */
@@ -216,6 +217,25 @@ export const savePausedDownloads = (jobs: Job[]) => browserWrite(PAUSED_DOWNLOAD
 
 export async function getOutputDir(): Promise<string> {
   return inDesktopApp ? call<string>("get_output_dir") : DEFAULT_OUTPUT_DIR;
+}
+
+const EXPORT_FOLDERS = "craftora.exportFolders";
+
+/** Folders picked in the Export window, newest first (5 at most). */
+export function recentFolders(): string[] {
+  try {
+    const list: unknown = JSON.parse(stored(EXPORT_FOLDERS) ?? "[]");
+    return Array.isArray(list) ? list.filter((d): d is string => typeof d === "string").slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** `dir` to the front of the recent folders (Windows folder names: case doesn't matter). */
+export function keepRecentFolder(dir: string): string[] {
+  const list = [dir, ...recentFolders().filter((d) => d.toLowerCase() !== dir.toLowerCase())].slice(0, 5);
+  store(EXPORT_FOLDERS, JSON.stringify(list));
+  return list;
 }
 
 /** `null` goes back to the default folder. Returns where exports go now. */

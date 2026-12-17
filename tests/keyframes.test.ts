@@ -1,0 +1,65 @@
+import { expect, test } from "bun:test";
+import { addKeys, easeKeys, keyedClip, keyedPatch, keyMoments, keyPoints, keyValue, removeKeys, splitKeys, type Key } from "../src/project/keyframes";
+import { applyEdit } from "../src/project/actions";
+import { emptyProject, type Clip, type Project } from "../src/project/model";
+
+const keys = (...pairs: [number, number, Key["ease"]?][]): Key[] => pairs.map(([t, v, ease]) => ({ t, v, ...(ease && { ease }) }));
+
+test("a key's value: held before the first and after the last; smooth, linear, in, out and hold between", () => {
+  const k = keys([1, 0], [3, 10]);
+  expect([keyValue(k, 0, 5), keyValue(k, 4, 5), keyValue(undefined, 2, 5)]).toEqual([0, 10, 5]);
+  expect(keyValue(k, 2, 0)).toBeCloseTo(5); // smooth is half way at the middle
+  expect(keyValue(keys([1, 0], [3, 10]), 1.5, 0)).toBeLessThan(2.5); // and slow at the start
+  expect(keyValue(keys([1, 0, "linear"], [3, 10]), 1.5, 0)).toBeCloseTo(2.5);
+  expect(keyValue(keys([1, 0, "in"], [3, 10]), 2, 0)).toBeCloseTo(1.25);
+  expect(keyValue(keys([1, 0, "out"], [3, 10]), 2, 0)).toBeCloseTo(8.75);
+  expect(keyValue(keys([1, 0, "hold"], [3, 10]), 2.99, 0)).toBe(0);
+});
+
+const clip = (more: Partial<Clip> = {}): Clip => ({ ...(emptyProject().clips[0] ?? {}), id: "c", trackId: "t", start: 2, in: 0, out: 10, speed: 1, volume: 1, x: 0.5, y: 0.5, size: 1, mirror: false, reverse: false, ...more }) as Clip;
+
+test("adding, changing, easing and removing keys; a changed property with keys gets a key, the rest change as usual", () => {
+  let c = clip();
+  c = { ...c, keys: addKeys(c, ["x", "y"], 0) };
+  c = { ...c, keys: addKeys(c, ["x", "y"], 4, { x: 0.9 }) };
+  expect(keyedClip(c, 4).x).toBe(0.9);
+  expect(keyMoments(c)).toEqual([0, 4]);
+  // Dragging at 2 s sets a key there; size has no keys, so it changes for the whole clip.
+  const patch = keyedPatch(c, { x: 0.2, size: 0.5 }, 2);
+  expect([patch.x, patch.size, patch.keys?.x?.map((k) => [k.t, k.v])]).toEqual([undefined, 0.5, [[0, 0.5], [2, 0.2], [4, 0.9]]]);
+  c = { ...c, keys: easeKeys(c, 0, "linear") };
+  expect(c.keys?.x?.[0].ease).toBe("linear");
+  c = { ...c, keys: removeKeys(c, ["x", "y"], 4) };
+  expect(keyMoments(c)).toEqual([0]);
+  expect(removeKeys(c, ["x", "y"], 0)).toBeUndefined();
+});
+
+test("splitting keys keeps both parts where they were at the cut", () => {
+  const c = clip({ keys: { x: keys([0, 0], [4, 1]) } });
+  const [a, b] = splitKeys(c, 1);
+  const at = keyValue(c.keys!.x, 1, 0);
+  expect(keyValue(a!.x, 1, 0)).toBeCloseTo(at);
+  expect(keyValue(b!.x, 0, 0)).toBeCloseTo(at);
+  expect(b!.x!.map((k) => k.t)).toEqual([0, 3]);
+});
+
+test("export points: eased stretches sampled, linear ones straight, a hold steps at the next key", () => {
+  expect(keyPoints(keys([0, 0, "linear"], [2, 1]))).toEqual([[0, 0], [2, 1]]);
+  expect(keyPoints(keys([0, 0], [2, 1]), 4)).toEqual([[0, 0], [0.5, 0.0625], [1, 0.5], [1.5, 0.9375], [2, 1]]);
+  expect(keyPoints(keys([0, 0, "hold"], [2, 1]))).toEqual([[0, 0], [1.9999, 0], [2, 1]]);
+});
+
+test("the timeline keeps keys on their moments when a clip is split or its start trimmed", () => {
+  let p: Project = emptyProject();
+  p = applyEdit(p, { type: "addText", clipId: "a", at: 0, text: "Hi" });
+  const length = p.clips[0].out - p.clips[0].in;
+  p = applyEdit(p, { type: "updateClip", clipId: "a", patch: { keys: { opacity: keys([0, 0], [length, 1]) } } });
+  const half = keyValue(p.clips[0].keys!.opacity, length / 2, 1);
+  const split = applyEdit(p, { type: "splitClip", clipId: "a", newClipId: "b", at: length / 2 });
+  const second = split.clips.find((c) => c.id === "b")!;
+  expect(keyValue(second.keys!.opacity, 0, 1)).toBeCloseTo(half);
+  const trimmed = applyEdit(p, { type: "trimClip", clipId: "a", edge: "start", time: 1 });
+  const t = trimmed.clips[0];
+  expect(t.start).toBe(1);
+  expect(keyValue(t.keys!.opacity, 0, 1)).toBeCloseTo(keyValue(p.clips[0].keys!.opacity, 1, 1));
+});

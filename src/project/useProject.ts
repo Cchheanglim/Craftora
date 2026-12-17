@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useReducer } from "react";
+import { useCallback, useMemo, useReducer, useRef } from "react";
 import { applyEdit, type EditAction } from "./actions";
+import { keyedPatch } from "./keyframes";
 import { stepName } from "./stepName";
 import type { Selection } from "../lib/selection";
 import type { MediaItem, Project } from "./model";
@@ -25,7 +26,7 @@ interface State {
 const OPENED = "Open";
 
 type Action =
-  | { type: "edit"; edit: EditAction; transient: boolean }
+  | { type: "edit"; edit: EditAction; transient: boolean; /** The playhead, seconds: a keyed property changed there gets a key. */ at?: number }
   /** Records an undo step before a drag; the drag's own edits are transient. */
   | { type: "checkpoint" }
   | { type: "undo" }
@@ -80,7 +81,7 @@ const namesOf = (names: string[] | undefined, length: number) => names ?? Array.
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "edit": {
-      const project = applyEdit(state.project, action.edit);
+      const project = applyEdit(state.project, keyed(state.project, action.edit, action.at));
       if (project === state.project) return state;
       // A drag's step is named by its first change (Move, Rotate, Free transform…).
       if (action.transient) return { ...state, project, name: state.name === "" ? stepName(action.edit) : state.name };
@@ -148,10 +149,22 @@ export function reducer(state: State, action: Action): State {
 }
 
 /** The project plus Undo/Redo. Every change goes through `edit` with a named action. */
+/**
+ * Keyframes (keyframes.ts): a clip's change to a property that has keys becomes a key at the playhead `at`, as in the
+ * popular editor, whoever made it (a slider, a drag on the preview, a preset).
+ */
+function keyed(project: Project, edit: EditAction, at: number | undefined): EditAction {
+  if (edit.type !== "updateClip" || at === undefined) return edit;
+  const clip = project.clips.find((c) => c.id === edit.clipId);
+  return clip?.keys ? { ...edit, patch: keyedPatch(clip, edit.patch, at - clip.start) } : edit;
+}
+
 export function useProject(initial: () => Project) {
   const [state, dispatch] = useReducer(reducer, undefined, () => ({ project: initial(), past: [], future: [], name: OPENED }));
-  const edit = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: false }), []);
-  const editLive = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: true }), []);
+  // The playhead, for keyed changes (App sets it once the player exists).
+  const clock = useRef<() => number>(() => 0);
+  const edit = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: false, at: clock.current() }), []);
+  const editLive = useCallback((edit: EditAction) => dispatch({ type: "edit", edit, transient: true, at: clock.current() }), []);
   const checkpoint = useCallback(() => dispatch({ type: "checkpoint" }), []);
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
@@ -181,6 +194,8 @@ export function useProject(initial: () => Project) {
       /** Sets the Image editor's selection as an undo step (`transient`: without one). */
       select,
       refreshMedia,
+      /** Where the playhead is (seconds), read when a change is made. */
+      clock,
     };
   }, [state, edit, editLive, checkpoint, undo, redo, commit, reset, select, refreshMedia]);
 }

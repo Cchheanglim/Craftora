@@ -1,4 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { KeyBar, KeyContext, KeyDiamond } from "./KeyDiamond";
+import type { KeyGroup } from "../project/keyframes";
 import type { ClipPatch } from "../project/actions";
 import {
   MAX_CROP,
@@ -225,7 +227,13 @@ export function Inspector({
           <TextStyles clip={clip} onChange={onChange} glow />
           {still && <MyTextStyles clip={clip} onChange={onChange} />}
           {!still && <TextAnimations clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPreview={onPreview} />}
-          <Slider id="insp-text-size" label="Size" min={0.02} max={0.3} step={0.005} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
+          <Slider id="insp-text-size" label="Size" min={0.02} max={0.3} step={0.005} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} keyGroup="size" />
+          {!still && (
+            <>
+              <Slider id="insp-text-rotation" label="Rotation" min={-180} max={180} step={1} value={clip.rotate ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(rotate) => onChange({ rotate }, true)} keyGroup="angle" />
+              <Slider id="insp-text-opacity" label="Opacity" min={0} max={1} step={0.05} value={clip.opacity ?? 1} format={pct} onCheckpoint={onCheckpoint} onChange={(opacity) => onChange({ opacity }, true)} keyGroup="opacity" />
+            </>
+          )}
           <ColorField color={clip.color} onChange={(color, live) => onChange({ color }, live)} onCheckpoint={onCheckpoint} />
           <fieldset className="insp__field">
             <legend>Edge</legend>
@@ -438,6 +446,7 @@ export function Inspector({
           <span className="mono">{formatClock(length)}</span> long
         </p>
       )}
+      {!still && <KeyBar />}
       {media?.missing && (
         <p className="insp__warn">
           <Icon name="alert" size={13} />
@@ -585,6 +594,7 @@ export function Inspector({
                 format={pct}
                 onCheckpoint={onCheckpoint}
                 onChange={(opacity) => onChange({ opacity }, true)}
+                keyGroup="opacity"
               />,
               )}
               {group(
@@ -600,6 +610,7 @@ export function Inspector({
                 format={(v) => `${Math.round(v)}°`}
                 onCheckpoint={onCheckpoint}
                 onChange={(rotate) => onChange({ rotate }, true)}
+                keyGroup="angle"
               />
               <Slider
                 id="insp-width"
@@ -611,6 +622,7 @@ export function Inspector({
                 format={pct}
                 onCheckpoint={onCheckpoint}
                 onChange={(size) => onChange({ size }, true)}
+                keyGroup="size"
               />
               <Slider
                 id="insp-height"
@@ -713,8 +725,10 @@ export function Inspector({
           {isPicture && !still && (
             <>
               <p className="insp__hint">Drag the picture on the preview to move it; drag a corner to resize.</p>
-              <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} />
+              <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} keyGroup="size" />
               <PositionSelect clip={clip} onChange={onChange} />
+              <Slider id="insp-rotation" label="Rotation" min={-180} max={180} step={1} value={clip.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle }, true)} keyGroup="angle" />
+              <Slider id="insp-clip-opacity" label="Opacity" min={0} max={1} step={0.05} value={clip.opacity ?? 1} format={pct} onCheckpoint={onCheckpoint} onChange={(opacity) => onChange({ opacity }, true)} keyGroup="opacity" />
               {imageSize && <LayerPlace clip={clip} media={media} image={imageSize} onChange={onChange} />}
             </>
           )}
@@ -820,6 +834,7 @@ export function Inspector({
                   format={pct}
                   onCheckpoint={onCheckpoint}
                   onChange={(volume) => onChange({ volume }, true)}
+                  keyGroup="volume"
                 />
                 <DenoiseOption clip={clip} media={media} onChange={onChange} />
                 <DuckOption id="insp-duck" clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />
@@ -1016,6 +1031,7 @@ export function Slider({
   format,
   onCheckpoint,
   onChange,
+  keyGroup,
 }: {
   id: string;
   label: string;
@@ -1026,9 +1042,12 @@ export function Slider({
   format: (v: number) => string;
   onCheckpoint: () => void;
   onChange: (v: number) => void;
+  /** Video editor: the keyframes this setting belongs to (a ◇ at the end when the editor offers them). */
+  keyGroup?: KeyGroup;
 }) {
+  const keyed = useContext(KeyContext) !== null && keyGroup !== undefined;
   return (
-    <div className="insp__slider">
+    <div className={keyed ? "insp__slider has-key" : "insp__slider"}>
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
@@ -1043,6 +1062,7 @@ export function Slider({
         onChange={(e) => onChange(Number(e.target.value))}
       />
       <span className="mono">{format(value)}</span>
+      {keyed && <KeyDiamond group={keyGroup} />}
     </div>
   );
 }
@@ -1460,7 +1480,10 @@ function PositionSelect({ clip, onChange, disabled }: { clip: Clip; onChange: (p
   const preset = presetAt(clip.x, clip.y);
   return (
     <div className="insp__field">
-      <label htmlFor="insp-position">Place</label>
+      <span className="insp__field-head">
+        <label htmlFor="insp-position">Place</label>
+        <KeyDiamond group="position" />
+      </span>
       <Select<string>
         id="insp-position"
         value={preset ?? "custom"}

@@ -201,6 +201,18 @@
 - **Two colours: Dark and Light**: Settings > Appearance > Colours is now Dark or Light, and both give videos,
   pictures and links their own colours (teal, amber and blue, as Lively had them; deeper ones on Light's white).
   Craftora red is gone; if you had it, or Lively, you get Dark.
+- **Even panel icons**: Effects, GIFs and Enhance were drawn smaller or fainter than the icons next to them; they now
+  match their rows.
+- **Calmer red buttons**: with Glass on, Fetch, Export, New video and the other red buttons no longer shine or glow;
+  they're flat, like the Image editor's.
+- **The real file size before you export**: the Export window now measures instead of guessing. A video encodes a few
+  one-second samples of what actually shows (the top clip, and picture-in-picture by its share) with the encoder Fast
+  or Best really uses on your PC, so the size changes when you switch between them and follows what's in the video:
+  a busy 10 s clip said 15.2 MB for Fast (it saved 15.5 MB) and 52.0 MB for Best (52.5 MB). A picture is made exactly
+  as Save makes it, so its size is the file's own. Small files show in KB instead of "0.0 MB".
+- **Pick a folder for one export**: Save to > Change in the Export window lists the usual folder, your last 5 folders and
+  Choose another folder…; the pick is for this export only, and the usual folder (Settings > Files) and downloads stay
+  where they are. A folder that's gone (an unplugged drive) gives a clear message instead of a failed export.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
