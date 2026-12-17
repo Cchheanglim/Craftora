@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { ExportSettings } from "../types";
-import { MAX_IMAGE_SIDE } from "../project/model";
+import { stillSize } from "../project/exportPlan";
 import { aiSharpen, enhanceColours } from "../lib/compose";
 import { errorText, inDesktopApp } from "../lib/engine";
 import { setPreference } from "../lib/preferences";
+import { EXPORT_PRESETS, applyLook, keepExportPresets, lookOf, sameLook, savedExportPresets, type ExportLook, type ExportPreset } from "../lib/exportPresets";
 import { Slider } from "./Inspector";
+import { BrandIcon } from "./BrandIcon";
+import { Icon } from "./Icon";
 import "./ImageExportOptions.css";
 
 const HINTS = {
@@ -37,12 +40,15 @@ export function ImageExportOptions({
   const clear = format !== "jpg" && format !== "bmp";
   const ai = Boolean(settings.imageAi) && inDesktopApp;
   const enhance = Boolean(settings.imageEnhance);
+  const width = settings.imageWidth;
   const scale = settings.imageScale === 4 && !ai ? 2 : (settings.imageScale ?? 1);
-  const maxSide = Math.max(image.width, image.height) || 1;
-  const k = Math.min(scale, MAX_IMAGE_SIDE / maxSide);
-  const w = Math.round(image.width * k);
-  const h = Math.round(image.height * k);
-  const capped = scale >= 2 && k < scale;
+  const { width: w, height: h, capped } = stillSize({ ...settings, imageAi: ai }, image);
+  const [mine, setMine] = useState(savedExportPresets);
+  const keep = (next: ExportPreset[]) => {
+    setMine(next);
+    keepExportPresets(next);
+  };
+  const presets = [...EXPORT_PRESETS, ...mine];
   const choose = (name: "imageEnhance" | "imageAi", on: boolean) => {
     setPreference(name, on);
     onChange(name === "imageAi" && !on && scale === 4 ? { imageAi: false, imageScale: 2 } : { [name]: on });
@@ -50,6 +56,43 @@ export function ImageExportOptions({
 
   return (
     <div className="image-export">
+      <fieldset>
+        <legend className="section-label">Presets</legend>
+        <div className="image-export__presets">
+          {presets.map((p) => {
+            const tile = (
+              <button type="button" className="export__preset image-export__preset" aria-pressed={sameLook(settings, p.look)} onClick={() => onChange(applyLook(p.look))}>
+                <strong className="truncate">
+                  {p.brands?.map((b) => <BrandIcon key={b} brand={b} size={12} />)}
+                  {p.name}
+                </strong>
+                <span className="truncate">{lookName(p.look)}</span>
+              </button>
+            );
+            return mine.includes(p) ? (
+              <span key={p.id} className="insp__mystyle">
+                {tile}
+                <button type="button" className="insp__mystyle-forget" aria-label={`Delete preset ${p.name}`} onClick={() => keep(mine.filter((x) => x !== p))}>
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            ) : (
+              <Fragment key={p.id}>{tile}</Fragment>
+            );
+          })}
+          <button
+            type="button"
+            className="export__preset image-export__save"
+            disabled={presets.some((p) => sameLook(settings, p.look))}
+            onClick={() => keep([...mine, { id: crypto.randomUUID(), name: `My preset ${mine.length + 1}`, look: lookOf(settings) }])}
+          >
+            <Icon name="plus" size={14} />
+            <strong>Save preset</strong>
+          </button>
+        </div>
+        <p className="image-export__hint">Sets the type, quality and size below.</p>
+      </fieldset>
+
       <fieldset>
         <legend className="section-label">Format</legend>
         <div className="segmented" role="group" aria-label="Format">
@@ -108,16 +151,21 @@ export function ImageExportOptions({
             <button
               key={s}
               type="button"
-              aria-pressed={scale === s}
-              onClick={() => onChange({ imageScale: s })}
+              aria-pressed={!width && scale === s}
+              onClick={() => onChange({ imageScale: s, imageWidth: undefined })}
             >
               {s}×
             </button>
           ))}
+          {width && (
+            <button type="button" aria-pressed>
+              {width} px
+            </button>
+          )}
         </div>
         <p className="image-export__hint image-export__size">
           <span className="mono">{w} × {h} px</span>
-          {capped ? " (largest allowed)" : ""}
+          {capped ? " (largest allowed)" : width && w < width ? " (smaller than the preset: kept as it is)" : ""}
         </p>
       </fieldset>
 
@@ -142,6 +190,12 @@ export function ImageExportOptions({
       </fieldset>
     </div>
   );
+}
+
+/** A preset's card line: "JPG · 1080 px", "TIFF · 1×" (the quality shows on its slider). */
+function lookName(preset: ExportLook) {
+  const look = lookOf(preset);
+  return `${look.imageContainer === "webp" ? "WebP" : look.imageContainer!.toUpperCase()} · ${look.imageWidth ? `${look.imageWidth} px` : `${look.imageScale}×`}`;
 }
 
 /** The before/after piece: this many picture pixels square (one of the AI's pieces). */

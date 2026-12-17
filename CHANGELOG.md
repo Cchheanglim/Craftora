@@ -118,14 +118,6 @@
   Scattered (turned prints with a white border and a soft shadow), and set the spacing, round corners and background
   colour; every change lays the photos out again. Drag a photo to slide it inside its box, or drop it on another box
   to swap the two. Replace the picked photo puts a different one from your PC in its place. Each change is one undo.
-- **Templates in the Image editor**: 24 ready-made designs in Social (sale post, quote, story, video thumbnail, travel
-  post, page cover), Print (poster, flyer, invitation, business card, thank-you card, menu), Shop (product card, new
-  arrival, sale banner, gift voucher, flash sale story, shop banner) and Wallpapers (phone and desktop). Pick one from
-  the new Templates tool or the Templates row in the New image window and it opens as a new picture made of normal
-  layers: its text, shapes and photos are all yours to change. Each template has 4 or 5 colour sets; one click
-  recolours the whole design. Its photos are made-up samples until you pick one and press Replace the picked photo,
-  which puts your photo in the same spot, cropped to fill it. File > Save as template keeps any picture under
-  Templates > Mine, to start new ones from.
 - **Portrait tools in the Image editor (first part: Smooth skin)**: a new Portrait button in the tool strip finds the
   faces in the picked photo on this PC (Google's MediaPipe face model ships with Craftora, so it works offline and
   nothing leaves your computer) and offers sliders that change every face found. Smooth skin softens pores, spots and
@@ -184,7 +176,7 @@
 - **Start with Windows**: switch it on in Settings > General and Craftora opens by itself when you turn on your PC,
   quietly: just its icon by the clock, no window, until you click it.
 - **Follow Windows light and dark**: Settings > Appearance can make Craftora Light while Windows is light and your
-  dark colour (Craftora red or Lively) while it's dark, switching the moment Windows does.
+  Dark while it's dark, switching the moment Windows does.
 - **Clear cache**: Settings > Privacy shows how much room Craftora's preview copies and the sign-in window's website
   cache take, and clears them in a click. What's open keeps the previews it's playing; site logins, projects, media and
   downloads aren't touched.
@@ -199,6 +191,15 @@
 - **No line under the play buttons**: the grip line for making the timeline taller is gone, even under the pointer. The
   edge still drags: the pointer turns into up-and-down arrows there.
 - **Roomier play buttons**: the previous-frame and next-frame buttons sit a little further from Play.
+- **Export presets for pictures**: Export picture in the Image editor starts with ready-made presets: Instagram,
+  Facebook, X and Pinterest (JPG at the width each site shows), Website (WebP), Email (a small JPG), Print (TIFF, full
+  size) and Logo / sticker (PNG, see-through). One click sets the type, quality and size; a big picture shrinks to the
+  site's width (a smaller one stays as it is). Set it up your own way and Save preset keeps it next to them; × deletes
+  one of yours.
+- **New lettering**: Craftora's words are now Inter and its numbers DejaVu Sans Mono, the same pair Blender uses, both
+  built into the app.
+- **Two colours: Dark and Light**: Settings > Appearance > Colours is now Dark (videos, pictures and links each in
+  their own colour, as Lively had them) or Light. Craftora red is gone; if you had it, or Lively, you get Dark.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
@@ -208,9 +209,6 @@
 - **New picture window fits the screen**: on a small screen its middle scrolls while the title, Cancel and Create stay
   in view (before, the whole window scrolled and hid them). Its X is a small flat one, like the Image editor's other
   windows.
-- **New Social templates with real product photos**: Big sale, Quote, New post story, Video thumbnail, Giveaway and
-  Page cover now show MAREN, a made-up skin care brand, in product photos we made ourselves in a 3D studio (amber glass,
-  gold caps, leaf shadows), with calm serif headings and five quiet colour sets. Giveaway replaces Travel post.
 - **No red glow in the Image editor**: Create, OK and Export there are flat red buttons, like the rest of the editor.
 - **A neater "Exit full screen"**: a solid bar with square corners and the Esc key on it, sliding down from the top
   edge, instead of a grey rounded pill.

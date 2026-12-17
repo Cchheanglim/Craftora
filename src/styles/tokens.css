@@ -1,3 +1,18 @@
+/* The app's own fonts, the ones Blender 5.3 uses: Inter (every weight, one variable file) and DejaVu Sans Mono. Named
+   apart so the Text tool's downloadable Inter never stands in for them. Licences: THIRD_PARTY_NOTICES.md "Fonts". */
+@font-face {
+  font-family: "Craftora UI";
+  src: url("../assets/fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Craftora Mono";
+  src: url("../assets/fonts/DejaVuSansMono.woff2") format("woff2");
+  font-display: block;
+}
+
 /*
  * Craftora design tokens.
  * Dark by use: people trim video at a desk, judging the picture; a dark frame
@@ -43,13 +58,14 @@
   --clip-effect: #273142;
   --clip-effect-line: #415372;
 
-  /* What a thing is (Home tags and start buttons): all red here; Settings → Colour → Lively gives each its own (themes.css). */
-  --kind-video: #ff6b7f;
-  --kind-video-wash: rgb(250 45 72 / 0.16);
-  --kind-picture: #ff6b7f;
-  --kind-picture-wash: rgb(250 45 72 / 0.16);
-  --kind-link: #ff6b7f;
-  --kind-link-wash: rgb(250 45 72 / 0.16);
+  /* What a thing is (Home tags and start buttons): each kind in its own colour (Lively's, now the one dark look); red
+     stays the action. Light has its own (themes.css). */
+  --kind-video: #4fd1d9;
+  --kind-video-wash: rgb(47 179 187 / 0.18);
+  --kind-picture: #f5b75a;
+  --kind-picture-wash: rgb(242 169 59 / 0.18);
+  --kind-link: #7aa9ff;
+  --kind-link-wash: rgb(76 141 255 / 0.18);
 
   /* State */
   --ok: #30d158;
@@ -57,8 +73,8 @@
   --danger: #ff6961;
 
   /* Type */
-  --font-ui: "Geist Variable", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", "Cascadia Mono", Consolas, monospace;
+  --font-ui: "Craftora UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Craftora Mono", "Cascadia Mono", Consolas, monospace;
   --text-xs: 11.5px;
   --text-sm: 12.5px;
   --text-md: 13px;

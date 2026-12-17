@@ -12,28 +12,37 @@ const { savedTheme, saveTheme } = await import("../src/lib/theme");
 
 beforeEach(() => store.clear());
 
-test("nothing saved: Craftora red, no glass", () => {
-  expect(savedTheme()).toEqual({ colour: "red", glass: false, followWindows: false });
+test("nothing saved: Dark, no glass", () => {
+  expect(savedTheme()).toEqual({ colour: "dark", glass: false, followWindows: false });
 });
 
 test("the old glass themes keep their look", () => {
   store.set("craftora.theme", "dark");
-  expect(savedTheme()).toEqual({ colour: "red", glass: true, followWindows: false });
+  expect(savedTheme()).toEqual({ colour: "dark", glass: true, followWindows: false });
   store.set("craftora.theme", "light");
   expect(savedTheme()).toEqual({ colour: "light", glass: true, followWindows: false });
   store.set("craftora.theme", "classic");
-  expect(savedTheme()).toEqual({ colour: "red", glass: false, followWindows: false });
+  expect(savedTheme()).toEqual({ colour: "dark", glass: false, followWindows: false });
 });
 
 test("a saved look wins over the old theme", () => {
   store.set("craftora.theme", "dark");
-  saveTheme({ colour: "lively", glass: false, followWindows: false });
-  expect(savedTheme()).toEqual({ colour: "lively", glass: false, followWindows: false });
+  saveTheme({ colour: "dark", glass: false, followWindows: false });
+  expect(savedTheme()).toEqual({ colour: "dark", glass: false, followWindows: false });
 });
 
 test("Follow Windows is kept, and forgotten when switched off", () => {
-  saveTheme({ colour: "lively", glass: true, followWindows: true });
-  expect(savedTheme()).toEqual({ colour: "lively", glass: true, followWindows: true });
-  saveTheme({ colour: "lively", glass: true, followWindows: false });
+  saveTheme({ colour: "dark", glass: true, followWindows: true });
+  expect(savedTheme()).toEqual({ colour: "dark", glass: true, followWindows: true });
+  saveTheme({ colour: "dark", glass: true, followWindows: false });
   expect(store.has("craftora.followWindows")).toBe(false);
+});
+
+test("the two old dark colours, Craftora red and Lively, are Dark now", () => {
+  for (const old of ["red", "lively"]) {
+    store.set("craftora.colour", old);
+    expect(savedTheme().colour).toBe("dark");
+  }
+  store.set("craftora.colour", "light");
+  expect(savedTheme().colour).toBe("light");
 });

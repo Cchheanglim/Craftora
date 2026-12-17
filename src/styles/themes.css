@@ -2,19 +2,9 @@
  * The glass themes (Settings → Theme, lib/theme.ts): see-through panels over a soft glow taken
  * from the video playing (components/Ambient.tsx). Classic is tokens.css as it is: no data-theme.
  * Only tokens and surfaces change here; the layout and every control stay the same.
- * Settings → Look → Colour sets data-colour (none = Craftora red, tokens.css). Glass on sets data-theme too: "light"
- * with the Light colour, "dark" with the others. The colours come first so the glass surfaces win over them.
+ * Settings → Look → Colour sets data-colour (none = Dark, tokens.css; "light"). Glass on sets data-theme too: "light"
+ * with the Light colour, "dark" with Dark. The colours come first so the glass surfaces win over them.
  */
-
-/* Lively: still dark, each kind of thing in its own colour; red stays the action. */
-:root[data-colour="lively"] {
-  --kind-video: #4fd1d9;
-  --kind-video-wash: rgb(47 179 187 / 0.18);
-  --kind-picture: #f5b75a;
-  --kind-picture-wash: rgb(242 169 59 / 0.18);
-  --kind-link: #7aa9ff;
-  --kind-link-wash: rgb(76 141 255 / 0.18);
-}
 
 /* Light, flat: the light glass's colours on solid surfaces. */
 :root[data-colour="light"]:not(:is(.app--image, .layer-style-dialog) *) {

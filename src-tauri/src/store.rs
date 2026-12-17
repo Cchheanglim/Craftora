@@ -142,9 +142,8 @@ pub fn save_history(app: AppHandle, contents: String) -> Result<(), String> {
 
 /// The page's lists (lib/storage.ts `LISTS`), each in its own file here so a cleared WebView doesn't lose them: the
 /// names the page may use, and their files.
-const LISTS: [(&str, &str); 5] = [
+const LISTS: [(&str, &str); 4] = [
     ("craftora.mediaLibrary", "media-library.json"),
-    ("craftora.myTemplates", "my-templates.json"),
     ("craftora.libraryOrganize", "library-folders.json"),
     ("craftora.fetchHistory", "fetch-history.json"),
     ("craftora.pausedDownloads", "paused-downloads.json"),

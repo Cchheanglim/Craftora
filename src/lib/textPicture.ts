@@ -87,7 +87,7 @@ let measuring: CanvasRenderingContext2D | undefined;
 function letters(ctx: CanvasRenderingContext2D, c: Pick<TextLook, "size" | "font" | "spacing">, H: number) {
   const font = textFontFace(c.font);
   const size = c.size * H;
-  ctx.font = `${font?.weight ?? 700} ${size}px ${font?.family ?? '"Segoe UI", "Geist Variable", system-ui, sans-serif'}`;
+  ctx.font = `${font?.weight ?? 700} ${size}px ${font?.family ?? '"Segoe UI", system-ui, sans-serif'}`;
   ctx.letterSpacing = `${(c.spacing ?? 0) * size}px`;
   return size;
 }

@@ -40,12 +40,12 @@ export interface MediaPanelProps {
   /** The user's Sound FX tab (SoundFxPanel), next to GIFs. */
   soundFx?: ReactNode;
   /** The Image editor: its own Text, Size and Stickers tabs instead of Audio and Transitions. */
-  still?: { text: ReactNode; size: ReactNode; stickers: ReactNode; frames: ReactNode; collage: ReactNode; templates: ReactNode; portrait: ReactNode };
+  still?: { text: ReactNode; size: ReactNode; stickers: ReactNode; frames: ReactNode; collage: ReactNode; portrait: ReactNode };
   /** The Image editor's tool strip picked this tab: shown alone, without the panel's own tab row. */
   only?: Tab;
 }
 
-export type Tab = "media" | "audio" | "text" | "size" | "stickers" | "frames" | "collage" | "templates" | "portrait" | "gifs" | "sfx" | FxTab;
+export type Tab = "media" | "audio" | "text" | "size" | "stickers" | "frames" | "collage" | "portrait" | "gifs" | "sfx" | FxTab;
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "media", label: "Media", icon: "film" },
   { id: "audio", label: "Audio", icon: "music" },
@@ -63,7 +63,6 @@ const STILL_TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "stickers", label: "Stickers", icon: "smile" },
   { id: "frames", label: "Frames", icon: "frame" },
   { id: "collage", label: "Collage", icon: "grid" },
-  { id: "templates", label: "Templates", icon: "template" },
   { id: "filters", label: "Filters", icon: "blend" },
   { id: "effects", label: "Effects", icon: "sparkle" },
   { id: "size", label: "Size", icon: "crop" },
@@ -175,7 +174,7 @@ export function MediaPanel({
     <section className="media-panel" aria-label="Media and audio">
       {!only && <IconTabs tabs={still ? STILL_TABS : TABS} value={tab} onPick={setTab} label="Media and audio" idPrefix="media-panel-tab" />}
 
-      {(tab === "text" || tab === "size" || tab === "stickers" || tab === "frames" || tab === "collage" || tab === "templates" || tab === "portrait") && (
+      {(tab === "text" || tab === "size" || tab === "stickers" || tab === "frames" || tab === "collage" || tab === "portrait") && (
         <div className="media-panel__fx" id="media-panel-body" role="tabpanel" aria-labelledby={`media-panel-tab-${tab}`}>
           {still?.[tab]}
         </div>
@@ -187,7 +186,7 @@ export function MediaPanel({
         </div>
       )}
 
-      {tab !== "media" && tab !== "audio" && tab !== "text" && tab !== "size" && tab !== "stickers" && tab !== "frames" && tab !== "collage" && tab !== "templates" && tab !== "portrait" && tab !== "gifs" && tab !== "sfx" && (
+      {tab !== "media" && tab !== "audio" && tab !== "text" && tab !== "size" && tab !== "stickers" && tab !== "frames" && tab !== "collage" && tab !== "portrait" && tab !== "gifs" && tab !== "sfx" && (
         <div className="media-panel__fx" id="media-panel-body" role="tabpanel" aria-labelledby={`media-panel-tab-${tab}`}>
           {fx(tab)}
         </div>

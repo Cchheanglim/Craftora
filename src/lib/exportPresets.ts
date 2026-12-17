@@ -21,7 +21,7 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   { id: "website", name: "Website", look: { imageContainer: "webp", imageQuality: 80, imageWidth: 1920 } },
   { id: "email", name: "Email", look: { imageContainer: "jpg", imageQuality: 80, imageWidth: 1200 } },
   { id: "print", name: "Print", look: { imageContainer: "tiff", imageScale: 1 } },
-  { id: "sticker", name: "Logo or sticker", look: { imageContainer: "png", imageScale: 1, transparent: true } },
+  { id: "sticker", name: "Logo / sticker", look: { imageContainer: "png", imageScale: 1, transparent: true } },
 ];
 
 const KEY = "craftora.exportPresets";

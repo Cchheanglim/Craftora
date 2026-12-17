@@ -125,12 +125,6 @@ const paths = {
       <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
     </>
   ),
-  template: (
-    <>
-      <rect x="3" y="3" width="18" height="18" rx="1" />
-      <path d="M3 9h18M9 9v12" />
-    </>
-  ),
   smile: (
     <>
       <circle cx="12" cy="12" r="9" />
