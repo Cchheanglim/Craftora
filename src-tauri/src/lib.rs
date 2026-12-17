@@ -278,6 +278,7 @@ pub fn run() {
             local::detect_silences,
             jobs::start_job,
             project::start_render,
+            project::measure_video,
             jobs::cancel_job,
             jobs::pause_job,
             jobs::discard_download,

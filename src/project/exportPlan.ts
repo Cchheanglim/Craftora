@@ -367,8 +367,84 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   };
 }
 
+/** A stretch of a file on this PC that `measure_video` encodes, and how many seconds of the video it stands for. */
+export interface SizeSample {
+  src: string;
+  at: number;
+  image: boolean;
+  fill: boolean;
+  seconds: number;
+}
+
+/** Samples at most (each about a second to encode at Best). */
+const SIZE_SAMPLES = 6;
+
+/**
+ * The Export window's samples for a video's size: one-second stretches of the clips' files, longest clips first and
+ * spread along them, each standing for its share of its clip. `other`: seconds of clips not sampled (links, past the
+ * limit), which take the samples' average. `covered`: seconds with any picture (gaps are black, next to nothing).
+ */
+export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample[]; other: number; covered: number } {
+  const len = (c: RenderClip) => Math.max(0, (c.out - c.in) / (c.speed || 1));
+  const pictures = spec.clips.filter((c) => c.role === "video" && c.mediaId && len(c) > 0);
+  const spans = pictures.map((c) => [c.start, c.start + len(c)] as const).sort((a, b) => a[0] - b[0]);
+  let covered = 0;
+  let end = -Infinity;
+  for (const [a, b] of spans) {
+    covered += Math.max(0, b - Math.max(a, end));
+    end = Math.max(end, b);
+  }
+  const fileOf = (c: RenderClip) => spec.media.find((m) => m.id === c.mediaId && m.local);
+  const local = pictures.filter((c) => fileOf(c)).sort((a, b) => len(b) - len(a));
+  // One each for the longest clips, then more along the longest (up to 3 a clip; a still picture needs one).
+  const count = new Map(local.slice(0, SIZE_SAMPLES).map((c) => [c, 1]));
+  for (let left = SIZE_SAMPLES - count.size, round = 1; left > 0 && round < 3; round++) {
+    for (const c of local.slice(0, count.size)) {
+      if (left > 0 && !fileOf(c)!.image && len(c) > 2 * (round + 1)) {
+        count.set(c, round + 1);
+        left--;
+      }
+    }
+  }
+  const samples = [...count].flatMap(([c, n]) => {
+    const file = fileOf(c)!;
+    return Array.from({ length: n }, (_, k): SizeSample => ({
+      src: file.src,
+      at: Math.max(c.in, Math.min(c.in + ((c.out - c.in) * (k + 0.5)) / n - 0.5, c.out - 1)),
+      image: file.image,
+      fill: c.fill,
+      seconds: len(c) / n,
+    }));
+  });
+  const other = pictures.filter((c) => !count.has(c)).reduce((sum, c) => sum + len(c), 0);
+  return { samples, other, covered };
+}
+
+/**
+ * A video's size in MB from its samples' bytes a second (null: that sample couldn't be read), weighted by the seconds
+ * each stands for, over the seconds with pictures, plus the sound (AAC at 192 kb/s). Null when nothing was measured.
+ */
+export function videoSizeMb(samples: SizeSample[], rates: (number | null)[], other: number, covered: number, soundSeconds: number): number | null {
+  let bytes = 0;
+  let seconds = 0;
+  samples.forEach((s, i) => {
+    const rate = rates[i];
+    if (rate == null) return;
+    bytes += rate * s.seconds;
+    seconds += s.seconds;
+  });
+  if (!seconds) return null;
+  const missed = samples.reduce((sum, s, i) => sum + (rates[i] == null ? s.seconds : 0), other);
+  const perSecond = bytes / seconds;
+  // Clips that overlap (picture in picture) are one picture: the sampled mix over the seconds that show something.
+  const picture = perSecond * Math.min(covered, seconds + missed);
+  return (picture + soundSeconds * 24_000) / 1e6;
+}
+
 export function formatSize(mb: number): string {
   if (mb >= 1000) return `${(mb / 1000).toFixed(1)} GB`;
   if (mb >= 10) return `${Math.round(mb)} MB`;
+  // A small picture is a few KB, not "0.0 MB".
+  if (mb < 1) return `${Math.max(1, Math.round(mb * 1000))} KB`;
   return `${mb.toFixed(1)} MB`;
 }

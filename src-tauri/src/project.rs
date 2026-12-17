@@ -873,6 +873,111 @@ fn atempo(speed: f64) -> String {
     chain
 }
 
+/// A short stretch of a file on this PC for `measure_video`: from `at` seconds (a picture: shown still), fitted into the
+/// frame with black bars, or filling it (`fill`), as the export draws it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    src: String,
+    #[serde(default)]
+    at: f64,
+    #[serde(default)]
+    image: bool,
+    #[serde(default)]
+    fill: bool,
+}
+
+/// Seconds of each sample: long enough to see how the encoder treats the motion in it.
+const SAMPLE_SECS: f64 = 1.0;
+/// Frames between keyframes in an export (x264's and NVENC's default `-g`): a sample's first frame is a keyframe,
+/// which a real export only makes this often.
+const KEYFRAME_EVERY: f64 = 250.0;
+
+/// Bytes a second of picture the export would make for each sample, encoded exactly as the export encodes (this PC's
+/// encoder for `quality`, HDR or not) at its size and frame rate. The Export panel weights them by how long each clip
+/// lasts, so the size it shows follows Fast and Best and what's in the video. `None` for a sample that couldn't be read.
+#[tauri::command]
+pub async fn measure_video(app: AppHandle, samples: Vec<Sample>, width: u32, height: u32, fps: u32, quality: Quality, hdr: bool) -> Result<Vec<Option<f64>>, String> {
+    if samples.len() > 8 || !(16..=4096).contains(&width) || !(16..=4096).contains(&height) || !(1..=120).contains(&fps) {
+        return Err("Couldn't measure the export's size.".into());
+    }
+    {
+        let opened = app.state::<OpenedFiles>();
+        if samples.iter().any(|s| !s.at.is_finite() || s.at < 0.0 || !normalize(Path::new(&s.src)).is_ok_and(|p| opened.contains(&p))) {
+            return Err("A file on the timeline isn't open any more. Import it again.".into());
+        }
+    }
+    let encoder = encoders::for_render(&app, quality).await;
+    let codec = if hdr { encoder.hdr_args(quality) } else { encoder.args(quality) };
+    let mut rates = Vec::with_capacity(samples.len());
+    // One after another: each encoder already uses every core (or the graphics card).
+    for sample in &samples {
+        rates.push(measure_sample(&app, sample, width, height, fps, &codec).await.ok());
+    }
+    Ok(rates)
+}
+
+async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u32, fps: u32, codec: &[String]) -> Result<f64, String> {
+    let out = std::env::temp_dir().join(format!("craftora-measure-{}.mkv", uuid_like()));
+    let place = if sample.fill {
+        format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
+    } else {
+        format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
+    };
+    let frames = (SAMPLE_SECS * f64::from(fps)).round().max(2.0) as u64;
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-v".into(), "error".into(), "-y".into()];
+    if sample.image {
+        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string()]);
+    } else {
+        args.extend(["-ss".into(), secs(sample.at)]);
+    }
+    args.extend(["-i".into(), sample.src.clone(), "-an".into(), "-sn".into(), "-vf".into(), format!("{place},fps={fps},setsar=1")]);
+    args.extend(codec.iter().cloned());
+    args.extend(["-frames:v".into(), frames.to_string(), "-f".into(), "matroska".into(), out.to_string_lossy().into_owned()]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let made = crate::engine::run_to_end(app, FFMPEG, &refs).await;
+    let packets = match made {
+        Ok(o) if o.status.success() => {
+            let file = out.to_string_lossy().into_owned();
+            let probe_args = ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=size,flags", "-of", "csv=p=0", file.as_str()];
+            crate::engine::run_to_end(app, crate::local::FFPROBE, &probe_args).await
+        }
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_file(&out);
+    let packets = packets?;
+    steady_rate(&String::from_utf8_lossy(&packets.stdout), fps).ok_or_else(|| "The sample made no picture.".into())
+}
+
+/// A name no other measuring run is using at the same moment.
+fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Bytes a second from FFprobe's `size,flags` packet lines: the in-between frames at the frame rate, plus keyframes
+/// as often as a real export makes them (not one a second, as in a one-second sample).
+fn steady_rate(csv: &str, fps: u32) -> Option<f64> {
+    let (mut key, mut keys, mut rest, mut others) = (0.0, 0, 0.0, 0);
+    for line in csv.lines() {
+        let mut cells = line.split(',');
+        let Some(Ok(size)) = cells.next().map(|s| s.trim().parse::<f64>()) else { continue };
+        if cells.next().is_some_and(|f| f.contains('K')) {
+            key += size;
+            keys += 1;
+        } else {
+            rest += size;
+            others += 1;
+        }
+    }
+    let fps = f64::from(fps);
+    let keyframe = if keys > 0 { key / f64::from(keys) } else { 0.0 };
+    let frame = if others > 0 { rest / f64::from(others) } else { keyframe };
+    (keys + others > 0).then(|| frame * fps + (keyframe - frame).max(0.0) * fps / KEYFRAME_EVERY)
+}
+
 /// Starts rendering a timeline; progress arrives as `job-event` events.
 #[tauri::command]
 pub async fn start_render(app: AppHandle, spec: RenderSpec) -> Result<(), String> {
@@ -2413,7 +2518,7 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, part_args, parts, piece_frames, pieces, pq_colour, secs, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
+        look_filter, part_args, parts, piece_frames, pieces, pq_colour, secs, steady_rate, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
         PART_INPUTS,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
@@ -2431,6 +2536,15 @@ mod tests {
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
         assert_eq!(clip_input_args(&clip, &photo, 30), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+    }
+
+    #[test]
+    fn a_samples_keyframe_counts_as_often_as_an_export_makes_one() {
+        // 30 fps: one 9000-byte keyframe, 29 frames of 1000 bytes.
+        let csv = format!("9000,K__\n{}", "1000,___\n".repeat(29));
+        let rate = steady_rate(&csv, 30).unwrap();
+        assert!((rate - (30_000.0 + 8000.0 * 30.0 / 250.0)).abs() < 1e-6, "{rate}");
+        assert_eq!(steady_rate("", 30), None);
     }
 
     #[test]

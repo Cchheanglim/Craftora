@@ -518,6 +518,22 @@ export async function saveImage(id: string, fileName: string, picture: Blob, dir
 
 export const cancelJob = (id: string) => invoke<boolean>("cancel_job", { id });
 
+/** Bytes a second the export's encoder makes for each sample (project.rs `measure_video`); null: unreadable. */
+export async function measureVideo(args: {
+  samples: { src: string; at: number; image: boolean; fill: boolean }[];
+  width: number;
+  height: number;
+  fps: number;
+  quality: "fast" | "best";
+  hdr: boolean;
+}): Promise<(number | null)[]> {
+  try {
+    return await invoke<(number | null)[]>("measure_video", args);
+  } catch (err) {
+    throw new Error(message(err));
+  }
+}
+
 /** Downloads a whole link into the Downloads folder (Craftora's own with `forExport`); progress arrives as job events. */
 export async function downloadMedia(spec: { id: string; url: string; format: string; title: string; audioOnly: boolean; forExport?: boolean }): Promise<void> {
   try {

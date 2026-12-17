@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
 import { pressed, pressedIndex } from "./lib/shortcuts";
-import type { Caption, ExportSettings, Job, MediaSource } from "./types";
+import type { Caption, ExportSettings, Job, MediaSource, RenderSpec } from "./types";
 import { DEMO_JOBS, DEMO_SOURCES } from "./data/demo";
 import {
   engineStatus,
@@ -61,6 +61,7 @@ import {
   quitApp,
   type HandedDownload,
   setWindowFullscreen,
+  measureVideo as measureVideoSamples,
 } from "./lib/engine";
 import {
   DEFAULT_OUTPUT_DIR,
@@ -78,6 +79,8 @@ import {
   saveProject,
   setDownloadsDir,
   setOutputDir,
+  recentFolders,
+  keepRecentFolder,
   type FetchEntry,
   type ProjectEntry,
   loadMediaLibrary,
@@ -97,7 +100,7 @@ import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
-import { cutModeApplies, formatSize, frameOf, planExport, type ExportPlan } from "./project/exportPlan";
+import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import {
   NO_CROP,
   mainTrack,
@@ -182,7 +185,7 @@ import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
-import { composeCanvas, composeImage, composeThumbnail, photo } from "./lib/compose";
+import { composeCanvas, composeImage, composeThumbnail, photo, type ComposeOptions } from "./lib/compose";
 import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, shapeMask, usedMask } from "./lib/mask";
 import { SHAPES } from "./project/shapes";
 import { MaskPanel } from "./components/MaskPanel";
@@ -661,6 +664,12 @@ export default function App() {
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
   /** The export pop-up (Export, next to Queue). */
   const [exportOpen, setExportOpen] = useState(false);
+  // The Export window's video size: one measuring after another, and each sample's bytes a second kept.
+  const sizeRuns = useRef(Promise.resolve());
+  const sizeCache = useRef(new Map<string, number | null>());
+  // Export window > Save to: this export's own folder (null: the usual one) and the folders picked before.
+  const [exportFolder, setExportFolder] = useState<string | null>(null);
+  const [recentExportFolders, setRecentExportFolders] = useState(recentFolders);
   // The whole app full screen (F11), apart from the preview's own.
   const [fullScreen, setFullScreen] = useState(false);
   // Image editor: View > Rulers, remembered on this PC.
@@ -1993,6 +2002,18 @@ export default function App() {
     }
   };
 
+  /** Export window > Save to > Change: a folder for this export only (the usual one stays as set in Settings). */
+  const pickExportFolder = async (dir: string | null | "choose") => {
+    const picked = dir === "choose" ? await pickFolder("Choose where this export is saved") : dir;
+    if (dir === "choose" && !picked) return;
+    if (picked) setRecentExportFolders(keepRecentFolder(picked));
+    setExportFolder(picked && picked.toLowerCase() !== outputDir.toLowerCase() ? picked : null);
+  };
+  const closeExport = () => {
+    setExportOpen(false);
+    setExportFolder(null);
+  };
+
   const chooseOutputDir = async () => {
     const picked = await pickFolder("Choose where exports are saved");
     if (!picked) return;
@@ -2811,7 +2832,63 @@ export default function App() {
   };
 
   /** Queues `plan`, an export of `source` (the timeline, or one clip of it: Export this clip). */
-  const queueExport = async (plan: ExportPlan, source: Project) => {
+  /** How Save draws an Image editor picture for `spec` (lib/compose.ts). */
+  const pictureOptions = (spec: Omit<RenderSpec, "id">): ComposeOptions => ({
+    width: spec.width,
+    height: spec.height,
+    transparent: spec.transparent,
+    // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
+    type: spec.container === "jpg" ? "image/jpeg" : spec.container === "webp" ? "image/webp" : "image/png",
+    quality: spec.imageQuality,
+    enhance: effective.imageEnhance,
+  });
+  /**
+   * Export window: the picture's file size, made as Save makes it (AI sharpen left out, so then it's about); null over
+   * 16 MP (a second or two each time: the quick guess stays) and for GIF (its colours are picked in Rust).
+   */
+  const measurePicture = async (): Promise<{ mb: number; exact: boolean } | null> => {
+    const plan = planExport(toExport, effective);
+    if (plan.kind !== "render" || !project.image) return null;
+    const { width, height, container } = plan.spec;
+    if (width * height > 16e6 || container === "gif") return null;
+    // BMP: 3 bytes a pixel, each row padded to 4 bytes, after a 54-byte header.
+    if (container === "bmp") return { mb: (54 + Math.ceil((width * 3) / 4) * 4 * height) / 1e6, exact: true };
+    // TIFF: every pixel as it is; 4 bytes when something is see-through.
+    if (container === "tiff") return { mb: (width * height * (plan.spec.transparent ? 4 : 3)) / 1e6, exact: false };
+    const blob = await composeImage(project, pictureOptions(plan.spec));
+    return { mb: blob.size / 1e6, exact: !effective.imageAi };
+  };
+  /**
+   * Export window, a video: its size from real samples, encoded as Fast or Best would on this PC (project.rs
+   * `measure_video`), one measuring at a time; a sample measured once isn't measured again. Null keeps the guess (no
+   * file on this PC to sample, a GIF).
+   */
+  const measureVideo = (): Promise<{ mb: number; exact: boolean } | null> => {
+    const plan = planExport(toExport, effective);
+    if (plan.kind !== "render" || plan.spec.output !== "video" || plan.spec.container === "gif") return Promise.resolve(null);
+    const { spec } = plan;
+    const { samples, other, covered } = sizeSamples(spec);
+    if (!samples.length) return Promise.resolve(null);
+    const hdr = Boolean(spec.hdr);
+    const keyOf = (s: SizeSample) => JSON.stringify([s.src, s.at, s.image, s.fill, spec.width, spec.height, spec.fps, spec.quality, hdr]);
+    const sound = project.clips.some((c) => c.volume > 0 && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
+    const run = sizeRuns.current.then(async () => {
+      const missing = samples.filter((s, i) => !sizeCache.current.has(keyOf(s)) && samples.findIndex((t) => keyOf(t) === keyOf(s)) === i);
+      if (missing.length) {
+        const rates = await measureVideoSamples({ samples: missing.map(({ src, at, image, fill }) => ({ src, at, image, fill })), width: spec.width, height: spec.height, fps: spec.fps, quality: spec.quality, hdr });
+        missing.forEach((s, i) => sizeCache.current.set(keyOf(s), rates[i] ?? null));
+      }
+      const mb = videoSizeMb(samples, samples.map((s) => sizeCache.current.get(keyOf(s)) ?? null), other, covered, sound ? projectDuration(toExport) : 0);
+      return mb === null ? null : { mb, exact: false };
+    });
+    sizeRuns.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  /** `dir`: the folder picked for it in the Export window (the usual export folder when absent). */
+  const queueExport = async (plan: ExportPlan, source: Project, dir?: string) => {
     if (plan.kind === "empty") return;
     // A picture's card shows the picture (usually ready already: autosave made it for this project).
     const thumbnail = (source.image && !source.cover && (await composeThumbnail(source))) || coverOf(source);
@@ -2860,25 +2937,16 @@ export default function App() {
       sizeMb: plan.sizeMb,
       fileName: plan.fileName,
       command: plan.command,
-      spec: inDesktopApp && plan.kind === "simple" ? { ...plan.spec, id } : undefined,
+      spec: inDesktopApp && plan.kind === "simple" ? { ...plan.spec, id, dir } : undefined,
       render:
         inDesktopApp && plan.kind === "render"
-          ? { ...plan.spec, id, media: plan.spec.media.map((m) => (reused.has(m.id) ? { ...m, src: reused.get(m.id)!, local: true } : m)) }
+          ? { ...plan.spec, id, dir, media: plan.spec.media.map((m) => (reused.has(m.id) ? { ...m, src: reused.get(m.id)!, local: true } : m)) }
           : undefined,
       // The Image editor draws its picture as the preview shows it (lib/compose.ts) once the job starts, so AI sharpen
       // waits for a free slot like any export; Rust only saves it.
       picture:
         inDesktopApp && plan.kind === "render" && source.image
-          ? () => composeImage(source, {
-              width: plan.spec.width,
-              height: plan.spec.height,
-              transparent: plan.spec.transparent,
-              // BMP, TIFF and GIF: the page sends a PNG, Rust makes the file (store.rs `converted`).
-              type: plan.spec.container === "jpg" ? "image/jpeg" : plan.spec.container === "webp" ? "image/webp" : "image/png",
-              quality: plan.spec.imageQuality,
-              enhance: effective.imageEnhance,
-              sharpen: effective.imageAi ? { job: id } : undefined,
-            })
+          ? () => composeImage(source, { ...pictureOptions(plan.spec), sharpen: effective.imageAi ? { job: id } : undefined })
           : undefined,
       after: after.length ? after : undefined,
       sources: after.length || undefined,
@@ -2888,7 +2956,7 @@ export default function App() {
     setFreshId(id);
     setQueuedCount((n) => n + 1);
   };
-  const addToQueue = () => queueExport(planExport(toExport, effective), project);
+  const addToQueue = () => queueExport(planExport(toExport, effective), project, exportFolder ?? undefined);
 
   // A clip's right-click menu (and Ctrl+C, Ctrl+X, Ctrl+V).
   const clipboard = useRef<Clip | null>(null);
@@ -4650,7 +4718,7 @@ export default function App() {
         />
       )}
       {exportOpen && inEditor && (
-        <ExportDialog sub={imageMode && !project.media.length ? "Untitled image" : projectName(project)} picture={imageMode} onClose={() => setExportOpen(false)}>
+        <ExportDialog sub={imageMode && !project.media.length ? "Untitled image" : projectName(project)} picture={imageMode} onClose={closeExport}>
           <ExportPanel
             settings={effective}
             onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
@@ -4662,7 +4730,7 @@ export default function App() {
             onAddToQueue={() => {
               addToQueue();
               // Queued: the Queue button next to Export shows it, so the pop-up's job is done.
-              setExportOpen(false);
+              closeExport();
             }}
             captionsDrawn={showCaptions && project.media.some((m) => m.captions)}
             onPreset={(frameId, fill) => {
@@ -4674,7 +4742,10 @@ export default function App() {
             }}
             queuedCount={queuedCount}
             outputDir={outputDir}
-            onChooseOutputDir={inDesktopApp ? () => void chooseOutputDir() : undefined}
+            folder={exportFolder ?? outputDir}
+            measure={!inDesktopApp ? undefined : imageMode ? measurePicture : measureVideo}
+            recentFolders={recentExportFolders}
+            onFolder={inDesktopApp ? (dir) => void pickExportFolder(dir).catch((err) => setError(errorText(err))) : undefined}
             fastEncoder={exportOnGpu ? fastEncoder : "the processor"}
           />
         </ExportDialog>
