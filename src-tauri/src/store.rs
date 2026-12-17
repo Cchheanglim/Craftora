@@ -519,12 +519,15 @@ pub fn save_snapshot(
 /// The biggest picture the Image editor saves: a PNG of 2× an A4 print is well under it.
 const MAX_IMAGE_BYTES: usize = 400_000_000;
 
-/// What `save_image` is saving: the queue job it reports to, the name, and the file type.
+/// What `save_image` is saving: the queue job it reports to, the name, the file type, and the folder picked for it
+/// in the Export window (the usual save folder when absent).
 #[derive(Deserialize)]
 struct ImageHead {
     id: String,
     name: String,
     ext: String,
+    #[serde(default)]
+    dir: Option<String>,
 }
 
 /// The first bytes of each file type the Image editor saves. The page can't write BMP, TIFF or GIF: it sends a PNG
@@ -554,9 +557,9 @@ pub fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<()
     if file.len() > MAX_IMAGE_BYTES || !image_kind(&head.ext, file) {
         return Err("Couldn't save the picture.".into());
     }
-    let dir = crate::jobs::output_dir(&app)?;
+    let dir = crate::jobs::export_dir(&app, head.dir.as_deref())?;
     let file = file.to_vec();
-    let ImageHead { id, name, ext } = head;
+    let ImageHead { id, name, ext, .. } = head;
     let tmp = dir.join(format!(".craftora-image-{id}.{ext}"));
     crate::jobs::spawn_job(app, id, async move {
         // Seconds for a big GIF: off the shared async threads.

@@ -198,8 +198,9 @@
   one of yours.
 - **New lettering**: Craftora's words are now Inter and its numbers DejaVu Sans Mono, the same pair Blender uses, both
   built into the app.
-- **Two colours: Dark and Light**: Settings > Appearance > Colours is now Dark (videos, pictures and links each in
-  their own colour, as Lively had them) or Light. Craftora red is gone; if you had it, or Lively, you get Dark.
+- **Two colours: Dark and Light**: Settings > Appearance > Colours is now Dark or Light, and both give videos,
+  pictures and links their own colours (teal, amber and blue, as Lively had them; deeper ones on Light's white).
+  Craftora red is gone; if you had it, or Lively, you get Dark.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
