@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::encoders::{self, Encoder, Quality};
 use crate::engine::FFMPEG;
 use crate::jobs::{
-    deliver, download, is_web_link, output_dir, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
+    deliver, download, export_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
     spawn_job, work_dir, Container, Download, DownloadTarget, Jobs, Output,
 };
 use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_PQ, HDR_TO_SDR, SDR_TO_PQ};
@@ -67,6 +67,9 @@ pub struct RenderSpec {
     /// Keep HDR videos HDR (`hdr_out`): everything drawn as 10-bit PQ, BT.2020 and saved as HDR10 HEVC.
     #[serde(default)]
     hdr: bool,
+    /// The folder picked for this export in the Export window; the usual save folder when absent.
+    #[serde(default)]
+    dir: Option<String>,
 }
 
 /// An HDR export: asked for, and a video file that can hold one.
@@ -1101,7 +1104,7 @@ fn frame_step(export_fps: u32, source_fps: Option<f64>, speed: f64) -> Option<u6
 }
 
 async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
-    let dir = output_dir(app)?;
+    let dir = export_dir(app, spec.dir.as_deref())?;
     let work = work_dir(app, &spec.id)?;
     let ext = spec.container.ext();
     // Rendered inside the working folder; only a finished file reaches the export folder.

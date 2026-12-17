@@ -82,6 +82,9 @@ pub struct JobSpec {
     /// `url` is a file on this PC (opened via `open_local`).
     #[serde(default)]
     local: bool,
+    /// The folder picked for this export in the Export window; the usual save folder when absent.
+    #[serde(default)]
+    dir: Option<String>,
 }
 
 impl JobSpec {
@@ -339,6 +342,21 @@ pub(crate) fn output_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .join("Craftora");
     std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
     Ok(dir)
+}
+
+/// Where an export goes: the folder picked for it in the Export window (it must still be there: a USB drive may
+/// be gone), else the usual save folder.
+pub(crate) fn export_dir(app: &AppHandle, picked: Option<&str>) -> Result<PathBuf, String> {
+    picked.map_or_else(|| output_dir(app), picked_dir)
+}
+
+fn picked_dir(dir: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(dir);
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err(format!("The folder {dir} isn't there any more. Pick another one in the Export window."))
+    }
 }
 
 /// Why saving into `dir` failed. Windows Security's Controlled folder access answers "access
@@ -645,7 +663,7 @@ pub(crate) fn secs(t: f64) -> String {
 }
 
 async fn run_simple(app: &AppHandle, spec: &JobSpec) -> Result<PathBuf, String> {
-    let dir = output_dir(app)?;
+    let dir = export_dir(app, spec.dir.as_deref())?;
     let work = work_dir(app, &spec.id)?;
     // A whole link goes on where it stopped, like `download_media`; FFmpeg cuts a part from the start again.
     let resumable = !spec.local && spec.whole();
@@ -932,6 +950,15 @@ pub(crate) async fn run_streaming(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_folder_is_used_while_it_is_there() {
+        let here = std::env::temp_dir();
+        assert_eq!(picked_dir(&here.to_string_lossy()), Ok(here.clone()));
+        let gone = here.join("craftora-no-such-folder-4f1c");
+        let err = picked_dir(&gone.to_string_lossy()).unwrap_err();
+        assert!(err.contains("isn't there any more"), "{err}");
+    }
 
     #[cfg(windows)]
     #[test]

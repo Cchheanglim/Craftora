@@ -230,10 +230,10 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     {
       category: "look",
       label: "Colours",
-      hint: "Dark is easier on the eyes in a dim room, with videos, pictures and links each in their own colour. Light is white, for bright rooms.",
+      hint: "Dark is easier on the eyes in a dim room; Light is white, for bright rooms. Both give videos, pictures and links their own colours.",
       words: "theme dark light red",
       show: () => (
-        <Row label="Colours" hint={`Dark is easier on the eyes in a dim room, with videos, pictures and links each in their own colour. Light is white, for bright rooms.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
+        <Row label="Colours" hint={`Dark is easier on the eyes in a dim room; Light is white, for bright rooms. Both give videos, pictures and links their own colours.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
           <Choice label="Colours" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
       ),
