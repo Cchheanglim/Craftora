@@ -201,6 +201,10 @@
 - **Two colours: Dark and Light**: Settings > Appearance > Colours is now Dark or Light, and both give videos,
   pictures and links their own colours (teal, amber and blue, as Lively had them; deeper ones on Light's white).
   Craftora red is gone; if you had it, or Lively, you get Dark.
+- **Even panel icons**: Effects, GIFs and Enhance were drawn smaller or fainter than the icons next to them; they now
+  match their rows.
+- **Calmer red buttons**: with Glass on, Fetch, Export, New video and the other red buttons no longer shine or glow;
+  they're flat, like the Image editor's.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.

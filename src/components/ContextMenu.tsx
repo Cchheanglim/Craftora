@@ -20,9 +20,10 @@ function keepInside(el: HTMLElement | null) {
 
 /**
  * A right-click menu at (x, y), like the timeline's clip menu: arrows move through it, Escape or a click anywhere
- * else closes it, and picking an item closes it first.
+ * else closes it, and picking an item closes it first. `inside`: the open window it belongs to (a modal <dialog> sits
+ * above the page, so a menu on the page would be hidden under it).
  */
-export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void }) {
+export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void; inside?: Element | null }) {
   return createPortal(
     <>
       <div
@@ -57,7 +58,7 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
         <MenuItems items={items} onClose={onClose} />
       </div>
     </>,
-    document.body,
+    inside ?? document.body,
   );
 }
 

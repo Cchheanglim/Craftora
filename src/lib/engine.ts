@@ -499,10 +499,11 @@ export async function startRender(spec: RenderSpec): Promise<void> {
   }
 }
 
-/** Saves the Image editor's picture (drawn by lib/compose.ts) into the export folder as job `id`; `done` arrives as a job event. */
-export async function saveImage(id: string, fileName: string, picture: Blob): Promise<void> {
+/** Saves the Image editor's picture (drawn by lib/compose.ts) into `dir` (the usual export folder when absent) as job
+ *  `id`; `done` arrives as a job event. */
+export async function saveImage(id: string, fileName: string, picture: Blob, dir?: string): Promise<void> {
   try {
-    const head = new TextEncoder().encode(JSON.stringify({ id, name: fileName, ext: fileName.split(".").pop() ?? "png" }));
+    const head = new TextEncoder().encode(JSON.stringify({ id, name: fileName, ext: fileName.split(".").pop() ?? "png", dir }));
     const file = new Uint8Array(await picture.arrayBuffer());
     // A little-endian length, the JSON, then the file (store.rs `save_image`).
     const body = new Uint8Array(4 + head.length + file.length);

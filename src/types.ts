@@ -131,6 +131,8 @@ export type JobStatus = "waiting" | "downloading" | "encoding" | "paused" | "fin
 /** A single untouched cut (mirrors `JobSpec` in src-tauri/src/jobs.rs). */
 export interface JobSpec {
   id: string;
+  /** The folder picked for this export in the Export window; the usual save folder when absent. */
+  dir?: string;
   url: string;
   /** yt-dlp format selector. */
   format: string;
@@ -148,6 +150,8 @@ export interface JobSpec {
 /** A whole timeline (mirrors `RenderSpec` in src-tauri/src/project.rs). */
 export interface RenderSpec {
   id: string;
+  /** The folder picked for this export in the Export window; the usual save folder when absent. */
+  dir?: string;
   /** Video files: the cover picture (a JPEG data URL), built in as the file's cover. */
   cover?: string;
   /** `steady`: Stabilize's level; the export uses the file's steadied copy (local.rs `steadied`). */

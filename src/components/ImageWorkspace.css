@@ -64,11 +64,6 @@
   background: var(--bg-selected);
 }
 
-/* Flat like the rest of the Image editor: no red glow under Export. */
-:root[data-theme] :is(.toolbar--image, .image-ws) .btn--primary {
-  box-shadow: none;
-}
-
 :is(.toolbar--image, .image-ws) .btn {
   padding-inline: 8px;
   font-weight: 400;
