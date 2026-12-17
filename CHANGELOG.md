@@ -208,6 +208,9 @@
 - **New picture window fits the screen**: on a small screen its middle scrolls while the title, Cancel and Create stay
   in view (before, the whole window scrolled and hid them). Its X is a small flat one, like the Image editor's other
   windows.
+- **New Social templates with real product photos**: Big sale, Quote, New post story, Video thumbnail, Giveaway and
+  Page cover now show MAREN, a made-up skin care brand, in product photos we made ourselves in a 3D studio (amber glass,
+  gold caps, leaf shadows), with calm serif headings and five quiet colour sets. Giveaway replaces Travel post.
 - **No red glow in the Image editor**: Create, OK and Export there are flat red buttons, like the rest of the editor.
 - **A neater "Exit full screen"**: a solid bar with square corners and the Esc key on it, sliding down from the top
   edge, instead of a grey rounded pill.

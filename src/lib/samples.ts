@@ -3,7 +3,28 @@
  * until your own photo goes in (Templates > Replace the picked photo). Each scene fills any shape it's drawn at.
  */
 export const SAMPLES = ["meadow", "beach", "city", "mountains", "bottle", "cup"] as const;
-export type SampleId = (typeof SAMPLES)[number];
+/** Our own studio photos, rendered in Blender (its scenes of the same names are kept with Blender, not here), in public/templates. */
+export const PHOTOS = ["social-sale", "social-quote", "social-story", "social-thumb", "social-giveaway", "social-cover"] as const;
+export type SampleId = (typeof SAMPLES)[number] | (typeof PHOTOS)[number];
+
+const photos = new Map<string, HTMLImageElement>();
+let photosLoading: Promise<void> | undefined;
+/** Loads the studio photos once, before templates are drawn; one that fails to load shows as a plain tone. */
+export function loadSamplePhotos(): Promise<void> {
+  photosLoading ??= Promise.all(
+    PHOTOS.map(async (id) => {
+      const img = new Image();
+      img.src = `/templates/${id}.jpg`;
+      try {
+        await img.decode();
+        photos.set(id, img);
+      } catch {
+        // Drawn as a plain tone instead.
+      }
+    }),
+  ).then(() => {});
+  return photosLoading;
+}
 
 /** The same "random" numbers each time for one scene. */
 function seeded(seed: number) {
@@ -244,12 +265,23 @@ function cup(g: CanvasRenderingContext2D, w: number, h: number) {
   }
 }
 
-const DRAW: Record<SampleId, (g: CanvasRenderingContext2D, w: number, h: number) => void> = { meadow, beach, city, mountains, bottle, cup };
+const DRAW: Record<(typeof SAMPLES)[number], (g: CanvasRenderingContext2D, w: number, h: number) => void> = { meadow, beach, city, mountains, bottle, cup };
 
-/** Sample photo `id` drawn `w` × `h` pixels. */
+/** Sample photo `id` drawn `w` × `h` pixels; a studio photo fills it, cut evenly from both sides (loadSamplePhotos first). */
 export function sampleCanvas(id: SampleId, w: number, h: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
   [c.width, c.height] = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
-  DRAW[id](c.getContext("2d")!, c.width, c.height);
+  const g = c.getContext("2d")!;
+  const img = photos.get(id);
+  if (img) {
+    const k = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);
+    const [iw, ih] = [img.naturalWidth * k, img.naturalHeight * k];
+    g.drawImage(img, (c.width - iw) / 2, (c.height - ih) / 2, iw, ih);
+  } else if (id in DRAW) {
+    DRAW[id as (typeof SAMPLES)[number]](g, c.width, c.height);
+  } else {
+    g.fillStyle = "#e6dccd";
+    g.fillRect(0, 0, c.width, c.height);
+  }
   return c;
 }

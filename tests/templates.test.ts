@@ -71,8 +71,8 @@ test("a template becomes layers in their boxes: photos fill their spots, text an
 test("a colour set recolours the background and every layer with a role; one deleted is left out", () => {
   const t = TEMPLATES.find((x) => x.id === "big-sale")!;
   const p = templateProject(t, 0, photosFor(t));
-  const text = p.clips.find((c) => c.text === "BIG\nSALE")!;
-  const circle = p.clips.find((c) => c.shape === "circle")!;
+  const text = p.clips.find((c) => c.text === "30% off\nevery\nserum")!;
+  const circle = p.clips.find((c) => c.shape === "rect")!;
   const gone = applyEdit(p, { type: "deleteClip", clipId: circle.id });
   const next = recolour(gone, 3);
   expect(next.image?.background).toBe(t.palettes[3].bg);
