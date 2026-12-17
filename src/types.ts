@@ -103,6 +103,8 @@ export interface ExportSettings {
   transparent?: boolean;
   imageQuality?: number;
   imageScale?: number;
+  /** Image projects: shrink to this width in px instead (an export preset's site size); never makes the picture bigger. */
+  imageWidth?: number;
   /** Image projects: Enhance colours (the quick colour fix on the whole picture) and AI sharpen (upscale.rs). */
   imageEnhance?: boolean;
   imageAi?: boolean;

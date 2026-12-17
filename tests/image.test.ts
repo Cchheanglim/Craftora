@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
 import { emptyProject, mediaFromSource, upgradeProject, type Project } from "../src/project/model";
 import { planExport } from "../src/project/exportPlan";
+import { EXPORT_PRESETS, applyLook, lookOf, sameLook } from "../src/lib/exportPresets";
 import type { ExportSettings, MediaSource } from "../src/types";
 
 const picture: MediaSource = {
@@ -100,6 +101,27 @@ test("BMP, TIFF and GIF: named after their type, BMP alone loses see-through are
   expect(made("bmp")).toEqual(["bmp", undefined, undefined, true]);
   expect(made("tiff")).toEqual(["tiff", true, undefined, true]);
   expect(made("gif")).toEqual(["gif", true, undefined, true]);
+});
+
+test("export presets: a site's width shrinks the picture, never grows it; a preset sets every field but an unused quality", () => {
+  const p = imageProject(); // 1080 × 1350
+  const preset = (id: string) => EXPORT_PRESETS.find((x) => x.id === id)!.look;
+  const size = (s: Partial<ExportSettings>) => {
+    const plan = planExport(p, { ...settings, ...s });
+    if (plan.kind !== "render") throw new Error(plan.kind);
+    return [plan.spec.container, plan.spec.width, plan.spec.height, plan.spec.imageQuality];
+  };
+  expect(size(applyLook(preset("pinterest")))).toEqual(["jpg", 1000, 1250, 90]);
+  expect(size(applyLook(preset("facebook")))).toEqual(["jpg", 1080, 1350, 90]);
+  expect(size({ ...applyLook(preset("website")), imageScale: 2, imageWidth: undefined })).toEqual(["webp", 2160, 2700, 80]);
+  // Print (TIFF, no quality) after JPG 70: the slider stays at 70 for the next JPG; the window shows Print as picked.
+  const now: ExportSettings = { ...settings, imageContainer: "jpg", imageQuality: 70, imageWidth: 1080, transparent: true };
+  const printed = { ...now, ...applyLook(preset("print")) };
+  expect([printed.imageContainer, printed.imageQuality, printed.imageWidth, printed.imageScale, printed.transparent]).toEqual(["tiff", 70, undefined, 1, false]);
+  expect(sameLook(printed, preset("print"))).toBe(true);
+  expect(EXPORT_PRESETS.filter((x) => sameLook(printed, x.look)).map((x) => x.id)).toEqual(["print"]);
+  // Kept as the window shows it: JPG's quality, no see-through.
+  expect(lookOf({ imageContainer: "jpg", transparent: true })).toEqual({ imageContainer: "jpg", imageQuality: 95, imageWidth: undefined, imageScale: 1, transparent: false });
 });
 
 test("painting a layer swaps its photo and keeps the cut-out's original; a shared photo gets its own copy", () => {

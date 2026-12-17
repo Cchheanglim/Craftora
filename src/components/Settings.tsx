@@ -19,8 +19,7 @@ import { SHORTCUTS, comboOf, keysOf, refusal, resetKeys, setKeys, shortcutsNow }
 import "./Settings.css";
 
 const COLOURS: [Colour, string][] = [
-  ["red", "Craftora red"],
-  ["lively", "Lively"],
+  ["dark", "Dark"],
   ["light", "Light"],
 ];
 
@@ -231,22 +230,22 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     {
       category: "look",
       label: "Colours",
-      hint: "Craftora red and Lively are dark, easier on the eyes in a dim room; Lively also gives videos, pictures and links their own colours. Light is white, for bright rooms.",
+      hint: "Dark is easier on the eyes in a dim room, with videos, pictures and links each in their own colour. Light is white, for bright rooms.",
       words: "theme dark light red",
       show: () => (
-        <Row label="Colours" hint={`Craftora red and Lively are dark, easier on the eyes in a dim room; Lively also gives videos, pictures and links their own colours. Light is white, for bright rooms.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
+        <Row label="Colours" hint={`Dark is easier on the eyes in a dim room, with videos, pictures and links each in their own colour. Light is white, for bright rooms.${theme.followWindows ? " While Craftora follows Windows, Light comes by itself when Windows is light." : ""}`}>
           <Choice label="Colours" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
       ),
-      reset: () => onTheme({ colour: "red", glass: false, followWindows: false }),
+      reset: () => onTheme({ colour: "dark", glass: false, followWindows: false }),
     },
     {
       category: "look",
       label: "Turn light or dark with Windows",
-      hint: "For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, the colour above when it's dark).",
+      hint: "For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, dark when it's dark).",
       words: "theme dark mode light mode system automatic",
       show: () => (
-        <Row label="Turn light or dark with Windows" hint="For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, the colour above when it's dark).">
+        <Row label="Turn light or dark with Windows" hint="For people who switch Windows between light and dark: Craftora changes with it (light when Windows is light, dark when it's dark).">
           <Choice
             label="Turn light or dark with Windows"
             options={[
@@ -254,7 +253,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
               [true, "On"],
             ]}
             value={theme.followWindows}
-            onChange={(followWindows) => onTheme({ ...theme, followWindows, colour: followWindows && theme.colour === "light" ? "red" : theme.colour })}
+            onChange={(followWindows) => onTheme({ ...theme, followWindows, colour: followWindows && theme.colour === "light" ? "dark" : theme.colour })}
           />
         </Row>
       ),

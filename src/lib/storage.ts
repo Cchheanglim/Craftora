@@ -73,7 +73,7 @@ function browserWrite(key: string, value: unknown) {
  * (store.rs `LISTS`), so a cleared WebView doesn't lose them: read once before the first draw (main.tsx `loadLists`),
  * written at each change. localStorage keeps a copy too, which the browser preview uses and an older Craftora reads.
  */
-const LISTS = [FETCH_HISTORY, PAUSED_DOWNLOADS, "craftora.mediaLibrary", "craftora.libraryOrganize", "craftora.myTemplates"];
+const LISTS = [FETCH_HISTORY, PAUSED_DOWNLOADS, "craftora.mediaLibrary", "craftora.libraryOrganize"];
 /** Null until loaded (or in the browser preview, or when the files couldn't be read): localStorage answers. */
 let lists: Record<string, string> | null = null;
 /** Each list's newest text not written yet; one write at a time, a list changed meanwhile is written again after. */
@@ -209,19 +209,6 @@ export const loadOrganize = (): Organize => {
 };
 export const saveOrganize = (o: Organize) => browserWrite(LIBRARY_ORGANIZE, o);
 
-/** Image editor > Templates > Mine: a picture kept as a template (opened as a copy), with a small picture of it. */
-export interface MyTemplate {
-  id: string;
-  name: string;
-  width: number;
-  height: number;
-  /** A JPEG data URL about 240 px across. */
-  thumb: string;
-  project: Project;
-}
-const MY_TEMPLATES = "craftora.myTemplates";
-export const loadMyTemplates = (): MyTemplate[] => browserRead<MyTemplate[]>(MY_TEMPLATES, []).filter((t) => t && typeof t === "object" && t.project?.image);
-export const saveMyTemplates = (list: MyTemplate[]) => browserWrite(MY_TEMPLATES, list);
 
 /** Downloads not finished when Craftora closed, so they wait in the queue next time (their parts stay on disk). */
 export const loadPausedDownloads = (): Job[] => browserRead<Job[]>(PAUSED_DOWNLOADS, []);

@@ -27,45 +27,45 @@ colors:
   danger: "#ff6961"
 typography:
   title:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "16px"
     fontWeight: 600
     lineHeight: 1.4
     letterSpacing: "-0.01em"
   headline:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 600
     lineHeight: 1.4
   body:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.4
   control:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "12.5px"
     fontWeight: 500
     lineHeight: 1.4
   caption:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "11.5px"
     fontWeight: 400
     lineHeight: 1.4
   label:
-    fontFamily: "Geist Variable, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Craftora UI (Inter), Segoe UI, system-ui, sans-serif"
     fontSize: "11px"
     fontWeight: 600
     lineHeight: 1.4
     letterSpacing: "0.06em"
   timecode:
-    fontFamily: "Geist Mono Variable, Cascadia Mono, Consolas, monospace"
+    fontFamily: "Craftora Mono (DejaVu Sans Mono), Cascadia Mono, Consolas, monospace"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.4
     fontFeature: "\"tnum\" 1"
   mono:
-    fontFamily: "Geist Mono Variable, Cascadia Mono, Consolas, monospace"
+    fontFamily: "Craftora Mono (DejaVu Sans Mono), Cascadia Mono, Consolas, monospace"
     fontSize: "inherit"
     fontWeight: 400
     fontFeature: "\"tnum\" 1"
@@ -197,7 +197,7 @@ Confirmed rejections from the owner's brand commitments: no pill-shaped buttons,
 - Graphite surface ladder (seven steps, darkest to lightest) with hairline 1px rules.
 - Red is rationed: the cut range and the single primary action; the toolbar logo is an exempt brand mark.
 - Selection, radios, checkboxes, segmented choices and progress are neutral (white and grey), never red.
-- Geist for words, Geist Mono with tabular figures for every number, timecode, size and command.
+- Inter for words, DejaVu Sans Mono for every number, timecode, size and command (Blender 5.3's pair, owner 2026-12-17).
 - Near-square corners (3–4px), no pills, no gradients.
 - One authored motion moment; everything else is a 120ms colour change.
 
@@ -236,8 +236,8 @@ A graphite neutral field with one rationed red and three small status hues.
 
 ## Typography
 
-**UI Font:** Geist Variable (with Segoe UI, system-ui)
-**Mono Font:** Geist Mono Variable (with Cascadia Mono, Consolas)
+**UI Font:** Inter, as "Craftora UI" (src/assets/fonts, with Segoe UI, system-ui)
+**Mono Font:** DejaVu Sans Mono, as "Craftora Mono" (with Cascadia Mono, Consolas)
 
 **Character:** A neutral, slightly technical grotesque for words, paired with its own mono for numbers, so a timecode lines up and reads as data while labels stay quiet.
 
@@ -252,7 +252,7 @@ A graphite neutral field with one rationed red and three small status hues.
 - **Timecode** (mono, 14px, tabular): the transport clock. The clip-length readout uses mono at 15px (14px at the minimum window) in Cut Red.
 
 ### Named Rules
-**The Mono Numbers Rule.** Every number the user reads or types (timecodes, durations, sizes, percentages, counts, file names, container codes, the command) is set in Geist Mono with tabular figures. Words stay in Geist, even inside a mixed string.
+**The Mono Numbers Rule.** Every number the user reads or types (timecodes, durations, sizes, percentages, counts, file names, container codes, the command) is set in the mono font (DejaVu Sans Mono). Words stay in Inter, even inside a mixed string.
 
 **The No Display Face Rule.** There is no display size. The largest type is 16px; hierarchy comes from weight and grey steps.
 
@@ -323,7 +323,7 @@ Text selection is Cut Red at 35% with white text; the caret in fields is Cut Red
 ### Do:
 - **Do** keep red to the cut (range, handles, clip length) and one primary button per screen; the toolbar logo is the only exempt red.
 - **Do** show chosen states in white and graphite: Selected Graphite fills, the strong line grey for pressed segments, text-coloured radios and checkboxes.
-- **Do** set every number, timecode, size, percentage and command in Geist Mono with tabular figures.
+- **Do** set every number, timecode, size, percentage and command in the mono font (DejaVu Sans Mono).
 - **Do** separate regions with graphite steps and 1px hairlines; use 4px corners on controls and 3px on their inner parts.
 - **Do** size controls at 32px and space on the 4px scale (4, 8, 12, 16, 20).
 - **Do** keep running work visible: the queue dock never collapses out of the layout.

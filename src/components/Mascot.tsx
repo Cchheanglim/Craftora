@@ -5,8 +5,8 @@ import { lessMotion } from "../lib/preferences";
 import "./Mascot.css";
 
 /**
- * Craftora's cat as a cute pixel sprite for empty states. Fur and collar are theme tokens (it follows Craftora red,
- * Lively, Light and glass); the pinks and the eyes stay the same everywhere. The eyes look toward the pointer while it's
+ * Craftora's cat as a cute pixel sprite for empty states. Fur and collar are theme tokens (it follows Dark,
+ * Light and glass); the pinks and the eyes stay the same everywhere. The eyes look toward the pointer while it's
  * inside the panel the cat sits in, a whole pixel at a time, and it blinks now and then (not with reduced motion).
  * It says `say` in a pixel speech bubble: typed out once with its mouth moving, then a happy squint. `mood` sets its face
  * afterwards: calm, excited (^ ^ eyes and an open smile) or shy (a wink).

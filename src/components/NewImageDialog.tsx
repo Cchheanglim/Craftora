@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { MyTemplate, ProjectEntry } from "../lib/storage";
-import { TEMPLATES, TEMPLATE_KINDS, type Template, type TemplateKind } from "../lib/templates";
+import type { ProjectEntry } from "../lib/storage";
 import { IMAGE_SIZES, MAX_IMAGE_SIDE } from "../project/model";
 import { ColorField } from "./Inspector";
 import { Icon } from "./Icon";
-import { templateTile, useTemplateFonts } from "./TemplatesPanel";
 import { Thumb } from "./Thumb";
 import "./NewImageDialog.css";
 
@@ -50,43 +48,7 @@ function clampSide(val: number | string): number {
   return Math.max(16, Math.min(MAX_IMAGE_SIDE, Math.round(n)));
 }
 
-/** The Templates row: its kinds' tabs (Mine once there are some) and their tiles; a click opens one. */
-function TemplateRow({ mine, opening, onOpen, onOpenMine }: NonNullable<Parameters<typeof NewImageDialog>[0]["templates"]>) {
-  const [kind, setKind] = useState<TemplateKind | "Mine">("Social");
-  const fonts = useTemplateFonts();
-  const kinds = mine.length ? [...TEMPLATE_KINDS, "Mine" as const] : TEMPLATE_KINDS;
-  return (
-    <div className="new-image__section">
-      <div className="new-image__templates-head">
-        <div className="new-image__label">Templates</div>
-        <div className="segmented" role="group" aria-label="Kind of template">
-          {kinds.map((k) => (
-            <button key={k} type="button" aria-pressed={k === kind} onClick={() => setKind(k)}>
-              {k}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="new-image__templates">
-        {kind === "Mine"
-          ? mine.map((t) => (
-              <button key={t.id} type="button" className="new-image__template" disabled={opening} onClick={() => onOpenMine(t)}>
-                <img src={t.thumb} alt="" draggable={false} />
-                <span className="new-image__card-name">{t.name}</span>
-              </button>
-            ))
-          : TEMPLATES.filter((t) => t.kind === kind).map((t) => (
-              <button key={t.id} type="button" className="new-image__template" disabled={opening} onClick={() => onOpen(t)}>
-                <img src={templateTile(t, fonts)} alt="" draggable={false} />
-                <span className="new-image__card-name">{t.label}</span>
-              </button>
-            ))}
-      </div>
-    </div>
-  );
-}
-
-export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, onOpenProject, templates, onClose }: {
+export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, onOpenProject, onClose }: {
   open: boolean;
   /** Recent image projects, newest first (the open one first). */
   recent: ProjectEntry[];
@@ -95,8 +57,6 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
   onCreate: (width: number, height: number, background: string) => void;
   onOpenPhoto: () => void;
   onOpenProject: (id: string) => void;
-  /** The Templates row (lib/templates.ts, and the user's own under Mine). */
-  templates?: { mine: MyTemplate[]; opening: boolean; onOpen: (t: Template) => void; onOpenMine: (t: MyTemplate) => void };
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -283,7 +243,6 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
             </div>
           </div>
 
-          {templates && <TemplateRow {...templates} />}
         </div>
 
         <div className="new-image__right">

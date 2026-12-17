@@ -17,6 +17,55 @@
   line-height: 1.45;
 }
 
+/* Presets: small cards, three a row; the sites' logos sit before their names. */
+.image-export__presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+/* Inside .image-export: ExportPanel.css's .export__preset loads after this file. */
+.image-export .image-export__preset,
+.image-export .image-export__save {
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  padding: 4px 6px;
+  gap: 1px;
+  border-radius: 2px;
+}
+
+.image-export__preset strong {
+  font-weight: 500;
+}
+
+/* Inline, so a long name still ends in "…". */
+.image-export__preset strong svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.image-export__preset span {
+  font-size: 10px;
+}
+
+.image-export .image-export__save {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--text-2);
+}
+
+.image-export__save strong {
+  font-weight: 500;
+}
+
+.image-export__save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .image-export__size {
   font-variant-numeric: tabular-nums;
 }
