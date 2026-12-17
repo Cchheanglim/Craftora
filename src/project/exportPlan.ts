@@ -101,6 +101,16 @@ export function cutModeApplies(project: Project, settings: ExportSettings): bool
   return single.media.source.local ? settings.output === "video" : true;
 }
 
+/**
+ * An image's saved size: 0.5×, 1× or 2× its own (4× only with AI sharpen, else 2×), or shrunk to a preset's width (never
+ * bigger); never past the export's largest side. Every layer is placed in shares of the frame, so it just scales.
+ */
+export function stillSize(settings: ExportSettings, image: { width: number; height: number }) {
+  const asked = settings.imageWidth ? Math.min(1, settings.imageWidth / (image.width || 1)) : settings.imageScale === 4 && !settings.imageAi ? 2 : (settings.imageScale ?? 1);
+  const k = Math.min(asked, MAX_IMAGE_SIDE / (Math.max(image.width, image.height) || 1));
+  return { width: Math.round(image.width * k), height: Math.round(image.height * k), capped: k < asked };
+}
+
 export function planExport(project: Project, settings: ExportSettings): ExportPlan {
   // An image: every layer at once, nothing moving (the Image editor has no time).
   const still = project.image;
@@ -169,11 +179,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   }
 
   // Everything else: one render of the whole timeline.
-  // An image at 0.5×, 1× or 2× its size: every layer is placed in shares of the frame, so it just scales.
-  // 4× only with AI sharpen (else the most is 2×).
-  const asked = settings.imageScale === 4 && !settings.imageAi ? 2 : (settings.imageScale ?? 1);
-  const scale = still ? Math.min(asked, MAX_IMAGE_SIDE / Math.max(still.width, still.height)) : 1;
-  const frame = still ? { width: Math.round(still.width * scale), height: Math.round(still.height * scale) } : frameOf(settings);
+  const frame = still ? stillSize(settings, still) : frameOf(settings);
   const used = project.media.filter((m) => project.clips.some((c) => c.mediaId === m.id));
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   // An Adjust layer with every slider at 0 changes nothing (and the export refuses a block with nothing to draw).
