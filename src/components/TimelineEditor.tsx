@@ -919,7 +919,7 @@ export function TimelineEditor({
                             <button
                               key={t}
                               type="button"
-                              className={Math.abs(start + t - playback.time) < SAME_MOMENT ? "tl__key is-here" : "tl__key"}
+                              className="tl__key"
                               style={{ left: t * pps }}
                               aria-label={`Keyframe at ${formatClock(start + t)}`}
                               onPointerDown={(e) => e.stopPropagation()}

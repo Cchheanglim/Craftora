@@ -6,7 +6,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import type { Caption, JobSpec, MediaSource, RenderSpec } from "../types";
+import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../types";
 import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
@@ -474,6 +474,30 @@ export async function startJob(spec: JobSpec): Promise<void> {
   }
 }
 
+/** The drawn part of a picture (its see-through edges left out): width and height in pixels. */
+async function inkBox(png: string): Promise<[number, number] | undefined> {
+  const img = new Image();
+  img.src = png;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
+  const g = canvas.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  const { data, width, height } = g.getImageData(0, 0, canvas.width, canvas.height);
+  let [left, top, right, bottom] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 8) {
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+  }
+  return right < left ? undefined : [right - left + 1, bottom - top + 1];
+}
+
 /** Renders a whole timeline in one FFmpeg pass. */
 export async function startRender(spec: RenderSpec): Promise<void> {
   try {
@@ -483,13 +507,27 @@ export async function startRender(spec: RenderSpec): Promise<void> {
     });
     // Shapes are drawn here, at the export's size, with the preview's own drawing (shapes.ts), so both look the same; so is
     // an image's text (textPicture.ts), laid over it like a shape.
+    // Keyframed (or turned) text and shapes in a video: drawn once centred at their largest size, upright, then
+    // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size.
+    // shortcut: a keyframed text's own in/out animation (textMotion.ts) isn't drawn in the export; draw it into the pose
+    // if people combine the two.
+    const video = spec.output !== "image";
+    const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
+    const referenced = async (c: RenderClip, picture: string | undefined) => {
+      const box = picture && (await inkBox(picture));
+      return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture, reference: box } : { ...c, picture };
+    };
     const clips = await Promise.all(
       spec.clips.map(async (c) =>
         c.role === "shape" && c.shape
-          ? { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
-          : c.role === "text" && spec.output === "image"
-            ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
-            : c,
+          ? posed(c)
+            ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+            : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
+          : c.role === "text" && posed(c)
+            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+            : c.role === "text" && spec.output === "image"
+              ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
+              : c,
       ),
     );
     if (clips.some((c) => c.role === "shape" && !c.picture)) throw new Error("A shape or text couldn't be drawn for the export.");

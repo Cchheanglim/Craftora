@@ -65,9 +65,7 @@ export function KeyBar() {
             <Icon name="trash" size={13} />
           </button>
         </>
-      ) : (
-        <span className="key-bar__hint">Move the playhead onto a ◇ to change how it moves on.</span>
-      )}
+      ) : null}
     </div>
   );
 }

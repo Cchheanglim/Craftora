@@ -285,6 +285,13 @@ export interface RenderClip {
   bend?: number;
   /** Pictures and text: an Image editor layer's opacity (shapes draw theirs into `picture`). */
   opacity?: number;
+  /** Video editor: turned this many degrees about its box's centre (videos and pictures: on top of `rotate`'s quarter turns). */
+  angle?: number;
+  /** Keyframes (keyframes.ts `keyPoints`): [seconds from the clip's start, value]; `size` as a share of the clip's
+   *  largest size, which it's drawn at. */
+  keys?: Partial<Record<"x" | "y" | "size" | "angle" | "opacity" | "volume", [number, number][]>>;
+  /** A keyframed shape or text drawn centred at its largest size, upright (`startRender`): that box, pixels. */
+  reference?: [number, number];
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */
   motion?: TextMotion;
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */

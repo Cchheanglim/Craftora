@@ -67,13 +67,6 @@
   width: 104px;
 }
 
-.key-bar__hint {
-  max-width: 170px;
-  font-size: var(--text-xs);
-  color: var(--text-3);
-  line-height: 1.3;
-}
-
 /* A setting's name with its ◇ at the end of the line (Place). */
 .insp__field-head {
   display: flex;

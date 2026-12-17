@@ -323,7 +323,43 @@ struct ClipSpec {
     /// Pictures and text (an Image editor layer's opacity), 0–1.
     #[serde(default = "one")]
     opacity: f64,
+    /// Video editor: turned this many degrees about its box's centre, on top of `rotate`'s quarter turns.
+    #[serde(default)]
+    angle: f64,
+    /// Keyframes (keyframes.ts `keyPoints`): place, size, angle, opacity and volume moving over the clip's time.
+    #[serde(default)]
+    keys: Option<KeyPoints>,
+    /// A shape or text the page drew at its reference pose (centred, at its largest size, upright): that box in pixels.
+    #[serde(default)]
+    reference: Option<(f64, f64)>,
 }
+
+/// A clip's keyframes as [seconds from the clip's start, value] points, straight lines between them (keyframes.ts
+/// `keyPoints` samples the eased stretches). `size` is a share of the clip's own (largest) size.
+#[derive(Deserialize, Default, Clone)]
+struct KeyPoints {
+    #[serde(default)]
+    x: Vec<(f64, f64)>,
+    #[serde(default)]
+    y: Vec<(f64, f64)>,
+    #[serde(default)]
+    size: Vec<(f64, f64)>,
+    #[serde(default)]
+    angle: Vec<(f64, f64)>,
+    #[serde(default)]
+    opacity: Vec<(f64, f64)>,
+    #[serde(default)]
+    volume: Vec<(f64, f64)>,
+}
+
+impl KeyPoints {
+    fn all(&self) -> [&Vec<(f64, f64)>; 6] {
+        [&self.x, &self.y, &self.size, &self.angle, &self.opacity, &self.volume]
+    }
+}
+
+/// Room round a posed clip's layer, see-through, so turning or shrinking it never smears its edge pixels outwards.
+const POSE_MARGIN: u32 = 4;
 
 /// A text's animation (textMotion.ts `TextMotion`): [seconds from the clip's start, value] points joined by straight lines.
 #[derive(Deserialize, Default, Clone)]
@@ -391,6 +427,19 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
     }
     let mid = (lo + hi).div_ceil(2);
     format!("if(lt(t,{:.3}),{},{})", ms(points[mid - 1].0), duck_tree(points, lo, mid - 1), duck_tree(points, mid, hi))
+}
+
+/// `points`' value at `u` seconds, as `lerp`'s expression gives it (keyframes.ts `keyValue` for sampled points).
+fn points_at(points: &[(f64, f64)], u: f64) -> f64 {
+    let Some(&(_, last)) = points.last() else { return 1.0 };
+    match points.iter().position(|&(t, _)| u < t) {
+        Some(0) => points[0].1,
+        None => last,
+        Some(k) => {
+            let ((t0, v0), (t1, v1)) = (points[k - 1], points[k]);
+            v0 + (v1 - v0) * ((u - t0) / (t1 - t0)).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
@@ -624,6 +673,87 @@ impl ClipSpec {
         )
     }
 
+    /// Moved, sized, turned or faded by keyframes, or turned by a free angle: drawn by `pose`, not placed as it is.
+    fn posed(&self) -> bool {
+        self.angle.abs() > 0.01 || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
+    }
+
+    /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels;
+    /// cropped to the frame (`pose` cuts what spills over). `shown`: the file's picture size, when known.
+    fn reference_box(&self, shown: Option<(u32, u32)>, w: u32, h: u32) -> (f64, f64) {
+        let (fw, fh) = (f64::from(w), f64::from(h));
+        let (bw, bh) = match (self.aspect, shown) {
+            (Some(a), _) => {
+                let (box_aspect, frame_aspect) = (1.0 / a, fw / fh);
+                let wider = box_aspect >= frame_aspect;
+                let fit_w = match (self.fill, wider) {
+                    (true, true) | (false, false) => box_aspect / frame_aspect,
+                    _ => 1.0,
+                };
+                let bw = fw * fit_w * self.size;
+                (bw, bw * a)
+            }
+            (None, Some((sw, sh))) => {
+                let [l, t, r, b] = self.crop;
+                let (mut sw, mut sh) = (f64::from(sw) * (1.0 - l - r), f64::from(sh) * (1.0 - t - b));
+                if self.rotate == 90 || self.rotate == 270 {
+                    std::mem::swap(&mut sw, &mut sh);
+                }
+                let (bw, bh) = (fw * self.size, fh * self.size);
+                let k = if self.fill { (bw / sw).max(bh / sh) } else { (bw / sw).min(bh / sh) };
+                (sw * k, sh * k)
+            }
+            (None, None) => (fw * self.size, fh * self.size),
+        };
+        (bw.min(fw), bh.min(fh))
+    }
+
+    /// A posed clip, its layer `bw` × `bh` centred in a see-through frame-sized canvas: the filters that size, turn and
+    /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
+    /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
+    /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes.
+    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), (bw, bh): (f64, f64), work: &Path) -> Result<(String, String, String), String> {
+        let keys = self.keys.clone().unwrap_or_default();
+        let at = |points: &[(f64, f64)], u: &str, rest: f64| lerp(points, u).unwrap_or_else(|| format!("{rest:.4}"));
+        // Size keys are shares of the clip's largest size, the one its layer is drawn at.
+        let zoom = |u: &str| lerp(&keys.size, u).map_or_else(|| "1".to_string(), |share| format!("max(0.001,{share})"));
+        let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
+        let (cw, ch) = (w + 2 * POSE_MARGIN, h + 2 * POSE_MARGIN);
+        // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
+        let own = format!("(in/{fps})");
+        let (z, a) = (zoom(&own), turn(&own));
+        let corner = |px: &str, py: &str| {
+            let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
+            (format!("W/2+(cos({a})*{dx}+sin({a})*{dy})/{z}"), format!("H/2+(-sin({a})*{dx}+cos({a})*{dy})/{z}"))
+        };
+        let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
+        let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
+        let mut filters = format!(
+            ",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,perspective={perspective}:interpolation=linear:eval=frame"
+        );
+        if !keys.opacity.is_empty() {
+            let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
+            let value = |n: u64| points_at(&keys.opacity, n as f64 / f64::from(fps)).clamp(0.0, 1.0);
+            let mut commands = String::new();
+            let mut last = -1.0;
+            for n in 0..=frames {
+                let v = value(n);
+                if (v - last).abs() >= 0.002 {
+                    commands.push_str(&format!("{:.4} colorchannelmixer@a{i} aa {v:.3};\n", n as f64 / f64::from(fps)));
+                    last = v;
+                }
+            }
+            std::fs::write(work.join(format!("alpha{i}.cmd")), commands).map_err(|e| format!("Couldn't prepare a fade: {e}"))?;
+            filters.push_str(&format!(",format=rgba,sendcmd=f=alpha{i}.cmd,colorchannelmixer@a{i}=aa={:.3}", value(0)));
+        }
+        // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
+        let u = format!("(t-{})", secs(self.start));
+        let z = zoom(&u);
+        let x = format!("({})*(W-{bw:.2}*{z})+{bw:.2}*{z}/2-{:.1}", at(&keys.x, &u, self.x), f64::from(cw) / 2.0);
+        let y = format!("({})*(H-{bh:.2}*{z})+{bh:.2}*{z}/2-{:.1}", at(&keys.y, &u, self.y), f64::from(ch) / 2.0);
+        Ok((filters, x, y))
+    }
+
     /// Picture fades to transparent (what's below shows through; black at the bottom).
     fn picture_fades(&self) -> String {
         self.ramps(false)
@@ -776,7 +906,11 @@ impl ClipSpec {
         }
         chain.push_str(&self.tempo(i));
         chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
-        chain.push_str(&format!(",volume={:.2}", self.volume));
+        match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
+            // Keyframed: the keys are the volume (the clip's own is the first key's).
+            Some(volume) => chain.push_str(&format!(",volume='{volume}':eval=frame")),
+            None => chain.push_str(&format!(",volume={:.2}", self.volume)),
+        }
         for r in self.ramps(true) {
             chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
         }
@@ -1054,6 +1188,12 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
     }
     let finite = |v: f64| v.is_finite();
     for clip in &spec.clips {
+        let bad_keys = clip.keys.as_ref().is_some_and(|k| {
+            k.all().iter().any(|p| p.len() > 4000 || p.iter().any(|&(t, v)| !t.is_finite() || !v.is_finite()) || p.windows(2).any(|w| w[1].0 <= w[0].0))
+        });
+        if bad_keys || !clip.angle.is_finite() || clip.reference.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)) {
+            return Err("A keyframe on the timeline isn't one Craftora can export.".into());
+        }
         let [l, t, r, b] = clip.crop;
         let numbers = [
             clip.start, clip.in_point, clip.out, clip.speed, clip.volume, clip.fade_in, clip.fade_out, clip.sound_fade_in, clip.sound_fade_out, clip.transition_in,
@@ -1730,18 +1870,22 @@ fn draw<'a>(
                         .chain(clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)))
                         .chain(effect_filter(&clip.effect, 0.0, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed)).map(|f| format!(",{f}")))
                         .collect();
+                    // Keyframes or a free angle: sized, turned and faded on a frame-sized canvas, then moved by the overlay.
+                    let (posing, x, y) = if clip.posed() {
+                        clip.pose(i, (w, h, fps), clip.reference_box(source.info.size, w, h), work)?
+                    } else {
+                        (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
+                    };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     graph.push(format!(
-                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{},setpts=PTS+{start}/TB[v{i}]",
+                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
                         clip.transition_moves(fps),
                         clip.picture_fades()
                     ));
                     graph.push(format!(
-                        "[{picture}][v{i}]overlay=x='{x}*(W-w){}':y='{y}*(H-h){}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
+                        "[{picture}][v{i}]overlay=x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
                         clip.slide('W'),
                         clip.slide('H'),
-                        x = clip.x,
-                        y = clip.y
                     ));
                     picture = format!("p{i}");
                 }
@@ -1749,12 +1893,17 @@ fn draw<'a>(
                     let Some(&k) = shape_of.get(&i) else { continue };
                     // One frame repeated for the clip's time, faded like a picture, then moved to where the clip starts.
                     let frames = (clip.length() * f64::from(fps)).ceil() as u64;
+                    // Keyframed: the page drew it centred at its largest size, upright (`reference`); posed like a picture.
+                    let (posing, x, y) = match clip.reference.filter(|_| clip.posed()) {
+                        Some(reference) => clip.pose(i, (w, h, fps), reference, work)?,
+                        None => (String::new(), "0".to_string(), "0".to_string()),
+                    };
                     graph.push(format!(
-                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{},setpts=PTS+{start}/TB[s{i}]",
+                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
                         clip.picture_fades(),
                         if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
                     ));
-                    graph.push(format!("[{picture}][s{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
+                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
                     picture = format!("p{i}");
                 }
                 Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix, hdr)?,
@@ -1944,6 +2093,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.info.hdr
         && !clip.reverse
         && !clip.smooth
+        && !clip.posed()
         && clip.curve.is_empty()
         // A filter or effect inside the clip is drawn on the processor.
         && clip.look.is_empty()
@@ -2548,7 +2698,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, size: None };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -2597,7 +2747,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, size: None } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -2829,7 +2979,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, size: None } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2911,7 +3061,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, size: None } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);

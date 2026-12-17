@@ -3,6 +3,7 @@
  * full timeline render (`RenderSpec`), with the size estimate, summary and the command
  * preview the Export panel shows.
  */
+import { keyPoints } from "./keyframes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
@@ -197,8 +198,20 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     const i = order.findIndex((o) => o.id === c.id);
     const next = i >= 0 ? order[i + 1] : undefined;
     const role: RenderClip["role"] = isBlock(c) ? "effect" : c.shape ? "shape" : !c.mediaId ? "text" : track?.hidden ? "audio" : "video";
+    // Keyframes (video editor): drawn at the clip's largest size, sizes sent as shares of it; opacity and volume keys are
+    // the values themselves (the clip's own then counts as 1).
+    const keys = !still && c.keys ? c.keys : undefined;
+    const largest = Math.max(c.size, ...(keys?.size?.map((k) => k.v) ?? []));
+    const keyed = keys && {
+      ...Object.fromEntries(Object.entries(keys).map(([prop, list]) => [prop, keyPoints(list)])),
+      ...(keys.size && { size: keyPoints(keys.size.map((k) => ({ ...k, v: k.v / largest }))) }),
+    };
     return {
       role,
+      keys: keyed,
+      // A free angle: videos and pictures keep theirs in `angle`, text and shapes in `rotate` (a shape's is drawn into its
+      // picture unless keyframes turn it).
+      angle: still ? undefined : (c.mediaId ? c.angle : c.shape && !keys ? undefined : c.rotate) || undefined,
       // Lower tracks first; on a track, later clips over earlier ones (for transitions).
       layer: (project.tracks.length - trackIndex) * 10_000 + Math.max(0, i),
       mediaId: steadyOf(c) ?? c.mediaId,
@@ -235,15 +248,15 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       transitionInVolume: c.transition?.volume ?? 1,
       transitionOutVolume: next?.transition?.volume ?? 1,
       // A shape's size is drawn into its picture; it may be wider than the frame, which the export's check refuses.
-      size: c.shape ? 1 : c.size,
+      size: c.shape ? 1 : keys?.size ? largest : c.size,
       fill: Boolean(c.fill),
       aspect: c.shape ? undefined : c.aspect,
-      opacity: c.shape ? undefined : c.opacity,
+      opacity: c.shape ? undefined : keys?.opacity ? 1 : c.opacity,
       x: c.x,
       y: c.y,
       text: layerText(c, frame.width, frame.height),
       motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : undefined,
-      shape: c.shape ? { shape: c.shape, color: c.color, size: c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: c.opacity, outline: c.outline, points: c.points } : undefined,
+      shape: c.shape ? { shape: c.shape, color: c.color, size: keys?.size ? largest : c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,
       edge: c.edge,

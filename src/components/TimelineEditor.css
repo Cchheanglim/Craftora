@@ -708,7 +708,7 @@
   z-index: 2;
 }
 
-/* Keyframes: a small ◇ at each, low on the clip (above the sound wave); the one at the playhead filled. */
+/* Keyframes: a small ◇ at each, low on the clip (above the sound wave); the toolbar's ◇ shows when one is at the playhead. */
 .tl__key {
   position: absolute;
   bottom: 6px;
@@ -734,7 +734,6 @@
   background: rgb(0 0 0 / 0.55);
 }
 
-.tl__key.is-here::before,
 .tl__key:hover::before {
   background: #ffffff;
 }
