@@ -708,7 +708,7 @@ impl ClipSpec {
         (bw.min(fw), bh.min(fh))
     }
 
-    /// A posed clip, its layer `bw` × `bh` centred in a see-through frame-sized canvas: the filters that size, turn and
+    /// A posed clip, its layer `bw` × `bh` centred in a see-through canvas (frame-sized, or its diagonal when it turns): the filters that size, turn and
     /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
     /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
     /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes.
@@ -718,7 +718,11 @@ impl ClipSpec {
         // Size keys are shares of the clip's largest size, the one its layer is drawn at.
         let zoom = |u: &str| lerp(&keys.size, u).map_or_else(|| "1".to_string(), |share| format!("max(0.001,{share})"));
         let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
-        let (cw, ch) = (w + 2 * POSE_MARGIN, h + 2 * POSE_MARGIN);
+        // At least the frame (the layer is cropped to it); as wide and tall as its diagonal when it turns, so a corner
+        // of the box, turned and moved off the middle, is never cut by the canvas's edge.
+        let turns = self.angle.abs() > 0.01 || !keys.angle.is_empty();
+        let reach = if turns { (bw.hypot(bh).ceil() as u32).div_ceil(2) * 2 } else { 0 };
+        let (cw, ch) = (w.max(reach) + 2 * POSE_MARGIN, h.max(reach) + 2 * POSE_MARGIN);
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         let own = format!("(in/{fps})");
         let (z, a) = (zoom(&own), turn(&own));
@@ -2786,6 +2790,18 @@ mod tests {
         assert_eq!(clip(r#""size":0.5,"aspect":0.5"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=960:h=480,setsar=1");
         assert_eq!(clip(r#""size":0.5,"aspect":1.5"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=360:h=540,setsar=1");
         assert_eq!(clip(r#""size":0.5,"aspect":0.5,"fill":true"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=1080:h=540,setsar=1");
+    }
+
+    #[test]
+    fn a_posed_clip_turning_gets_a_canvas_its_diagonal_wide() {
+        let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
+        let work = std::env::temp_dir();
+        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work).unwrap().0.split(",perspective").next().unwrap().to_string();
+        // Only sized: frame-sized, as before.
+        assert!(pad(clip(r#""keys":{"size":[[0,1],[2,0.5]]}"#)).ends_with("pad=1928:1088:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
+        assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        assert!(pad(clip(r#""angle":10"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
     }
 
     #[test]

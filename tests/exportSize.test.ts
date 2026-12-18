@@ -28,6 +28,15 @@ test("export size: a picture-in-picture clip counts for its share of the frame; 
   expect(other).toBeCloseTo(4);
 });
 
+test("export size: a clip shrunk by keyframes counts for its size over time and no longer hides the one under it", () => {
+  // Full size for 2 s, then half (a quarter of the frame) for 2 s: (2 × 1 + 2 × 0.25) seconds of a full frame.
+  const keyed = clip("top", 0, 4, 20, { keys: { size: [[0, 1], [2, 1], [2.0001, 0.5]] } });
+  const { samples } = sizeSamples(spec([clip("under", 0, 4, 10), keyed], [file("under"), file("top")]));
+  const secondsOf = (id: string) => samples.filter((s) => s.src.includes(id)).reduce((sum, s) => sum + s.seconds, 0);
+  expect(secondsOf("top")).toBeCloseTo(2 + 2 * 0.25, 1);
+  expect(secondsOf("under")).toBeCloseTo(4);
+});
+
 test("export size: bytes a second times seconds, the start once, the rest at the average, sound and the file's index", () => {
   const samples = sizeSamples(spec([clip("a", 0, 10, 10)], [file("a")])).samples;
   const found = samples.map(() => ({ rate: 100_000, start: 50_000 }));
