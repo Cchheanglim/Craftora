@@ -6,7 +6,9 @@
   align-items: start;
 }
 
+/* As tall as the settings column beside it, so the empty drop box reaches its bottom. */
 .many__list {
+  align-self: stretch;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -14,6 +16,7 @@
 }
 
 .many__empty {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
