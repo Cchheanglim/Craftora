@@ -10,7 +10,7 @@ import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../t
 import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
-import { textPng } from "./textPicture";
+import { textLayout, textPng } from "./textPicture";
 
 export const inDesktopApp = "__TAURI_INTERNALS__" in window;
 
@@ -513,9 +513,14 @@ export async function startRender(spec: RenderSpec): Promise<void> {
     // if people combine the two.
     const video = spec.output !== "image";
     const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
-    const referenced = async (c: RenderClip, picture: string | undefined) => {
-      const box = picture && (await inkBox(picture));
+    // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
+    const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
+      box = picture ? (box ?? (await inkBox(picture))) : undefined;
       return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture, reference: box } : { ...c, picture };
+    };
+    const textBox = (c: RenderClip): [number, number] | undefined => {
+      const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
+      return width > 0 && height > 0 ? [width, height] : undefined;
     };
     const clips = await Promise.all(
       spec.clips.map(async (c) =>
@@ -524,7 +529,7 @@ export async function startRender(spec: RenderSpec): Promise<void> {
             ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
             : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
           : c.role === "text" && posed(c)
-            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height), textBox(c))
             : c.role === "text" && spec.output === "image"
               ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
               : c,
