@@ -213,6 +213,10 @@
 - **Pick a folder for one export**: Save to > Change in the Export window lists the usual folder, your last 5 folders and
   Choose another folder…; the pick is for this export only, and the usual folder (Settings > Files) and downloads stay
   where they are. A folder that's gone (an unplugged drive) gives a clear message instead of a failed export.
+- **Pack a project to move it to another PC**: File > Pack this project… (in the Image editor, and in the Editor's Menu)
+  saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
+  packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens
+  it, ready to edit. Videos from links stay links. A file that's no longer on this PC is left out, and Craftora says so.
 - **Keyframes in the Editor**: set a clip's place, size,
   rotation, opacity and volume at one moment and another later, and it moves between them. ◇ Keyframe in the timeline
   toolbar adds one at the playhead for everything the picked clip can animate; a ◇ next to Size, Place, Rotation,

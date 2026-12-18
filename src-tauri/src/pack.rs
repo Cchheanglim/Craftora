@@ -266,6 +266,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A video over 4 GB (zip64): about 13 GB of disk for a moment. `cargo test --lib pack -- --ignored` (set TMP to a
+    /// roomy drive).
+    #[test]
+    #[ignore]
+    fn a_file_over_4_gb_packs_and_opens() {
+        use std::io::{Seek, SeekFrom};
+        let d = dir("big");
+        let video = d.join("made-up big.mp4");
+        let size = u64::from(u32::MAX) + 1_000_000;
+        let mut f = File::create(&video).unwrap();
+        f.set_len(size).unwrap();
+        f.seek(SeekFrom::End(-8)).unwrap();
+        f.write_all(b"made-up!").unwrap();
+        drop(f);
+        let project = d.join("old.json");
+        std::fs::write(&project, format!(r#"{{"name":"Big","project":{{"media":[{{"source":{{"url":"{}","local":true}}}}]}}}}"#, video.to_string_lossy().replace('\\', "\\\\"))).unwrap();
+        let pack_file = d.join("Big.craftora");
+        assert_eq!(pack(&project, &pack_file).unwrap().files, 1);
+        std::fs::remove_file(&video).unwrap();
+        let opened = unpack(&pack_file, &d.join("out"), &d.join("new.json"), "new").unwrap();
+        let back = Path::new(&opened.folder).join("made-up big.mp4");
+        let mut f = File::open(&back).unwrap();
+        assert_eq!(f.metadata().unwrap().len(), size);
+        f.seek(SeekFrom::End(-8)).unwrap();
+        let mut tail = [0u8; 8];
+        f.read_exact(&mut tail).unwrap();
+        assert_eq!(&tail, b"made-up!");
+        drop(f);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_pack_cannot_put_files_outside_its_folder() {
         let d = dir("evil");

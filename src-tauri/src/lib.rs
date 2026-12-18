@@ -297,6 +297,7 @@ pub fn run() {
             store::save_history,
             store::get_output_dir,
             store::set_output_dir,
+            store::make_save_subfolder,
             store::get_downloads_dir,
             store::set_downloads_dir,
             store::open_file,

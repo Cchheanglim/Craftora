@@ -413,6 +413,19 @@ pub fn set_output_dir(app: AppHandle, path: Option<String>) -> Result<String, St
     get_output_dir(app)
 }
 
+/// Many pictures: a folder of its own inside the save folder for a run's pictures ("Many pictures 2026-12-18"), made if
+/// it isn't there yet. Its path.
+#[tauri::command]
+pub fn make_save_subfolder(app: AppHandle, name: String) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 80 || !name.chars().all(|c| c.is_alphanumeric() || " -_()".contains(c)) {
+        return Err("That folder name can't be used.".into());
+    }
+    let dir = crate::jobs::output_dir(&app)?.join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 /// Where downloads and live recordings go now.
 #[tauri::command]
 pub fn get_downloads_dir(app: AppHandle) -> Result<String, String> {

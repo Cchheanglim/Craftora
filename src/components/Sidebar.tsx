@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 import "./Sidebar.css";
 
-export type View = "home" | "editor" | "image" | "projects" | "media" | "downloads" | "history" | "library" | "settings";
+export type View = "home" | "editor" | "image" | "projects" | "media" | "downloads" | "history" | "library" | "batch" | "settings";
 
 /** Something running now, for the "Running now" box: a download, export, recording or captions. */
 export interface Activity {
@@ -95,10 +95,11 @@ export function Sidebar({
         { id: "downloads" as const, label: "Downloads", icon: "download" as const, count: downloadsCount },
         { id: "history" as const, label: "History", icon: "clock" as const },
         { id: "library" as const, label: "Exports", icon: "folder" as const, count: libraryCount },
+        { id: "batch" as const, label: "Many pictures", icon: "copy" as const },
       ],
     },
   ];
-  const item = (entry: { id: View; label: string; icon: "logo" | "scissors" | "grid" | "image" | "download" | "clock" | "folder" | "sliders"; count?: number }) => (
+  const item = (entry: { id: View; label: string; icon: "logo" | "scissors" | "grid" | "image" | "download" | "clock" | "folder" | "sliders" | "copy"; count?: number }) => (
     <li key={entry.id}>
       <button
         type="button"

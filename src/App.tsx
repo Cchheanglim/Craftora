@@ -108,6 +108,8 @@ import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
+import { editsOf, type CopiedEdits } from "./lib/batch";
+import { ManyPictures } from "./components/ManyPictures";
 import {
   NO_CROP,
   mainTrack,
@@ -1861,6 +1863,10 @@ export default function App() {
 
   const importRef = useRef(importFiles);
   importRef.current = importFiles;
+  // Many pictures: its "add these" while the page shows (pictures dropped on the window go there).
+  const batchDrop = useRef<((paths: string[]) => void) | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
     if (!inDesktopApp) return;
     const unlisten = onFileDrop(
@@ -1876,7 +1882,8 @@ export default function App() {
           const sfx = document.querySelector("[data-sound-fx]") ? state.dropped.filter(isSoundFile) : [];
           const rest = state.dropped.filter((p) => !sfx.includes(p));
           if (sfx.length) void soundFxRef.current(sfx);
-          if (rest.length) void importRef.current(rest);
+          if (rest.length && viewRef.current === "batch" && batchDrop.current) batchDrop.current(rest);
+          else if (rest.length) void importRef.current(rest);
         }
       },
       (msg) => setError(msg),
@@ -2052,6 +2059,21 @@ export default function App() {
   // Pack a project (owner 2026-12-18): the open project and every file of this PC it uses in one .craftora file, to open
   // on another PC; `packing`: what's being packed or opened (Running now).
   const [packing, setPacking] = useState<{ label: string; name: string } | null>(null);
+  // Many pictures (owner 2026-12-18): the page, once opened, stays (hidden) so a run goes on; its progress for Running
+  // now; and the Image editor photo's edits for "The open picture's edits" (the picked photo, else the lowest one) with
+  // the adjustment layers, lowest first.
+  const [batchSeen, setBatchSeen] = useState(false);
+  useEffect(() => {
+    if (view === "batch") setBatchSeen(true);
+  }, [view]);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const batchCopied = useMemo((): CopiedEdits | undefined => {
+    if (!project.image) return undefined;
+    const layers = layersOf(project).map((l) => l.clip);
+    const photos = layers.filter((c) => c.mediaId && project.media.find((m) => m.id === c.mediaId)?.source.image);
+    const photo = photos.find((c) => c.id === selectedId) ?? photos[photos.length - 1];
+    return photo && { photo: editsOf(photo), adjustments: layers.filter((c) => c.adjustment).reverse() };
+  }, [project, selectedId]);
   const packThisProject = async () => {
     setError(null);
     // Its file as it is now: pack.rs packs the saved project.
@@ -3846,6 +3868,7 @@ export default function App() {
             };
           }),
         ...(packing ? [{ id: "pack", label: packing.label, detail: packing.name, percent: null }] : []),
+        ...(batchProgress ? [{ id: "batch", label: "Saving pictures", detail: `${batchProgress.done} of ${batchProgress.total}`, percent: (100 * batchProgress.done) / batchProgress.total }] : []),
       ]}
     />
   );
@@ -4226,6 +4249,7 @@ export default function App() {
         { id: "new", label: "New image", keys: "Ctrl N", icon: "plus", group: "Picture", run: () => setNewImageOpen(true) },
         { id: "newcollage", label: "New collage", detail: "from 2 to 9 photos", icon: "grid", group: "Picture", disabled: !inDesktopApp, run: () => void newCollage().catch((err) => setError(`Couldn't make the collage: ${errorText(err)}`)) },
         { id: "open", label: "Open a photo", detail: "as a new picture", keys: "Ctrl O", icon: "folder", group: "Picture", disabled: !inDesktopApp, run: () => void openPhoto() },
+        { id: "batch", label: "Do many pictures at once", detail: "size, type, names, watermark, look, cut out", icon: "copy", group: "Picture", disabled: !inDesktopApp, run: () => setView("batch") },
         { id: "openpack", label: "Open a packed project", detail: "made with Pack this project", icon: "folder", group: "Picture", disabled: !inDesktopApp, run: () => void openPacked() },
         { id: "pack", label: "Pack this project", detail: "with its photos, to open on another PC", icon: "copy", group: "Picture", disabled: !inDesktopApp || !layerList.length, run: () => void packThisProject() },
         { id: "fit", label: "Zoom to fit", keys: "Ctrl 0", icon: "fit", group: "View", run: imageView.fit },
@@ -4242,7 +4266,7 @@ export default function App() {
   const imageMenus: Menu[] = !imageMode
     ? []
     : [
-        { label: "File", items: [menuItem("new", "New image…"), menuItem("newcollage", "New collage…"), menuItem("open", "Open a photo…"), menuItem("openpack", "Open a packed project…"), "sep", menuItem("pack", "Pack this project…"), menuItem("export", "Export picture…")] },
+        { label: "File", items: [menuItem("new", "New image…"), menuItem("newcollage", "New collage…"), menuItem("open", "Open a photo…"), menuItem("openpack", "Open a packed project…"), "sep", menuItem("pack", "Pack this project…"), menuItem("export", "Export picture…"), "sep", menuItem("batch", "Do many pictures at once…")] },
         {
           label: "Edit",
           items: [
@@ -4972,6 +4996,12 @@ export default function App() {
             onThumbnail={(path, thumbnail) => changeLibrary((entries) => entries.map((e) => (e.path === path ? { ...e, thumbnail } : e)))}
             onForget={(path) => changeLibrary((entries) => entries.filter((e) => e.path !== path))}
           />
+        )}
+        {batchSeen && (
+          // Kept while other pages show, so a run goes on (and its pictures stay) when you look elsewhere.
+          <div style={{ display: view === "batch" ? "contents" : "none" }}>
+            <ManyPictures saveFolder={outputDir} copied={batchCopied} dropTo={batchDrop} onProgress={setBatchProgress} />
+          </div>
         )}
         {view === "downloads" && <Downloads queue={queue} folderPath={downloadsDir} onChooseFolder={inDesktopApp ? () => void chooseDownloadsDir() : undefined} onAdd={(path) => void importFiles([path])} />}
         {view === "history" && (

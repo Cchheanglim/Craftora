@@ -573,6 +573,27 @@ export async function saveImage(id: string, fileName: string, picture: Blob, dir
   }
 }
 
+/** `saveImage` and its outcome: the saved file's path, or why it couldn't be saved (Many pictures). */
+export async function saveImageNow(fileName: string, picture: Blob, dir?: string): Promise<string> {
+  const id = crypto.randomUUID();
+  let settle: { done: (path: string) => void; failed: (err: Error) => void } | undefined;
+  const outcome = new Promise<string>((done, failed) => (settle = { done, failed: (err) => failed(err) }));
+  const stop = await onJobEvent((e) => {
+    if (e.id !== id) return;
+    if (e.kind === "done") settle?.done(e.path);
+    if (e.kind === "failed") settle?.failed(new Error(e.message));
+  });
+  try {
+    await saveImage(id, fileName, picture, dir);
+    return await outcome;
+  } finally {
+    stop();
+  }
+}
+
+/** Many pictures: a folder of its own in the save folder (made if it isn't there); its path. */
+export const makeSaveSubfolder = (name: string) => invoke<string>("make_save_subfolder", { name });
+
 export const cancelJob = (id: string) => invoke<boolean>("cancel_job", { id });
 
 /** What the export's encoder makes of each sample (project.rs `measure_video`): bytes a second once settled, and the
