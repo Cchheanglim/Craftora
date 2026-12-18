@@ -143,6 +143,12 @@ test("a picture that fills the frame is rendered, not copied as it is", async ()
   // Reduce noise changes the sound: rendered, and the export gets it.
   const cleaned = planExport(applyEdit(p, { type: "updateClip", clipId: "c", patch: { fill: false, denoise: true } }), settings);
   expect(cleaned.kind === "render" && cleaned.spec.clips[0].denoise).toBe(true);
+  // Keyframes, a free turn or see-through are drawn too (a copy would drop them).
+  const plain = applyEdit(p, { type: "updateClip", clipId: "c", patch: { fill: false } });
+  expect(planExport(plain, settings).kind).toBe("simple");
+  for (const patch of [{ keys: { size: [{ t: 0, v: 1 }, { t: 2, v: 0.5 }] } }, { angle: 10 }, { opacity: 0.5 }]) {
+    expect(planExport(applyEdit(plain, { type: "updateClip", clipId: "c", patch }), settings).kind).toBe("render");
+  }
 });
 
 test("duplicating a clip places the copy right after it on magnetic and free tracks", () => {

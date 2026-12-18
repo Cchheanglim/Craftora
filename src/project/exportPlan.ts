@@ -3,7 +3,7 @@
  * full timeline render (`RenderSpec`), with the size estimate, summary and the command
  * preview the Export panel shows.
  */
-import { keyPoints } from "./keyframes";
+import { isKeyed, keyPoints } from "./keyframes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
@@ -90,6 +90,10 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !clip.fill &&
     !clip.aspect &&
     clip.size >= 0.999 &&
+    // Keyframes, a free turn or see-through are drawn too.
+    !isKeyed(clip, ["x", "y", "size", "angle", "opacity", "volume"]) &&
+    !clip.angle &&
+    (clip.opacity ?? 1) >= 0.999 &&
     clip.start < 0.001;
   return media?.hasVideo && !media.source.image && untouched && onVideoTrack ? { clip, media } : null;
 }
