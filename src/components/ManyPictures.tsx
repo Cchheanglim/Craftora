@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { BATCH_DEFAULTS, batchName, batchProject, batchSize, batchType, seeThrough, type BatchSettings, type BatchType, type CopiedEdits } from "../lib/batch";
 import { composeImage } from "../lib/compose";
 import { removeBackground } from "../lib/cutout";
+import { draw as smallCopy } from "../lib/thumbnail";
 import { errorText, inDesktopApp, makeSaveSubfolder, openLocal, pickFolder, pickMediaFiles, pickPicture, revealFile, saveImageNow } from "../lib/engine";
 import { keepRecentFolder, recentFolders } from "../lib/storage";
 import { FILTER_TABS, LOOKS } from "../project/effects";
@@ -22,6 +23,8 @@ interface Picture {
   path: string;
   name: string;
   source: MediaSource;
+  /** A small copy for its card (a JPEG data URL): the full picture in every card held ~6 MB a card. */
+  thumb?: string;
   width: number;
   height: number;
   status: "waiting" | "working" | "done" | "failed";
@@ -46,6 +49,21 @@ const TYPES: { value: BatchType; label: string }[] = [
 ];
 const LOOK_OPTIONS = FILTER_TABS.flatMap((tab) => tab.looks.map((id) => ({ value: id, label: `${tab.label}: ${LOOKS.find((l) => l.id === id)!.label}` })));
 const PLACES: Position[] = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
+/**
+ * A picture's size and a 320 px copy for its card, from bitmaps closed right after: an <img> decoded for its size kept
+ * the whole picture in the browser's image cache and on the graphics card (30 big pictures: +200 MB until it let go).
+ */
+async function sizeAndThumb(url: string): Promise<{ width: number; height: number; thumb?: string }> {
+  const file = await (await fetch(url)).blob();
+  const full = await createImageBitmap(file);
+  const [width, height] = [full.width, full.height];
+  full.close();
+  const small = await createImageBitmap(file, { resizeWidth: Math.min(320, width), resizeQuality: "medium" });
+  const thumb = smallCopy(small, small.width, small.height, small.width);
+  small.close();
+  return { width, height, thumb };
+}
+
 const mime = (type: ImageContainer) => (type === "jpg" ? "image/jpeg" : type === "webp" ? "image/webp" : "image/png");
 /** The run's own folder in the save folder: "Many pictures 2026-12-18". */
 const todaysFolder = () => {
@@ -85,10 +103,8 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
       try {
         const source = await openLocal(path);
         if (!source.image) throw new Error("not a picture");
-        const img = new Image();
-        img.src = source.previewUrl;
-        await img.decode();
-        const picture: Picture = { id: crypto.randomUUID(), path, name: path.split(/[\\/]/).pop() ?? path, source, width: img.naturalWidth, height: img.naturalHeight, status: "waiting" };
+        const { width, height, thumb } = await sizeAndThumb(source.previewUrl);
+        const picture: Picture = { id: crypto.randomUUID(), path, name: path.split(/[\\/]/).pop() ?? path, source, thumb, width, height, status: "waiting" };
         setPictures((list) => (list.some((p) => p.path === path) ? list : [...list, picture]));
         setPicked((id) => id ?? picture.id);
       } catch {
@@ -264,7 +280,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
                 <PictureCard
                     key={p.id}
                     selected={p.id === shown?.id}
-                    thumb={<Thumb src={p.source.previewUrl} icon="image" />}
+                    thumb={<Thumb src={p.thumb ?? p.source.previewUrl} icon="image" />}
                     name={p.name}
                     tag={batchType(p.path, s).toUpperCase()}
                     badge={p.status === "done" ? "Saved" : p.status === "working" ? "Saving…" : p.status === "failed" ? "Failed" : `${p.width} × ${p.height}`}
