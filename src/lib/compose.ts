@@ -363,10 +363,14 @@ export async function composeImage(project: Project, options: ComposeOptions): P
     const small = await composeCanvas(source, { ...options, width: Math.round(options.width / factor), height: Math.round(options.height / factor) });
     canvas = fitTo(await aiSharpen(options.enhance ? enhanceColours(small) : small, factor, options.sharpen.job), options.width, options.height);
   } else {
-    canvas = await composeCanvas(source, options);
-    if (options.enhance) canvas = enhanceColours(canvas);
+    const drawn = await composeCanvas(source, options);
+    canvas = options.enhance ? enhanceColours(drawn) : drawn;
+    if (canvas !== drawn) drawn.width = 0;
   }
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, options.type, options.type === "image/png" ? undefined : (options.quality ?? 95) / 100));
+  // Its pixels let go now, not when the page next cleans up: a full-size picture is ~24 MB, and Many pictures makes one
+  // after another.
+  canvas.width = 0;
   if (!blob) throw new Error("The picture couldn't be made. Try a smaller size.");
   return blob;
 }

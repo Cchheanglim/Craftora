@@ -321,6 +321,8 @@
 
 **Fixed**
 
+- **A calmer left menu**: the page you're on shows on a quiet grey with its name in white and only its icon in red
+  (it was a bright red row).
 - **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
   exports.
 - **The finish sound starts off**: the sound after a download or export is now off until you turn it on in
