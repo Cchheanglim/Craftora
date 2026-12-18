@@ -72,8 +72,8 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number } | null>(null);
   const stop = useRef(false);
-  // One cut-out a picture, shared by the preview and the save (each takes seconds).
-  const cuts = useRef(new Map<string, Promise<MediaSource>>());
+  // One cut-out a picture (its file), shared by the preview and the save (each takes seconds).
+  const cuts = useRef(new Map<string, Promise<string>>());
   const change = (patch: Partial<BatchSettings>) => setSettings((s) => ({ ...s, ...patch }));
   const update = (id: string, patch: Partial<Picture>) => setPictures((list) => list.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
@@ -100,14 +100,14 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
   dropTo.current = running ? null : (paths) => void add(paths);
   useEffect(() => () => void (dropTo.current = null), [dropTo]);
 
-  const cutOut = (p: Picture, onStatus: (text: string) => void) => {
-    let cut = cuts.current.get(p.path);
-    if (!cut) {
-      cut = removeBackground(p.path, onStatus).then(openLocal);
-      cuts.current.set(p.path, cut);
-      cut.catch(() => cuts.current.delete(p.path));
-    }
-    return cut;
+  const cutOut = async (p: Picture, onStatus: (text: string) => void): Promise<MediaSource> => {
+    const kept = cuts.current.get(p.path);
+    // Made again when its file is gone (unused cut-outs are cleaned up after a day).
+    if (kept) return openLocal(await kept).catch(() => (cuts.current.delete(p.path), cutOut(p, onStatus)));
+    const cut = removeBackground(p.path, onStatus);
+    cuts.current.set(p.path, cut);
+    cut.catch(() => cuts.current.delete(p.path));
+    return openLocal(await cut);
   };
 
   /** `p` drawn as it'll be saved; `w` × `h` for the preview (the saved size otherwise). */
@@ -261,8 +261,9 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
           ) : (
             <ul className="pc-grid">
               {pictures.map((p) => (
-                <li key={p.id} className={p.id === shown?.id ? "many__card is-shown" : "many__card"}>
-                  <PictureCard
+                <PictureCard
+                    key={p.id}
+                    selected={p.id === shown?.id}
                     thumb={<Thumb src={p.source.previewUrl} icon="image" />}
                     name={p.name}
                     tag={batchType(p.path, s).toUpperCase()}
@@ -282,7 +283,6 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
                       )
                     }
                   />
-                </li>
               ))}
             </ul>
           )}

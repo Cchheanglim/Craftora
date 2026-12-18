@@ -213,6 +213,14 @@
 - **Pick a folder for one export**: Save to > Change in the Export window lists the usual folder, your last 5 folders and
   Choose another folder…; the pick is for this export only, and the usual folder (Settings > Files) and downloads stay
   where they are. A folder that's gone (an unplugged drive) gives a clear message instead of a failed export.
+- **Many pictures: do the same to lots of pictures at once**: a new page in the menu (and Image editor > File > Do many
+  pictures at once…). Add pictures (or drop them on the window), then switch on what each should get, all in one go:
+  a new size (longest side or percent, never bigger than the picture), a file type and quality, new numbered names
+  ("Trip 001"), a text or logo watermark in any corner with its size and opacity, a look from Filters, an automatic
+  colour fix or the edits of the photo open in the Image editor, and the background cut out. Click a picture to see it
+  as it'll be saved. Save puts them in a new folder of their own in your save folder (or one you pick); your pictures
+  are never changed, and a name that's taken gets (2). Each picture shows when it's saved, one that fails says why and
+  can be tried again, and the progress shows under Running now while you look at other pages.
 - **Pack a project to move it to another PC**: File > Pack this project… (in the Image editor, and in the Editor's Menu)
   saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
   packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens

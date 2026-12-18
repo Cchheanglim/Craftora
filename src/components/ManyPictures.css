@@ -13,12 +13,6 @@
   gap: var(--space-3);
 }
 
-/* The picture the preview shows: the red outline cards use when picked. */
-.many__card.is-shown .pcard__pic {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 .many__empty {
   display: flex;
   flex-direction: column;
@@ -58,6 +52,11 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--bg-panel);
+}
+
+/* The column scrolls on a short window: nothing in it is squeezed instead. */
+.many__side > * {
+  flex-shrink: 0;
 }
 
 .many__side fieldset {
