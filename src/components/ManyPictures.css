@@ -1,0 +1,176 @@
+/* Many pictures: the pictures' cards on the left, what to do to each in a column on the right (its preview on top). */
+.many__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+/* As tall as the settings column beside it, so the empty drop box reaches its bottom. */
+.many__list {
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.many__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 220px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.many__empty:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.many__empty strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.many__empty span {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+/* Stays in view while the cards scroll; scrolls itself on a short window. */
+.many__side {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+
+/* The column scrolls on a short window: nothing in it is squeezed instead. */
+.many__side > * {
+  flex-shrink: 0;
+}
+
+.many__side fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.many__preview {
+  display: grid;
+  place-items: center;
+  height: 180px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  /* Checks behind, so a see-through cut-out shows as one. */
+  background: repeating-conic-gradient(#d6d6d6 0 25%, #ffffff 0 50%) 0 0 / 8px 8px;
+  overflow: hidden;
+}
+
+.many__preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.many__preview .pc-muted {
+  padding: 0 var(--space-3);
+  text-align: center;
+  font-size: var(--text-xs);
+}
+
+.many__preview-note {
+  margin-top: -8px;
+  min-height: 1.45em;
+}
+
+.many__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+
+.many__row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.many__row .field[type="number"] {
+  flex: 0 0 76px;
+}
+
+.many__row .many__start {
+  flex: 0 0 64px;
+}
+
+.many__logo {
+  flex: 1;
+}
+
+/* Where the watermark goes: nine small squares, like the corners and middles of the picture. */
+.many__places {
+  display: grid;
+  grid-template-columns: repeat(3, 18px);
+  gap: 3px;
+}
+
+.many__places button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: transparent;
+}
+
+.many__places button:hover {
+  border-color: var(--text-3);
+}
+
+.many__places button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.many__save {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.many__save .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.many__save .many__row .btn {
+  width: auto;
+}
+
+@media (max-width: 900px) {
+  .many__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .many__side {
+    position: static;
+    max-height: none;
+  }
+}

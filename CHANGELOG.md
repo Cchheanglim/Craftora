@@ -213,6 +213,26 @@
 - **Pick a folder for one export**: Save to > Change in the Export window lists the usual folder, your last 5 folders and
   Choose another folder…; the pick is for this export only, and the usual folder (Settings > Files) and downloads stay
   where they are. A folder that's gone (an unplugged drive) gives a clear message instead of a failed export.
+- **Many pictures: do the same to lots of pictures at once**: a new page in the menu (and Image editor > File > Do many
+  pictures at once…). Add pictures (or drop them on the window), then switch on what each should get, all in one go:
+  a new size (longest side or percent, never bigger than the picture), a file type and quality, new numbered names
+  ("Trip 001"), a text or logo watermark in any corner with its size and opacity, a look from Filters, an automatic
+  colour fix or the edits of the photo open in the Image editor, and the background cut out. Click a picture to see it
+  as it'll be saved. Save puts them in a new folder of their own in your save folder (or one you pick); your pictures
+  are never changed, and a name that's taken gets (2). Each picture shows when it's saved, one that fails says why and
+  can be tried again, and the progress shows under Running now while you look at other pages.
+- **Pack a project to move it to another PC**: File > Pack this project… (in the Image editor, and in the Editor's Menu)
+  saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
+  packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens
+  it, ready to edit. Videos from links stay links. A file that's no longer on this PC is left out, and Craftora says so.
+- **Keyframes in the Editor**: set a clip's place, size,
+  rotation, opacity and volume at one moment and another later, and it moves between them. ◇ Keyframe in the timeline
+  toolbar adds one at the playhead for everything the picked clip can animate; a ◇ next to Size, Place, Rotation,
+  Opacity and Volume in the right panel adds one for that setting alone. Once something has keyframes, changing it adds
+  a keyframe where the playhead is. Diamonds show on the clip (click one to go there); ‹ › jump between them, and each
+  keyframe moves on Smooth, Linear, Ease in, Ease out or Hold. Works on videos, pictures, text, shapes and GIFs.
+  Pictures and text in the Editor also get Rotation and Opacity sliders. The export draws keyframes as the preview
+  shows them (checked frame by frame), and its size estimate counts a clip that shrinks for its smaller size.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
@@ -301,6 +321,10 @@
 
 **Fixed**
 
+- **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
+  exports.
+- **The finish sound starts off**: the sound after a download or export is now off until you turn it on in
+  Settings > Notifications (if you turned it on before, it stays on).
 - **The Image editor's Filter menu fits on the screen**: it listed every filter and effect and ran past the bottom
   of the window, so Light and texture, Blur and Artistic couldn't be reached on smaller screens. The filters and the
   effects are now in Filter > Filters and Filter > Effects (ticked when the picked layer has one), and a submenu that

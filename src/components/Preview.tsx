@@ -1499,7 +1499,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   ...revealStyle(m.reveal),
                   ...textFont(clip),
                   // The Image editor's own (textPicture.ts draws them into the saved picture).
-                  ...(still && { textShadow: shadows || viewingMask ? "none" : undefined, letterSpacing: clip.spacing ? `${clip.spacing}em` : undefined, rotate: clip.rotate ? `${clip.rotate}deg` : undefined }),
+                  ...(still && { textShadow: shadows || viewingMask ? "none" : undefined, letterSpacing: clip.spacing ? `${clip.spacing}em` : undefined }),
+                  // Turned in both editors (the video editor's Rotation slider and keyframes; the export turns it too).
+                  rotate: clip.rotate ? `${clip.rotate}deg` : undefined,
                   ...(bent && { width: em(bent.width), height: em(bent.height) }),
                   // A text box: as wide as the box, its lines centred in it (textPicture.ts `textLayout` draws it so).
                   ...(still && clip.wrap && !bent && { width: `${clip.wrap * 100}cqw` }),

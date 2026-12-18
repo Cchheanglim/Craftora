@@ -3,12 +3,12 @@
  * full timeline render (`RenderSpec`), with the size estimate, summary and the command
  * preview the Export panel shows.
  */
-import { keyPoints } from "./keyframes";
+import { isKeyed, keyPoints } from "./keyframes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { adjustSteps, effectSpeed, effectStrength, keyLine, lookSteps } from "./effects";
-import { textMotion } from "./textMotion";
+import { pointsAt, textMotion } from "./textMotion";
 import { MAX_IMAGE_SIDE, duckKeys, isBlock, clipLength, isCropped, meets, projectDuration, showsPicture, trackOrder, trackSilent, textLines, transitionLength, type Clip, type MediaItem, type Project } from "./model";
 
 export const FRAMES: Frame[] = [
@@ -90,6 +90,10 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !clip.fill &&
     !clip.aspect &&
     clip.size >= 0.999 &&
+    // Keyframes, a free turn or see-through are drawn too.
+    !isKeyed(clip, ["x", "y", "size", "angle", "opacity", "volume"]) &&
+    !clip.angle &&
+    (clip.opacity ?? 1) >= 0.999 &&
     clip.start < 0.001;
   return media?.hasVideo && !media.source.image && untouched && onVideoTrack ? { clip, media } : null;
 }
@@ -402,7 +406,12 @@ const SIZE_SAMPLES = 6;
 export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample[]; other: number } {
   const len = (c: RenderClip) => Math.max(0, (c.out - c.in) / (c.speed || 1));
   const pictures = spec.clips.filter((c) => c.role === "video" && c.mediaId && len(c) > 0);
-  const covers = (c: RenderClip) => c.size >= 0.999 && (c.opacity ?? 1) >= 0.999 && c.crop.every((v) => v < 0.001);
+  // Turned, or sized by keyframes below full size: never hides what's under it.
+  const covers = (c: RenderClip) =>
+    c.size >= 0.999 && (c.opacity ?? 1) >= 0.999 && c.crop.every((v) => v < 0.001) && !c.angle && !c.keys?.angle && !c.keys?.opacity && !c.keys?.size?.some(([, v]) => v < 0.999);
+  // Its share of the frame over timeline seconds a–b: its size squared, keyframed sizes averaged over 8 moments.
+  const share = (c: RenderClip, a: number, b: number) =>
+    Array.from({ length: 8 }, (_, k) => Math.min(1, (c.size * pointsAt(c.keys?.size, a + ((b - a) * (k + 0.5)) / 8 - c.start, 1)) ** 2)).reduce((x, y) => x + y) / 8;
   const times = [...new Set(pictures.flatMap((c) => [c.start, c.start + len(c)]))].sort((a, b) => a - b);
   // Each clip's showing stretches: [timeline start, seconds, share of the frame].
   const shown = new Map<RenderClip, [number, number, number][]>();
@@ -411,7 +420,7 @@ export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample
     const mid = (a + b) / 2;
     const on = pictures.filter((c) => c.start <= mid && mid < c.start + len(c)).sort((x, y) => y.layer - x.layer);
     for (const c of on) {
-      shown.set(c, [...(shown.get(c) ?? []), [a, b - a, covers(c) ? 1 : Math.min(1, c.size * c.size)]]);
+      shown.set(c, [...(shown.get(c) ?? []), [a, b - a, covers(c) ? 1 : share(c, a, b)]]);
       if (covers(c)) break;
     }
   }

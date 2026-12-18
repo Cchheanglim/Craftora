@@ -10,7 +10,7 @@ import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../t
 import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
-import { textPng } from "./textPicture";
+import { textLayout, textPng } from "./textPicture";
 
 export const inDesktopApp = "__TAURI_INTERNALS__" in window;
 
@@ -414,6 +414,20 @@ export async function pickMediaFile(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
+/** A packed project (pack.rs): one `.craftora` file with the project and every file of this PC it uses. */
+const PACKS = [{ name: "Craftora project", extensions: ["craftora"] }];
+
+/** Asks where to save a packed project; null when the user cancels. */
+export async function pickPackPlace(name: string): Promise<string | null> {
+  return (await save({ title: "Pack this project", defaultPath: `${name}.craftora`, filters: PACKS })) ?? null;
+}
+
+/** Asks for a packed project to open; null when the user cancels. */
+export async function pickPack(): Promise<string | null> {
+  const picked = await open({ multiple: false, directory: false, title: "Open a packed project", filters: PACKS });
+  return typeof picked === "string" ? picked : null;
+}
+
 /** `sounds`: sounds dragged in from a browser, already saved (they go to Sound FX). */
 export type DropState = "over" | "left" | { dropped: string[] } | { sounds: string[] };
 
@@ -513,9 +527,14 @@ export async function startRender(spec: RenderSpec): Promise<void> {
     // if people combine the two.
     const video = spec.output !== "image";
     const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
-    const referenced = async (c: RenderClip, picture: string | undefined) => {
-      const box = picture && (await inkBox(picture));
+    // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
+    const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
+      box = picture ? (box ?? (await inkBox(picture))) : undefined;
       return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture, reference: box } : { ...c, picture };
+    };
+    const textBox = (c: RenderClip): [number, number] | undefined => {
+      const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
+      return width > 0 && height > 0 ? [width, height] : undefined;
     };
     const clips = await Promise.all(
       spec.clips.map(async (c) =>
@@ -524,7 +543,7 @@ export async function startRender(spec: RenderSpec): Promise<void> {
             ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
             : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
           : c.role === "text" && posed(c)
-            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height), textBox(c))
             : c.role === "text" && spec.output === "image"
               ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
               : c,
@@ -553,6 +572,27 @@ export async function saveImage(id: string, fileName: string, picture: Blob, dir
     throw new Error(message(err));
   }
 }
+
+/** `saveImage` and its outcome: the saved file's path, or why it couldn't be saved (Many pictures). */
+export async function saveImageNow(fileName: string, picture: Blob, dir?: string): Promise<string> {
+  const id = crypto.randomUUID();
+  let settle: { done: (path: string) => void; failed: (err: Error) => void } | undefined;
+  const outcome = new Promise<string>((done, failed) => (settle = { done, failed: (err) => failed(err) }));
+  const stop = await onJobEvent((e) => {
+    if (e.id !== id) return;
+    if (e.kind === "done") settle?.done(e.path);
+    if (e.kind === "failed") settle?.failed(new Error(e.message));
+  });
+  try {
+    await saveImage(id, fileName, picture, dir);
+    return await outcome;
+  } finally {
+    stop();
+  }
+}
+
+/** Many pictures: a folder of its own in the save folder (made if it isn't there); its path. */
+export const makeSaveSubfolder = (name: string) => invoke<string>("make_save_subfolder", { name });
 
 export const cancelJob = (id: string) => invoke<boolean>("cancel_job", { id });
 

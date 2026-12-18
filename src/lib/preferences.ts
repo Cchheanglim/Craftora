@@ -5,8 +5,8 @@ import { store, stored } from "./stored";
 export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap";
 
 const DEFAULTS: Record<Preference, boolean> = {
-  // Craftora's sound when a download or export finishes.
-  finishSound: true,
+  // Craftora's sound when a download or export finishes (off unless turned on: owner 2026-12-18).
+  finishSound: false,
   // A Windows notification when a download or export finishes or fails while Craftora isn't in front.
   notifyWindows: true,
   // Files imported from this PC go straight onto the timeline (else they wait under In this project).

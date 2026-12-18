@@ -708,7 +708,7 @@ impl ClipSpec {
         (bw.min(fw), bh.min(fh))
     }
 
-    /// A posed clip, its layer `bw` × `bh` centred in a see-through frame-sized canvas: the filters that size, turn and
+    /// A posed clip, its layer `bw` × `bh` centred in a see-through canvas (frame-sized, or its diagonal when it turns): the filters that size, turn and
     /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
     /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
     /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes.
@@ -718,9 +718,14 @@ impl ClipSpec {
         // Size keys are shares of the clip's largest size, the one its layer is drawn at.
         let zoom = |u: &str| lerp(&keys.size, u).map_or_else(|| "1".to_string(), |share| format!("max(0.001,{share})"));
         let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
-        let (cw, ch) = (w + 2 * POSE_MARGIN, h + 2 * POSE_MARGIN);
+        // At least the frame (the layer is cropped to it); as wide and tall as its diagonal when it turns, so a corner
+        // of the box, turned and moved off the middle, is never cut by the canvas's edge.
+        let turns = self.angle.abs() > 0.01 || !keys.angle.is_empty();
+        let reach = if turns { (bw.hypot(bh).ceil() as u32).div_ceil(2) * 2 } else { 0 };
+        let (cw, ch) = (w.max(reach) + 2 * POSE_MARGIN, h.max(reach) + 2 * POSE_MARGIN);
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
-        let own = format!("(in/{fps})");
+        // perspective's `in` is 1 on the first frame.
+        let own = format!("((in-1)/{fps})");
         let (z, a) = (zoom(&own), turn(&own));
         let corner = |px: &str, py: &str| {
             let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
@@ -728,9 +733,13 @@ impl ClipSpec {
         };
         let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
         let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
-        let mut filters = format!(
-            ",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,perspective={perspective}:interpolation=linear:eval=frame"
-        );
+        // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
+        let canvas = turns || !keys.size.is_empty();
+        let mut filters = if canvas {
+            format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,perspective={perspective}:interpolation=linear:eval=frame")
+        } else {
+            String::new()
+        };
         if !keys.opacity.is_empty() {
             let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
             let value = |n: u64| points_at(&keys.opacity, n as f64 / f64::from(fps)).clamp(0.0, 1.0);
@@ -744,10 +753,14 @@ impl ClipSpec {
                 }
             }
             std::fs::write(work.join(format!("alpha{i}.cmd")), commands).map_err(|e| format!("Couldn't prepare a fade: {e}"))?;
-            filters.push_str(&format!(",format=rgba,sendcmd=f=alpha{i}.cmd,colorchannelmixer@a{i}=aa={:.3}", value(0)));
+            // No format named: FFmpeg picks one with see-through that keeps an HDR layer's 10 bits.
+            filters.push_str(&format!(",sendcmd=f=alpha{i}.cmd,colorchannelmixer@a{i}=aa={:.3}", value(0)));
         }
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
+        if !canvas {
+            return Ok((filters, format!("({})*(W-w)", at(&keys.x, &u, self.x)), format!("({})*(H-h)", at(&keys.y, &u, self.y))));
+        }
         let z = zoom(&u);
         let x = format!("({})*(W-{bw:.2}*{z})+{bw:.2}*{z}/2-{:.1}", at(&keys.x, &u, self.x), f64::from(cw) / 2.0);
         let y = format!("({})*(H-{bh:.2}*{z})+{bh:.2}*{z}/2-{:.1}", at(&keys.y, &u, self.y), f64::from(ch) / 2.0);
@@ -810,12 +823,12 @@ impl ClipSpec {
             }
             if matches!(kind, TransitionKind::Zoom | TransitionKind::ZoomInBlur | TransitionKind::Spin) {
                 // The incoming clip settles from 1.5× to 1×; the outgoing one zooms from 1× to 1.5×.
-                let z = if incoming { format!("(1.5-0.5*{})", e(&format!("in/{fps}"))) } else { format!("(1+0.5*{})", e(&format!("in/{fps}"))) };
+                let z = if incoming { format!("(1.5-0.5*{})", e(&format!("(in-1)/{fps}"))) } else { format!("(1+0.5*{})", e(&format!("(in-1)/{fps}"))) };
                 chain.push_str(&format!(",{}", timed(&warp(&z, "0", "0"), &on)));
             }
             if incoming && kind == TransitionKind::Squeeze {
                 // Stretches horizontally from the middle (`scaleX = max(0.001, e(p))`), while `reveal_in` clips the edges.
-                let sx = format!("max(0.001,{})", e(&format!("in/{fps}")));
+                let sx = format!("max(0.001,{})", e(&format!("(in-1)/{fps}")));
                 let (left, right) = (format!("W/2-W/2/{sx}"), format!("W/2+W/2/{sx}"));
                 let squeeze = format!("perspective=x0='{left}':y0='0':x1='{right}':y1='0':x2='{left}':y2='H':x3='{right}':y3='H':eval=frame");
                 chain.push_str(&format!(",{}", timed(&squeeze, &on)));
@@ -2361,8 +2374,9 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
     // The caller times only the last filter; earlier steps in a multi-filter effect take this window too.
     let on = format!("between(t,{st},{})", secs(start + length));
     let ease = |x: &str| format!("(0.5-0.5*cos(PI*{x}))");
-    // Seconds into the block, from the frame count: perspective has no clock, and the picture runs at `fps` from 0.
-    let u = format!("(in/{fps}-{st})");
+    // Seconds into the block, from the frame count: perspective has no clock, counts frames from 1, and the picture runs
+    // at `fps` from 0.
+    let u = format!("((in-1)/{fps}-{st})");
     let through = ease(&format!("clip({u}/{d},0,1)"));
     Some(match effect {
         "fade-in" => format!("fade=t=in:st={st}:d={d}:color=black"),
@@ -2789,6 +2803,22 @@ mod tests {
     }
 
     #[test]
+    fn a_posed_clip_turning_gets_a_canvas_its_diagonal_wide() {
+        let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
+        let work = std::env::temp_dir();
+        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work).unwrap().0.split(",perspective").next().unwrap().to_string();
+        // Only sized: frame-sized, as before.
+        assert!(pad(clip(r#""keys":{"size":[[0,1],[2,0.5]]}"#)).ends_with("pad=1928:1088:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
+        assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        assert!(pad(clip(r#""angle":10"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        // Only moved: no canvas, placed as an unposed clip is, its place following the keys.
+        let (filters, x, _) = clip(r#""keys":{"x":[[0,0],[2,1]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work).unwrap();
+        assert_eq!(filters, "");
+        assert!(x.starts_with("(if(lt((t-0.000),2.0000),0.0000+(1.0000)*clip(((t-0.000)-0.0000)/2.0000,0,1),1.0000))*(W-w)"), "{x}");
+    }
+
+    #[test]
     fn picks_how_many_smooth_pieces_fit() {
         assert_eq!(pieces(20.0, 1920, 1080, Some(32_000_000_000), 16), 4);
         assert_eq!(pieces(20.0, 1920, 1080, Some(8_000_000_000), 16), 4);
@@ -3179,10 +3209,10 @@ mod tests {
         let zoom_in = clip(r#""transitionIn":1,"transitionInKind":"zoom""#);
         assert_eq!(zoom_in.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
         let zooms = zoom_in.transition_moves(30);
-        assert!(zooms.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip((in/30-0.000)/1.000,0,1))))'"), "{zooms}");
+        assert!(zooms.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))'"), "{zooms}");
         assert!(zooms.ends_with(":eval=frame:enable='between(t,0.000,1.000)'"), "{zooms}");
         let zooms = clip(r#""transitionOut":1,"transitionOutKind":"zoom""#).transition_moves(30);
-        assert!(zooms.contains("/(1+0.5*(0.5-0.5*cos(PI*clip((in/30-2.000)/1.000,0,1))))'") && zooms.ends_with("enable='between(t,2.000,3.000)'"), "{zooms}");
+        assert!(zooms.contains("/(1+0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/1.000,0,1))))'") && zooms.ends_with("enable='between(t,2.000,3.000)'"), "{zooms}");
         // Spin: turned, then zoomed; the incoming clip fades in.
         let spin = clip(r#""transitionIn":1,"transitionInKind":"spin","transitionOut":1,"transitionOutKind":"spin""#);
         let moves = spin.transition_moves(30);
@@ -3312,7 +3342,7 @@ mod tests {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"squeeze""#);
         let moves = c.transition_moves(30);
         assert!(
-            moves.starts_with(",perspective=x0='W/2-W/2/max(0.001,(0.5-0.5*cos(PI*clip((in/30-0.000)/1.000,0,1))))':y0='0':x1='W/2+W/2/max(0.001,"),
+            moves.starts_with(",perspective=x0='W/2-W/2/max(0.001,(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))':y0='0':x1='W/2+W/2/max(0.001,"),
             "{moves}"
         );
         assert!(c.reveal_in(4, 30).contains("xfade=transition=horzopen:duration=1.000:offset=0"));
@@ -3356,9 +3386,9 @@ mod tests {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"zoom-in-blur","transitionOut":1,"transitionOutKind":"zoom-in-blur""#);
         assert_eq!(c.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
         let moves = c.transition_moves(30);
-        assert!(moves.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip((in/30-0.000)/1.000,0,1))))'"), "{moves}");
+        assert!(moves.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))'"), "{moves}");
         assert!(moves.contains(",gblur=sigma=11.9:enable='gte(t,0.000)*lt(t,0.125)'"), "{moves}");
-        assert!(moves.contains("/(1+0.5*(0.5-0.5*cos(PI*clip((in/30-2.000)/1.000,0,1))))'"), "{moves}");
+        assert!(moves.contains("/(1+0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/1.000,0,1))))'"), "{moves}");
         assert!(moves.ends_with(",gblur=sigma=11.9:enable='gte(t,2.875)*lt(t,3.000)'"), "{moves}");
     }
 
@@ -3424,13 +3454,13 @@ mod tests {
         assert!(effect_filter("explode", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).is_none());
         // Zoom: 1 to 1.3 eased over the block, timed by frame count at the export's rate.
         let zoom = effect_filter("zoom-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0)).unwrap();
-        assert!(zoom.starts_with("perspective=x0='W/2-(W/2+0)/(1+0.3000*(0.5-0.5*cos(PI*clip((in/30-2.000)/3.000,0,1))))'"), "{zoom}");
+        assert!(zoom.starts_with("perspective=x0='W/2-(W/2+0)/(1+0.3000*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/3.000,0,1))))'"), "{zoom}");
         assert!(zoom.ends_with(":eval=frame"));
         // Strength and speed: twice the blur; a punch every half second; shake steady (no fall-off) at twice the speed.
         assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00");
-        assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod((in/30-0.000),0.5000)"));
+        assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000),0.5000)"));
         let shake = effect_filter("shake", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap();
-        assert!(shake.contains("sin(2*PI*14.6000*(in/30-0.000))") && !shake.contains("pow(1-"), "{shake}");
+        assert!(shake.contains("sin(2*PI*14.6000*((in-1)/30-0.000))") && !shake.contains("pow(1-"), "{shake}");
         // The new ones.
         assert_eq!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "vignette=angle=0.62832");
         assert_eq!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (2.0, 1.0)).unwrap(), "vignette=angle=1.25664");
@@ -3477,11 +3507,11 @@ mod tests {
             assert!(filter.as_ref().is_some_and(|f| !f.is_empty()), "{id} returned {filter:?}");
         }
         assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:enable='between(t,0.000,2.000)',perspective="));
-        assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod((in/30-0.000)*2.0000,1)"));
+        assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000)*2.0000,1)"));
         assert!(effect_filter("swing", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='4.0000*PI/180*sin(2*PI*0.6000*(t-0.000))':c=black@0:"));
         assert!(effect_filter("spin-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='-1.0000*PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/0.6000,0,1))))':c=black@0:"));
-        assert!(effect_filter("slide-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.1200*W*(1-(0.5-0.5*cos(PI*clip((in/30-0.000)/0.6000,0,1)))))"));
-        assert!(effect_filter("bounce", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.0600*H*(0.5-0.5*cos(2*PI*1.5000*(in/30-0.000))))"));
+        assert!(effect_filter("slide-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.1200*W*(1-(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/0.6000,0,1)))))"));
+        assert!(effect_filter("bounce", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.0600*H*(0.5-0.5*cos(2*PI*1.5000*((in-1)/30-0.000))))"));
         assert_eq!(effect_filter("pixelate", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "pixelize=w=21:h=21");
         assert_eq!(effect_filter("rainbow", 1.0, 2.0, (1920, 1080, 30), (1.0, 1.5)).unwrap(), "hue=h='540.0000*(t-1.000)'");
         assert_eq!(

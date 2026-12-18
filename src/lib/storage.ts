@@ -143,6 +143,12 @@ export async function saveProject(saved: SavedProject): Promise<void> {
   browserWrite(BROWSER_PROJECTS, { ...browserRead<Record<string, SavedProject>>(BROWSER_PROJECTS, {}), [saved.id]: saved });
 }
 
+/** Packs saved project `id` with its files into `dest` (pack.rs); `missing`: files no longer on this PC, left out. */
+export const packProject = (id: string, dest: string) => call<{ files: number; missing: number; bytes: number }>("pack_project", { id, dest });
+
+/** Opens the pack at `path` as saved project `id`, its files put in the save folder's Unpacked projects (pack.rs). */
+export const unpackProject = (path: string, id: string) => call<{ id: string; name: string; folder: string; files: number }>("unpack_project", { path, id });
+
 export async function deleteProject(id: string): Promise<void> {
   if (inDesktopApp) return call("delete_project", { id });
   const all = browserRead<Record<string, SavedProject>>(BROWSER_PROJECTS, {});
