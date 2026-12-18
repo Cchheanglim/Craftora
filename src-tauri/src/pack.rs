@@ -1,0 +1,294 @@
+//! Pack a project with every file of this PC it uses into one `.craftora` file, to carry it to another PC, and open one
+//! there (owner 2026-12-18; Image editor pictures and videos alike). A pack is a zip with its files stored as they are
+//! (photos and videos are already compressed): `project.json`, the saved project with each packed file's path replaced by
+//! `craftora-pack:` and its place in the pack, and `files/<n>/<file name>`. Opening one puts its files in the save
+//! folder's `Unpacked projects\<project name>` and saves the project with their new paths; links stay links.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+use tauri::AppHandle;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const PROJECT: &str = "project.json";
+/// A packed file's path in `project.json`: this, then its place in the pack.
+const IN_PACK: &str = "craftora-pack:";
+/// No saved project is bigger (store.rs saves at most 20 MB).
+const MAX_PROJECT: u64 = 20_000_000;
+const NOT_A_PACK: &str = "That isn't a packed Craftora project, or it's damaged.";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Packed {
+    files: usize,
+    /// Files the project uses that aren't on this PC any more: not in the pack.
+    missing: usize,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unpacked {
+    id: String,
+    name: String,
+    folder: String,
+    files: usize,
+}
+
+/// The project's files on this PC: each media item's `source`, and its `original` (the photo before a cut-out).
+fn local_sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    saved
+        .pointer_mut("/project/media")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+        .flat_map(|m| m.iter_mut().filter(|(k, _)| *k == "source" || *k == "original").map(|(_, v)| v))
+        .filter_map(Value::as_object_mut)
+        .filter(|s| s.get("local").and_then(Value::as_bool) == Some(true))
+}
+
+/// Packs the saved project `id` into `dest`.
+#[tauri::command]
+pub async fn pack_project(app: AppHandle, id: String, dest: String) -> Result<Packed, String> {
+    let project = crate::store::project_path(&app, &id)?;
+    tauri::async_runtime::spawn_blocking(move || pack(&project, Path::new(&dest))).await.map_err(|e| e.to_string())?
+}
+
+/// Opens the pack at `path` as a new saved project `id`.
+#[tauri::command]
+pub async fn unpack_project(app: AppHandle, path: String, id: String) -> Result<Unpacked, String> {
+    let target = crate::store::project_path(&app, &id)?;
+    let root = crate::jobs::output_dir(&app)?.join("Unpacked projects");
+    tauri::async_runtime::spawn_blocking(move || unpack(Path::new(&path), &root, &target, &id)).await.map_err(|e| e.to_string())?
+}
+
+fn pack(project: &Path, dest: &Path) -> Result<Packed, String> {
+    let text = std::fs::read_to_string(project).map_err(|_| "It isn't saved yet: add something to it first.".to_string())?;
+    let mut saved: Value = serde_json::from_str(&text).map_err(|_| "Its file is damaged, so it can't be packed.".to_string())?;
+    // Each file once, however many media items use it.
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    let mut missing = 0;
+    for source in local_sources(&mut saved) {
+        let Some(file) = source.get("url").and_then(Value::as_str).map(PathBuf::from) else { continue };
+        if !file.is_file() {
+            missing += 1;
+            continue;
+        }
+        let k = *index.entry(file.clone()).or_insert_with(|| {
+            let name = file.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
+            files.push((file.clone(), format!("files/{}/{name}", files.len() + 1)));
+            files.len() - 1
+        });
+        source.insert("url".into(), Value::String(format!("{IN_PACK}{}", files[k].1)));
+        // This PC's addresses for the file: made again where it's opened (App `reconnect`).
+        source.insert("previewUrl".into(), Value::String(String::new()));
+        source.remove("previewAudioUrl");
+        if !source.get("thumbnail").and_then(Value::as_str).is_some_and(|t| t.starts_with("data:")) {
+            source.remove("thumbnail");
+        }
+    }
+    let part = dest.with_extension("craftora-part");
+    let written = (|| -> Result<(), String> {
+        let fail = |e: &dyn std::fmt::Display| format!("Couldn't write the pack: {e}");
+        let mut zip = ZipWriter::new(File::create(&part).map_err(|e| fail(&e))?);
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(PROJECT, stored).map_err(|e| fail(&e))?;
+        zip.write_all(saved.to_string().as_bytes()).map_err(|e| fail(&e))?;
+        for (file, at) in &files {
+            let mut from = File::open(file).map_err(|e| format!("Couldn't read {}: {e}", file.display()))?;
+            let big = from.metadata().map_err(|e| fail(&e))?.len() >= u64::from(u32::MAX);
+            zip.start_file(at.as_str(), stored.large_file(big)).map_err(|e| fail(&e))?;
+            io::copy(&mut from, &mut zip).map_err(|e| fail(&e))?;
+        }
+        zip.finish().map_err(|e| fail(&e))?;
+        std::fs::rename(&part, dest).map_err(|e| fail(&e))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written?;
+    let bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    Ok(Packed { files: files.len(), missing, bytes })
+}
+
+fn unpack(pack: &Path, root: &Path, target: &Path, id: &str) -> Result<Unpacked, String> {
+    let mut zip = ZipArchive::new(File::open(pack).map_err(|e| format!("Couldn't open the file: {e}"))?).map_err(|_| NOT_A_PACK.to_string())?;
+    let mut saved: Value = {
+        let entry = zip.by_name(PROJECT).map_err(|_| NOT_A_PACK.to_string())?;
+        if entry.size() > MAX_PROJECT {
+            return Err(NOT_A_PACK.into());
+        }
+        let mut text = String::new();
+        entry.take(MAX_PROJECT).read_to_string(&mut text).map_err(|_| NOT_A_PACK.to_string())?;
+        serde_json::from_str(&text).map_err(|_| NOT_A_PACK.to_string())?
+    };
+    if saved.pointer("/project/media").and_then(Value::as_array).is_none() {
+        return Err(NOT_A_PACK.into());
+    }
+    let name = saved.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Project").to_string();
+    let folder = free_path(root, &safe_name(&name));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make {}: {e}", folder.display()))?;
+    let placed = (|| -> Result<usize, String> {
+        let mut placed: HashMap<String, PathBuf> = HashMap::new();
+        for source in local_sources(&mut saved) {
+            let Some(at) = source.get("url").and_then(Value::as_str).and_then(|u| u.strip_prefix(IN_PACK)).map(str::to_string) else { continue };
+            let file = match placed.get(&at) {
+                Some(file) => file.clone(),
+                None => {
+                    let mut entry = zip.by_name(&at).map_err(|_| NOT_A_PACK.to_string())?;
+                    // Its file name alone, made safe: nothing lands outside the folder whatever the pack says.
+                    let file_name = entry.enclosed_name().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).ok_or_else(|| NOT_A_PACK.to_string())?;
+                    let out = free_path(&folder, &safe_name(&file_name));
+                    let mut to = File::create(&out).map_err(|e| format!("Couldn't save {}: {e}", out.display()))?;
+                    io::copy(&mut entry, &mut to).map_err(|e| format!("Couldn't save {}: {e}", out.display()))?;
+                    placed.insert(at, out.clone());
+                    out
+                }
+            };
+            source.insert("url".into(), Value::String(file.to_string_lossy().into_owned()));
+        }
+        Ok(placed.len())
+    })();
+    let files = match placed {
+        Ok(n) => n,
+        Err(e) => {
+            // Made just now (a free name), so nothing else is in it.
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(e);
+        }
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
+    saved["id"] = Value::String(id.to_string());
+    saved["savedAt"] = now.into();
+    crate::store::write_json(target, &saved.to_string())?;
+    Ok(Unpacked { id: id.to_string(), name, folder: folder.to_string_lossy().into_owned(), files })
+}
+
+/// A name Windows takes for a file or folder: no `<>:"/\|?*` or control characters, no trailing dots or spaces, not a
+/// device name (CON, NUL, COM1…), at most 100 characters (the extension kept).
+fn safe_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let clean = clean.trim().trim_end_matches(['.', ' ']).to_string();
+    let (stem, ext) = split_ext(&clean);
+    let stem: String = stem.chars().take(100 - ext.len()).collect();
+    let device = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
+        .contains(&stem.to_ascii_uppercase().as_str());
+    match (stem.is_empty(), device) {
+        (true, _) => format!("file{ext}"),
+        (_, true) => format!("_{stem}{ext}"),
+        _ => format!("{stem}{ext}"),
+    }
+}
+
+/// `dir\name`, or `name (2)`, `name (3)`… when that's taken (before the extension).
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = split_ext(name);
+    (1..)
+        .map(|n| dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") }))
+        .find(|p| !p.exists())
+        .expect("a free name")
+}
+
+/// `photo` and `.png`; no extension unless it's a short run of letters and digits ("v1.2 final" has none).
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot <= 6 && name[dot + 1..].chars().all(|c| c.is_ascii_alphanumeric()) => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("craftora-pack-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_pack_carries_the_files_and_opens_with_new_paths() {
+        let d = dir("round");
+        let photo = d.join("made-up photo.png");
+        std::fs::write(&photo, b"made-up photo").unwrap();
+        let cut = d.join("cut.png");
+        std::fs::write(&cut, b"made-up cut-out").unwrap();
+        let p = |s: &Path| s.to_string_lossy().replace('\\', "\\\\");
+        let saved = format!(
+            r#"{{"id":"old","name":"Trip: day 1","savedAt":1,"version":1,"project":{{"media":[
+                {{"id":"a","source":{{"url":"{cut}","local":true,"previewUrl":"http://asset.localhost/x","thumbnail":"http://asset.localhost/x"}},"original":{{"url":"{photo}","local":true}}}},
+                {{"id":"b","source":{{"url":"{photo}","local":true,"thumbnail":"data:image/jpeg;base64,AA"}}}},
+                {{"id":"c","source":{{"url":"https://example.com/v","local":false}}}},
+                {{"id":"d","source":{{"url":"{gone}","local":true}}}}
+            ],"clips":[]}}}}"#,
+            cut = p(&cut),
+            photo = p(&photo),
+            gone = p(&d.join("gone.mp4")),
+        );
+        let project = d.join("old.json");
+        std::fs::write(&project, saved).unwrap();
+        let pack_file = d.join("Trip.craftora");
+        let packed = pack(&project, &pack_file).unwrap();
+        // The photo once, though two items use it; the gone file counted, not packed.
+        assert_eq!((packed.files, packed.missing), (2, 1));
+        assert!(!d.join("Trip.craftora-part").exists());
+
+        let root = d.join("Unpacked projects");
+        let target = d.join("new.json");
+        let opened = unpack(&pack_file, &root, &target, "new").unwrap();
+        assert_eq!((opened.name.as_str(), opened.files), ("Trip: day 1", 2));
+        assert_eq!(Path::new(&opened.folder), root.join("Trip_ day 1"));
+        let back: Value = serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(back["id"], "new");
+        let url = |m: usize, key: &str| back["project"]["media"][m][key]["url"].as_str().unwrap().to_string();
+        assert_eq!(std::fs::read(url(0, "source")).unwrap(), b"made-up cut-out");
+        assert_eq!(std::fs::read(url(0, "original")).unwrap(), b"made-up photo");
+        assert_eq!(url(0, "original"), url(1, "source"));
+        assert!(url(0, "original").starts_with(&opened.folder));
+        assert_eq!(url(2, "source"), "https://example.com/v");
+        // This PC's addresses are gone; a picture kept as data stays.
+        assert_eq!(back["project"]["media"][0]["source"]["previewUrl"], "");
+        assert!(back["project"]["media"][0]["source"].get("thumbnail").is_none());
+        assert_eq!(back["project"]["media"][1]["source"]["thumbnail"], "data:image/jpeg;base64,AA");
+
+        // Opened twice: a second folder, never mixed with the first.
+        let again = unpack(&pack_file, &root, &d.join("new2.json"), "new2").unwrap();
+        assert_eq!(Path::new(&again.folder), root.join("Trip_ day 1 (2)"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pack_cannot_put_files_outside_its_folder() {
+        let d = dir("evil");
+        let pack_file = d.join("evil.craftora");
+        let mut zip = ZipWriter::new(File::create(&pack_file).unwrap());
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(PROJECT, stored).unwrap();
+        zip.write_all(br#"{"name":"x","project":{"media":[{"source":{"url":"craftora-pack:../../evil.txt","local":true}}]}}"#).unwrap();
+        zip.start_file("../../evil.txt", stored).unwrap();
+        zip.write_all(b"nope").unwrap();
+        zip.finish().unwrap();
+        let root = d.join("out");
+        assert!(unpack(&pack_file, &root, &d.join("p.json"), "p").is_err());
+        assert!(!d.join("evil.txt").exists() && !root.join("x").exists() && !d.join("p.json").exists());
+        // Not a pack at all.
+        std::fs::write(d.join("not.craftora"), b"hello").unwrap();
+        assert_eq!(unpack(&d.join("not.craftora"), &root, &d.join("q.json"), "q").err().as_deref(), Some(NOT_A_PACK));
+        assert_eq!(safe_name("CON.txt"), "_CON.txt");
+        assert_eq!(safe_name("a/b:c?.png"), "a_b_c_.png");
+        assert_eq!(safe_name(" . "), "file");
+        assert_eq!(free_path(&d, "v1.2 final"), d.join("v1.2 final"));
+        std::fs::create_dir_all(d.join("v1.2 final")).unwrap();
+        assert_eq!(free_path(&d, "v1.2 final"), d.join("v1.2 final (2)"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

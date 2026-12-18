@@ -213,13 +213,14 @@
 - **Pick a folder for one export**: Save to > Change in the Export window lists the usual folder, your last 5 folders and
   Choose another folder…; the pick is for this export only, and the usual folder (Settings > Files) and downloads stay
   where they are. A folder that's gone (an unplugged drive) gives a clear message instead of a failed export.
-- **Keyframes in the Editor** (being finished: the export side still needs a real-file check): set a clip's place, size,
+- **Keyframes in the Editor**: set a clip's place, size,
   rotation, opacity and volume at one moment and another later, and it moves between them. ◇ Keyframe in the timeline
   toolbar adds one at the playhead for everything the picked clip can animate; a ◇ next to Size, Place, Rotation,
   Opacity and Volume in the right panel adds one for that setting alone. Once something has keyframes, changing it adds
   a keyframe where the playhead is. Diamonds show on the clip (click one to go there); ‹ › jump between them, and each
   keyframe moves on Smooth, Linear, Ease in, Ease out or Hold. Works on videos, pictures, text, shapes and GIFs.
-  Pictures and text in the Editor also get Rotation and Opacity sliders.
+  Pictures and text in the Editor also get Rotation and Opacity sliders. The export draws keyframes as the preview
+  shows them (checked frame by frame), and its size estimate counts a clip that shrinks for its smaller size.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
   blends them in fine dots, so shading stays smooth instead of breaking into patches.
@@ -308,6 +309,10 @@
 
 **Fixed**
 
+- **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
+  exports.
+- **The finish sound starts off**: the sound after a download or export is now off until you turn it on in
+  Settings > Notifications (if you turned it on before, it stays on).
 - **The Image editor's Filter menu fits on the screen**: it listed every filter and effect and ran past the bottom
   of the window, so Light and texture, Blur and Artistic couldn't be reached on smaller screens. The filters and the
   effects are now in Filter > Filters and Filter > Effects (ticked when the picked layer has one), and a submenu that

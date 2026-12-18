@@ -23,7 +23,7 @@ fn projects_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Project ids become file names, so only letters, digits and `-` are allowed.
-fn project_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn project_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     let valid = (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if !valid {
         return Err("Invalid project id.".into());
@@ -32,7 +32,7 @@ fn project_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
 }
 
 /// Writes through a temporary file, so a crash mid-save never leaves half a file.
-fn write_json(path: &Path, contents: &str) -> Result<(), String> {
+pub(crate) fn write_json(path: &Path, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_FILE_BYTES {
         return Err("That's too much to save.".into());
     }

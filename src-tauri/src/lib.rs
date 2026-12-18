@@ -15,6 +15,7 @@ mod local;
 mod media_cache;
 mod media;
 mod notify;
+mod pack;
 mod page_fetch;
 mod privacy;
 mod project;
@@ -290,6 +291,8 @@ pub fn run() {
             store::load_project,
             store::save_project,
             store::delete_project,
+            pack::pack_project,
+            pack::unpack_project,
             store::load_history,
             store::save_history,
             store::get_output_dir,

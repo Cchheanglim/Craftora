@@ -45,6 +45,9 @@ realfft = "3"
 # Opening Craftora again while it downloads from the tray brings back the one running, instead of a second copy
 # resuming the same downloads (lib.rs; release builds only).
 tauri-plugin-single-instance = "2"
+# Pack a project (pack.rs): files stored as they are; already in the build through tauri-plugin-updater (same version, no
+# compression features).
+zip = { version = "4", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
