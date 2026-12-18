@@ -414,6 +414,20 @@ export async function pickMediaFile(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
+/** A packed project (pack.rs): one `.craftora` file with the project and every file of this PC it uses. */
+const PACKS = [{ name: "Craftora project", extensions: ["craftora"] }];
+
+/** Asks where to save a packed project; null when the user cancels. */
+export async function pickPackPlace(name: string): Promise<string | null> {
+  return (await save({ title: "Pack this project", defaultPath: `${name}.craftora`, filters: PACKS })) ?? null;
+}
+
+/** Asks for a packed project to open; null when the user cancels. */
+export async function pickPack(): Promise<string | null> {
+  const picked = await open({ multiple: false, directory: false, title: "Open a packed project", filters: PACKS });
+  return typeof picked === "string" ? picked : null;
+}
+
 /** `sounds`: sounds dragged in from a browser, already saved (they go to Sound FX). */
 export type DropState = "over" | "left" | { dropped: string[] } | { sounds: string[] };
 

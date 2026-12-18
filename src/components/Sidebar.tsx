@@ -48,6 +48,9 @@ export interface SidebarProps {
     onClose: () => void;
     onDelete: () => void;
   };
+  /** The editor's pop-up menu: pack the open project with its files (absent while it's empty), and open a pack. */
+  onPack?: () => void;
+  onOpenPack?: () => void;
 }
 
 export function Sidebar({
@@ -59,6 +62,8 @@ export function Sidebar({
   activity,
   rail,
   current,
+  onPack,
+  onOpenPack,
 }: SidebarProps) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -186,6 +191,26 @@ export function Sidebar({
           <ul className="side__nav">{group.items.map(item)}</ul>
         </div>
       ))}
+      {!rail && (onPack || onOpenPack) && (
+        <div className="side__group">
+          <h2 className="section-label side__group-label">Project</h2>
+          <ul className="side__nav">
+            {[
+              onOpenPack && { label: "Open a packed project…", icon: "folder" as const, run: onOpenPack },
+              onPack && { label: "Pack this project…", icon: "copy" as const, run: onPack },
+            ]
+              .filter((a) => a !== undefined)
+              .map((a) => (
+                <li key={a.label}>
+                  <button type="button" role="menuitem" className="side__item" onClick={a.run}>
+                    <Icon name={a.icon} size={15} />
+                    <span className="side__text">{a.label}</span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
 
       {activity.length > 0 && (
         <section className="side__activity" aria-labelledby="activity-title">
