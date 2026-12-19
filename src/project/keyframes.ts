@@ -1,12 +1,12 @@
 import type { Clip } from "./model";
-import { MASKS } from "./clipMask";
+import { MASKS } from "./maskShapes";
 
 /**
  * Keyframes (video editor, owner 2026-12-17): a clip's place, size, angle, opacity and volume set at moments of it and
  * moving between them. Each property has its own keys; a key's `ease` shapes the way to the next one. Times are
  * seconds from the clip's start on the timeline, so keys stay put when the clip moves.
  */
-/** The mask's (clipMask.ts) are the clip fields of the same name. */
+/** The mask's (maskShapes.ts) are the clip fields of the same name. */
 export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume" | MaskProp;
 export type MaskProp = "maskX" | "maskY" | "maskW" | "maskH" | "maskAngle" | "maskSoft";
 export type Ease = "smooth" | "linear" | "in" | "out" | "hold";

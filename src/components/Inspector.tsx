@@ -1,4 +1,4 @@
-import { ClipMaskPanel } from "./ClipMaskPanel";
+import { MaskShapePanel } from "./MaskShapePanel";
 import { Fragment, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { KeyBar, KeyContext, KeyDiamond } from "./KeyDiamond";
 import type { KeyGroup } from "../project/keyframes";
@@ -351,7 +351,7 @@ export function Inspector({
       </>
     ),
     // The Image editor has painted layer masks instead (MaskPanel).
-    mask: isPicture && !still && <ClipMaskPanel clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />,
+    mask: isPicture && !still && <MaskShapePanel clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />,
     speed: moving && (
       <>
         <div className="segmented" role="group" aria-label="Kind of speed">

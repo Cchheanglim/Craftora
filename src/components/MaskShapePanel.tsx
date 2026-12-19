@@ -1,4 +1,4 @@
-import { MASKS, maskOutline, maskParams, type MaskKind } from "../project/clipMask";
+import { MASKS, maskOutline, maskParams, type MaskKind } from "../project/maskShapes";
 import type { Clip } from "../project/model";
 import type { ClipPatch } from "../project/actions";
 import { Icon } from "./Icon";
@@ -20,10 +20,10 @@ function MaskSample({ kind }: { kind: MaskKind }) {
 }
 
 /**
- * Video → Mask: the clip shows only inside a shape (clipMask.ts), as in the popular editor. Drag the mask on the preview
+ * Video → Mask: the clip shows only inside a shape (maskShapes.ts), as in the popular editor. Drag the mask on the preview
  * to move it; its corner sizes it, its sides stretch it, the dot under it turns it.
  */
-export function ClipMaskPanel({ clip, onChange, onCheckpoint }: { clip: Clip; onChange: (patch: ClipPatch, live?: boolean) => void; onCheckpoint: () => void }) {
+export function MaskShapePanel({ clip, onChange, onCheckpoint }: { clip: Clip; onChange: (patch: ClipPatch, live?: boolean) => void; onCheckpoint: () => void }) {
   const mask = maskParams(clip);
   // A new shape starts in the middle at its own size; the soft edge and Invert carry over.
   const pick = (kind?: MaskKind) =>

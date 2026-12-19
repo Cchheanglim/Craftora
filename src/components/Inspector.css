@@ -595,7 +595,7 @@
   color: var(--text);
 }
 
-/* Video → Mask (ClipMaskPanel): each shape's tile shows it in a frame. */
+/* Video → Mask (MaskShapePanel): each shape's tile shows it in a frame. */
 .insp__mask-sample {
   width: 30px;
   height: 22px;

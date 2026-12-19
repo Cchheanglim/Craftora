@@ -11,7 +11,7 @@ import type { Adjust, LookId, PictureEffectId } from "./effects";
 import type { Adjustment } from "./adjustments";
 import type { ShapeId } from "./shapes";
 import type { LayerFx } from "./layerFx";
-import type { MaskKind } from "./clipMask";
+import type { MaskKind } from "./maskShapes";
 
 /**
  * A row on the timeline. Every track works the same way: it holds videos, pictures, sound, text
@@ -375,7 +375,7 @@ export interface Clip {
   anim?: TextAnim;
   /** Keyframes (video editor): place, size, angle, opacity and volume moving between set moments (keyframes.ts). */
   keys?: Keys;
-  /** Video editor mask (Video → Mask, clipMask.ts): the picture shows only inside this shape; none when absent. */
+  /** Video editor mask (Video → Mask, maskShapes.ts): the picture shows only inside this shape; none when absent. */
   maskShape?: MaskKind;
   /** The mask's middle in shares of the clip's box (0.5 when absent). */
   maskX?: number;
