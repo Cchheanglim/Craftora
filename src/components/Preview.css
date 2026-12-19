@@ -611,14 +611,6 @@
   border-radius: 0;
 }
 
-/* The video editor's player (the popular editor's): just the video's own frame, dark, with room round it on the
-   panel's colour. The Image editor and full screen keep the black screen edge to edge. */
-.app:not(.app--image) .preview:not(.is-fullscreen) .preview__screen {
-  --room: 24px;
-  background: transparent;
-  border: 0;
-}
-
 .preview.is-fullscreen .preview__transport {
   padding: var(--space-2) var(--space-4);
   background: var(--bg-canvas);
