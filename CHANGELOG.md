@@ -322,6 +322,9 @@
 
 **Fixed**
 
+- **Mono sound is as loud in the export as in the preview**: a video or song with one sound channel came out 3 dB
+  quieter once exported in stereo. Its channel now goes to both sides at full level, in the export, in reversed clips
+  and in the preview copies of files the player can't open.
 - **A calmer left menu**: the page you're on shows on a quiet grey with its name in white and only its icon in red
   (it was a bright red row).
 - **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
