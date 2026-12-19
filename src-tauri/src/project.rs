@@ -332,6 +332,17 @@ struct ClipSpec {
     /// A shape or text the page drew at its reference pose (centred, at its largest size, upright): that box in pixels.
     #[serde(default)]
     reference: Option<(f64, f64)>,
+    /// A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, each with its own box.
+    #[serde(default)]
+    steps: Vec<Step>,
+}
+
+/// A typewriter step of a keyframed text: a PNG data URL at the reference pose, and its box in pixels.
+#[derive(Deserialize, Clone)]
+struct Step {
+    #[serde(default)]
+    picture: String,
+    reference: (f64, f64),
 }
 
 /// A clip's keyframes as [seconds from the clip's start, value] points, straight lines between them (keyframes.ts
@@ -427,6 +438,17 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
     }
     let mid = (lo + hi).div_ceil(2);
     format!("if(lt(t,{:.3}),{},{})", ms(points[mid - 1].0), duck_tree(points, lo, mid - 1), duck_tree(points, mid, hi))
+}
+
+/// A typewriter step's box side at `u` seconds as an FFmpeg expression: the first step whose `until` is still ahead,
+/// `whole` after the last. Halves of ifs, so 64 steps stay 6 levels deep (FFmpeg gives up on deep expressions).
+fn step_tree(steps: &[(f64, &Step)], whole: f64, side: fn(&Step) -> f64, u: &str) -> String {
+    if steps.is_empty() {
+        return format!("{whole:.2}");
+    }
+    // Before the middle step's end: that step or an earlier one; after it: a later one or the whole text.
+    let mid = steps.len() / 2;
+    format!("if(lt({u},{:.4}),{},{})", steps[mid].0, step_tree(&steps[..mid], side(steps[mid].1), side, u), step_tree(&steps[mid + 1..], whole, side, u))
 }
 
 /// `points`' value at `u` seconds, as `lerp`'s expression gives it (keyframes.ts `keyValue` for sampled points).
@@ -711,12 +733,26 @@ impl ClipSpec {
     /// A posed clip, its layer `bw` × `bh` centred in a see-through canvas (frame-sized, or its diagonal when it turns): the filters that size, turn and
     /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
     /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
-    /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes.
+    /// keyframes are commands in `alpha{i}.cmd`, one a frame where it changes. A text's own animation (`motion`) adds
+    /// its size × about the middle, its move down and its fade; a typewriter step is placed by its own box (`steps`).
     fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), (bw, bh): (f64, f64), work: &Path) -> Result<(String, String, String), String> {
         let keys = self.keys.clone().unwrap_or_default();
+        let still = Motion::default();
+        let motion = self.motion.as_ref().unwrap_or(&still);
         let at = |points: &[(f64, f64)], u: &str, rest: f64| lerp(points, u).unwrap_or_else(|| format!("{rest:.4}"));
-        // Size keys are shares of the clip's largest size, the one its layer is drawn at.
+        // The text animation's points and its loop's, at `u` seconds into the clip (`draw_text` does the same).
+        let animated = |points: &[(f64, f64)], cycle: fn(&Cycle) -> &[(f64, f64)], u: &str| {
+            let looped = motion.cycle.as_ref().and_then(|c| lerp(cycle(c), &format!("mod({u},{:.4})", c.period)));
+            [lerp(points, u), looped].into_iter().flatten().collect::<Vec<_>>()
+        };
+        let grows = !motion.scale.is_empty() || motion.cycle.as_ref().is_some_and(|c| !c.scale.is_empty());
+        // Size keys are shares of the clip's largest size, the one its layer is drawn at; that size places the box.
         let zoom = |u: &str| lerp(&keys.size, u).map_or_else(|| "1".to_string(), |share| format!("max(0.001,{share})"));
+        // The layer itself is also sized by its animation, which the preview does about the box's middle, after placing it.
+        let layer_zoom = |u: &str| {
+            let grow = animated(&motion.scale, |c| &c.scale, u);
+            if grow.is_empty() { zoom(u) } else { format!("max(0.001,{}*{})", zoom(u), grow.join("*")) }
+        };
         let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
         // At least the frame (the layer is cropped to it); as wide and tall as its diagonal when it turns, so a corner
         // of the box, turned and moved off the middle, is never cut by the canvas's edge.
@@ -726,7 +762,7 @@ impl ClipSpec {
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         // perspective's `in` is 1 on the first frame.
         let own = format!("((in-1)/{fps})");
-        let (z, a) = (zoom(&own), turn(&own));
+        let (z, a) = (layer_zoom(&own), turn(&own));
         let corner = |px: &str, py: &str| {
             let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
             (format!("W/2+(cos({a})*{dx}+sin({a})*{dy})/{z}"), format!("H/2+(-sin({a})*{dx}+cos({a})*{dy})/{z}"))
@@ -734,15 +770,18 @@ impl ClipSpec {
         let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
         let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
         // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
-        let canvas = turns || !keys.size.is_empty();
+        let canvas = turns || !keys.size.is_empty() || grows;
         let mut filters = if canvas {
             format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,perspective={perspective}:interpolation=linear:eval=frame")
         } else {
             String::new()
         };
-        if !keys.opacity.is_empty() {
+        if !keys.opacity.is_empty() || !motion.alpha.is_empty() {
             let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
-            let value = |n: u64| points_at(&keys.opacity, n as f64 / f64::from(fps)).clamp(0.0, 1.0);
+            let value = |n: u64| {
+                let u = n as f64 / f64::from(fps);
+                (points_at(&keys.opacity, u) * points_at(&motion.alpha, u)).clamp(0.0, 1.0)
+            };
             let mut commands = String::new();
             let mut last = -1.0;
             for n in 0..=frames {
@@ -758,12 +797,22 @@ impl ClipSpec {
         }
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
+        let (kx, ky) = (at(&keys.x, &u, self.x), at(&keys.y, &u, self.y));
+        let down = animated(&motion.dy, |c| &c.dy, &u);
+        let down = if down.is_empty() { String::new() } else { format!("+({})*H", down.join("+")) };
+        // The box placed: the whole text's, or a typewriter step's while it shows.
+        let typing = motion.typing.iter().map(|s| s.until).zip(&self.steps).collect::<Vec<_>>();
+        let (bw, bh) = (step_tree(&typing, bw, |s| s.reference.0, &u), step_tree(&typing, bh, |s| s.reference.1, &u));
         if !canvas {
-            return Ok((filters, format!("({})*(W-w)", at(&keys.x, &u, self.x)), format!("({})*(H-h)", at(&keys.y, &u, self.y))));
+            return Ok(match self.reference {
+                // Drawn centred on a frame-sized picture: that picture moved so the box's middle is where the preview's is.
+                Some(_) => (filters, format!("({kx})*(W-{bw})+({bw})/2-w/2"), format!("({ky})*(H-{bh})+({bh})/2-h/2{down}")),
+                None => (filters, format!("({kx})*(W-w)"), format!("({ky})*(H-h){down}")),
+            });
         }
         let z = zoom(&u);
-        let x = format!("({})*(W-{bw:.2}*{z})+{bw:.2}*{z}/2-{:.1}", at(&keys.x, &u, self.x), f64::from(cw) / 2.0);
-        let y = format!("({})*(H-{bh:.2}*{z})+{bh:.2}*{z}/2-{:.1}", at(&keys.y, &u, self.y), f64::from(ch) / 2.0);
+        let x = format!("({kx})*(W-({bw})*{z})+({bw})*{z}/2-{:.1}", f64::from(cw) / 2.0);
+        let y = format!("({ky})*(H-({bh})*{z})+({bh})*{z}/2-{:.1}{down}", f64::from(ch) / 2.0);
         Ok((filters, x, y))
     }
 
@@ -1264,7 +1313,9 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
         if !(0.0..=1.0).contains(&clip.opacity) {
             return Err("A layer on the timeline has an invalid opacity.".into());
         }
-        if clip.motion.as_ref().is_some_and(|m| !m.valid(clip.length(), &clip.text)) {
+        let typed = clip.motion.as_ref().map_or(0, |m| m.typing.len());
+        let bad_steps = !clip.steps.is_empty() && (clip.steps.len() != typed || clip.steps.iter().any(|s| !(s.reference.0.is_finite() && s.reference.1.is_finite() && s.reference.0 > 0.0 && s.reference.1 > 0.0)));
+        if bad_steps || clip.motion.as_ref().is_some_and(|m| !m.valid(clip.length(), &clip.text)) {
             return Err("A text on the timeline has an invalid animation.".into());
         }
         // A library font is downloaded when it's picked (fonts.rs): without its file, the text would come out in another font.
@@ -1826,10 +1877,32 @@ fn draw<'a>(
     // Shapes: each one's picture, read once (`loop` repeats it in the graph).
     let mut shape_of: HashMap<usize, usize> = HashMap::new();
     for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| is_video && c.role == Role::Shape && shows(c)) {
-        let bytes = shape_bytes(&clip.picture).ok_or("A shape couldn't be read. Try the export again.")?;
-        let path = work.join(format!("shape{i}.png"));
-        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't prepare a shape: {e}"))?;
-        inputs.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+        let write = |name: String, picture: &str| {
+            let bytes = shape_bytes(picture).ok_or("A shape couldn't be read. Try the export again.")?;
+            std::fs::write(work.join(&name), bytes).map_err(|e| format!("Couldn't prepare a shape: {e}"))?;
+            Ok::<String, String>(name)
+        };
+        let whole = write(format!("shape{i}.png"), &clip.picture)?;
+        if clip.steps.is_empty() {
+            inputs.extend(["-i".into(), work.join(whole).to_string_lossy().into_owned()]);
+        } else {
+            // Typewriter: each step's picture for its time, then the whole text till the end (named twice: concat
+            // holds the last picture only for the duration of the one before it).
+            let mut list = String::from("ffconcat version 1.0\n");
+            // Each change on the first frame at or after its time, as `draw_text`'s and `pose`'s `t < until`.
+            let frame = |t: f64| (t * f64::from(fps) - 1e-6).ceil().max(0.0) / f64::from(fps);
+            let mut from = 0.0;
+            for (k, (step, typed)) in clip.steps.iter().zip(clip.motion.iter().flat_map(|m| &m.typing)).enumerate() {
+                let until = frame(typed.until);
+                if until - from > 0.0005 {
+                    list.push_str(&format!("file '{}'\nduration {:.6}\n", write(format!("shape{i}-{k}.png"), &step.picture)?, until - from));
+                    from = until;
+                }
+            }
+            list.push_str(&format!("file '{whole}'\nduration {:.4}\nfile '{whole}'\n", (clip.length() - from).max(0.001)));
+            std::fs::write(work.join(format!("shape{i}.txt")), list).map_err(|e| format!("Couldn't prepare a shape: {e}"))?;
+            inputs.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), format!("shape{i}.txt")]);
+        }
         shape_of.insert(i, next_input);
         next_input += 1;
     }
@@ -1911,8 +1984,10 @@ fn draw<'a>(
                         Some(reference) => clip.pose(i, (w, h, fps), reference, work)?,
                         None => (String::new(), "0".to_string(), "0".to_string()),
                     };
+                    // Typewriter steps come as pictures with their times: one frame each `fps`.
+                    let repeat = if clip.steps.is_empty() { format!("loop=loop={frames}:size=1:start=0") } else { format!("fps={fps}") };
                     graph.push(format!(
-                        "[{k}:v]format=rgba,loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
+                        "[{k}:v]format=rgba,{repeat},setpts=N/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
                         clip.picture_fades(),
                         if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
                     ));
@@ -2816,6 +2891,34 @@ mod tests {
         let (filters, x, _) = clip(r#""keys":{"x":[[0,0],[2,1]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work).unwrap();
         assert_eq!(filters, "");
         assert!(x.starts_with("(if(lt((t-0.000),2.0000),0.0000+(1.0000)*clip(((t-0.000)-0.0000)/2.0000,0,1),1.0000))*(W-w)"), "{x}");
+    }
+
+    #[test]
+    fn a_posed_text_keeps_its_place_and_its_own_animation() {
+        let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"shape","start":0,"in":0,"out":2,"x":0.2,"y":0.9,"reference":[300,100],{json}}}"#)).unwrap() };
+        let work = std::env::temp_dir().join("craftora-pose-test");
+        std::fs::create_dir_all(&work).unwrap();
+        // Only faded: no canvas, but the frame-sized picture is moved so the box sits at its x and y (it stayed centred).
+        let (_, x, y) = clip(r#""keys":{"opacity":[[0,1],[2,0]]}"#).pose(7, (1920, 1080, 30), (300.0, 100.0), &work).unwrap();
+        assert_eq!((x.as_str(), y.as_str()), ("(0.2000)*(W-300.00)+(300.00)/2-w/2", "(0.9000)*(H-100.00)+(100.00)/2-h/2"));
+        // Pop (size × about the middle) and a fade in: sized on a canvas, placed by the keyed size only, faded with the keys.
+        let motion = r#""motion":{"alpha":[[0,0],[0.5,1]],"scale":[[0,0.5],[0.5,1]],"dy":[[0,0.1],[0.5,0]]}"#;
+        let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work).unwrap();
+        assert!(filters.contains(",perspective=") && filters.contains("max(0.001,1*if(lt(((in-1)/30),0.5000)"), "{filters}");
+        assert!(!x.contains("in-1") && x.starts_with("(0.2000)*(W-(300.00)*1)"), "{x}");
+        assert!(y.ends_with("+(if(lt((t-0.000),0.5000),0.1000+(-0.1000)*clip(((t-0.000)-0.0000)/0.5000,0,1),0.0000))*H"), "{y}");
+        let cmd = std::fs::read_to_string(work.join("alpha7.cmd")).unwrap();
+        // 0.25 s: half faded in × keys at 0.9375; 1 s: in × 0.75.
+        assert!(cmd.contains("0.2333 colorchannelmixer@a7 aa 0.441;") && cmd.contains("1.0000 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
+    }
+
+    #[test]
+    fn picks_a_typewriter_steps_box_by_time() {
+        let step = |w: f64| Step { picture: String::new(), reference: (w, 1.0) };
+        let (a, b, c) = (step(10.0), step(20.0), step(30.0));
+        let steps = [(0.1, &a), (0.2, &b), (0.3, &c)];
+        assert_eq!(step_tree(&steps, 40.0, |s| s.reference.0, "u"), "if(lt(u,0.2000),if(lt(u,0.1000),10.00,20.00),if(lt(u,0.3000),30.00,40.00))");
+        assert_eq!(step_tree(&[], 40.0, |s| s.reference.0, "u"), "40.00");
     }
 
     #[test]
