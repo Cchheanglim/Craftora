@@ -2295,15 +2295,15 @@ const RATIOS = [
   { value: "4x3", label: "4:3" },
 ];
 
-/** The player bar's level meter (the popular editor's): two columns of segments, green, then amber, red at the top. */
+/** The player bar's level meter: two rows of segments filling to the right, green, then amber, red at the end. */
 function SoundMeter({ level }: { level: number }) {
-  const lit = Math.ceil((level / 100) * 6);
+  const lit = Math.ceil((level / 100) * 8);
   return (
     <span className="preview__meter" aria-hidden="true">
       {[0, 1].map((side) => (
         <span key={side} className="preview__meter-side">
-          {[5, 4, 3, 2, 1, 0].map((k) => (
-            <i key={k} className={`${k >= 5 ? "is-red" : k >= 4 ? "is-amber" : "is-green"}${k < lit ? " is-lit" : ""}`} />
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (
+            <i key={k} className={`${k >= 7 ? "is-red" : k >= 5 ? "is-amber" : "is-green"}${k < lit ? " is-lit" : ""}`} />
           ))}
         </span>
       ))}
