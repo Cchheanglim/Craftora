@@ -4,6 +4,7 @@
  * preview the Export panel shows.
  */
 import { isKeyed, keyPoints } from "./keyframes";
+import { maskParams } from "./maskShapes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
@@ -93,6 +94,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     // Keyframes, a free turn or see-through are drawn too.
     !isKeyed(clip, ["x", "y", "size", "angle", "opacity", "volume"]) &&
     !clip.angle &&
+    !clip.maskShape &&
     (clip.opacity ?? 1) >= 0.999 &&
     clip.start < 0.001;
   return media?.hasVideo && !media.source.image && untouched && onVideoTrack ? { clip, media } : null;
@@ -260,6 +262,8 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       y: c.y,
       text: layerText(c, frame.width, frame.height),
       motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : undefined,
+      // Videos and pictures in the video editor: their mask (Video → Mask), worked out by project.rs as maskShapes.ts does.
+      shapeMask: !still && role === "video" ? maskParams(c) : undefined,
       shape: c.shape ? { shape: c.shape, color: c.color, size: keys?.size ? largest : c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,

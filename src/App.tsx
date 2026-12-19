@@ -4028,6 +4028,7 @@ export default function App() {
   const preview = (
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
+      editMask={!imageMode && rightTab === "mask"}
       light={
         fxWindow && windowFx && hasPoint(windowFx.kind)
           ? { ...fxWindow, joined: true }

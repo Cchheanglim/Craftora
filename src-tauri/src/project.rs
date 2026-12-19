@@ -335,6 +335,48 @@ struct ClipSpec {
     /// A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, each with its own box.
     #[serde(default)]
     steps: Vec<Step>,
+    /// Video → Mask (maskShapes.ts `MaskParams`): the picture shows only inside this shape; its keyframes are in `keys`.
+    #[serde(default)]
+    shape_mask: Option<ShapeMask>,
+}
+
+/// A clip's mask (maskShapes.ts): its middle in shares of the box, its size and soft edge in the box's shorter sides.
+#[derive(Deserialize, Clone)]
+struct ShapeMask {
+    kind: MaskKind,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    angle: f64,
+    soft: f64,
+    round: f64,
+    invert: bool,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum MaskKind {
+    Split,
+    Band,
+    Circle,
+    Rect,
+    Heart,
+    Star,
+}
+
+impl ShapeMask {
+    /// Numbers that go into the filter graph: finite and in a sane range.
+    fn valid(&self) -> bool {
+        let within = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
+        within(self.x, -5.0, 6.0)
+            && within(self.y, -5.0, 6.0)
+            && within(self.w, 0.0, 10.0)
+            && within(self.h, 0.0, 10.0)
+            && within(self.angle, -3600.0, 3600.0)
+            && within(self.soft, 0.0, 2.0)
+            && within(self.round, 0.0, 1.0)
+    }
 }
 
 /// A typewriter step of a keyframed text: a PNG data URL at the reference pose, and its box in pixels.
@@ -361,11 +403,27 @@ struct KeyPoints {
     opacity: Vec<(f64, f64)>,
     #[serde(default)]
     volume: Vec<(f64, f64)>,
+    /// The mask's (`ShapeMask`): its middle, size, turn and soft edge.
+    #[serde(default, rename = "maskX")]
+    mask_x: Vec<(f64, f64)>,
+    #[serde(default, rename = "maskY")]
+    mask_y: Vec<(f64, f64)>,
+    #[serde(default, rename = "maskW")]
+    mask_w: Vec<(f64, f64)>,
+    #[serde(default, rename = "maskH")]
+    mask_h: Vec<(f64, f64)>,
+    #[serde(default, rename = "maskAngle")]
+    mask_angle: Vec<(f64, f64)>,
+    #[serde(default, rename = "maskSoft")]
+    mask_soft: Vec<(f64, f64)>,
 }
 
 impl KeyPoints {
     fn all(&self) -> [&Vec<(f64, f64)>; 6] {
         [&self.x, &self.y, &self.size, &self.angle, &self.opacity, &self.volume]
+    }
+    fn mask(&self) -> [&Vec<(f64, f64)>; 6] {
+        [&self.mask_x, &self.mask_y, &self.mask_w, &self.mask_h, &self.mask_angle, &self.mask_soft]
     }
 }
 
@@ -438,6 +496,48 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
     }
     let mid = (lo + hi).div_ceil(2);
     format!("if(lt(t,{:.3}),{},{})", ms(points[mid - 1].0), duck_tree(points, lo, mid - 1), duck_tree(points, mid, hi))
+}
+
+/// A clip's mask (maskShapes.ts `maskAlpha`) as a geq expression of pixel X, Y in a W × H box at T seconds into the
+/// clip: 0–255. Registers: 0 the box's shorter side, 4 and 5 the pixel along the mask's own across and down (shorter
+/// sides), 6 and 7 its half width and height, 8 the distance from its edge, 1–3 scratch.
+fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
+    let at = |points: &[(f64, f64)], rest: f64| lerp(points, "T").unwrap_or_else(|| format!("{rest:.6}"));
+    let (x, y, w, h) = (at(&keys.mask_x, m.x), at(&keys.mask_y, m.y), at(&keys.mask_w, m.w), at(&keys.mask_h, m.h));
+    let (angle, soft) = (at(&keys.mask_angle, m.angle), at(&keys.mask_soft, m.soft));
+    let setup = format!(
+        "st(0,min(W,H));st(1,({angle})*PI/180);st(2,X+0.5-({x})*W);st(3,Y+0.5-({y})*H);\
+         st(4,(ld(2)*cos(ld(1))+ld(3)*sin(ld(1)))/ld(0));st(5,(-ld(2)*sin(ld(1))+ld(3)*cos(ld(1)))/ld(0));\
+         st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2)"
+    );
+    // The same sums as maskShapes.ts `maskDistance`, kind by kind.
+    let (k1x, k1y) = (0.809_016_994_375, -0.587_785_252_292);
+    let (bax, bay) = (0.5 * -k1y, 0.5 * k1x - 1.0);
+    let distance = match m.kind {
+        MaskKind::Split => "-ld(5)".to_string(),
+        MaskKind::Band => "abs(ld(5))-ld(7)".to_string(),
+        MaskKind::Circle => "(hypot(ld(4)/ld(6),ld(5)/ld(7))-1)*min(ld(6),ld(7))".to_string(),
+        MaskKind::Rect => format!(
+            "st(1,{:.6}*min(ld(6),ld(7)));st(2,abs(ld(4))-ld(6)+ld(1));st(3,abs(ld(5))-ld(7)+ld(1));hypot(max(ld(2),0),max(ld(3),0))+min(max(ld(2),ld(3)),0)-ld(1)",
+            m.round.clamp(0.0, 1.0)
+        ),
+        MaskKind::Heart => "st(1,abs(ld(4)/(2*ld(6))*1.2071));st(2,(0.5-ld(5)/(2*ld(7)))*1.1036);st(3,0.5*max(ld(1)+ld(2),0));\
+             if(gt(ld(1)+ld(2),1),hypot(ld(1)-0.25,ld(2)-0.75)-sqrt(2)/4,sqrt(min(ld(1)*ld(1)+(ld(2)-1)*(ld(2)-1),(ld(1)-ld(3))*(ld(1)-ld(3))+(ld(2)-ld(3))*(ld(2)-ld(3))))*sgn(ld(1)-ld(2)))\
+             *min(2*ld(6)/1.2071,2*ld(7)/1.1036)"
+            .to_string(),
+        MaskKind::Star => format!(
+            "st(1,abs(ld(4)/(2*ld(6))*1.902));st(2,-ld(5)/(2*ld(7))*1.809+0.0955);\
+             st(3,2*max({k1x}*ld(1)+({k1y})*ld(2),0));st(1,ld(1)-ld(3)*{k1x});st(2,ld(2)-ld(3)*({k1y}));\
+             st(3,2*max(-{k1x}*ld(1)+({k1y})*ld(2),0));st(1,ld(1)+ld(3)*{k1x});st(2,ld(2)-ld(3)*({k1y}));\
+             st(1,abs(ld(1)));st(2,ld(2)-1);st(3,clip((ld(1)*{bax}+ld(2)*({bay}))/{},0,1));\
+             hypot(ld(1)-{bax}*ld(3),ld(2)-({bay})*ld(3))*sgn(ld(2)*{bax}-ld(1)*({bay}))*min(2*ld(6)/1.902,2*ld(7)/1.809)",
+            bax * bax + bay * bay
+        ),
+    };
+    // Eased over the soft edge (at least a pixel); inverted, the other way round.
+    let shown = "ld(9)*ld(9)*(3-2*ld(9))";
+    let shown = if m.invert { format!("(1-{shown})") } else { shown.to_string() };
+    format!("{setup};st(8,{distance});st(9,clip(0.5-ld(8)/max({soft},1/ld(0)),0,1));255*{shown}")
 }
 
 /// A typewriter step's box side at `u` seconds as an FFmpeg expression: the first step whose `until` is still ahead,
@@ -975,6 +1075,22 @@ impl ClipSpec {
         format!(",split[h{i}a][h{i}b];[h{i}a]trim=end_frame={n},{reveal},format=yuva420p[h{i}h];[h{i}b]trim=start_frame={n},setpts=PTS-STARTPTS[h{i}r];[h{i}h][h{i}r]concat=n=2:v=1:a=0")
     }
 
+    /// Video → Mask (maskShapes.ts): the layer's see-through times the mask's (`mask_expr`). A mask that doesn't move is
+    /// worked out once, on the first frame, at full size (blend repeats it); a keyframed one each frame at half size,
+    /// then stretched to the layer (geq takes ~35 ms a frame at 960 × 540, four times that at 1080p). Empty without one.
+    fn masking(&self, i: usize) -> String {
+        let Some(mask) = &self.shape_mask else { return String::new() };
+        let keys = self.keys.clone().unwrap_or_default();
+        let expr = mask_expr(mask, &keys);
+        let (copies, drawn) = if keys.mask().iter().any(|p| p.len() > 1) {
+            ("3", format!("[q{i}d]format=gray,scale=w='max(2,trunc(iw/4)*2)':h='max(2,trunc(ih/4)*2)',geq=lum='{expr}'[q{i}f];[q{i}f][q{i}e]scale=w=rw:h=rh[q{i}g]"))
+        } else {
+            ("2", format!("[q{i}d]trim=end_frame=1,format=gray,geq=lum='{expr}'[q{i}g]"))
+        };
+        let third = if copies == "3" { format!("[q{i}e]") } else { String::new() };
+        format!(",split=2[q{i}a][q{i}b];[q{i}b]alphaextract,split={copies}[q{i}c][q{i}d]{third};{drawn};[q{i}c][q{i}g]blend=all_mode=multiply:repeatlast=1[q{i}h];[q{i}a][q{i}h]alphamerge")
+    }
+
     /// Sound filters after the cut: reverse, speed, volume, fades. Each starts with a comma; `i` is the clip's place (`tempo`).
     fn sound_edits(&self, i: usize) -> String {
         let mut chain = String::new();
@@ -1266,8 +1382,11 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
     let finite = |v: f64| v.is_finite();
     for clip in &spec.clips {
         let bad_keys = clip.keys.as_ref().is_some_and(|k| {
-            k.all().iter().any(|p| p.len() > 4000 || p.iter().any(|&(t, v)| !t.is_finite() || !v.is_finite()) || p.windows(2).any(|w| w[1].0 <= w[0].0))
+            k.all().into_iter().chain(k.mask()).any(|p| p.len() > 4000 || p.iter().any(|&(t, v)| !t.is_finite() || !v.is_finite() || v.abs() > 3600.0) || p.windows(2).any(|w| w[1].0 <= w[0].0))
         });
+        if clip.shape_mask.as_ref().is_some_and(|m| !m.valid()) {
+            return Err("A mask on the timeline isn't one Craftora can export.".into());
+        }
         if bad_keys || !clip.angle.is_finite() || clip.reference.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)) {
             return Err("A keyframe on the timeline isn't one Craftora can export.".into());
         }
@@ -1979,7 +2098,8 @@ fn draw<'a>(
                     };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     graph.push(format!(
-                        "{chain},fps={fps}{own}{raise},format={layer}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
+                        "{chain},fps={fps}{own}{raise},format={layer}{}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
+                        clip.masking(i),
                         clip.transition_moves(fps),
                         clip.picture_fades()
                     ));
@@ -2197,6 +2317,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         // HDR colours are converted on the processor (`hdr_first`).
         && !source.info.hdr
         && !clip.reverse
+        && clip.shape_mask.is_none()
         && !clip.smooth
         && !clip.posed()
         && clip.curve.is_empty()

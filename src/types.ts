@@ -289,11 +289,13 @@ export interface RenderClip {
   angle?: number;
   /** Keyframes (keyframes.ts `keyPoints`): [seconds from the clip's start, value]; `size` as a share of the clip's
    *  largest size, which it's drawn at. */
-  keys?: Partial<Record<"x" | "y" | "size" | "angle" | "opacity" | "volume", [number, number][]>>;
+  keys?: Partial<Record<import("./project/keyframes").KeyProp, [number, number][]>>;
   /** A keyframed shape or text drawn centred at its largest size, upright (`startRender`): that box, pixels. */
   reference?: [number, number];
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */
   motion?: TextMotion;
+  /** Video editor videos and pictures: the mask (maskShapes.ts `MaskParams`); its keyframes are in `keys` (maskX…). */
+  shapeMask?: import("./project/maskShapes").MaskParams;
   /** A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, with their own box. */
   steps?: { picture?: string; reference: [number, number] }[];
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */
