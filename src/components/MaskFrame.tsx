@@ -21,8 +21,17 @@ export function MaskFrame({ mask, W, H, onStart }: { mask: MaskParams; W: number
   const handles: [MaskHandle, number, number][] = [
     ...(lines ? [] : ([["size", hw, hh], ["width", hw, 0]] as [MaskHandle, number, number][])),
     ...(mask.kind === "split" ? [] : ([["height", 0, hh]] as [MaskHandle, number, number][])),
-    ["turn", 0, (mask.kind === "split" ? 0 : hh) + TURN_GAP],
+    ["turn", 0, turnAt()],
   ];
+  // The preview cuts off what's outside the clip: the dot goes below the mask, above it if that's off the clip, else inside.
+  function turnAt() {
+    const edge = mask.kind === "split" ? 0 : hh;
+    const inside = (v: number) => {
+      const [x, y] = at(0, v);
+      return x > 6 && x < W - 6 && y > 6 && y < H - 6;
+    };
+    return [edge + TURN_GAP, -edge - TURN_GAP, edge - TURN_GAP].find(inside) ?? 0;
+  }
   return (
     <svg className="preview__mask-frame" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
       <defs>
@@ -31,13 +40,10 @@ export function MaskFrame({ mask, W, H, onStart }: { mask: MaskParams; W: number
         </clipPath>
       </defs>
       <rect className="preview__mask-hit" width={W} height={H} onPointerDown={onStart("move")} />
-      <path
-        className="preview__mask-line"
-        d={maskOutline(mask)}
-        transform={`translate(${cx} ${cy}) rotate(${mask.angle}) scale(${S})`}
-        clipPath={lines ? "url(#mask-frame-box)" : undefined}
-        vectorEffect="non-scaling-stroke"
-      />
+      {/* Clipped in the box's own pixels (on the path itself the clip would turn and scale with it). */}
+      <g clipPath={lines ? "url(#mask-frame-box)" : undefined}>
+        <path className="preview__mask-line" d={maskOutline(mask)} transform={`translate(${cx} ${cy}) rotate(${mask.angle}) scale(${S})`} vectorEffect="non-scaling-stroke" />
+      </g>
       {handles.map(([handle, u, v]) => {
         const [x, y] = at(u, v);
         return handle === "turn" ? (

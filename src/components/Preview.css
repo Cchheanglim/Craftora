@@ -4,6 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* The player bar fits itself to the preview's width (a side panel dragged wide makes it narrow). */
+  container: preview / inline-size;
 }
 
 .preview__screen {
@@ -507,10 +509,37 @@
 .preview__right {
   justify-self: end;
   display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
+}
+
+/* A narrower preview: just the time now (not the total), the step buttons closer to Play, and each side as wide as
+   it needs (Play a little off the middle rather than the bar breaking into two rows). */
+@container preview (max-width: 700px) {
+  .preview__total {
+    display: none;
+  }
+
+  .preview__transport {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .preview__buttons {
+    justify-self: center;
+    gap: var(--space-2);
+  }
+}
+
+/* Very narrow: Play alone in the middle (the arrow keys still step a frame). */
+@container preview (max-width: 470px) {
+  .preview__buttons > .btn--icon {
+    display: none;
+  }
+
+  .preview__right {
+    gap: 4px;
+  }
 }
 
 /* Full screen: the picture fills the window, controls along the bottom. */
@@ -934,4 +963,15 @@
 
 .preview__mask-handle.is-turn {
   cursor: grab;
+}
+
+/* Tiny (a small window with both side panels wide): the timeline's playhead tells the time. */
+@container preview (max-width: 380px) {
+  .preview__clock {
+    display: none;
+  }
+
+  .preview__transport {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }

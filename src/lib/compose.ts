@@ -20,6 +20,9 @@ import { hasStyle, styleFilter } from "./layerStyle";
 import { applyMaskTo, maskOn, usedMask, type MaskBox } from "./mask";
 import { layerText, textCanvas, textLayout } from "./textPicture";
 
+/** A layer's blend mode as a canvas draws it ("Add", CSS plus-lighter, is the canvas's "lighter"). */
+const canvasBlend = (blend: Clip["blend"]): GlobalCompositeOperation => (!blend || blend === "normal" ? "source-over" : blend === "plus-lighter" ? "lighter" : blend);
+
 /** How to save: the picture's size, see-through or on its background colour, and the file type. */
 export interface ComposeOptions {
   width: number;
@@ -93,7 +96,7 @@ function mixed(ctx: CanvasRenderingContext2D, tag: string, clip: Clip, opacity: 
   // A layer style's filter draws the Fill itself (it leaves the effects at full).
   const styled = hasStyle(clip.style);
   ctx.globalAlpha = opacity * (styled ? 1 : (clip.fillOpacity ?? 1));
-  ctx.globalCompositeOperation = clip.blend && clip.blend !== "normal" ? clip.blend : "source-over";
+  ctx.globalCompositeOperation = canvasBlend(clip.blend);
   ctx.filter = styled && !styleDrawn ? `url(#${tag}-style-${clip.id})` : "none";
   draw();
   ctx.globalAlpha = 1;
@@ -524,7 +527,7 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       const [own, octx] = sheet(W, H);
       await drawLayer(project, octx, tag, { ...clip, blend: undefined }, W, H);
       keepWhere(octx, await alphaOf(base));
-      ctx.globalCompositeOperation = clip.blend && clip.blend !== "normal" ? clip.blend : "source-over";
+      ctx.globalCompositeOperation = canvasBlend(clip.blend);
       ctx.drawImage(own, 0, 0);
       ctx.globalCompositeOperation = "source-over";
       continue;

@@ -296,6 +296,8 @@ export interface RenderClip {
   motion?: TextMotion;
   /** Video editor videos and pictures: the mask (maskShapes.ts `MaskParams`); its keyframes are in `keys` (maskX…). */
   shapeMask?: import("./project/maskShapes").MaskParams;
+  /** Video editor videos and pictures: how they mix with what's under them (model.ts `VIDEO_BLENDS`); normal when absent. */
+  blend?: string;
   /** A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, with their own box. */
   steps?: { picture?: string; reference: [number, number] }[];
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */

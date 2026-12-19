@@ -225,6 +225,10 @@
   saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
   packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens
   it, ready to edit. Videos from links stay links. A file that's no longer on this PC is left out, and Craftora says so.
+- **Masks on videos and pictures**: Video → Mask cuts a clip to a Split line, a Band, a Circle, a Rectangle (with
+  round corners), a Heart or a Star, with Feather for a soft edge and Invert to show the outside instead. Drag the mask
+  on the preview to move it; its corner sizes it, its sides stretch it and the dot below turns it. The ◇ next to Mask
+  keyframes it, so it can move, grow, turn and soften over time. The export cuts the same shape as the preview.
 - **Keyframes in the Editor**: set a clip's place, size,
   rotation, opacity and volume at one moment and another later, and it moves between them. ◇ Keyframe in the timeline
   toolbar adds one at the playhead for everything the picked clip can animate; a ◇ next to Size, Place, Rotation,
@@ -322,6 +326,9 @@
 
 **Fixed**
 
+- **The player bar stays one tidy row** when a side panel is dragged wide: the total time steps aside first, then the
+  frame-step buttons (the arrow keys still step), then the clock (the timeline shows where you are). It used to break
+  into two rows.
 - **Mono sound is as loud in the export as in the preview**: a video or song with one sound channel came out 3 dB
   quieter once exported in stereo. Its channel now goes to both sides at full level, in the export, in reversed clips
   and in the preview copies of files the player can't open.

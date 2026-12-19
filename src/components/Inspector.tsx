@@ -7,6 +7,7 @@ import {
   MAX_CROP,
   NO_CROP,
   POSITIONS,
+  VIDEO_BLENDS,
   SPEEDS,
   DUCK_DEFAULT,
   clipEnd,
@@ -732,6 +733,11 @@ export function Inspector({
               <PositionSelect clip={clip} onChange={onChange} />
               <Slider id="insp-rotation" label="Rotation" min={-180} max={180} step={1} value={clip.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle }, true)} keyGroup="angle" />
               <Slider id="insp-clip-opacity" label="Opacity" min={0} max={1} step={0.05} value={clip.opacity ?? 1} format={pct} onCheckpoint={onCheckpoint} onChange={(opacity) => onChange({ opacity }, true)} keyGroup="opacity" />
+              {/* How it mixes with the clips under it, as the popular editor's Blend (the export does the same sums). */}
+              <div className="insp__field">
+                <label htmlFor="insp-blend">Blend</label>
+                <Select<NonNullable<Clip["blend"]>> id="insp-blend" value={clip.blend ?? "normal"} options={VIDEO_BLENDS} onChange={(blend) => onChange({ blend: blend === "normal" ? undefined : blend })} />
+              </div>
               {imageSize && <LayerPlace clip={clip} media={media} image={imageSize} onChange={onChange} />}
             </>
           )}

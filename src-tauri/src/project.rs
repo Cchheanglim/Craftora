@@ -2915,8 +2915,8 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, step_tree, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, Step, TransitionKind,
-        PART_INPUTS,
+        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
+        PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
     use std::collections::{HashMap, HashSet};
@@ -3068,6 +3068,20 @@ mod tests {
     }
 
     #[test]
+    fn masks_a_clip_once_or_every_frame() {
+        let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
+        let mask = r#""shapeMask":{"kind":"circle","x":0.5,"y":0.5,"w":0.6,"h":0.6,"angle":0,"soft":0.1,"round":0,"invert":false}"#;
+        assert_eq!(clip("\"x\":0.5").masking(3), "");
+        // Still: worked out on the first frame only, at full size; blend repeats it.
+        let still = clip(mask).masking(3);
+        assert!(still.starts_with(",split=2[q3a][q3b];[q3b]alphaextract,split=2[q3c][q3d];[q3d]trim=end_frame=1,format=gray,geq=lum='st(0,min(W,H))"), "{still}");
+        assert!(still.ends_with("[q3g];[q3c][q3g]blend=all_mode=multiply:repeatlast=1[q3h];[q3a][q3h]alphamerge"), "{still}");
+        // Keyframed: every frame at half size, stretched back to the layer's.
+        let moving = clip(&format!(r#"{mask},"keys":{{"maskX":[[0,0.2],[2,0.8]]}}"#)).masking(3);
+        assert!(moving.contains("split=3[q3c][q3d][q3e]") && moving.contains("geq=lum='st(0,min(W,H));st(1,(0.000000)*PI/180);st(2,X+0.5-(if(lt(T,2.0000)") && moving.contains("[q3f][q3e]scale=w=rw:h=rh[q3g]"), "{moving}");
+    }
+
+    #[test]
     fn picks_a_typewriter_steps_box_by_time() {
         let step = |w: f64| Step { picture: String::new(), reference: (w, 1.0) };
         let (a, b, c) = (step(10.0), step(20.0), step(30.0));
@@ -3132,6 +3146,36 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{text}");
         text
+    }
+
+    /// Each mask kind, worked out by FFmpeg's geq from `mask_expr`, gives the pixels maskShapes.ts gives the preview
+    /// (tests/maskShapes.test.ts `[{"mask":{"kind":"circle","x":0.45,"y":0.55,"w":0.7,"h":0.5,"angle":20,"soft":0.1,"round":0,"invert":false},"px":[[72,49],[100,49],[72,70],[110,30],[5,5]],"values":[255,171,213,0,0]},{"mask":{"kind":"rect","x":0.5,"y":0.5,"w":0.9,"h":0.6,"angle":-15,"soft":0.05,"round":0.4,"invert":false},"px":[[80,45],[120,45],[80,20],[40,70],[150,80]],"values":[255,237,255,0,0]},{"mask":{"kind":"split","x":0.5,"y":0.4,"w":1,"h":1,"angle":30,"soft":0.08,"round":0,"invert":false},"px":[[80,36],[80,60],[20,20],[140,30]],"values":[137,255,255,0]},{"mask":{"kind":"band","x":0.5,"y":0.5,"w":1,"h":0.3,"angle":70,"soft":0.02,"round":0,"invert":true},"px":[[80,45],[60,45],[100,45],[80,10]],"values":[0,255,255,0]},{"mask":{"kind":"heart","x":0.5,"y":0.5,"w":0.8,"h":0.7,"angle":0,"soft":0.03,"round":0,"invert":false},"px":[[80,45],[80,76],[60,25],[80,18],[110,30],[5,5]],"values":[255,81,255,81,255,0]},{"mask":{"kind":"star","x":0.5,"y":0.5,"w":0.8,"h":0.8,"angle":10,"soft":0.02,"round":0,"invert":false},"px":[[80,45],[82,12],[110,40],[100,70],[60,30]],"values":[255,0,88,0,85]}]`, printed with `MASK_[{"mask":{"kind":"circle","x":0.45,"y":0.55,"w":0.7,"h":0.5,"angle":20,"soft":0.1,"round":0,"invert":false},"px":[[72,49],[100,49],[72,70],[110,30],[5,5]],"values":[255,171,213,0,0]},{"mask":{"kind":"rect","x":0.5,"y":0.5,"w":0.9,"h":0.6,"angle":-15,"soft":0.05,"round":0.4,"invert":false},"px":[[80,45],[120,45],[80,20],[40,70],[150,80]],"values":[255,237,255,0,0]},{"mask":{"kind":"split","x":0.5,"y":0.4,"w":1,"h":1,"angle":30,"soft":0.08,"round":0,"invert":false},"px":[[80,36],[80,60],[20,20],[140,30]],"values":[137,255,255,0]},{"mask":{"kind":"band","x":0.5,"y":0.5,"w":1,"h":0.3,"angle":70,"soft":0.02,"round":0,"invert":true},"px":[[80,45],[60,45],[100,45],[80,10]],"values":[0,255,255,0]},{"mask":{"kind":"heart","x":0.5,"y":0.5,"w":0.8,"h":0.7,"angle":0,"soft":0.03,"round":0,"invert":false},"px":[[80,45],[80,76],[60,25],[80,18],[110,30],[5,5]],"values":[255,81,255,81,255,0]},{"mask":{"kind":"star","x":0.5,"y":0.5,"w":0.8,"h":0.8,"angle":10,"soft":0.02,"round":0,"invert":false},"px":[[80,45],[82,12],[110,40],[100,70],[60,30]],"values":[255,0,88,0,85]}]=1 bun test maskShapes`).
+    /// `cargo test --lib mask_draws -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn mask_draws_like_the_preview() {
+        #[derive(serde::Deserialize)]
+        struct Sample {
+            mask: ShapeMask,
+            px: Vec<(usize, usize)>,
+            values: Vec<f64>,
+        }
+        let samples: Vec<Sample> = serde_json::from_str(r#"[{"mask":{"kind":"circle","x":0.45,"y":0.55,"w":0.7,"h":0.5,"angle":20,"soft":0.1,"round":0,"invert":false},"px":[[72,49],[100,49],[72,70],[110,30],[5,5]],"values":[255,171,213,0,0]},{"mask":{"kind":"rect","x":0.5,"y":0.5,"w":0.9,"h":0.6,"angle":-15,"soft":0.05,"round":0.4,"invert":false},"px":[[80,45],[120,45],[80,20],[40,70],[150,80]],"values":[255,237,255,0,0]},{"mask":{"kind":"split","x":0.5,"y":0.4,"w":1,"h":1,"angle":30,"soft":0.08,"round":0,"invert":false},"px":[[80,36],[80,60],[20,20],[140,30]],"values":[137,255,255,0]},{"mask":{"kind":"band","x":0.5,"y":0.5,"w":1,"h":0.3,"angle":70,"soft":0.02,"round":0,"invert":true},"px":[[80,45],[60,45],[100,45],[80,10]],"values":[0,255,255,0]},{"mask":{"kind":"heart","x":0.5,"y":0.5,"w":0.8,"h":0.7,"angle":0,"soft":0.03,"round":0,"invert":false},"px":[[80,45],[80,76],[60,25],[80,18],[110,30],[5,5]],"values":[255,81,255,81,255,0]},{"mask":{"kind":"star","x":0.5,"y":0.5,"w":0.8,"h":0.8,"angle":10,"soft":0.02,"round":0,"invert":false},"px":[[80,45],[82,12],[110,40],[100,70],[60,30]],"values":[255,0,88,0,85]}]"#).unwrap();
+        let dir = std::env::temp_dir().join(format!("craftora-mask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for s in samples {
+            let expr = mask_expr(&s.mask, &KeyPoints::default());
+            let args: Vec<String> = ["-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:d=0.04,format=gray", "-vf", &format!("geq=lum='{expr}'"), "-frames:v", "1", "-f", "rawvideo", "mask.gray"]
+                .iter()
+                .map(|a| a.to_string())
+                .collect();
+            run_bundled("ffmpeg", &args, &dir);
+            let pixels = std::fs::read(dir.join("mask.gray")).unwrap();
+            let got: Vec<f64> = s.px.iter().map(|&(x, y)| f64::from(pixels[y * 160 + x])).collect();
+            eprintln!("{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+            assert!(got.iter().zip(&s.values).all(|(a, b)| (a - b).abs() <= 2.0), "{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Reduce noise with the shipped RNNoise model (fetch-sidecars puts it in bin/models; this folder's path has commas

@@ -645,7 +645,8 @@ export function LayersPanel({
       {/* Blend mode, Opacity and Fill row */}
       <div className="layers-panel__mix">
         <Select<BlendMode>
-          value={selectedClip?.blend ?? "normal"}
+          // A video editor clip's Add isn't in the Image editor's list (it shows as Normal there).
+          value={selectedClip?.blend && selectedClip.blend !== "plus-lighter" ? selectedClip.blend : "normal"}
           options={BLEND_OPTIONS}
           disabled={!selectedClip}
           className="layers-panel__blend"
