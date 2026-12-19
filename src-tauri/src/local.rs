@@ -58,6 +58,7 @@ struct ProbeStream {
     #[serde(default)]
     side_data_list: Vec<SideData>,
     color_transfer: Option<String>,
+    channels: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -148,7 +149,18 @@ pub struct ProbeInfo {
     /// The picture's size as it's shown (a video stored on its side, turned), when known: where a keyframed clip's box
     /// sits in the export (project.rs `reference_box`).
     pub size: Option<(u32, u32)>,
+    /// Its sound has one channel: the export copies it to both sides, as the preview plays it (FFmpeg's own
+    /// stereo from mono is 3 dB quieter).
+    pub mono: bool,
 }
+
+/// The file's (first) sound has one channel.
+fn is_mono(probe: &Probe) -> bool {
+    probe.streams.iter().find(|s| s.is_audio()).is_some_and(|a| a.channels == Some(1))
+}
+
+/// FFmpeg's own stereo from mono is 3 dB quieter than the player's: one channel is copied to both sides instead.
+const BOTH_SIDES: &str = "pan=stereo|c0=c0|c1=c0";
 
 pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
     let probe = run_probe(app, path).await?;
@@ -164,6 +176,7 @@ pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
             let sideways = v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| (r.rem_euclid(180.0) - 90.0).abs() < 1.0));
             Some(if sideways { (h, w) } else { (w, h) })
         }),
+        mono: is_mono(&probe),
     })
 }
 
@@ -207,12 +220,16 @@ impl Proxy {
 
 /// Where the preview copy of `path` lives. The name changes when the file does, and for HDR videos (`hdr`), whose
 /// older copies were made pale.
-fn proxy_path(app: &AppHandle, path: &Path, kind: Proxy, hdr: bool) -> Result<PathBuf, String> {
+fn proxy_path(app: &AppHandle, path: &Path, kind: Proxy, hdr: bool, mono: bool) -> Result<PathBuf, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("Couldn't read the file: {e}"))?;
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     if hdr {
         HDR_TO_SDR.hash(&mut hasher);
+    }
+    // Copies made before mono sound went to both sides at full level are made again.
+    if mono {
+        BOTH_SIDES.hash(&mut hasher);
     }
     meta.len().hash(&mut hasher);
     meta.modified().ok().hash(&mut hasher);
@@ -269,21 +286,23 @@ pub async fn make_preview(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
         return Ok(preview_files(&path, kind, None, has_video));
     }
     let hdr = probe.streams.iter().any(|s| s.is_video() && s.is_hdr());
-    let out = proxy_path(&app, &path, kind, hdr)?;
+    let mono = is_mono(&probe);
+    let out = proxy_path(&app, &path, kind, hdr, mono)?;
     if !out.is_file() {
         let tmp = out.with_extension("part");
         let input = path.to_string_lossy();
         let tmp_text = tmp.to_string_lossy();
         let mut args = vec!["-y", "-hide_banner", "-v", "error", "-i", &input];
         let vf = format!("{}scale=-2:'trunc(min(720,ih)/2)*2'", if hdr { format!("{HDR_TO_SDR},") } else { String::new() });
+        let stereo = if mono { ["-af", BOTH_SIDES] } else { ["-ac", "2"] };
         match kind {
-            Proxy::Audio => args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]),
+            Proxy::Audio => args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "160k", stereo[0], stereo[1]]),
             // Small, fast to make, and a keyframe every second so scrubbing stays quick.
             _ => args.extend([
                 "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                 "-vf", &vf,
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "30",
-                "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                "-c:a", "aac", "-b:a", "160k", stereo[0], stereo[1],
             ]),
         }
         args.extend(["-movflags", "+faststart", "-f", "mp4", &tmp_text]);
@@ -468,7 +487,7 @@ pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
     let kind = Proxy::needed(&probe);
     let cached = match kind {
         Proxy::None => None,
-        _ => proxy_path(&app, &path, kind, probe.streams.iter().any(|s| s.is_video() && s.is_hdr())).ok().filter(|p| p.is_file()),
+        _ => proxy_path(&app, &path, kind, probe.streams.iter().any(|s| s.is_video() && s.is_hdr()), is_mono(&probe)).ok().filter(|p| p.is_file()),
     };
     if let Some(p) = &cached {
         allow_preview(&app, p)?;
@@ -954,6 +973,7 @@ pub async fn reverse_preview(
     let has_video = probe.streams.iter().any(|s| s.is_video());
     let hdr = probe.streams.iter().any(|s| s.is_video() && s.is_hdr());
     let has_audio = probe.streams.iter().any(|s| s.is_audio());
+    let mono = is_mono(&probe);
     let length = probe.format.duration.as_deref().and_then(|d| d.parse::<f64>().ok()).unwrap_or(f64::MAX);
     let (start, end) = (start.max(0.0), end.min(length));
     if !(end - start > 0.04) || !(has_video || has_audio) {
@@ -963,6 +983,10 @@ pub async fn reverse_preview(
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut hasher = DefaultHasher::new();
     (&path, modified, format!("{start:.3}-{end:.3}"), &voice, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);
+    // Copies made before mono sound went to both sides at full level are made again.
+    if mono {
+        BOTH_SIDES.hash(&mut hasher);
+    }
     let name = format!("{:016x}", hasher.finish());
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(REVERSED);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the reversed preview: {e}"))?;
@@ -973,7 +997,7 @@ pub async fn reverse_preview(
         let list = dir.join(format!("{name}.list.txt"));
         // shortcut: un-reversing or trimming the clip meanwhile doesn't stop this (the copy is kept for next time); stop
         // it if long reversed clips turn out to be edited often.
-        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video.then_some(hdr), has_audio, &voice).await;
+        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video.then_some(hdr), has_audio.then_some(mono), &voice).await;
         for file in parts.iter().chain([&list]) {
             let _ = std::fs::remove_file(file);
         }
@@ -995,9 +1019,9 @@ async fn make_reversed(
     parts: &[PathBuf],
     list: &Path,
     out: &Path,
-    // With a picture: whether it's HDR (`HDR_TO_SDR`).
+    // With a picture: whether it's HDR (`HDR_TO_SDR`). With sound: whether it's mono.
     video: Option<bool>,
-    has_audio: bool,
+    audio: Option<bool>,
     voice: &str,
 ) -> Result<(), String> {
     let failed = |output: &std::process::Output| {
@@ -1005,6 +1029,7 @@ async fn make_reversed(
         format!("Couldn't make the reversed preview: {}", stderr.lines().last().unwrap_or("FFmpeg stopped unexpectedly."))
     };
     let input = path.to_string_lossy();
+    let reversed_mono = format!("areverse,{BOTH_SIDES}");
     let mut joined = String::new();
     for (&(from, to), part) in pieces.iter().zip(parts) {
         let (ss, t, part_text) = (format!("{from:.3}"), format!("{:.3}", to - from), part.to_string_lossy());
@@ -1017,8 +1042,10 @@ async fn make_reversed(
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "30",
             ]);
         }
-        if has_audio {
-            args.extend(["-map", "0:a:0", "-af", "areverse", "-c:a", "pcm_s16le", "-ac", "2"]);
+        match audio {
+            Some(true) => args.extend(["-map", "0:a:0", "-af", &reversed_mono, "-c:a", "pcm_s16le"]),
+            Some(false) => args.extend(["-map", "0:a:0", "-af", "areverse", "-c:a", "pcm_s16le", "-ac", "2"]),
+            None => {}
         }
         args.extend(["-f", "matroska", &part_text]);
         let output = run_to_end(app, FFMPEG, &args).await?;
@@ -1036,7 +1063,7 @@ async fn make_reversed(
         args.extend(["-c:v", "copy"]);
     }
     let voice = voice.trim_start_matches(',');
-    if has_audio {
+    if audio.is_some() {
         if !voice.is_empty() {
             args.extend(["-af", voice]);
         }

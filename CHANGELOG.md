@@ -231,7 +231,8 @@
   Opacity and Volume in the right panel adds one for that setting alone. Once something has keyframes, changing it adds
   a keyframe where the playhead is. Diamonds show on the clip (click one to go there); ‹ › jump between them, and each
   keyframe moves on Smooth, Linear, Ease in, Ease out or Hold. Works on videos, pictures, text, shapes and GIFs.
-  Pictures and text in the Editor also get Rotation and Opacity sliders. The export draws keyframes as the preview
+  Pictures and text in the Editor also get Rotation and Opacity sliders. A text keeps its own In, Out and Loop
+  animation (fade, pop, slide up, typewriter, bounce…) on top of its keyframes. The export draws keyframes as the preview
   shows them (checked frame by frame), and its size estimate counts a clip that shrinks for its smaller size.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and

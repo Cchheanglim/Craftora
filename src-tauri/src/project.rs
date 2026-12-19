@@ -2027,8 +2027,9 @@ fn draw<'a>(
             continue;
         }
         let delay = (clip.start * 1000.0).round() as u64;
+        let both_sides = if source.info.mono { ",pan=stereo|c0=c0|c1=c0" } else { "" };
         graph.push(format!(
-            "[{k}:a]asetpts=PTS-STARTPTS{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
+            "[{k}:a]asetpts=PTS-STARTPTS{both_sides}{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
             clip.sound_edits(i)
         ));
         sounds.push(format!("[s{i}]"));
@@ -2777,7 +2778,7 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, TransitionKind,
+        look_filter, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, step_tree, timed, video_codec, ClipSpec, Encoder, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
@@ -2787,7 +2788,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, size: None };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -2836,7 +2837,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, size: None } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, size: None, mono: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -2908,8 +2909,8 @@ mod tests {
         assert!(!x.contains("in-1") && x.starts_with("(0.2000)*(W-(300.00)*1)"), "{x}");
         assert!(y.ends_with("+(if(lt((t-0.000),0.5000),0.1000+(-0.1000)*clip(((t-0.000)-0.0000)/0.5000,0,1),0.0000))*H"), "{y}");
         let cmd = std::fs::read_to_string(work.join("alpha7.cmd")).unwrap();
-        // 0.25 s: half faded in × keys at 0.9375; 1 s: in × 0.75.
-        assert!(cmd.contains("0.2333 colorchannelmixer@a7 aa 0.441;") && cmd.contains("1.0000 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
+        // 0.2333 s: faded in 0.4667 × keys 0.9417; 1 s: all in × keys 0.75.
+        assert!(cmd.contains("0.2333 colorchannelmixer@a7 aa 0.439;") && cmd.contains("1.0000 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
     }
 
     #[test]
@@ -3112,7 +3113,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, size: None } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, size: None, mono: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -3194,7 +3195,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, size: None } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, size: None, mono: false } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);
