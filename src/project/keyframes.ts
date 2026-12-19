@@ -1,11 +1,14 @@
 import type { Clip } from "./model";
+import { MASKS } from "./maskShapes";
 
 /**
  * Keyframes (video editor, owner 2026-12-17): a clip's place, size, angle, opacity and volume set at moments of it and
  * moving between them. Each property has its own keys; a key's `ease` shapes the way to the next one. Times are
  * seconds from the clip's start on the timeline, so keys stay put when the clip moves.
  */
-export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume";
+/** The mask's (maskShapes.ts) are the clip fields of the same name. */
+export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume" | MaskProp;
+export type MaskProp = "maskX" | "maskY" | "maskW" | "maskH" | "maskAngle" | "maskSoft";
 export type Ease = "smooth" | "linear" | "in" | "out" | "hold";
 export interface Key {
   t: number;
@@ -22,6 +25,7 @@ export const KEY_GROUPS = {
   angle: ["angle"],
   opacity: ["opacity"],
   volume: ["volume"],
+  mask: ["maskX", "maskY", "maskW", "maskH", "maskAngle", "maskSoft"],
 } as const satisfies Record<string, readonly KeyProp[]>;
 export type KeyGroup = keyof typeof KEY_GROUPS;
 
@@ -84,6 +88,17 @@ export function baseValue(clip: Clip, prop: KeyProp): number {
       return clip.opacity ?? 1;
     case "volume":
       return clip.volume;
+    case "maskX":
+    case "maskY":
+      return clip[prop] ?? 0.5;
+    case "maskW":
+    case "maskH": {
+      const own = MASKS.find((m) => m.kind === clip.maskShape);
+      return clip[prop] ?? (prop === "maskW" ? own?.w : own?.h) ?? 1;
+    }
+    case "maskAngle":
+    case "maskSoft":
+      return clip[prop] ?? 0;
   }
 }
 

@@ -114,6 +114,15 @@ export type ClipPatch = Partial<
     | "fx"
     | "faces"
     | "parts"
+    | "maskShape"
+    | "maskX"
+    | "maskY"
+    | "maskW"
+    | "maskH"
+    | "maskAngle"
+    | "maskSoft"
+    | "maskRound"
+    | "maskInvert"
   >
 >;
 

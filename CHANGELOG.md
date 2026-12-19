@@ -231,7 +231,8 @@
   Opacity and Volume in the right panel adds one for that setting alone. Once something has keyframes, changing it adds
   a keyframe where the playhead is. Diamonds show on the clip (click one to go there); ‹ › jump between them, and each
   keyframe moves on Smooth, Linear, Ease in, Ease out or Hold. Works on videos, pictures, text, shapes and GIFs.
-  Pictures and text in the Editor also get Rotation and Opacity sliders. The export draws keyframes as the preview
+  Pictures and text in the Editor also get Rotation and Opacity sliders. A text keeps its own In, Out and Loop
+  animation (fade, pop, slide up, typewriter, bounce…) on top of its keyframes. The export draws keyframes as the preview
   shows them (checked frame by frame), and its size estimate counts a clip that shrinks for its smaller size.
 - **BMP, TIFF and GIF pictures**: Export picture in the Image editor saves BMP, TIFF and GIF next to PNG, JPG and WebP.
   TIFF and GIF keep see-through areas (a GIF's edges come out hard). A GIF picks its 256 colours from the picture and
@@ -321,6 +322,11 @@
 
 **Fixed**
 
+- **Mono sound is as loud in the export as in the preview**: a video or song with one sound channel came out 3 dB
+  quieter once exported in stereo. Its channel now goes to both sides at full level, in the export, in reversed clips
+  and in the preview copies of files the player can't open.
+- **A calmer left menu**: the page you're on shows on a quiet grey with its name in white and only its icon in red
+  (it was a bright red row).
 - **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
   exports.
 - **The finish sound starts off**: the sound after a download or export is now off until you turn it on in

@@ -522,19 +522,26 @@ export async function startRender(spec: RenderSpec): Promise<void> {
     // Shapes are drawn here, at the export's size, with the preview's own drawing (shapes.ts), so both look the same; so is
     // an image's text (textPicture.ts), laid over it like a shape.
     // Keyframed (or turned) text and shapes in a video: drawn once centred at their largest size, upright, then
-    // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size.
-    // shortcut: a keyframed text's own in/out animation (textMotion.ts) isn't drawn in the export; draw it into the pose
-    // if people combine the two.
+    // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
+    // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
     const video = spec.output !== "image";
     const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
     // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
     const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
       box = picture ? (box ?? (await inkBox(picture))) : undefined;
-      return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture, reference: box } : { ...c, picture };
+      return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, picture, reference: box } : { ...c, picture };
     };
     const textBox = (c: RenderClip): [number, number] | undefined => {
       const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
       return width > 0 && height > 0 ? [width, height] : undefined;
+    };
+    const drawCentred = (c: RenderClip) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
+    const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
+    const posedText = async (c: RenderClip) => {
+      const whole = await referenced(c, drawCentred(c), textBox(c));
+      const box = whole.reference;
+      if (!box || !c.motion?.typing?.length) return whole;
+      return { ...whole, steps: c.motion.typing.map((s) => ({ picture: s.text ? drawCentred({ ...c, text: s.text }) : blank(), reference: (s.text && textBox({ ...c, text: s.text })) || box })) };
     };
     const clips = await Promise.all(
       spec.clips.map(async (c) =>
@@ -543,13 +550,13 @@ export async function startRender(spec: RenderSpec): Promise<void> {
             ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
             : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
           : c.role === "text" && posed(c)
-            ? referenced(c, textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height), textBox(c))
+            ? posedText(c)
             : c.role === "text" && spec.output === "image"
               ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
               : c,
       ),
     );
-    if (clips.some((c) => c.role === "shape" && !c.picture)) throw new Error("A shape or text couldn't be drawn for the export.");
+    if (clips.some((c) => c.role === "shape" && (!c.picture || c.steps?.some((s) => !s.picture)))) throw new Error("A shape or text couldn't be drawn for the export.");
     await invoke("start_render", { spec: { ...spec, clips } });
   } catch (err) {
     throw new Error(message(err));

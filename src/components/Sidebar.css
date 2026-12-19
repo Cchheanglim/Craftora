@@ -248,16 +248,21 @@
   font-size: var(--text-xs);
 }
 
-/* The page column (Home, Projects…): roomier rows, the open page in red. */
+/* The page column (Home, Projects…): roomier rows; the open page on a quiet grey, only its icon in red (owner
+   2026-12-18: the red row and red name were too bright). */
 .side.is-rail .side__item {
   height: 32px;
   font-size: var(--text-md);
 }
 
 .side.is-rail .side__item[aria-current="page"] {
-  background: var(--accent-wash);
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.side.is-rail .side__item[aria-current="page"] svg {
   color: var(--accent);
-  font-weight: 600;
 }
 
 /* "Working on": the project open in the editor, one click back to it. */

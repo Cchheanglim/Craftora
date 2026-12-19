@@ -1,3 +1,4 @@
+import { MaskShapePanel } from "./MaskShapePanel";
 import { Fragment, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { KeyBar, KeyContext, KeyDiamond } from "./KeyDiamond";
 import type { KeyGroup } from "../project/keyframes";
@@ -61,7 +62,7 @@ const CROP_SIDES: { side: keyof Crop; label: string }[] = [
 const MAX_FADE = 5;
 
 /** The right panel's tab this is: Edit, or one of the clip's own tabs. */
-export type ClipSection = "edit" | "text" | "adjust" | "enhance" | "background" | "speed" | "voicefx";
+export type ClipSection = "edit" | "text" | "adjust" | "enhance" | "background" | "mask" | "speed" | "voicefx";
 
 interface InspectorProps {
   /** Which settings to show (Edit when absent). */
@@ -349,6 +350,8 @@ export function Inspector({
         {!still && <RemoveColour clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPick={onPickColour} />}
       </>
     ),
+    // The Image editor has painted layer masks instead (MaskPanel).
+    mask: isPicture && !still && <MaskShapePanel clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />,
     speed: moving && (
       <>
         <div className="segmented" role="group" aria-label="Kind of speed">

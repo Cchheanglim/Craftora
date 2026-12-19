@@ -26,6 +26,8 @@ import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { Icon } from "./Icon";
+import { MaskFrame, type MaskHandle } from "./MaskFrame";
+import { maskParams, maskPicture, type MaskParams } from "../project/maskShapes";
 import { Select } from "./Select";
 import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
@@ -51,6 +53,8 @@ const MIN_ASPECT = 0.05;
 const MAX_ASPECT = 5;
 
 interface PreviewProps {
+  /** Video → Mask is open: the picked clip's mask shows its frame, and drags on the clip move the mask. */
+  editMask?: boolean;
   project: Project;
   api: ProjectApi;
   playback: Playback;
@@ -322,7 +326,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -999,6 +1003,69 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     window.addEventListener("pointercancel", up);
   };
 
+  /** Video → Mask: a drag on the picked clip moves its mask; a handle sizes, stretches or turns it (MaskFrame). */
+  const beginMaskGesture = (clip: Clip, handle: MaskHandle) => (e: ReactPointerEvent<Element>) => {
+    const start = maskParams(clip);
+    const el = stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(clip.id)}"]`);
+    if (e.button !== 0 || !start || !el || !stageRef.current) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const k = stageRef.current.getBoundingClientRect().width / Math.max(1, stageRef.current.offsetWidth);
+    const [W, H, S] = [el.offsetWidth, el.offsetHeight, Math.min(el.offsetWidth, el.offsetHeight)];
+    const r = el.getBoundingClientRect();
+    const [mx, my] = [r.left + r.width / 2, r.top + r.height / 2];
+    const [bc, bs] = [Math.cos(((clip.angle ?? 0) * Math.PI) / 180), Math.sin(((clip.angle ?? 0) * Math.PI) / 180)];
+    // A point on screen in the box's own layout pixels (its turn undone about its middle).
+    const local = (x: number, y: number) => {
+      const [dx, dy] = [(x - mx) / k, (y - my) / k];
+      return [W / 2 + dx * bc + dy * bs, H / 2 - dx * bs + dy * bc] as const;
+    };
+    const [cx, cy] = [start.x * W, start.y * H];
+    const [mc, ms] = [Math.cos((start.angle * Math.PI) / 180), Math.sin((start.angle * Math.PI) / 180)];
+    // Along the mask's own across and down from its middle, in the box's shorter sides.
+    const along = (x: number, y: number) => [((x - cx) * mc + (y - cy) * ms) / S, (-(x - cx) * ms + (y - cy) * mc) / S] as const;
+    const [x0, y0] = local(e.clientX, e.clientY);
+    const [u0, v0] = along(x0, y0);
+    const size = (v: number) => Math.min(3, Math.max(0.02, v));
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved) {
+        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3) return;
+        moved = true;
+        api.checkpoint();
+      }
+      const [x, y] = local(ev.clientX, ev.clientY);
+      const [u, v] = along(x, y);
+      const grow = Math.hypot(u, v) / Math.max(1e-3, Math.hypot(u0, v0));
+      const turned = start.angle + ((Math.atan2(y - cy, x - cx) - Math.atan2(y0 - cy, x0 - cx)) * 180) / Math.PI;
+      drag(
+        clip.id,
+        handle === "move"
+          ? { maskX: start.x + (x - x0) / W, maskY: start.y + (y - y0) / H }
+          : handle === "size"
+            ? { maskW: size(start.w * grow), maskH: size(start.h * grow) }
+            : handle === "width"
+              ? { maskW: size(2 * Math.abs(u)) }
+              : handle === "height"
+                ? { maskH: size(2 * Math.abs(v)) }
+                : { maskAngle: ((((turned + 180) % 360) + 360) % 360) - 180 },
+      );
+    };
+    const up = () => {
+      settle();
+      if (moved) {
+        justDragged.current = true;
+        window.setTimeout(() => (justDragged.current = false), 100);
+      }
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
   // Image editor: the arrows nudge the selected layer 1 image pixel (Shift: 10), a held key one undo step, as in photo editors.
   const nudge = useRef<(e: KeyboardEvent) => void>(() => {});
   nudge.current = (e) => {
@@ -1241,13 +1308,14 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 framed={Boolean(frameOn) && isSelected}
                 poster={poster}
                 mask={still ? maskStyle(clip) : undefined}
+                maskFrame={editMask && isSelected && !still && maskParams(clip) ? (W, H) => <MaskFrame mask={maskParams(clip)!} W={W} H={H} onStart={(handle) => beginMaskGesture(clip, handle)} /> : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
                 clipTo={clipTo(clip)}
                 drawnFrom={still && media.source.image && media.source.local ? media.source.url : undefined}
                 faceMarks={faceMarks?.clipId === clip.id ? faceMarks : undefined}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
-                handles={isSelected && !still ? handles(clip) : null}
+                handles={isSelected && !still && !(editMask && maskParams(clip)) ? handles(clip) : null}
               >
                 {(onShape, style, onReady, onLoadedMetadata) =>
                   media.source.image ? (
@@ -2012,6 +2080,8 @@ interface PictureLayerProps {
   poster?: string;
   /** The Image editor: its layer mask over the box's pixels (lib/mask.ts `maskStyle`), not over the selection frame. */
   mask?: CSSProperties;
+  /** Video → Mask open on this clip: the mask's frame and handles over the box, given its layout size. */
+  maskFrame?: (W: number, H: number) => ReactNode;
   /** The Image editor: show the mask greyscale alone in place of the layer's pixels. */
   viewingMask?: boolean;
   /** The Image editor: clipped to its base (lib/clipMask.tsx): its mask's id and the base's pixels on a W × H picture. */
@@ -2032,7 +2102,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2109,6 +2179,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   // Clipped: its base's pixels in this box's own pixels (the box placed as `box` does, turned by `rotate` below).
   const clipped = viewingMask ? undefined : clipTo;
   const boxHeight = boxWidth / aspect;
+  // Video editor: its mask (Video → Mask) over the box's pixels, as the export cuts them.
+  const shaped = useMaskPicture(maskParams(clip), boxWidth, boxHeight);
+  const pixels = mask?.maskImage ? mask : shaped;
   const clipLocal = boxFrame(clip.x * (stageWidth - boxWidth), clip.y * (stageWidth / stageAspect - boxHeight), boxWidth, boxHeight, clip.angle ?? 0);
 
   return (
@@ -2139,7 +2212,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       {/* Clipped: the style and the pixels kept where the base has pixels (compose.ts clips the styled layer too). */}
       <div style={clipped ? { position: "absolute", inset: 0, filter: styled(clip), ...clipMaskStyle(clipped.id) } : { display: "contents" }}>
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
-      <div style={mask?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...mask } : { display: "contents" }}>
+      <div style={pixels?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...pixels } : { display: "contents" }}>
       {/* Clarity's filters, sized to this layer on screen (effects.ts `clarityDefs`). */}
       {(fx?.filter?.includes("clarity-") || stack) && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: clarityDefs(fx?.filter) + (stack?.markup ?? "") }} />}
       <div className="preview__crop" style={turned}>
@@ -2231,8 +2304,40 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       )}
       {visible && !ready && !poster && <span className="preview__loading">Loading video…</span>}
       {handles}
+      {maskFrame?.(boxWidth, boxHeight)}
     </div>
   );
+}
+
+/**
+ * A clip's mask (maskShapes.ts) over its box, `W` × `H` pixels on screen, as CSS for the box's pixels: drawn at the size
+ * shown (at most 640 px across, as a keyframed one draws again each frame it plays), then made a picture off the page.
+ */
+function useMaskPicture(p: MaskParams | undefined, W: number, H: number): CSSProperties | undefined {
+  const [url, setUrl] = useState<string>();
+  const k = Math.min(window.devicePixelRatio || 1, 640 / Math.max(1, W));
+  const key = p ? JSON.stringify([p, Math.round(W * k), Math.round(H * k)]) : "";
+  useEffect(() => {
+    if (!p || W < 1 || H < 1) {
+      setUrl(undefined);
+      return;
+    }
+    let live = true;
+    maskPicture(p, W * k, H * k).toBlob((blob) => live && blob && setUrl(URL.createObjectURL(blob)));
+    return () => {
+      live = false;
+    };
+    // `key` holds everything it's drawn from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // The one shown is let go once the next replaces it.
+  useEffect(
+    () => () => {
+      if (url) URL.revokeObjectURL(url);
+    },
+    [url],
+  );
+  return p && url ? { maskImage: `url(${url})`, maskSize: "100% 100%", maskRepeat: "no-repeat" } : undefined;
 }
 
 /** Photos read for `DrawnPicture`, by path: the last few (a slider's drag draws again and again). */
