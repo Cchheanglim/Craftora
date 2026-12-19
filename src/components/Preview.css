@@ -427,35 +427,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The radio wave under the video: shows the timeline's sound and scrubs on click/drag. */
-.preview__wave {
-  height: 24px;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(1px, 1fr);
-  align-items: center;
-  gap: 2px;
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
-  cursor: ew-resize;
-  user-select: none;
-  touch-action: none;
-}
-
-.preview__wave > span {
-  min-height: 2px;
-  border-radius: 1px;
-  background: rgb(255 255 255 / 0.22);
-  transition: height 80ms linear, background-color 80ms linear;
-  pointer-events: none;
-}
-
-.preview__wave > span.is-past {
-  background: var(--accent);
-}
-
 /* The Image editor has no time. */
 .preview__transport[hidden] {
   display: none;
@@ -478,19 +449,104 @@
   gap: var(--space-4);
 }
 
+/* The player bar's controls are small and plain (the popular editor's): no round buttons, a light square on hover. */
 .preview__play {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: var(--radius);
-  background: var(--text);
-  color: var(--bg-canvas);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
 }
 
 .preview__play:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--bg-hover);
+}
+
+.preview__transport .btn--icon {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+}
+
+.preview__transport .btn--icon:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.preview__transport .btn--icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Speed, quality and Ratio: small boxed labels. */
+.preview__right .select {
+  height: 24px;
+  padding: 0 4px 0 6px;
+  gap: 2px;
+  border-color: var(--line);
+  border-radius: 4px;
+  background: transparent;
+  font-size: var(--text-xs);
+}
+
+.preview__right .select > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.preview__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Where the playhead is, in the video colour; the whole length after it, quieter. */
+.preview__now {
+  color: var(--kind-video);
+}
+
+/* The level meter: two columns of segments, lit from the bottom while it plays. */
+.preview__meter {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  height: 14px;
+}
+
+.preview__meter-side {
+  width: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.preview__meter-side > i {
+  flex: 1;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.preview__meter-side > i.is-lit.is-green {
+  background: #3ccf73;
+}
+
+.preview__meter-side > i.is-lit.is-amber {
+  background: #f5a623;
+}
+
+.preview__meter-side > i.is-lit.is-red {
+  background: #fa2d48;
+}
+
+:root[data-colour="light"] .preview__meter-side > i {
+  background: rgb(0 0 0 / 0.1);
 }
 
 .preview__play:disabled {
@@ -498,7 +554,7 @@
 }
 
 .preview__clock {
-  font-size: var(--text-tc);
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
@@ -514,8 +570,8 @@
   gap: 6px;
 }
 
-/* A narrower preview: just the time now (not the total), the step buttons closer to Play, and each side as wide as
-   it needs (Play a little off the middle rather than the bar breaking into two rows). */
+/* A narrower preview: just the time now (not the total), and each side as wide as it needs (Play a little off the
+   middle rather than the bar breaking into two rows). */
 @container preview (max-width: 700px) {
   .preview__total {
     display: none;
@@ -527,18 +583,17 @@
 
   .preview__buttons {
     justify-self: center;
-    gap: var(--space-2);
   }
 }
 
-/* Very narrow: Play alone in the middle (the arrow keys still step a frame). */
+/* Very narrow: no meter, the right-hand controls closer together. */
 @container preview (max-width: 470px) {
-  .preview__buttons > .btn--icon {
+  .preview__meter {
     display: none;
   }
 
   .preview__right {
-    gap: 4px;
+    gap: 2px;
   }
 }
 
@@ -562,11 +617,11 @@
   border-top: 1px solid var(--line);
 }
 
-/* Full screen: the picture fills the screen and the wave and controls sit over its bottom, like a video player; with
+/* Full screen: the picture fills the screen and the controls sit over its bottom, like a video player; with
    the mouse still for a moment they fade and the cursor hides (Preview.tsx `idle`). */
 .preview.is-fullscreen {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -574,24 +629,18 @@
   grid-area: 1 / 1 / -1 / -1;
 }
 
-.preview.is-fullscreen > .preview__wave {
-  grid-area: 2 / 1;
-  z-index: 1;
-  margin: 0 var(--space-4);
-}
-
 .preview.is-fullscreen > .preview__transport {
-  grid-area: 3 / 1;
+  grid-area: 2 / 1;
   z-index: 1;
   background: rgb(0 0 0 / 0.72);
   border-top: 0;
 }
 
-.preview.is-fullscreen :is(.preview__wave, .preview__transport) {
+.preview.is-fullscreen .preview__transport {
   transition: opacity 0.3s linear;
 }
 
-.preview.is-fullscreen.is-idle :is(.preview__wave, .preview__transport) {
+.preview.is-fullscreen.is-idle .preview__transport {
   opacity: 0;
   pointer-events: none;
 }
@@ -967,7 +1016,7 @@
 
 /* Tiny (a small window with both side panels wide): the timeline's playhead tells the time. */
 @container preview (max-width: 380px) {
-  .preview__clock {
+  .preview__left {
     display: none;
   }
 

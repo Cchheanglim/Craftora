@@ -338,6 +338,48 @@ struct ClipSpec {
     /// Video → Mask (maskShapes.ts `MaskParams`): the picture shows only inside this shape; its keyframes are in `keys`.
     #[serde(default)]
     shape_mask: Option<ShapeMask>,
+    /// Video editor videos and pictures: how they mix with what's under them (model.ts `VIDEO_BLENDS`); normal when absent.
+    #[serde(default)]
+    blend: Option<Blend>,
+}
+
+/// The video editor's blend modes, named as CSS names them (Add is `plus-lighter`).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "kebab-case")]
+enum Blend {
+    Darken,
+    Multiply,
+    ColorBurn,
+    Lighten,
+    Screen,
+    ColorDodge,
+    PlusLighter,
+    Overlay,
+    SoftLight,
+    HardLight,
+    Difference,
+    Exclusion,
+}
+
+/// A blend mode's sums (the W3C compositing spec's, which the preview's mix-blend-mode follows) as a lut2 expression: x
+/// is what's under the clip, y the clip, each 0 to the top of its bit depth. lut2 works the table out once.
+fn blend_sums(blend: Blend) -> String {
+    // ld(0): under, ld(1): the clip, both 0–1.
+    let sum = match blend {
+        Blend::Darken => "min(ld(0),ld(1))",
+        Blend::Multiply => "ld(0)*ld(1)",
+        Blend::ColorBurn => "if(gte(ld(0),1),1,if(lte(ld(1),0),0,1-min(1,(1-ld(0))/ld(1))))",
+        Blend::Lighten => "max(ld(0),ld(1))",
+        Blend::Screen => "ld(0)+ld(1)-ld(0)*ld(1)",
+        Blend::ColorDodge => "if(lte(ld(0),0),0,if(gte(ld(1),1),1,min(1,ld(0)/(1-ld(1)))))",
+        Blend::PlusLighter => "min(1,ld(0)+ld(1))",
+        Blend::Overlay => "if(lte(ld(0),0.5),2*ld(0)*ld(1),ld(1)+(2*ld(0)-1)-ld(1)*(2*ld(0)-1))",
+        Blend::HardLight => "if(lte(ld(1),0.5),2*ld(1)*ld(0),ld(0)+(2*ld(1)-1)-ld(0)*(2*ld(1)-1))",
+        Blend::SoftLight => "if(lte(ld(1),0.5),ld(0)-(1-2*ld(1))*ld(0)*(1-ld(0)),ld(0)+(2*ld(1)-1)*(if(lte(ld(0),0.25),((16*ld(0)-12)*ld(0)+4)*ld(0),sqrt(ld(0)))-ld(0)))",
+        Blend::Difference => "abs(ld(0)-ld(1))",
+        Blend::Exclusion => "ld(0)+ld(1)-2*ld(0)*ld(1)",
+    };
+    format!("st(0,x/(pow(2,bdx)-1));st(1,y/(pow(2,bdy)-1));floor((pow(2,bdx)-1)*clip({sum},0,1)+0.5)")
 }
 
 /// A clip's mask (maskShapes.ts): its middle in shares of the box, its size and soft edge in the box's shorter sides.
@@ -2103,11 +2145,22 @@ fn draw<'a>(
                         clip.transition_moves(fps),
                         clip.picture_fades()
                     ));
-                    graph.push(format!(
-                        "[{picture}][v{i}]overlay=x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]",
-                        clip.slide('W'),
-                        clip.slide('H'),
-                    ));
+                    let place = format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", clip.slide('W'), clip.slide('H'));
+                    let on = format!("enable='between(t,{start},{end})'");
+                    match clip.blend {
+                        // Blended: placed on a see-through frame, mixed with what's under it by the mode's sums (in RGB, as
+                        // the preview mixes), then laid over by its own see-through: under × (1 - α) + mixed × α.
+                        Some(blend) => {
+                            let (canvas, placed, rgb) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le") } else { ("yuva444p", "yuv444", "gbrp") };
+                            let sums = blend_sums(blend);
+                            graph.push(format!(
+                                "[{picture}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]format={canvas},lut=a=0[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
+                                 [x{i}e]split[x{i}f][x{i}g];[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
+                                 [x{i}g]alphaextract[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[p{i}]"
+                            ));
+                        }
+                        None => graph.push(format!("[{picture}][v{i}]overlay={place}{mix}:{on}[p{i}]")),
+                    }
                     picture = format!("p{i}");
                 }
                 Role::Shape => {
@@ -2318,6 +2371,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.info.hdr
         && !clip.reverse
         && clip.shape_mask.is_none()
+        && clip.blend.is_none()
         && !clip.smooth
         && !clip.posed()
         && clip.curve.is_empty()
