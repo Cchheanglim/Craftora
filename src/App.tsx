@@ -4029,6 +4029,7 @@ export default function App() {
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
       editMask={!imageMode && rightTab === "mask"}
+      ratio={imageMode ? undefined : { value: settings.frameId, onChange: (frameId) => setSettings((prev) => ({ ...prev, frameId })) }}
       light={
         fxWindow && windowFx && hasPoint(windowFx.kind)
           ? { ...fxWindow, joined: true }

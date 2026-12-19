@@ -39,7 +39,6 @@ import { SelectSurface, SelectionOutline, type Selecting } from "./SelectSurface
 import type { Selection } from "../lib/selection";
 import "./Preview.css";
 
-const FRAME = 1 / 30;
 const SPEEDS = [0.5, 1, 1.5, 2];
 /** Pixels within which a dragged picture or text snaps to the centre or the edges. */
 const SNAP_PX = 6;
@@ -53,6 +52,8 @@ const MIN_ASPECT = 0.05;
 const MAX_ASPECT = 5;
 
 interface PreviewProps {
+  /** The video editor's frame shape (export setting `frameId`, exportPlan.ts `FRAMES`): the player bar's Ratio. */
+  ratio?: { value: string; onChange: (frameId: string) => void };
   /** Video → Mask is open: the picked clip's mask shows its frame, and drags on the clip move the mask. */
   editMask?: boolean;
   project: Project;
@@ -116,7 +117,6 @@ interface PreviewProps {
   faceMarks?: { clipId: string; faces: number[][]; picked: number | null; onPick: (face: number) => void };
 }
 
-const WAVE_BARS = 140;
 // Quick places for captions; dragging them on the picture puts them anywhere ("Custom").
 const CAPTION_PLACES = [
   { place: "top", label: "Top", y: 0.08 },
@@ -326,7 +326,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -559,7 +559,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const wake = (e: Event) => {
       setIdle(false);
       window.clearTimeout(timer);
-      if (e.target instanceof Element && e.target.closest(".preview__transport, .preview__wave")) return;
+      if (e.target instanceof Element && e.target.closest(".preview__transport")) return;
       timer = window.setTimeout(() => setIdle(true), 2500);
     };
     wake(new Event("start"));
@@ -713,61 +713,21 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const selected = project.clips.find((c) => c.id === selectedId);
   const editable = (c?: Clip) => Boolean(c && (!c.mediaId || showsPicture(project, c)));
 
-  // The combined radio wave across the timeline, shown right under the video.
-  // Built once per edit, not every playback frame.
-  const waveKey = useMemo(
-    () =>
-      project.clips
-        .map((c) => `${c.id}:${c.trackId}:${c.mediaId ?? ""}:${c.start}:${c.in}:${c.out}:${c.speed}:${c.curve ?? ""}:${c.reverse ? 1 : 0}:${c.volume}:${c.fadeIn}:${c.fadeOut}:${c.soundFadeIn ?? 0}:${c.soundFadeOut ?? 0}`)
-        .join("|"),
-    [project.clips],
-  );
-  const timelineWave = useMemo(() => {
-    if (duration <= 0) return [];
-    const audible = project.clips.filter((c) => {
-      const t = project.tracks.find((tr) => tr.id === c.trackId);
+  // The player bar's meter: how loud the timeline is at the playhead (the wave's sums, over a tenth of a second).
+  const soundLevel = (() => {
+    if (!playing) return 0;
+    let sum = 0;
+    for (const c of project.clips) {
+      if (!c.mediaId || time < c.start || time >= clipEnd(c) || c.volume <= 0) continue;
+      const track = project.tracks.find((tr) => tr.id === c.trackId);
       const m = project.media.find((x) => x.id === c.mediaId);
-      return c.mediaId && t && !trackSilent(t) && c.volume > 0 && m?.hasAudio && !m.source.image;
-    });
-    const mediaPeaks = new Map(project.media.map((m) => [m.id, peaksFor(m)]));
-    return Array.from({ length: WAVE_BARS }, (_, i) => {
-      const t = ((i + 0.5) / WAVE_BARS) * duration;
-      const [from, to] = [(i / WAVE_BARS) * duration, ((i + 1) / WAVE_BARS) * duration];
-      let sum = 0;
-      for (const c of audible) {
-        if (to <= c.start || from >= clipEnd(c)) continue;
-        const full = mediaPeaks.get(c.mediaId!);
-        const m = project.media.find((x) => x.id === c.mediaId);
-        if (!full?.length || !m) continue;
-        // The loudest moment of this clip within the bar's stretch of the timeline.
-        const [a, b] = [mediaTimeAt(c, Math.max(from, c.start)), mediaTimeAt(c, Math.min(to, clipEnd(c)) - 0.001)];
-        const inClip = Math.min(Math.max(t, c.start), clipEnd(c) - 0.001);
-        sum += peakBetween(full, peaksSpan(m), a, b) * c.volume * fadeAt(c, inClip) * soundFadeAt(c, inClip) * duckGain(ducks.get(c.id) ?? [], inClip - c.start);
-      }
-      return Math.max(6, Math.min(100, Math.round(sum)));
-    });
-  }, [waveKey, project.media, project.tracks, duration, ducks]);
-
-  const scrubWave = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || duration <= 0) return;
-    e.preventDefault();
-    const el = e.currentTarget;
-    const seekAt = (clientX: number) => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0) playback.seek(clamp((clientX - r.left) / r.width, 0, 1) * duration);
-    };
-    playback.pause();
-    seekAt(e.clientX);
-    const move = (ev: PointerEvent) => seekAt(ev.clientX);
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  };
+      const full = peaksFor(m);
+      if (!track || trackSilent(track) || !m || !full.length) continue;
+      const [a, b] = [mediaTimeAt(c, Math.max(c.start, time - 0.05)), mediaTimeAt(c, Math.min(clipEnd(c) - 0.001, time + 0.05))];
+      sum += peakBetween(full, peaksSpan(m), a, b) * c.volume * fadeAt(c, time) * soundFadeAt(c, time) * duckGain(ducks.get(c.id) ?? [], time - c.start);
+    }
+    return Math.min(100, sum) * (muted ? 0 : level);
+  })();
 
   const takeSnapshot = async () => {
     if (!onSnapshot || !stageRef.current || snapping) return;
@@ -1660,40 +1620,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
         )}
       </div>
 
-      {timelineWave.length > 0 && !still && (
-        <div
-          className="preview__wave"
-          role="slider"
-          aria-label="Audio wave"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(time)}
-          title="Click or drag along the audio wave to jump through the video"
-          onPointerDown={scrubWave}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {timelineWave.map((h, i) => {
-            const barTime = ((i + 0.5) / timelineWave.length) * duration;
-            const past = barTime <= time;
-            return <span key={i} className={past ? "is-past" : undefined} style={{ height: `${muted ? 8 : h}%` }} />;
-          })}
-        </div>
-      )}
-
       <div className="preview__transport" hidden={Boolean(still)} onClick={(e) => e.stopPropagation()}>
-        <p className="preview__clock mono">
-          <span>{formatTimecode(time)}</span>
-          <span className="preview__total"> / {formatTimecode(duration)}</span>
-        </p>
+        <div className="preview__left">
+          <p className="preview__clock mono">
+            <span className="preview__now">{formatTimecode(time)}</span>
+            <span className="preview__total"> / {formatTimecode(duration)}</span>
+          </p>
+          <SoundMeter level={soundLevel} />
+        </div>
+        {/* Play alone in the middle, as in the popular editor (the arrow keys step a frame). */}
         <div className="preview__buttons">
-          <button type="button" className="btn btn--icon" aria-label="Previous frame" onClick={() => playback.seek(time - FRAME)}>
-            <Icon name="stepBack" size={15} />
-          </button>
           <button type="button" className="preview__play" aria-label={playing ? "Pause" : "Play"} onClick={playback.toggle} disabled={duration <= 0}>
-            <Icon name={playing ? "pause" : "play"} size={15} />
-          </button>
-          <button type="button" className="btn btn--icon" aria-label="Next frame" onClick={() => playback.seek(time + FRAME)}>
-            <Icon name="stepForward" size={15} />
+            <Icon name={playing ? "pause" : "play"} size={17} />
           </button>
         </div>
         <div className="preview__right">
@@ -1707,6 +1645,14 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×` }))}
             onChange={(s) => playback.setSpeed(Number(s))}
           />
+          {ratio && (
+            <>
+              <label htmlFor="preview-ratio" className="sr-only">
+                Aspect ratio
+              </label>
+              <Select id="preview-ratio" className="mono" title="Aspect ratio: the frame's shape" value={ratio.value} options={RATIOS} onChange={ratio.onChange} />
+            </>
+          )}
           {quality && (
             <>
               <label htmlFor="preview-quality" className="sr-only">
@@ -2338,6 +2284,31 @@ function useMaskPicture(p: MaskParams | undefined, W: number, H: number): CSSPro
     [url],
   );
   return p && url ? { maskImage: `url(${url})`, maskSize: "100% 100%", maskRepeat: "no-repeat" } : undefined;
+}
+
+/** The player bar's Ratio: each frame shape (exportPlan.ts `FRAMES`) by its ratio. */
+const RATIOS = [
+  { value: "1080p", label: "16:9" },
+  { value: "720p", label: "16:9 720p" },
+  { value: "vertical", label: "9:16" },
+  { value: "square", label: "1:1" },
+  { value: "4x3", label: "4:3" },
+];
+
+/** The player bar's level meter (the popular editor's): two columns of segments, green, then amber, red at the top. */
+function SoundMeter({ level }: { level: number }) {
+  const lit = Math.ceil((level / 100) * 6);
+  return (
+    <span className="preview__meter" aria-hidden="true">
+      {[0, 1].map((side) => (
+        <span key={side} className="preview__meter-side">
+          {[5, 4, 3, 2, 1, 0].map((k) => (
+            <i key={k} className={`${k >= 5 ? "is-red" : k >= 4 ? "is-amber" : "is-green"}${k < lit ? " is-lit" : ""}`} />
+          ))}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** Photos read for `DrawnPicture`, by path: the last few (a slider's drag draws again and again). */

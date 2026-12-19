@@ -263,7 +263,7 @@ export interface Clip {
   shape?: ShapeId;
   /** Image editor: how the layer mixes with what's under it (`BLEND_MODES`; CSS mix-blend-mode = canvas
    * globalCompositeOperation); normal when absent. */
-  blend?: BlendMode;
+  blend?: BlendMode | "plus-lighter";
   /** Image editor: a clipping mask: the layer shows only where its base (`clipBase`) has pixels. */
   clipped?: boolean;
   /** Image editor: the W/H link (`keepsShape`): typed W or H, and a shape's corner drags, keep the layer's shape. */
@@ -539,6 +539,23 @@ export const BLEND_MODES = [
   ["luminosity", "Luminosity"],
 ] as const;
 export type BlendMode = Extract<(typeof BLEND_MODES)[number], readonly [string, string]>[0];
+/** The video editor's blend modes (Video → Edit), the popular editor's list: what CSS mix-blend-mode and the export
+ *  (project.rs `blend_sums`, the same sums) both do. Add is CSS `plus-lighter`; no Hue/Color ones (they mix channels). */
+export const VIDEO_BLENDS: { value: BlendMode | "plus-lighter"; label: string }[] = [
+  { value: "normal", label: "Normal" },
+  { value: "darken", label: "Darken" },
+  { value: "multiply", label: "Multiply" },
+  { value: "color-burn", label: "Color burn" },
+  { value: "lighten", label: "Lighten" },
+  { value: "screen", label: "Screen" },
+  { value: "color-dodge", label: "Color dodge" },
+  { value: "plus-lighter", label: "Add" },
+  { value: "overlay", label: "Overlay" },
+  { value: "soft-light", label: "Soft light" },
+  { value: "hard-light", label: "Hard light" },
+  { value: "difference", label: "Difference" },
+  { value: "exclusion", label: "Exclusion" },
+];
 
 export interface Project {
   media: MediaItem[];
