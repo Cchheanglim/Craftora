@@ -594,3 +594,27 @@
   background: var(--accent-wash);
   color: var(--text);
 }
+
+/* Video → Mask (ClipMaskPanel): each shape's tile shows it in a frame. */
+.insp__mask-sample {
+  width: 30px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.06;
+  stroke-linejoin: round;
+}
+
+.insp__mask-sample rect {
+  stroke-opacity: 0.45;
+}
+
+.insp__mask-invert {
+  justify-self: start;
+}
+
+.insp__mask-invert[aria-pressed="true"] {
+  border-color: var(--line-hover);
+  background: var(--bg-selected);
+  color: var(--text);
+}

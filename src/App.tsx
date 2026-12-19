@@ -256,7 +256,7 @@ const DEMO = DEMO_SOURCES[0];
 const FX_TABS = ["filters", "effects", "transitions", "shapes"] as const;
 /** The right panel's tabs, in the owner's order (2026-11-12); those that don't fit go under More. */
 /** A selected clip's own tabs beside Edit (Inspector `section`). */
-const CLIP_TABS = ["text", "adjust", "enhance", "background", "speed", "voicefx"] as const;
+const CLIP_TABS = ["text", "adjust", "enhance", "background", "mask", "speed", "voicefx"] as const;
 /** The right panel's row: the selected clip's settings (Filters, Effects, Transitions and Shapes are in the left panel, MediaPanel). */
 const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
   { id: "edit", label: "Edit", icon: "pencil" },
@@ -264,6 +264,7 @@ const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistan
   { id: "adjust", label: "Adjust", icon: "sliders" },
   { id: "enhance", label: "Enhance", icon: "wand" },
   { id: "background", label: "Background", icon: "image" },
+  { id: "mask", label: "Mask", icon: "mask" },
   { id: "speed", label: "Speed", icon: "clock" },
   { id: "sound", label: "Sound", icon: "volume" },
   { id: "voicefx", label: "Voice", icon: "mic" },
@@ -273,7 +274,7 @@ const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistan
 ];
 /** The right panel's groups (owner 2026-12-03): the row on top picks one, and only its tabs show under it. */
 const PANEL_GROUPS: { id: string; label: string; tabs: (typeof PANEL_TABS)[number]["id"][] }[] = [
-  { id: "video", label: "Video", tabs: ["edit", "adjust", "enhance", "background", "speed"] },
+  { id: "video", label: "Video", tabs: ["edit", "adjust", "enhance", "background", "mask", "speed"] },
   { id: "sound", label: "Sound", tabs: ["sound", "voicefx"] },
   { id: "text", label: "Text", tabs: ["text", "captions", "transcript"] },
   { id: "ai", label: "AI", tabs: ["assistant"] },
@@ -986,7 +987,7 @@ export default function App() {
     const m = project.media.find((x) => x.id === clip.mediaId);
     const sound = Boolean(m?.hasAudio && !m.source.image);
     const picture = !clip.mediaId || Boolean(m?.hasVideo);
-    return [...(picture ? (["position", "size", "angle", "opacity"] as const) : []), ...(sound ? (["volume"] as const) : [])];
+    return [...(picture ? (["position", "size", "angle", "opacity"] as const) : []), ...(sound ? (["volume"] as const) : []), ...(picture && clip.maskShape ? (["mask"] as const) : [])];
   };
   const setClipKeys = (clip: Clip, keys: Keys | undefined) => api.edit({ type: "updateClip", clipId: clip.id, patch: { keys } });
   const keyHere = Boolean(selected && keyOnClip && keyMoments(selected).some((t) => Math.abs(t - keyU) < SAME_MOMENT));
@@ -1016,7 +1017,7 @@ export default function App() {
             return t === undefined ? undefined : () => playback.seek(selected.start + t);
           })(),
         };
-  const KEY_PROPS: KeyProp[] = ["x", "y", "size", "angle", "opacity", "volume"];
+  const KEY_PROPS: KeyProp[] = Object.values(KEY_GROUPS).flat();
   /** The timeline's ◇: a keyframe at the playhead for everything the picked clip can animate, or that one taken off. */
   const toggleKeyframe = () => {
     if (!selected || !keyOnClip || !keying) return;

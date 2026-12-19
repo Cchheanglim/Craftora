@@ -775,16 +775,18 @@ impl ClipSpec {
         let sized = !keys.size.is_empty() || grows;
         let canvas = turns || sized;
         let room = format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0");
-        let mut filters = match (canvas, deep) {
-            (false, _) => String::new(),
-            (true, false) => format!("{room},perspective={perspective}:interpolation=linear:eval=frame"),
+        // A deep layer's time is its own from 0 here (`t`; these filters' `n` starts at 1). It's sized last: a format
+        // change after it (the fade's colorchannelmixer works in RGB) would be scaled back to the first frame's size.
+        let deep_own = "t";
+        let (mut filters, resized) = match (canvas, deep) {
+            (false, _) => (String::new(), String::new()),
+            (true, false) => (format!("{room},perspective={perspective}:interpolation=linear:eval=frame"), String::new()),
             (true, true) => {
-                // `n` counts frames from 0 (perspective's `in` from 1); even sizes for 4:2:0.
-                let own = format!("(n/{fps})");
-                let turned = if turns { format!(",rotate=a='{}':ow={cw}:oh={ch}:fillcolor=none", turn(&own)) } else { String::new() };
-                let z = layer_zoom(&own);
+                let turned = if turns { format!(",rotate=a='{}':ow={cw}:oh={ch}:fillcolor=none", turn(deep_own)) } else { String::new() };
+                let z = layer_zoom(deep_own);
+                // Even sizes for 4:2:0.
                 let resized = if sized { format!(",scale=w='max(2,trunc({cw}*{z}/2)*2)':h='max(2,trunc({ch}*{z}/2)*2)':eval=frame") } else { String::new() };
-                format!("{room}{turned}{resized}")
+                (format!("{room}{turned}"), resized)
             }
         };
         if !keys.opacity.is_empty() || !motion.alpha.is_empty() {
@@ -806,6 +808,7 @@ impl ClipSpec {
             // No format named: FFmpeg picks one with see-through that keeps an HDR layer's 10 bits.
             filters.push_str(&format!(",sendcmd=f=alpha{i}.cmd,colorchannelmixer@a{i}=aa={:.3}", value(0)));
         }
+        filters.push_str(&resized);
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
         let (kx, ky) = (at(&keys.x, &u, self.x), at(&keys.y, &u, self.y));
@@ -2933,7 +2936,10 @@ mod tests {
         // Turned and sized in an HDR export: rotate and scale (10-bit), no perspective (8-bit), centred by its size now.
         let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
         assert!(!filters.contains("perspective"), "{filters}");
-        assert!(filters.contains(",rotate=a='((if(lt((n/30),2.0000)") && filters.contains(":ow=2212:oh=2212:fillcolor=none,scale=w='max(2,trunc(2212*"), "{filters}");
+        assert!(filters.contains(",rotate=a='((if(lt(t,2.0000)") && filters.contains(":ow=2212:oh=2212:fillcolor=none,scale=w='max(2,trunc(2212*"), "{filters}");
+        // Faded too: sized after the fade, whose RGB format change would scale it back.
+        let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
+        assert!(filters.find("colorchannelmixer").unwrap() < filters.find(",scale=").unwrap() && filters.ends_with(":eval=frame"), "{filters}");
         assert!(filters.ends_with(":eval=frame") && x.ends_with("-w/2") && y.ends_with("-h/2"), "{filters} {x} {y}");
         // Only turned: no sizing.
         let (filters, _, _) = clip(r#""angle":10"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();

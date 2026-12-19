@@ -25,7 +25,7 @@ export interface Keying {
 
 export const KeyContext = createContext<Keying | null>(null);
 
-const LABELS: Record<KeyGroup, string> = { position: "position", size: "size", angle: "rotation", opacity: "opacity", volume: "volume" };
+const LABELS: Record<KeyGroup, string> = { position: "position", size: "size", angle: "rotation", opacity: "opacity", volume: "volume", mask: "mask" };
 
 /** ◇ after a setting: filled with a keyframe at the playhead, outlined when the setting has keyframes elsewhere. */
 export function KeyDiamond({ group }: { group: KeyGroup }) {

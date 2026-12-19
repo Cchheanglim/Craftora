@@ -11,6 +11,7 @@ import type { Adjust, LookId, PictureEffectId } from "./effects";
 import type { Adjustment } from "./adjustments";
 import type { ShapeId } from "./shapes";
 import type { LayerFx } from "./layerFx";
+import type { MaskKind } from "./clipMask";
 
 /**
  * A row on the timeline. Every track works the same way: it holds videos, pictures, sound, text
@@ -374,6 +375,22 @@ export interface Clip {
   anim?: TextAnim;
   /** Keyframes (video editor): place, size, angle, opacity and volume moving between set moments (keyframes.ts). */
   keys?: Keys;
+  /** Video editor mask (Video → Mask, clipMask.ts): the picture shows only inside this shape; none when absent. */
+  maskShape?: MaskKind;
+  /** The mask's middle in shares of the clip's box (0.5 when absent). */
+  maskX?: number;
+  maskY?: number;
+  /** Its width and height in shares of the box's shorter side (the kind's own, `MASKS`, when absent). */
+  maskW?: number;
+  maskH?: number;
+  /** Turned clockwise, degrees (0 when absent). */
+  maskAngle?: number;
+  /** Its soft edge, a share of the box's shorter side (sharp when absent). */
+  maskSoft?: number;
+  /** Rectangle: its corners rounded, 0–1 of half its shorter side. */
+  maskRound?: number;
+  /** Shows the picture outside the shape instead. */
+  maskInvert?: boolean;
   /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
    * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
   wordTimes?: number[];
