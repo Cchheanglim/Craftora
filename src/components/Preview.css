@@ -137,8 +137,8 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: min(100cqw, calc(100cqh * var(--aspect)));
-  height: min(100cqh, calc(100cqw / var(--aspect)));
+  width: min(100cqw - var(--room, 0px), calc((100cqh - var(--room, 0px)) * var(--aspect)));
+  height: min(100cqh - var(--room, 0px), calc((100cqw - var(--room, 0px)) / var(--aspect)));
   overflow: hidden;
   container-type: size;
   background: #000;
@@ -152,8 +152,8 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: min(100cqw, calc(100cqh * var(--aspect)));
-  height: min(100cqh, calc(100cqw / var(--aspect)));
+  width: min(100cqw - var(--room, 0px), calc((100cqh - var(--room, 0px)) * var(--aspect)));
+  height: min(100cqh - var(--room, 0px), calc((100cqw - var(--room, 0px)) / var(--aspect)));
   background: repeating-conic-gradient(#d6d6d6 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
   pointer-events: none;
 }
@@ -508,23 +508,23 @@
   min-width: 0;
 }
 
-/* Where the playhead is, in the video colour; the whole length after it, quieter. */
+/* Where the playhead is, in Craftora's red like the timeline's playhead; the whole length after it, quieter. */
 .preview__now {
-  color: var(--kind-video);
+  color: var(--accent);
 }
 
-/* The level meter: two columns of segments, lit from the bottom while it plays. */
+/* The level meter: two rows of segments, lit from the left while it plays. */
 .preview__meter {
   flex: none;
   display: flex;
+  flex-direction: column;
   gap: 2px;
-  height: 14px;
+  width: 42px;
 }
 
 .preview__meter-side {
-  width: 8px;
+  height: 4px;
   display: flex;
-  flex-direction: column;
   gap: 1px;
 }
 
