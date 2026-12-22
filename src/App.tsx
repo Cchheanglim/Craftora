@@ -27,6 +27,7 @@ import {
   onSpeechProgress,
   onSpeechLines,
   detectSilences,
+  findBeats,
   openLocal,
   renameDownload,
   deleteFile,
@@ -669,6 +670,7 @@ export default function App() {
   /** Media whose preview copy is being made. */
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
   const [cuttingSilences, setCuttingSilences] = useState(false);
+  const [findingBeats, setFindingBeats] = useState(false);
   const [rightTab, setRightTab] = useState<"edit" | "transcript" | "captions" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
   /** "AI edit" from the timeline, waiting for the Assistant tab to send it. */
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
@@ -2361,6 +2363,27 @@ export default function App() {
       setCuttingSilences(false);
     }
   };
+  /** Marks the beats of the picked clip's sound: every one, or every 2nd or 4th, counted from where a bar starts. */
+  const markBeats = async (every: number) => {
+    const clip = project.clips.find((c) => c.id === selectedId);
+    const media = clip && project.media.find((m) => m.id === clip.mediaId);
+    if (!clip || !media || findingBeats) return;
+    if (!inDesktopApp || !media.source.local) {
+      setError(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can listen for its beats." : "Finding beats needs the desktop app.");
+      return;
+    }
+    setFindingBeats(true);
+    setError(null);
+    try {
+      const { times, first } = await findBeats(media.source.url, clip.in, clip.out);
+      if (times.length === 0) setError("No beat was found in this clip's sound.");
+      else api.edit({ type: "updateClip", clipId: clip.id, patch: { beats: times.filter((_, i) => (i - first) % every === 0) } });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setFindingBeats(false);
+    }
+  };
   /** Every caption as exported, as an .srt file the user saves (for YouTube and video players). */
   const saveCaptionsFile = async () => {
     const lines = timelineCaptions(project);
@@ -3659,6 +3682,7 @@ export default function App() {
           split: () => split(),
           deleteClip: remove,
           addText: () => addText(),
+          mark: () => api.edit({ type: "toggleMark", at: t, clipId: selectedId ?? undefined }),
           previewFull: () => window.dispatchEvent(new Event("craftora:toggle-fullscreen")),
           // As in video players: 5 s, or one frame for exact edits. (The Image editor's arrows nudge the layer: Preview.)
           seekStep: (which) => playback.seek(t + (which ? 5 : -5)),
@@ -5125,7 +5149,6 @@ export default function App() {
         ) : inEditor && (
           <div
             className="app__editor"
-            data-sized={timelineHeight ? "" : undefined}
             style={timelineHeight ? ({ "--tl-h": `${timelineHeight}px` } as CSSProperties) : undefined}
           >
             <div className="app__top">
@@ -5182,6 +5205,8 @@ export default function App() {
               onDuplicate={() => duplicate()}
               onCutSilences={() => void cutSilences()}
               cuttingSilences={cuttingSilences}
+              onMarkBeats={(every) => void markBeats(every)}
+              findingBeats={findingBeats}
               onDelete={remove}
               onAddText={() => addText()}
               keyframe={keying ? { on: keyHere, disabled: !keyOnClip, toggle: toggleKeyframe } : null}

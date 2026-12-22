@@ -29,6 +29,9 @@ import {
   speakerColour,
   spokenText,
   timelineTimeAt,
+  mediaTimeAt,
+  clipToMark,
+  HALF_FRAME,
   type CaptionLayout,
   type Clip,
   type LayerGroup,
@@ -123,6 +126,7 @@ export type ClipPatch = Partial<
     | "maskSoft"
     | "maskRound"
     | "maskInvert"
+    | "beats"
   >
 >;
 
@@ -190,6 +194,10 @@ export type EditAction =
   /** Removes these media-time ranges from a clip. `exact`: just these (words from the transcript), not padded silences of 0.25 s or more. */
   | { type: "cutSilences"; clipId: string; ranges: [number, number][]; exact?: boolean }
   | { type: "splitByChapters"; clipId: string }
+  /** A marker at `at` (timeline seconds) on `clipId` or on the timeline (`clipToMark`); where there is one, it's taken off. */
+  | { type: "toggleMark"; at: number; clipId?: string }
+  /** Every marker off that clip, beats too; without a clip, off the timeline. */
+  | { type: "clearMarks"; clipId?: string }
   | { type: "deleteClip"; clipId: string; /** What comes after it on its track moves back by its length (magnetic tracks always close up). */ closeGap?: boolean }
   | { type: "updateClip"; clipId: string; patch: ClipPatch }
   /** 0.25–4; the clip gets shorter or longer on the timeline. */
@@ -575,8 +583,8 @@ function edit(p: Project, action: EditAction): Project {
       // The same stretch of the new file: as much media as the clip used (a still used its length).
       const used = isStill(p, clip) ? clipLength(clip) : clip.out - clip.in;
       const replaced: Clip = media.source.image
-        ? { ...clip, mediaId: media.id, in: 0, out: round(clipLength(clip)), speed: 1, reverse: false }
-        : { ...clip, mediaId: media.id, in: 0, out: round(Math.min(media.source.duration, used)) };
+        ? { ...clip, mediaId: media.id, in: 0, out: round(clipLength(clip)), speed: 1, reverse: false, beats: undefined, marks: undefined }
+        : { ...clip, mediaId: media.id, in: 0, out: round(Math.min(media.source.duration, used)), beats: undefined, marks: undefined };
       const next = { ...p, clips: p.clips.map((c) => (c.id === clip.id ? fitFades(replaced) : c)) };
       return isMagnetic(p, clip.trackId) ? packMagnetic(next) : next;
     }
@@ -835,6 +843,21 @@ function edit(p: Project, action: EditAction): Project {
       // Settled, so a clip that ran into the deleted one by a transition now runs into the one before it.
       return settle({ ...p, clips: clips.map((c) => (c.trackId === gone.trackId && c.start > gone.start ? { ...c, start: round(Math.max(0, c.start - back)) } : c)) });
     }
+
+    case "toggleMark": {
+      const clip = clipToMark(p, action.clipId, action.at);
+      // Kept in the clip's own media time, so its markers move, stretch and are cut with it.
+      const here = (m: number) => (!clip || (m >= clip.in && m <= clip.out)) && Math.abs((clip ? timelineTimeAt(clip, m) : m) - action.at) < HALF_FRAME;
+      const all = [...(clip?.beats ?? []), ...((clip ?? p).marks ?? [])];
+      const without = (list?: number[]) => list?.filter((m) => !here(m));
+      const marks = all.some(here) ? without((clip ?? p).marks) : [...((clip ?? p).marks ?? []), round(clip ? mediaTimeAt(clip, action.at) : action.at)].sort((a, b) => a - b);
+      if (!clip) return { ...p, marks };
+      return { ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, beats: without(c.beats), marks } : c)) };
+    }
+
+    case "clearMarks":
+      if (!action.clipId) return { ...p, marks: undefined };
+      return { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? { ...c, beats: undefined, marks: undefined } : c)) };
 
     case "updateClip": {
       const patch = { ...action.patch };

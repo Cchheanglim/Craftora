@@ -64,21 +64,15 @@
   background: var(--text-3);
 }
 
-/* A height the user dragged to; a smaller window still leaves the preview room for its picture and
-   controls (PREVIEW_ROOM in TimelineDivider.tsx). */
-.app__editor[data-sized] .tl {
-  height: max(110px, min(var(--tl-h), 100% - 252px));
+/* Half the height, like the popular editor (owner: a smaller player), or as far as the user dragged it; a small window
+   still leaves the preview room for its picture and controls (PREVIEW_ROOM in TimelineDivider.tsx). */
+.app__editor .tl {
+  height: max(110px, min(var(--tl-h, 50%), 100% - 252px));
 }
 
-.app__editor[data-sized] .tl__body {
-  flex: 1;
-  min-height: 0;
-  max-height: none;
-}
-
-/* The tracks keep their full height and the body scrolls them, as below its usual 232px limit;
-   stretched to a fixed height instead, they were cut off with the scrollbar across them. */
-.app__editor[data-sized] .tl__body > * {
+/* The tracks keep their full height and the body scrolls them; stretched to its height instead, they were cut off with
+   the scrollbar across them. */
+.app__editor .tl__body > * {
   min-height: max-content;
 }
 

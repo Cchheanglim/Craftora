@@ -41,6 +41,7 @@ export const SHORTCUTS: Shortcut[] = [
   s("play", "Video editor", "video", "Space", "Play or pause"),
   s("split", "Video editor", "video", "S", "Split at the playhead"),
   s("addText", "Video editor", "video", "T", "Add text"),
+  s("mark", "Video editor", "video", "M", "Add or remove a marker at the playhead"),
   s("trimStart", "Video editor", "video", "I", "Trim the clip's start to the playhead"),
   s("trimEnd", "Video editor", "video", "O", "Trim the clip's end to the playhead"),
   s("deleteClip", "Video editor", "video", ["Delete", "Backspace"], "Delete the picked clip"),

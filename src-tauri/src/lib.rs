@@ -1,6 +1,7 @@
 mod agents;
 mod assistant;
 mod background;
+mod beats;
 mod cache;
 mod captions;
 mod diag;
@@ -277,6 +278,7 @@ pub fn run() {
             local::steady_video,
             local::link_peaks,
             local::detect_silences,
+            beats::find_beats,
             jobs::start_job,
             project::start_render,
             project::measure_video,

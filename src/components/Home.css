@@ -172,7 +172,7 @@
 
 .home__projects-head {
   display: flex;
-  align-items: flex-end;
+  align-items: baseline;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
@@ -181,13 +181,9 @@
 
 .home__projects-tabs-group {
   display: flex;
-  align-items: flex-end;
+  align-items: baseline;
   gap: 28px;
   flex-wrap: wrap;
-}
-
-.home__projects-head .home__heading {
-  margin-bottom: 12px;
 }
 
 .home__tabs {
@@ -217,7 +213,6 @@
 }
 
 .home__see-all {
-  margin-bottom: 8px;
   padding: 0;
   border: 0;
   background: none;
@@ -256,7 +251,6 @@
 }
 
 .home__export-card {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -292,10 +286,6 @@
   font-weight: 600;
 }
 
-.home__export-name.has-actions {
-  padding-right: 52px;
-}
-
 .home__export-meta {
   display: flex;
   align-items: center;
@@ -323,9 +313,7 @@
 }
 
 .home__export-actions {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;

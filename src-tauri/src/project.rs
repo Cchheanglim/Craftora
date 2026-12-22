@@ -79,6 +79,8 @@ fn hdr_out(spec: &RenderSpec) -> bool {
 
 /// Marks a picture as PQ, BT.2020: drawtext then turns its colours into numbers that way, and the file is marked so.
 const PQ_TAGS: &str = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv";
+/// What an ordinary video export says about its colours: HD's (BT.709), which its picture is made in from the start.
+const HD_TAGS: &str = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -1752,7 +1754,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                 // end are still coming, so minterpolate has the next frame at the cut.
                 // At the end of the file minterpolate has no next frame and comes up short: the last
                 // frame is held (tpad) so the piece still has all its frames, not black ones.
-                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, hdr_first(source, hdr_out(spec)), clip.picture_chain(w, h, fps));
+                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, colours_first(source, hdr_out(spec)), clip.picture_chain(w, h, fps));
                 let args: Vec<String> = vec![
                     "-y".into(),
                     "-hide_banner".into(),
@@ -2094,8 +2096,16 @@ fn draw<'a>(
         // An image keeps every pixel's colour (4:2:0 video colour blurs coloured edges, e.g. red text on blue).
         let hdr = hdr_out(spec);
         let (pixels, mix) = if still { ("yuv444p", ":format=yuv444") } else if hdr { ("yuv420p10le", ":format=yuv420p10") } else { ("yuv420p", "") };
-        let tags = if hdr { format!(",{PQ_TAGS}") } else { String::new() };
-        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{tags}[base]", secs(total)));
+        // An ordinary video is HD colour from its background up: photos, text and SD videos are converted to it. Unlabelled,
+        // they came out in SD's colours, which players show as HD's (red a little orange).
+        let (made, tags) = if hdr {
+            (format!(",{PQ_TAGS}"), format!(",{PQ_TAGS}"))
+        } else if still {
+            (String::new(), String::new())
+        } else {
+            (":color_spaces=bt709:color_ranges=tv".into(), format!(",{HD_TAGS}"))
+        };
+        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{made}[base]", secs(total)));
         let mut picture = String::from("base");
         let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio && shows(c)).collect();
         // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
@@ -2111,7 +2121,7 @@ fn draw<'a>(
                     }
                     let chain = match smooth_of.get(&i) {
                         Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
-                        None => format!("[{k}:v]{}{}", hdr_first(source, hdr), clip.picture_chain(w, h, fps)),
+                        None => format!("[{k}:v]{}{}", colours_first(source, hdr), clip.picture_chain(w, h, fps)),
                     };
                     // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
                     let (raise, layer) = match hdr {
@@ -2367,7 +2377,7 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.image
         // Phone videos marked to be turned: FFmpeg turns them on the processor only (they came out sideways).
         && !source.info.turned
-        // HDR colours are converted on the processor (`hdr_first`).
+        // HDR colours are converted on the processor (`colours_first`).
         && !source.info.hdr
         && !clip.reverse
         && clip.shape_mask.is_none()
@@ -2410,11 +2420,12 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
 }
 
 /// An HDR video's colours made ordinary first (`HDR_TO_SDR`), or PQ for an HDR export (`HDR_TO_PQ`), before any colour
-/// edit; nothing for others.
+/// edit; an unlabelled HD-sized one labelled as the player reads it (`ProbeInfo.assumed_hd`); nothing for others.
 /// shortcut: converts at the source's own size (a 4K HDR clip converts slowly on the processor); scale it down first if
 /// 4K HDR exports turn out too slow.
-fn hdr_first(source: &Source, hdr: bool) -> String {
+fn colours_first(source: &Source, hdr: bool) -> String {
     match (source.info.hdr, hdr) {
+        (false, _) if source.info.assumed_hd && !source.image => "setparams=colorspace=bt709,".into(),
         (false, _) => String::new(),
         // An HDR export keeps its brightness, as PQ.
         (true, true) => format!("{HDR_TO_PQ},"),
@@ -2979,7 +2990,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, size: None, mono: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -3028,7 +3039,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, size: None, mono: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, size: None, mono: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -3041,9 +3052,12 @@ mod tests {
         // HDR: its colours converted first, on the processor.
         let hdr = Source { info: ProbeInfo { hdr: true, ..source(false).info }, ..source(false) };
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &hdr))]), 10.0).is_none());
-        assert!(super::hdr_first(&hdr, false).starts_with("zscale=t=linear:npl=203,") && super::hdr_first(&plain, false).is_empty());
+        assert!(super::colours_first(&hdr, false).starts_with("zscale=t=linear:npl=203,") && super::colours_first(&plain, false).is_empty());
         // An HDR export keeps it HDR, as PQ; ordinary videos are raised later, after their own edits.
-        assert!(super::hdr_first(&hdr, true).contains("t=smpte2084") && super::hdr_first(&plain, true).is_empty());
+        assert!(super::colours_first(&hdr, true).contains("t=smpte2084") && super::colours_first(&plain, true).is_empty());
+        // A video that doesn't say its colours, 720 or taller: labelled HD, as the player reads it; a photo never is.
+        let unlabelled = |image| Source { image, info: ProbeInfo { assumed_hd: true, ..source(false).info }, ..source(false) };
+        assert_eq!((super::colours_first(&unlabelled(false), false).as_str(), super::colours_first(&unlabelled(true), false).as_str()), ("setparams=colorspace=bt709,", ""));
         assert!(gpu_picture(&spec(video), &one, 12.0).is_none());
         let text = r#"{"role":"text","layer":1,"start":0,"in":0,"out":2,"text":"hi"}"#;
         assert!(gpu_picture(&spec(&format!("{video},{text}")), &one, 10.0).is_none());
@@ -3365,7 +3379,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, size: None, mono: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, size: None, mono: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -3447,7 +3461,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, size: None, mono: false } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, size: None, mono: false } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);

@@ -391,6 +391,10 @@ export interface Clip {
   maskRound?: number;
   /** Shows the picture outside the shape instead. */
   maskInvert?: boolean;
+  /** Video editor: its sound's beats, marked on the clip (Beats on the timeline's toolbar), in media seconds. */
+  beats?: number[];
+  /** Video editor: the markers put on it by hand, in media seconds (`clipMarks` has both, on the timeline). */
+  marks?: number[];
   /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
    * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
   wordTimes?: number[];
@@ -557,6 +561,17 @@ export const VIDEO_BLENDS: { value: BlendMode | "plus-lighter"; label: string }[
   { value: "exclusion", label: "Exclusion" },
 ];
 
+/** Two moments closer than this are the same frame (a marker at the playhead). */
+export const HALF_FRAME = 1 / 60;
+
+/** Where on the timeline a clip's beats and own markers are: those in the part it plays, in order. */
+export const clipMarks = (c: Clip): number[] =>
+  [...(c.beats ?? []), ...(c.marks ?? [])].filter((m) => m >= c.in && m <= c.out).map((m) => timelineTimeAt(c, m)).sort((a, b) => a - b);
+
+/** The clip a marker at `at` goes on: `clipId`'s, when that's a video or sound playing there; otherwise the timeline. */
+export const clipToMark = (p: Project, clipId: string | null | undefined, at: number) =>
+  p.clips.find((c) => c.id === clipId && !isStill(p, c) && at >= c.start && at <= clipEnd(c));
+
 export interface Project {
   media: MediaItem[];
   tracks: Track[];
@@ -565,6 +580,8 @@ export interface Project {
   captionLayout?: CaptionLayout;
   /** Cover (on the main track): the project's picture (a JPEG data URL), also built into exported videos. */
   cover?: string;
+  /** Video editor: markers on the timeline itself, seconds in order. */
+  marks?: number[];
   /** An image (the Image editor): its size in pixels and background colour (#rrggbb); a video when absent. */
   image?: {
     width: number;
