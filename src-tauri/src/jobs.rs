@@ -337,11 +337,16 @@ pub(crate) fn is_web_link(url: &str) -> bool {
 
 /// The save folder the user chose, or `Videos\Craftora` (created on first use).
 pub(crate) fn output_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    crate::store::chosen_output_dir(app).map_or_else(|| usual_dir(app), Ok)
+    crate::store::chosen_output_dir(app).map_or_else(|| videos_dir(app), Ok)
+}
+
+/// Where a finished file goes when it can't be saved where it should: the backup folder from Settings, else `Videos\Craftora`.
+pub(crate) fn backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::store::chosen_backup_dir(app).map_or_else(|| videos_dir(app), Ok)
 }
 
 /// `Videos\Craftora`.
-fn usual_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn videos_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .video_dir()
@@ -445,15 +450,13 @@ pub(crate) fn deliver(finished: &Path, dir: &Path, stem: &str, ext: &str) -> Res
 }
 
 /// `deliver` at the end of a job, which may have run for hours: `dir` is followed if it was renamed and made again if it
-/// was deleted, and the file goes in `Videos\Craftora` when it can't be saved there at all.
+/// was deleted, and the file goes in the backup folder when it can't be saved there at all.
 pub(crate) fn deliver_late(app: &AppHandle, finished: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
     let saved = crate::folders::ready(dir).ok_or_else(|| format!("The folder {} isn't there any more.", dir.display())).and_then(|now| deliver(finished, &now, stem, ext));
     if saved.is_err()
-        && let Ok(usual) = usual_dir(app)
-        && usual != dir
-        && let Ok(path) = deliver(finished, &usual, stem, ext)
+        && let Some((path, backup)) = [backup_dir(app), videos_dir(app)].into_iter().flatten().filter(|d| d != dir).find_map(|d| Some((deliver(finished, &d, stem, ext).ok()?, d)))
     {
-        crate::folders::saved_elsewhere(dir, &usual);
+        crate::folders::saved_elsewhere(dir, &backup);
         return Ok(path);
     }
     saved

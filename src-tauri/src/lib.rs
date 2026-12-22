@@ -335,6 +335,8 @@ pub fn run() {
             store::get_output_dir,
             store::set_output_dir,
             store::check_folders,
+            store::get_backup_dir,
+            store::set_backup_dir,
             store::make_save_subfolder,
             store::get_downloads_dir,
             store::set_downloads_dir,

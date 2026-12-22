@@ -76,6 +76,7 @@ import {
   DEFAULT_OUTPUT_DIR,
   deleteProject,
   getDownloadsDir,
+  getBackupDir,
   getOutputDir,
   listProjects,
   packProject,
@@ -89,6 +90,7 @@ import {
   saveHistory,
   saveProject,
   setDownloadsDir,
+  setBackupDir,
   setOutputDir,
   recentFolders,
   keepRecentFolder,
@@ -674,6 +676,7 @@ export default function App() {
     saveFetchHistory(next);
   };
   const [outputDir, setOutputDirState] = useState(DEFAULT_OUTPUT_DIR);
+  const [backupDir, setBackupDirState] = useState(DEFAULT_OUTPUT_DIR);
   const [downloadsDir, setDownloadsDirState] = useState(`${DEFAULT_OUTPUT_DIR}\\Downloads`);
   /** Media whose preview copy is being made. */
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
@@ -882,6 +885,7 @@ export default function App() {
     void loadHistory().then(setHistory);
     void getOutputDir().then(setOutputDirState).catch(() => {});
     void getDownloadsDir().then(setDownloadsDirState).catch(() => {});
+    void getBackupDir().then(setBackupDirState).catch(() => {});
   }, []);
 
   // No "Saved info" list under Craftora's own fields: WebView2's autofill switch (lib.rs) doesn't
@@ -2158,7 +2162,7 @@ export default function App() {
   };
 
   /** The message about a save folder that's gone, while it's up: it has a button to pick another one. */
-  const [folderGone, setFolderGone] = useState<string | null>(null);
+  const [folderGone, setFolderGone] = useState<{ text: string; dir: string } | null>(null);
   // The save folders are looked after while something is being saved, and each time Craftora comes to the front: one
   // renamed or deleted hours before a download ends is said now, not then.
   const jobsNow = useRef(queue.jobs);
@@ -2172,9 +2176,12 @@ export default function App() {
     if (!inDesktopApp) return;
     const look = async () => {
       const news = await checkFolders([...new Set(savingIn.split("\n").filter(Boolean))]);
-      if (!news.length) return;
+      // Asked each time: a drive that's back means the save folder is in use again, which is no news.
       setOutputDirState(await getOutputDir());
       setDownloadsDirState(await getDownloadsDir());
+      const backup = await getBackupDir();
+      setBackupDirState(backup);
+      if (!news.length) return;
       for (const { kind, was, now } of news) {
         if (kind !== "moved" || !now) continue;
         setExportFolder((f) => (f === was ? now : f));
@@ -2182,10 +2189,10 @@ export default function App() {
         for (const j of jobsNow.current) if (j.outputPath?.startsWith(`${was}\\`)) queue.edit(j.id, { outputPath: now + j.outputPath.slice(was.length) });
       }
       const last = news[news.length - 1];
-      const text = folderText(last);
+      const text = folderText(last, backup);
       setError(text);
-      setFolderGone(last.kind === "moved" ? null : text);
-      if (!document.hasFocus() && preference("notifyWindows")) void invoke("notify", { title: "Your save folder changed", line: text, detail: "Click to open Craftora.", page: "library" }).catch(() => {});
+      setFolderGone(last.kind === "moved" ? null : { text, dir: last.was });
+      if (!document.hasFocus() && preference("notifyWindows")) void invoke("notify", { title: "One of your folders changed", line: text, detail: "Click to open Craftora.", page: "library" }).catch(() => {});
     };
     const run = () => void look().catch(() => {});
     run();
@@ -2204,6 +2211,16 @@ export default function App() {
       setOutputDirState(await setOutputDir(picked));
       // Downloads sit inside the export folder unless they have their own.
       setDownloadsDirState(await getDownloadsDir());
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const chooseBackupDir = async () => {
+    const picked = await pickFolder("Choose your backup folder");
+    if (!picked) return;
+    try {
+      setBackupDirState(await setBackupDir(picked));
     } catch (err) {
       setError(errorText(err));
     }
@@ -5058,8 +5075,14 @@ export default function App() {
   );
 
   // Opens the video's own page: log in or play it there, then "Fetch this video" (top bar and Home).
-  const fetchErrorAction = folderGone && error === folderGone
-    ? { label: "Choose folder", onClick: () => void chooseOutputDir().then(() => setError((now) => (now === folderGone ? null : now))) }
+  const fetchErrorAction = folderGone && error === folderGone.text
+    ? {
+        label: "Choose folder",
+        onClick: () => {
+          const choose = folderGone.dir === backupDir ? chooseBackupDir : folderGone.dir === downloadsDir ? chooseDownloadsDir : chooseOutputDir;
+          void choose().then(() => setError((now) => (now === folderGone.text ? null : now)));
+        },
+      }
     : pageAction
     ? { label: pageAction.label, onClick: () => void openSignIn(pageAction.link).catch((err) => setError(errorText(err))) }
     : undefined;
@@ -5290,6 +5313,8 @@ export default function App() {
             onChooseOutputDir={inDesktopApp ? () => void chooseOutputDir() : undefined}
             downloadsDir={downloadsDir}
             onChooseDownloadsDir={inDesktopApp ? () => void chooseDownloadsDir() : undefined}
+            backupDir={backupDir}
+            onChooseBackupDir={inDesktopApp ? () => void chooseBackupDir() : undefined}
             theme={theme}
             onTheme={chooseTheme}
             maxRunning={maxRunning}

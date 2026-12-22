@@ -209,7 +209,10 @@ struct Settings {
     /// Where downloads and live recordings are saved; the default is Downloads in the export folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     downloads_dir: Option<String>,
-    /// The numbers Windows knows those two folders by (folders.rs), to find them again after they're renamed.
+    /// Where finished files go when those can't be saved in; the default is Videos\Craftora.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup_dir: Option<String>,
+    /// The numbers Windows knows these folders by (folders.rs), to find them again after they're renamed.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     folder_numbers: std::collections::HashMap<String, u64>,
     /// The proxy Craftora's connections go through (privacy.rs); none for a direct connection.
@@ -361,16 +364,25 @@ pub(crate) fn change_sites_used(app: &AppHandle, change: impl FnOnce(&mut SitesU
     }
 }
 
-/// The save folder the user chose, wherever it is now; None when it can't be used (its drive isn't there).
+/// The save folder the user chose, wherever it is now, or their backup folder when it can't be used (its drive isn't
+/// there); None without either.
 pub(crate) fn chosen_output_dir(app: &AppHandle) -> Option<PathBuf> {
     let settings = read_settings(app);
-    chosen(&settings, settings.output_dir.as_deref())
+    settings.output_dir.as_deref()?;
+    chosen(&settings, settings.output_dir.as_deref()).or_else(|| chosen(&settings, settings.backup_dir.as_deref()))
 }
 
 /// The downloads folder the user chose, the same way.
 pub(crate) fn chosen_downloads_dir(app: &AppHandle) -> Option<PathBuf> {
     let settings = read_settings(app);
-    chosen(&settings, settings.downloads_dir.as_deref())
+    settings.downloads_dir.as_deref()?;
+    chosen(&settings, settings.downloads_dir.as_deref()).or_else(|| chosen(&settings, settings.backup_dir.as_deref()))
+}
+
+/// The backup folder the user chose, if it can be used.
+pub(crate) fn chosen_backup_dir(app: &AppHandle) -> Option<PathBuf> {
+    let settings = read_settings(app);
+    chosen(&settings, settings.backup_dir.as_deref())
 }
 
 fn chosen(settings: &Settings, dir: Option<&str>) -> Option<PathBuf> {
@@ -396,13 +408,16 @@ pub fn check_folders(app: AppHandle, dirs: Vec<String>) -> Result<Vec<crate::fol
     // One that can't be used now stays chosen: its drive may come back.
     let output_dir = follow(&settings.output_dir).or(settings.output_dir.clone());
     let downloads_dir = follow(&settings.downloads_dir).or(settings.downloads_dir.clone());
-    for dir in [&output_dir, &downloads_dir].into_iter().flatten() {
+    let backup_dir = follow(&settings.backup_dir).or(settings.backup_dir.clone());
+    for dir in [&output_dir, &downloads_dir, &backup_dir].into_iter().flatten() {
         if let (false, Some(&n)) = (numbers.contains_key(dir), settings.folder_numbers.get(dir)) {
             numbers.insert(dir.clone(), n);
         }
     }
-    if output_dir != settings.output_dir || downloads_dir != settings.downloads_dir || numbers != settings.folder_numbers {
-        change_settings(&app, |settings| (settings.output_dir, settings.downloads_dir, settings.folder_numbers) = (output_dir, downloads_dir, numbers))?;
+    if output_dir != settings.output_dir || downloads_dir != settings.downloads_dir || backup_dir != settings.backup_dir || numbers != settings.folder_numbers {
+        change_settings(&app, |settings| {
+            (settings.output_dir, settings.downloads_dir, settings.backup_dir, settings.folder_numbers) = (output_dir, downloads_dir, backup_dir, numbers);
+        })?;
     }
     for dir in &dirs {
         crate::folders::ready(Path::new(dir));
@@ -482,6 +497,25 @@ pub fn set_downloads_dir(app: AppHandle, path: Option<String>) -> Result<String,
     }
     change_settings(&app, |settings| settings.downloads_dir = path)?;
     get_downloads_dir(app)
+}
+
+/// Where finished files go when the save folder can't be used.
+#[tauri::command]
+pub fn get_backup_dir(app: AppHandle) -> Result<String, String> {
+    crate::jobs::backup_dir(&app).map(|dir| dir.to_string_lossy().into_owned())
+}
+
+/// Sets the backup folder and returns it. It has to be another one than the save folder to be any help.
+#[tauri::command]
+pub fn set_backup_dir(app: AppHandle, path: String) -> Result<String, String> {
+    if !Path::new(&path).is_dir() {
+        return Err("That folder doesn't exist.".into());
+    }
+    if crate::jobs::output_dir(&app).is_ok_and(|dir| dir == Path::new(&path)) {
+        return Err("That's your save folder already. Pick another one, best on another drive.".into());
+    }
+    change_settings(&app, |settings| settings.backup_dir = Some(path))?;
+    get_backup_dir(app)
 }
 
 /// Exports are only ever these kinds of file: Play and Delete refuse anything else.

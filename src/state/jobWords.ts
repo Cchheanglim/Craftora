@@ -7,11 +7,11 @@ import { resumable } from "./useQueue";
 
 const mb = (bytes: number) => formatSize(bytes / 1_000_000);
 
-/** What happened to a save folder, for the message on top (folders.rs `News`). */
-export function folderText({ kind, was, now }: FolderNews): string {
-  if (kind === "moved") return `Your save folder is now called ${now}. Craftora follows it, so nothing gets lost.`;
-  if (kind === "remade") return `Your save folder was gone, so Craftora made it again: ${was}. If you moved it, pick where it is now.`;
-  if (kind === "gone") return `Craftora can't find your save folder: ${was}. Finished files go to your Videos folder until it's back.`;
+/** What happened to a folder Craftora saves in, for the message on top (folders.rs `News`). */
+export function folderText({ kind, was, now }: FolderNews, backup: string): string {
+  if (kind === "moved") return `Your folder has a new name or place: ${now}. Craftora saves there from now on.`;
+  if (kind === "remade") return `This folder was gone, so Craftora made it again: ${was}. If you moved it, pick where it is now.`;
+  if (kind === "gone") return `Craftora can't find this folder: ${was}.${was === backup ? "" : ` Finished files go to your backup folder until it's back: ${backup}.`}`;
   return `Craftora couldn't save in ${was}, so your file is in ${now}.`;
 }
 

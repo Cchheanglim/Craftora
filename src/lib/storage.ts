@@ -253,6 +253,13 @@ export async function getDownloadsDir(): Promise<string> {
   return inDesktopApp ? call<string>("get_downloads_dir") : `${DEFAULT_OUTPUT_DIR}\\Downloads`;
 }
 
+/** Where finished files go when the save folder can't be used. */
+export async function getBackupDir(): Promise<string> {
+  return inDesktopApp ? call<string>("get_backup_dir") : DEFAULT_OUTPUT_DIR;
+}
+
+export const setBackupDir = (path: string): Promise<string> => call<string>("set_backup_dir", { path });
+
 /** `null` goes back to Downloads in the export folder. Returns where downloads go now. */
 export async function setDownloadsDir(path: string | null): Promise<string> {
   return inDesktopApp ? call<string>("set_downloads_dir", { path }) : `${DEFAULT_OUTPUT_DIR}\\Downloads`;

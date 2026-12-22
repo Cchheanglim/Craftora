@@ -46,6 +46,9 @@ interface SettingsProps {
   downloadsDir: string;
   /** Picks the downloads folder; absent in the browser preview. */
   onChooseDownloadsDir?: () => void;
+  /** Where finished files go when those two can't be saved in. */
+  backupDir: string;
+  onChooseBackupDir?: () => void;
   /** How many downloads and exports run at the same time. */
   maxRunning: number;
   onMaxRunning: (count: number) => void;
@@ -174,7 +177,9 @@ function matches(item: Item, query: string) {
     .every((word) => text.includes(word));
 }
 
-export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, maxRunning, onMaxRunning, links, updates, onResetPanels }: SettingsProps) {
+const BACKUP_HINT = "If a finished video can't be saved in the folders above, like when a drive is unplugged, it goes here instead.";
+
+export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloadsDir, onChooseDownloadsDir, backupDir, onChooseBackupDir, maxRunning, onMaxRunning, links, updates, onResetPanels }: SettingsProps) {
   const [category, setCategory] = useState<Category>("general");
   const [query, setQuery] = useState("");
   // Bumped by Reset to defaults, so the rows read their settings again.
@@ -313,6 +318,29 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
         <Row label="Save downloaded videos in" hint={<span className="mono">{downloadsDir}</span>}>
           {onChooseDownloadsDir && (
             <button type="button" className="btn btn--secondary" onClick={onChooseDownloadsDir}>
+              <Icon name="folder" size={14} />
+              Change
+            </button>
+          )}
+        </Row>
+      ),
+    },
+    {
+      category: "files",
+      label: "Backup folder",
+      hint: BACKUP_HINT,
+      words: "save folder location missing renamed deleted drive usb",
+      show: () => (
+        <Row
+          label="Backup folder"
+          hint={
+            <>
+              {BACKUP_HINT} <span className="mono">{backupDir}</span>
+            </>
+          }
+        >
+          {onChooseBackupDir && (
+            <button type="button" className="btn btn--secondary" onClick={onChooseBackupDir}>
               <Icon name="folder" size={14} />
               Change
             </button>
