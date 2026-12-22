@@ -6,10 +6,13 @@ import { clipLength, timelineTimeAt, type Clip } from "./model";
  * was seen in its pictures (lib/watch.ts) into keyframes that keep the person, or what moves, in that part.
  */
 
-/** One picture looked at: `t` in the file's seconds; where the person and the movement are along the cut-off side (0-1). */
+/**
+ * One picture looked at: `t` in the file's seconds; where the person and the movement are along the cut-off side (0-1).
+ * `who` is null with nobody there, undefined when only a quick look found nobody.
+ */
 export interface Sample {
   t: number;
-  who: number | null;
+  who?: number | null;
   moved: number | null;
 }
 
@@ -70,9 +73,9 @@ export function middleOfFaces(faces: [number, number][], last: number | null, vi
 /** The camera's way through one shot, [seconds, place] with straight lines between: one point when it can stay put. */
 function shotPath(seen: { t: number; at: number }[], from: number, to: number, view: number): [number, number][] {
   if (!seen.length) return [[from, 0.5]];
-  // The middle of five: one picture where something else was taken for the person doesn't count.
+  // The middle one of those within half a second: one picture where something else was taken for the person doesn't count.
   const calm = seen.map((s, i) => {
-    const near = seen.slice(Math.max(0, i - 2), i + 3).map((n) => n.at).sort((a, b) => a - b);
+    const near = seen.slice(Math.max(0, i - 2), i + 3).filter((n) => Math.abs(n.t - s.t) < 0.6).map((n) => n.at).sort((a, b) => a - b);
     return { t: s.t, at: near[near.length >> 1] };
   });
   const [lo, hi] = [Math.min(...calm.map((c) => c.at)), Math.max(...calm.map((c) => c.at))];
@@ -87,7 +90,7 @@ function shotPath(seen: { t: number; at: number }[], from: number, to: number, v
     while (next < calm.length && calm[next].t < t) next++;
     const [a, b] = [calm[Math.max(0, next - 1)], calm[Math.min(calm.length - 1, next)]];
     const person = b.t > a.t ? a.at + (b.at - a.at) * clamp((t - a.t) / (b.t - a.t), 0, 1) : a.at;
-    return (at = clamp(at, person - view * 0.12, person + view * 0.12));
+    return (at = clamp(at, person - view * 0.06, person + view * 0.06));
   });
   const reach = Math.ceil((EASE * 2.5) / STEP);
   const smooth = times.map((_, i) => {
@@ -128,9 +131,10 @@ export function followKeys(samples: Sample[], cuts: number[], length: number, vi
     const inside = samples.filter((s) => s.t >= from && s.t < to);
     // A shot too short to have been looked at stays where the last one was.
     if (!inside.length) return;
-    const pick = (what: "who" | "moved") => inside.flatMap((s) => (s[what] === null ? [] : [{ t: s.t, at: s[what] }]));
+    const pick = (what: "who" | "moved") => inside.flatMap(({ t, [what]: at }) => (typeof at === "number" ? [{ t, at }] : []));
     const who = pick("who");
-    const path = shotPath(who.length * 5 >= inside.length ? who : pick("moved"), from, to, view);
+    // Someone in one good look out of five is worth following; less is a poster or a mistake.
+    const path = shotPath(who.length && who.length * 5 >= inside.filter((s) => s.who !== undefined).length ? who : pick("moved"), from, to, view);
     // `x` and `y` are shares of what's cut off: 0 shows the left (top) end, 1 the right (bottom).
     const shot = path.map(([t, at], n): Key => {
       const last = n === path.length - 1;
@@ -149,7 +153,8 @@ export function followKeys(samples: Sample[], cuts: number[], length: number, vi
 export function reframed(clip: Clip, seen: Seen): Partial<Clip> {
   const into = (t: number) => timelineTimeAt(clip, t) - clip.start;
   const played = (t: number) => t >= clip.in && t <= clip.out;
-  const samples = seen.samples.filter((s) => played(s.t)).map((s) => ({ ...s, t: into(s.t) })).sort((a, b) => a.t - b.t);
+  // A hair later: a picture right on a cut belongs to the shot that starts there, played backwards too.
+  const samples = seen.samples.filter((s) => played(s.t)).map((s) => ({ ...s, t: into(s.t + 0.001) })).sort((a, b) => a.t - b.t);
   const cuts = seen.cuts.filter(played).map(into).sort((a, b) => a - b);
   const found = followKeys(samples, cuts, clipLength(clip), seen.view, AIM[seen.axis]);
   const keys: Keys = { ...clip.keys };

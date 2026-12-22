@@ -31,6 +31,8 @@ mod upscale;
 mod virustotal;
 mod vocals;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 /// WebView2's memory target: low gives back its caches (for a window nobody sees), normal is for use.
 #[cfg(windows)]
 fn memory_target(window: &tauri::WebviewWindow, low: bool) {
@@ -108,27 +110,44 @@ fn keep_place(window: &tauri::WebviewWindow) {
 
 /// Settings → Appearance → Interface size, in percent of the standard look.
 const SIZES: [u32; 4] = [90, 100, 110, 125];
-/// The page's smallest box at the standard look, in its own pixels: App.css `min-width`, and the height the window's
-/// smallest size gave before sizes could change.
+/// The page's box in the smallest window at the standard look, in its own pixels. A larger size gets less of it in that
+/// window, 880 x 509 at 125% (App.css `min-width`): the pages still fit there.
 const FLOOR: (f64, f64) = (1100.0, 636.0);
+/// The size whose smallest window is wanted, and the one set on the window (0: none yet).
+static MIN_WANTED: AtomicU32 = AtomicU32::new(100);
+static MIN_SET: AtomicU32 = AtomicU32::new(0);
 
 /// The standard look draws everything a little larger than the page's own 100%: text, pictures and controls alike.
 fn zoom_for(size: u32) -> f64 {
     1.1 * size as f64 / 100.0
 }
 
-/// Draws the page at `size` percent, the window's smallest size growing with it so the page never scrolls sideways.
+/// The smallest window at `size` percent: a smaller look allows a smaller window, a larger one doesn't ask for more.
+fn smallest_window(size: u32) -> (f64, f64) {
+    let zoom = zoom_for(size.min(100));
+    (FLOOR.0 * zoom, FLOOR.1 * zoom)
+}
+
+/// Draws the page at `size` percent. The window itself stays as it is (owner: picking a size must not maximize it).
 fn show_size(window: &tauri::WebviewWindow, size: u32) {
-    let zoom = zoom_for(if SIZES.contains(&size) { size } else { 100 });
-    let _ = window.set_zoom(zoom);
-    let min = tauri::LogicalSize::new(FLOOR.0 * zoom, FLOOR.1 * zoom);
-    let _ = window.set_min_size(Some(min));
-    // The smallest size only stops a drag: a window already smaller grows to it now.
-    if let (Ok(false), Ok(inner), Ok(scale)) = (window.is_maximized(), window.inner_size(), window.scale_factor()) {
-        let now = inner.to_logical::<f64>(scale);
-        if now.width < min.width || now.height < min.height {
-            let _ = window.set_size(tauri::LogicalSize::new(now.width.max(min.width), now.height.max(min.height)));
-        }
+    let size = if SIZES.contains(&size) { size } else { 100 };
+    let _ = window.set_zoom(zoom_for(size));
+    MIN_WANTED.store(size.min(100), Ordering::Relaxed);
+    set_smallest(window);
+}
+
+/// Sets how small the window can be dragged, once that changes nothing on screen (tried again after every resize):
+/// setting it un-maximizes a maximized window, left at its full size partly off the screen, and grows a smaller one.
+fn set_smallest(window: &tauri::WebviewWindow) {
+    let size = MIN_WANTED.load(Ordering::Relaxed);
+    if MIN_SET.load(Ordering::Relaxed) == size {
+        return;
+    }
+    let (Ok(false), Ok(false), Ok(inner), Ok(scale)) = (window.is_maximized(), window.is_minimized(), window.inner_size(), window.scale_factor()) else { return };
+    let (now, (width, height)) = (inner.to_logical::<f64>(scale), smallest_window(size));
+    if now.width >= width && now.height >= height {
+        MIN_SET.store(size, Ordering::Relaxed);
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(width, height)));
     }
 }
 
@@ -144,11 +163,18 @@ fn interface_sizes(window: tauri::WebviewWindow) -> Vec<u32> {
     let Some(monitor) = window.current_monitor().ok().flatten() else { return SIZES.to_vec() };
     let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
     // Windows 11's borders and title bar around the page.
-    SIZES.into_iter().filter(|&size| FLOOR.0 * zoom_for(size) + 16.0 <= area.width && FLOOR.1 * zoom_for(size) + 39.0 <= area.height).collect()
+    SIZES
+        .into_iter()
+        .filter(|&size| {
+            let (width, height) = smallest_window(size);
+            width + 16.0 <= area.width && height + 39.0 <= area.height
+        })
+        .collect()
 }
 
 /// The main window's setup, at start and when it's made again after closing to the tray (background.rs).
 pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
+    MIN_SET.store(0, Ordering::Relaxed);
     show_size(main, store::interface_size(app));
     // No "Saved info" list under the link box and other fields (the sign-in window keeps it). A touchpad
     // pinch reaches the page (as Ctrl + wheel) only with pinch zoom on: the page keeps the window from
@@ -172,10 +198,10 @@ pub(crate) fn prepare_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) 
     // Before any website is opened, so the sign-in window has it from its first page.
     privacy::block_ads(app, store::get_ad_block(app.clone()));
     let window = main.clone();
-    main.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { .. } = event {
-            keep_place(&window);
-        }
+    main.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { .. } => keep_place(&window),
+        tauri::WindowEvent::Resized(_) => set_smallest(&window),
+        _ => {}
     });
     // Minimized, WebView2 lets go of what it can (about 40 MB of picture memory); shown again, back to normal.
     #[cfg(windows)]

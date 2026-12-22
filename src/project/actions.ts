@@ -452,6 +452,15 @@ export function applyEdit(p: Project, action: EditAction): Project {
 /** A caption's words shown as they're said (`CaptionLayout.reveal`), over its whole `length`; none for the whole line. */
 const sayingAnim = (reveal: CaptionLayout["reveal"], length: number): Clip["anim"] => (reveal ? { in: { kind: reveal, length } } : undefined);
 
+/** `now` (the clip `was` at another speed) with its keyframes on the same moments of the picture as before. */
+function retimed(was: Clip, now: Clip): Clip {
+  if (!was.keys) return now;
+  const [length, slower] = [clipLength(was), averageSpeed(was) / averageSpeed(now)];
+  // Keys trimmed off (kept for when it's made longer again) have no moment to go by: they move in step.
+  const at = (t: number) => (t < 0 || t > length ? t * slower : timelineTimeAt(now, mediaTimeAt(was, was.start + t)) - now.start);
+  return { ...now, keys: Object.fromEntries(Object.entries(was.keys).map(([prop, list]) => [prop, list.map((k) => ({ ...k, t: at(k.t) }))])) };
+}
+
 /** Groups that still have layers (none left: the list goes when empty). */
 function withoutEmptyGroups(p: Project): Project {
   const groups = p.groups?.filter((g) => p.tracks.some((t) => t.group === g.id));
@@ -887,7 +896,7 @@ function edit(p: Project, action: EditAction): Project {
         const rising = points.filter(([u], i) => i === 0 || u > points[i - 1][0]);
         patch.curve = rising.length >= 2 ? rising : undefined;
       }
-      const updated = { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? fitFades({ ...c, ...patch }) : c)) };
+      const updated = { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? fitFades("curve" in patch && !patch.keys ? retimed(c, { ...c, ...patch }) : { ...c, ...patch }) : c)) };
       // A new curve changes the clip's length: the clips after it move up or along.
       return "curve" in patch ? settle(updated) : updated;
     }
@@ -896,7 +905,7 @@ function edit(p: Project, action: EditAction): Project {
       const clip = p.clips.find((c) => c.id === action.clipId);
       if (!clip || isStill(p, clip)) return p;
       const speed = clamp(action.speed, 0.25, 4);
-      return settle({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? fitFades({ ...c, speed, curve: undefined }) : c)) });
+      return settle({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? fitFades(retimed(c, { ...c, speed, curve: undefined })) : c)) });
     }
 
     case "setTransition": {

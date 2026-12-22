@@ -87,6 +87,9 @@ interface InspectorProps {
   onOpenCrop?: () => void;
   onCutSilences?: () => void;
   cuttingSilences?: boolean;
+  /** Auto reframe (a video): starts it, or stops it while `reframing` says how far it is, in percent. */
+  onReframe?: () => void;
+  reframing?: number;
   onSplitChapters?: () => void;
   onDelete: () => void;
   /** A moved or renamed file: let the user find it. */
@@ -133,6 +136,8 @@ export function Inspector({
   onOpenCrop,
   onCutSilences,
   cuttingSilences,
+  onReframe,
+  reframing,
   onSplitChapters,
   onDelete,
   onRelink,
@@ -776,6 +781,18 @@ export function Inspector({
                 <span>Fill the frame</span>
               </label>
             </div>
+          )}
+
+          {onReframe && !still && (
+            <>
+              <button type="button" className="btn btn--secondary" onClick={onReframe}>
+                <Icon name={reframing === undefined ? "portrait" : "stop"} size={13} />
+                {reframing === undefined ? "Auto reframe" : "Stop"}
+              </button>
+              <p className="insp__hint" role="status">
+                {reframing === undefined ? "Fills the frame and keeps the person in it as they move." : `Looking for who to follow… ${reframing}%`}
+              </p>
+            </>
           )}
 
           {isPicture && !isImage && !still && (

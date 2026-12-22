@@ -87,15 +87,9 @@
   box-shadow: none;
 }
 
-.toolbar--image .toolbar__brand {
+.toolbar--image .toolbar__start {
   align-self: stretch;
   gap: 4px;
-}
-
-.toolbar--image .toolbar__logo {
-  width: 16px;
-  height: 16px;
-  margin: 0 4px 0 2px;
 }
 
 .toolbar--image .toolbar__end {
@@ -711,11 +705,9 @@
   width: 76px;
 }
 
-.toolbar--image .toolbar__brand {
+.toolbar--image .toolbar__start {
   margin-left: 0;
   font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0;
 }
 
 /* The picture's preset sizes as a plain list (name, then pixels) instead of cards */

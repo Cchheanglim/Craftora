@@ -1,3 +1,4 @@
+import { reframed } from "./project/reframe";
 import { KEY_GROUPS, SAME_MOMENT, addKeys, easeKeys, isKeyed, keyAt, keyedClip, keyMoments, removeKeys, type KeyGroup, type KeyProp, type Keys } from "./project/keyframes";
 import { KeyContext, type Keying } from "./components/KeyDiamond";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
@@ -97,6 +98,7 @@ import {
   type LibraryEntry,
 } from "./lib/storage";
 import { captureFrame, captureThumbnail, coverFrame } from "./lib/thumbnail";
+import { watchClip } from "./lib/watch";
 import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/useQueue";
 import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
@@ -671,6 +673,9 @@ export default function App() {
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
   const [cuttingSilences, setCuttingSilences] = useState(false);
   const [findingBeats, setFindingBeats] = useState(false);
+  /** How far Auto reframe is, in percent, while it works. `reframeRun` is the run that counts (a new number stops the last). */
+  const [reframing, setReframing] = useState<number>();
+  const reframeRun = useRef(0);
   const [rightTab, setRightTab] = useState<"edit" | "transcript" | "captions" | "assistant" | "sound" | "voice" | FxTab | (typeof CLIP_TABS)[number]>("edit");
   /** "AI edit" from the timeline, waiting for the Assistant tab to send it. */
   const [aiAsk, setAiAsk] = useState<{ id: string; text: string } | null>(null);
@@ -2382,6 +2387,41 @@ export default function App() {
       setError(errorText(err));
     } finally {
       setFindingBeats(false);
+    }
+  };
+  /** Fills the frame with the picked video and keeps its person (or what moves) in it; pressed again, stops. */
+  const autoReframe = async () => {
+    if (reframing !== undefined) {
+      reframeRun.current++;
+      setReframing(undefined);
+      return;
+    }
+    const clip = project.clips.find((c) => c.id === selectedId);
+    const media = clip && project.media.find((m) => m.id === clip.mediaId);
+    if (!clip || !media) return;
+    if (!inDesktopApp || !media.source.local) {
+      setError(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can look for people in it." : "Auto reframe needs the desktop app.");
+      return;
+    }
+    const run = ++reframeRun.current;
+    const going = () => reframeRun.current === run;
+    setReframing(0);
+    setError(null);
+    try {
+      const { width, height } = frameOf(effective);
+      const seen = await watchClip(media.source.url, clip, width / height, setReframing, going);
+      // Changed meanwhile (moved, trimmed): it's the clip as it is now that's reframed.
+      const now = projectRef.current.clips.find((c) => c.id === clip.id);
+      if (!seen || !now) {
+        if (seen === null) setError("This video already has the frame's shape, so nothing is cut off. Pick another shape under the player first, like 9:16 for phones.");
+        return;
+      }
+      api.commit(applyEdit(projectRef.current, { type: "updateClip", clipId: now.id, patch: reframed(now, seen) }), false, "Auto reframe");
+      if (!seen.samples.some((s) => typeof s.who === "number")) setError("Nobody was found in this video, so the frame follows what moves, or stays in the middle.");
+    } catch (err) {
+      if (going()) setError(errorText(err));
+    } finally {
+      if (going()) setReframing(undefined);
     }
   };
   /** Every caption as exported, as an .srt file the user saves (for YouTube and video players). */
@@ -4797,6 +4837,8 @@ export default function App() {
                   : undefined
               }
               cuttingSilences={cuttingSilences}
+              onReframe={project.media.some((m) => m.id === selected.mediaId && m.hasVideo && !m.source.image) ? () => void autoReframe() : undefined}
+              reframing={reframing}
               onSplitChapters={
                 selected.mediaId &&
                 project.media
