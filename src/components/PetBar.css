@@ -1,0 +1,97 @@
+/* The pets' strip along the top of Home: from the window's left edge to the paw button, standing on the bar's line. */
+.pets {
+  position: relative;
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
+  margin-left: calc(-1 * var(--space-4));
+  overflow: hidden;
+}
+
+.pets canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  image-rendering: pixelated;
+}
+
+.pets__pick {
+  position: relative;
+  margin-right: calc(var(--space-2) - var(--space-4));
+}
+
+.pets__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  animation: pop-in var(--dur-fast) var(--ease-out) backwards;
+}
+
+.pets__panel h2 {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.pets__panel p {
+  margin: 2px 0 10px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pets__panel ul {
+  display: flex;
+  gap: 8px;
+}
+
+.pets__pet {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pets__pet:hover {
+  border-color: var(--line-hover);
+}
+
+.pets__pet[aria-pressed="true"] {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+/* At home: faded until it's let out. */
+.pets__pet[aria-pressed="false"] canvas {
+  opacity: 0.4;
+}
+
+.pets__colours {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pets__colours button {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.pets__colours button[aria-pressed="true"] {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}

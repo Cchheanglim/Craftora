@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { checkSite, errorText } from "../lib/engine";
 import { siteVerdict, type Verdict } from "./Home";
 import { Icon } from "./Icon";
+import { PetBar } from "./PetBar";
 import "./Toolbar.css";
 
 interface ToolbarProps {
@@ -13,7 +14,7 @@ interface ToolbarProps {
   url: string;
   onUrlChange: (url: string) => void;
   onFetch: (url: string) => void;
-  /** Home has its own big link box: the top bar leaves its own out there. */
+  /** Home has its own big link box: the pets walk where the top bar's is on other pages. */
   hideLink?: boolean;
   fetching: boolean;
   /** What the running fetch is doing, shown under the link box. */
@@ -232,7 +233,7 @@ export function Toolbar({
           )}
         </div>
       ) : hideLink ? (
-        <div className="toolbar__form" />
+        <PetBar />
       ) : (
       <form className="toolbar__form" onSubmit={submit} role="search" aria-label="Fetch media">
         <div className="toolbar__url">
