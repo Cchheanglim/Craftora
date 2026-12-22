@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { inDesktopApp } from "../lib/engine";
 import { lessMotion, preference } from "../lib/preferences";
 import { PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, clicked, crowded, keepPets, newPet, petPicture, petsOut, poseOf, stepPet, type Pet, type PetKind, type Pose } from "../lib/pets";
 import { SEASON_CHOICES, drawAir, drawSeason, keepSeason, pickedSeason, seasonShown } from "../lib/seasons";
@@ -41,8 +43,8 @@ const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y:
 /**
  * The pixel pets along the top of Home (owner 2026-12-22, after the VS Code pets) in a season's scenery, with the paw
  * button that picks who's out, their colours and the season. Each click brings the next thing a pet can do. Nothing is drawn while Craftora
- * can't be seen, or, with Settings' "Pets keep going" off, while another program is in front (they sleep then); with less
- * movement they sit still.
+ * is minimized. With Settings' "Pets keep going" off they sleep, drawn once a second, while another program is in front;
+ * with less movement they sit still.
  */
 export function PetBar() {
   const [choice, setChoice] = useState(petsOut);
@@ -65,8 +67,11 @@ export function PetBar() {
     const context = canvas.getContext("2d")!;
     const still = lessMotion();
     const shownSeason = seasonShown(season);
+    const always = preference("petsInBackground");
     let step = 0;
+    let naps = 0;
     let timer = 0;
+    let minimized = false;
     const long = () => Math.floor(canvas.width / pixelSize()) - 2;
 
     const draw = (asleep: boolean) => {
@@ -83,7 +88,7 @@ export function PetBar() {
       context.translate(0, foot * size);
       if (shownSeason) drawAir(shownSeason, Math.floor(canvas.width / size), rows, step, dot);
       for (const pet of pets.current) {
-        const shown: Pet = asleep ? { ...pet, doing: "sleep", done: 0 } : still ? { ...pet, doing: "sit", done: 0 } : pet;
+        const shown: Pet = asleep ? { ...pet, doing: "sleep", done: naps * STEPS_A_SECOND, heart: 0 } : still ? { ...pet, doing: "sit", done: 0 } : pet;
         const { pose, lift, turned, things = [] } = poseOf(shown);
         const art = picture(pet.kind, choice[pet.kind].colour, pose);
         const left = pet.way < 0 !== Boolean(turned);
@@ -107,12 +112,15 @@ export function PetBar() {
       context.restore();
     };
 
-    const always = preference("petsInBackground");
-    const awake = () => !document.hidden && (always || document.hasFocus());
     const wake = () => {
       window.clearInterval(timer);
-      draw(!awake() && !still);
-      if (still || !awake() || (pets.current.length === 0 && !shownSeason)) return;
+      const awake = always || document.hasFocus();
+      draw(!awake && !still);
+      if (still || minimized || document.hidden || (pets.current.length === 0 && !(shownSeason && awake))) return;
+      if (!awake) {
+        timer = window.setInterval(() => (naps++, draw(true)), 1000);
+        return;
+      }
       timer = window.setInterval(() => {
         step++;
         pets.current = pets.current.map((pet) => stepPet(pet, long(), Math.random, crowded(pet, pets.current)));
@@ -146,12 +154,21 @@ export function PetBar() {
     };
     const watch = new ResizeObserver(fit);
     watch.observe(canvas.parentElement!);
+    // The page isn't told when its window is minimized, but Windows gives the window no size then.
+    const sized = inDesktopApp
+      ? getCurrentWindow().onResized(({ payload: { width } }) => {
+          if (minimized === (width === 0)) return;
+          minimized = !minimized;
+          wake();
+        })
+      : null;
     window.addEventListener("focus", wake);
     window.addEventListener("blur", wake);
     document.addEventListener("visibilitychange", wake);
     return () => {
       window.clearInterval(timer);
       watch.disconnect();
+      void sized?.then((stop) => stop());
       window.removeEventListener("focus", wake);
       window.removeEventListener("blur", wake);
       document.removeEventListener("visibilitychange", wake);

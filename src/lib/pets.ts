@@ -6,7 +6,7 @@ import { store, stored } from "./stored";
  * C collar, G bell, B beak and feet, Z a closed eye.
  */
 export type PetKind = "cat" | "dog" | "fox" | "bunny" | "duck";
-export const POSES = ["walk0", "walk1", "walk2", "walk3", "run0", "run1", "jump", "sit", "blink", "wag", "paw", "sleep", "bow", "eat0", "eat1", "dig0", "dig1", "crouch", "flap0", "flap1"] as const;
+export const POSES = ["walk0", "walk1", "walk2", "walk3", "run0", "run1", "jump", "sit", "blink", "wag", "paw", "sleep", "breathe", "bow", "eat0", "eat1", "dig0", "dig1", "crouch", "flap0", "flap1"] as const;
 export type Pose = (typeof POSES)[number];
 type Palette = Record<string, string>;
 
@@ -160,14 +160,14 @@ const STANCES: Partial<Record<Pose, Stance>> = {
 /** One picture of a pet, `PET_H` rows of `PET_W` letters. */
 export function petPicture(kind: PetKind, pose: Pose): string[] {
   const grid: Grid = Array.from({ length: PET_H }, () => Array(PET_W).fill("."));
-  const asleep = pose === "sleep";
+  const asleep = pose === "sleep" || pose === "breathe";
   const art = kind === "bunny" && (asleep || pose === "jump" || pose === "run0") ? EARS_BACK : HEADS[kind];
   // Closed eyes: a short line where each eye's lower half was.
   const eyes = art.map((row) => row.includes("E")).lastIndexOf(true);
   const shut = (row: string, y: number) => (y === eyes ? row.replace(/FE/g, "ZZ") : row.replace(/E/g, "F"));
   const head = asleep || pose === "blink" || pose === "bow" ? art.map(shut) : art;
   if (kind === "duck") drawDuck(grid, pose, head);
-  else if (asleep) drawCurled(grid, kind, head);
+  else if (asleep) drawCurled(grid, kind, head, pose === "breathe");
   else if (pose === "sit" || pose === "blink" || pose === "wag" || pose === "paw") drawSitting(grid, kind, pose, head);
   else if (pose === "bow") drawBow(grid, kind, head);
   else drawStanding(grid, kind, STANCES[pose] ?? {}, head, pose);
@@ -193,8 +193,9 @@ function drawStanding(grid: Grid, kind: FourLegged, { up = 0, head: [hx, hy] = [
   if (hasCollar(kind) && hy <= 2) put(grid, ["CCCGCC"], 13 + hx, 12 - up + hy);
 }
 
-/** Curled up: a round back, the head down on the paws. */
-function drawCurled(grid: Grid, kind: FourLegged, head: string[]) {
+/** Curled up: a round back, a pixel higher as it breathes in, the head down on the paws. */
+function drawCurled(grid: Grid, kind: FourLegged, head: string[], breathing: boolean) {
+  if (breathing) put(grid, [".....FFFFF...."], 3, 10);
   put(grid, [".....FFFFF....", "...FFFFFFFFF..", "..FFFFFFFFFFF.", ".FFFFFFFFFFFF.", ".FFFFFFFFFFFFF", "FFFFFFFFFFFFFF", "SSFFFFFFFFFFFF", ".SSSSSSSSSSSS."], 3, 11);
   if (kind === "fox") put(grid, ["..FFFFFFWW", ".FFFFFFWWW"], 3, 17);
   else if (kind === "bunny") put(grid, TAILS.bunny, 2, 13);
@@ -227,7 +228,7 @@ function drawBow(grid: Grid, kind: FourLegged, head: string[]) {
 }
 
 function drawDuck(grid: Grid, pose: Pose, head: string[]) {
-  const asleep = pose === "sleep";
+  const asleep = pose === "sleep" || pose === "breathe";
   const flap = pose === "flap0" || pose === "flap1" || pose === "jump";
   const step = pose === "run0" ? 1 : pose === "run1" ? 3 : pose.startsWith("walk") ? Number(pose[4]) : -1;
   const y = (asleep ? 11 : 9) - (step % 2 === 1 ? 1 : 0);
@@ -244,7 +245,7 @@ function drawDuck(grid: Grid, pose: Pose, head: string[]) {
   if (pose === "flap0" || pose === "jump") put(grid, ["SS....", "SSSS..", ".SSSSS", "..SSSS", "...SSS"], 4, y - 3);
   if (pose === "flap1") put(grid, ["..SSSS", ".SSSSS", "SSSS..", "SS...."], 4, y + 3);
   const down = pose === "eat0" ? 6 : pose === "eat1" ? 4 : 0;
-  put(grid, head, 10 + (down ? 3 : 0), y - (asleep ? 3 : 5) + down);
+  put(grid, head, 10 + (down ? 3 : 0), y - (asleep ? (pose === "breathe" ? 4 : 3) : 5) + down);
 }
 
 // --- How they move ---
@@ -368,7 +369,7 @@ function doingOf({ kind, doing, done, left }: Pet): Shown {
     case "jump":
       return { pose: "jump", lift: JUMP[Math.min(done, JUMP.length - 1)] };
     case "sleep":
-      return { pose: "sleep", lift: 0, things: [{ ...ZED, x: PET_W - 4, y: 4 - (Math.floor(done / 9) % 3), upright: true }] };
+      return { pose: Math.floor(done / 9) % 2 ? "breathe" : "sleep", lift: 0, things: [{ ...ZED, x: PET_W - 4, y: 4 - (Math.floor(done / 9) % 3), upright: true }] };
     case "sit":
       return { pose: done % 24 > 21 ? "blink" : beat % 9 > 5 && beat % 2 ? "wag" : "sit", lift: 0 };
     case "look":
