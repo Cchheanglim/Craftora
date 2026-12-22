@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, isLut, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
+import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, isLut, lookFilter, lookSteps, stepDefs, tearDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
@@ -469,6 +469,8 @@ export function FxPanel({
 
   return (
     <section className="fx-panel" aria-label={tab === "filters" ? "Filters" : tab === "effects" ? "Effects" : tab === "transitions" ? "Transitions" : "Shapes"}>
+      {/* The torn strips on the Broken signal tile. */}
+      {tab === "effects" && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: tearDefs("tear-0-50 tear-3-50 tear-5-50") }} />}
       {tab === "filters" && (
         <>
           {/* The presets' tone, sharpen and posterize steps, for their tiles. */}

@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, clarityDefs, colourSteps, dropEdits, keyLine, keyedAlpha, lastLut, lookFilter, lookLabel, lookSteps, stepDefs, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
+import { adjustSteps, autoAdjust, blockLabel, blocksStyle, BURN_SIZE, clarityDefs, colourSteps, dropEdits, ENHANCE, filmBurn, keyedAlpha, keyLine, lastLut, lookFilter, lookLabel, lookSteps, PICTURE_EFFECTS, stepDefs, stepsFilter, tearDefs, toneCurve, trailKept, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -440,4 +441,28 @@ test("a LUT is a filter: named by itself, a step for the export, left out of the
   expect(stepsFilter(steps)).toBe("contrast(1.1)");
   expect(stepsFilter(lookSteps(look))).toBeUndefined();
   expect([lastLut(steps), lastLut([["sepia", 1]])]).toEqual([0, -1]);
+});
+
+test("Film burn, Broken signal and Motion blur: their numbers, and every effect offered is one the export draws", () => {
+  const block = (effect: Clip["effect"], patch: Partial<Clip> = {}) => ({ ...withClip().clips[0], mediaId: undefined, start: 0, in: 0, out: 5, effect, ...patch }) as Clip;
+  // Film burn: light only (black adds nothing), reddest first, none at Strength 0.
+  const burn = filmBurn(1.6, 1, 1);
+  expect(burn.length).toBe(BURN_SIZE[0] * BURN_SIZE[1] * 4);
+  expect(Math.max(...burn.filter((_, i) => i % 4 === 0))).toBeGreaterThan(200);
+  for (let i = 0; i < burn.length; i += 4) expect(burn[i] >= burn[i + 1] && burn[i + 1] >= burn[i + 2]).toBe(true);
+  expect(filmBurn(1.6, 0, 1).every((v, i) => v === (i % 4 === 3 ? 255 : 0))).toBe(true);
+  expect(blocksStyle([block("film-burn", { effectSpeed: 2 })], 1.5, 1000).layers).toEqual([{ color: "none", opacity: 1, blend: "screen", burn: [1.5, 1, 2] }]);
+  // Broken signal: torn from the start, new strips 12 times a second, resting now and then.
+  const torn = (t: number) => blocksStyle([block("tear")], t, 1000).filter;
+  expect([torn(0), torn(0.08), torn(0.09)]).toEqual(["url(#tear-0-50)", "url(#tear-0-50)", "url(#tear-1-50)"]);
+  const rests = Array.from({ length: 60 }, (_, n) => torn(n / 12)).filter((f) => !f).length;
+  expect(rests).toBeGreaterThan(8);
+  expect(rests).toBeLessThan(35);
+  expect(tearDefs(torn(0)).match(/<feOffset in="p"/g)?.length).toBe(5);
+  expect(tearDefs(undefined)).toBe("");
+  // Motion blur: as much kept from frame to frame as the export's `trail`, nothing at Strength 0.
+  expect(trailKept(1)).toBeCloseTo(0.7143, 4);
+  expect(trailKept(0)).toBe(0);
+  const rust = readFileSync("src-tauri/src/project.rs", "utf8");
+  for (const e of PICTURE_EFFECTS) if (e.category !== "still") expect(rust).toContain(`        "${e.id}" => `);
 });

@@ -4,6 +4,19 @@
 
 **New**
 
+- **See an export's website videos arrive**: exporting a project made of several links makes a folder beside the finished
+  file ("Trip_edit videos") where each video appears as soon as it's downloaded, numbered as they play. Then they're
+  joined into one. The folder stays, and the project plays from it.
+- **Three more video effects**: Motion blur (moving things leave a trail), Film burn (warm light flares across the
+  picture) and Broken signal (the picture tears and its colours slip apart), each with a Strength. Drop them on a clip or
+  on a track of their own, and the saved video matches the preview.
+- **Know what's happening**: the Queue, Exports and the tray's menu show how much is downloaded, your internet speed, the
+  time left, how much of the video is made and how fast. "Add to queue?" now lists everything that goes in the file:
+  its length, what it's made of, the captions and where they come from, sound, filters and effects.
+- **Split screen**: the new Split screen tab plays 2 to 6 videos side by side, in 18 layouts. Pick one and the video
+  under the playhead goes in the first box; the + in an empty box adds another from the project or this PC, or drag one
+  onto it from Media. Every video is cropped to fill its box: drag it to choose what shows, drop it on another box to
+  swap them, or zoom in. Spacing puts a gap between the boxes, and another frame shape (16:9, 9:16…) lays them out again.
 - **LUTs in the video editor**: Filters > LUTs takes your own .cube files (colour looks from camera makers, film packs or
   other editors) and shows each one on your video. Use them like any filter: click or drag one onto a clip, set its
   Strength, or put it on its own track over several clips. The saved video matches the preview, and a packed project
@@ -13,8 +26,8 @@
   yarn, the dog digs, the fox pounces, the bunny spins and the duck quacks. Click one to see them, one after another, or
   pick it up and carry it. The button with a pet's face picks who's out and their colour, and has things to drag to them:
   five foods (each pet comes running for its favourite), a ball they chase and a cushion to nap on. It also sets the season
-  behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings > Appearance can hide
-  them, or let them sleep while you use another program.
+  behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings > Appearance turns
+  them on or off, or lets them sleep while you use another program; the pets' own panel has a Turn pets off button too.
 - **Adjustment layers in the Image editor**: Layer > New adjustment layer (or the half-circle button at the top of the
   Layers panel) adds Brightness/Contrast, Levels, Curves, Hue/Saturation, Colour balance, Black & white, Invert,
   Posterize, Threshold or Gradient map as a layer of its own. It changes the colours of every layer under it and
@@ -336,6 +349,8 @@
 
 **Faster**
 
+- **Videos with many captions export about twice as fast.** Every frame used to pass through every caption of the video
+  (over a thousand in a film); now it only meets the ones showing.
 - **Art looks use less memory**: Oil paint, Sketch, Neon lines and the other art looks let go of their in-between
   pictures as soon as each one is drawn, instead of leaving them for later. Saving a big photo with a look six times
   in a row used to leave about 2 GB in the graphics card and 520 MB in Task Manager; now it's about half that on the
@@ -353,6 +368,18 @@
 
 **Fixed**
 
+- **A lost connection no longer ruins a download**: it keeps what it has, says "No connection · goes on by itself", and
+  carries on from there when the internet is back. It used to stop and start that video over, and some streamed videos
+  could be saved with pieces missing.
+- In the Export window, Change (the folder) shows its menu again; it used to make the window look empty.
+- Full screen in Light has black around the picture and light buttons on it, as in Dark.
+- Light leak and effects on small clips look the same in the saved video as in the preview.
+- The camera button under the preview saves the picture as the export draws it: with its filters, effects, text, shapes
+  and masks, which used to be missing.
+- In Light, the play button no longer turns black under the pointer, and CC turns grey when it's on, like the buttons
+  beside it.
+- Menus stay still while a video plays: the Beats menu (and others) kept blinking, and its highlight jumped back to the
+  first item.
 - **Exported colours match the preview**: photos, text, shapes and smaller videos came out with slightly shifted colours
   in most players (pure red a little orange), and so did effects and filters on videos that don't say how their colours
   are stored. Exports are now made in HD colour from the start and say so.

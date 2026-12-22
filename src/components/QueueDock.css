@@ -88,7 +88,6 @@
     "thumb progress actions actions";
   column-gap: 10px;
   row-gap: 4px;
-  height: auto;
   padding: 7px 6px 7px 12px;
 }
 
@@ -178,11 +177,11 @@
 
 .queue__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(200px, 260px) 64px 108px;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 340px) 64px 108px;
   gap: var(--space-4);
   align-items: center;
-  height: 44px;
-  padding: 0 var(--space-3) 0 var(--space-4);
+  min-height: 44px;
+  padding: 7px var(--space-3) 7px var(--space-4);
   border-top: 1px solid var(--line-soft);
 }
 
@@ -316,6 +315,14 @@
 .queue__status .mono {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+/* "3.5 GB of 9.2 GB · 12.4 MB/s": all of it shows, on two lines where it's narrow. */
+.queue__facts {
+  margin-top: -3px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
 }
 
 .queue__done {

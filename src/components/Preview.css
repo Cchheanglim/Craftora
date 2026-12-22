@@ -627,8 +627,31 @@
 
 .preview.is-fullscreen .preview__transport {
   padding: var(--space-2) var(--space-4);
-  background: var(--bg-canvas);
-  border-top: 1px solid var(--line);
+}
+
+/* What's drawn on black (the bar in full screen, the notes over the picture) has the dark colours in every theme. */
+.preview.is-fullscreen .preview__transport,
+.preview__waiting,
+.preview__level,
+.preview__note {
+  color-scheme: dark;
+  --text: #f5f5f7;
+  --text-2: #c2c2c8;
+  --text-3: #9d9da5;
+  --accent: #fa2d48;
+  --bg-hover: rgb(255 255 255 / 0.12);
+  --bg-selected: rgb(255 255 255 / 0.18);
+  --bg-raised: #1e1e21;
+  --line: rgb(255 255 255 / 0.12);
+  --line-strong: rgb(255 255 255 / 0.2);
+  --glass-edge: rgb(255 255 255 / 0.1);
+  --glass-hi: rgb(255 255 255 / 0.14);
+  --glass-shadow: 0 20px 50px rgb(0 0 0 / 0.4);
+}
+
+/* Its lists too (as wide as `:root[data-colour="light"] .select__list`, which makes them white). */
+:root .preview.is-fullscreen .preview__transport .select__list {
+  background: rgb(34 34 40 / 0.97);
 }
 
 /* Full screen: the picture fills the screen and the controls sit over its bottom, like a video player; with

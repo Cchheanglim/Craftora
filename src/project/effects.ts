@@ -407,6 +407,7 @@ export const PICTURE_EFFECTS = [
   { id: "slide-in", label: "Slide in", category: "camera" },
   { id: "bounce", label: "Bounce", category: "camera" },
   { id: "lens-distort", label: "Lens distort", category: "camera" },
+  { id: "motion-blur", label: "Motion blur", category: "camera" },
   { id: "bars", label: "Cinema bars", category: "style" },
   { id: "vignette", label: "Vignette", category: "style" },
   { id: "strobe", label: "Strobe", category: "style" },
@@ -415,8 +416,10 @@ export const PICTURE_EFFECTS = [
   { id: "pixelate", label: "Pixelate", category: "style" },
   { id: "kaleidoscope", label: "Kaleidoscope", category: "style" },
   { id: "glitch", label: "Glitch", category: "retro" },
+  { id: "tear", label: "Broken signal", category: "retro" },
   { id: "vhs", label: "VHS", category: "retro" },
   { id: "light-leak", label: "Light leak", category: "retro" },
+  { id: "film-burn", label: "Film burn", category: "retro" },
   { id: "rainbow", label: "Rainbow", category: "style" },
   { id: "old-film", label: "Old film", category: "retro" },
   { id: "bokeh", label: "Bokeh glow", category: "style" },
@@ -444,6 +447,7 @@ export const EFFECT_SETTINGS: Partial<Record<PictureEffectId, readonly ("strengt
   "slide-in": ["strength", "speed"],
   bounce: ["strength", "speed"],
   "lens-distort": ["strength"],
+  "motion-blur": ["strength"],
   vignette: ["strength"],
   strobe: ["strength", "speed"],
   "rgb-split": ["strength"],
@@ -451,8 +455,10 @@ export const EFFECT_SETTINGS: Partial<Record<PictureEffectId, readonly ("strengt
   pixelate: ["strength"],
   kaleidoscope: ["strength", "speed"],
   glitch: ["strength", "speed"],
+  tear: ["strength", "speed"],
   vhs: ["strength"],
   "light-leak": ["strength", "speed"],
+  "film-burn": ["strength", "speed"],
   rainbow: ["speed"],
   "old-film": ["strength", "speed"],
   bokeh: ["strength", "speed"],
@@ -476,6 +482,86 @@ export const effectSpeed = (c: Pick<Clip, "effectSpeed">) => clamp(c.effectSpeed
 
 /** RGB split: red moved left and blue right by this share of the width at strength 1 (project.rs `rgbashift`). */
 export const RGB_SHARE = 0.008;
+
+/** Motion blur at strength `s`: how much of a frame is still there at the next one, 30 a second (project.rs `trail`). */
+export const trailKept = (s: number) => {
+  const kept = 1 - 1 / (1 + 2.5 * s);
+  return kept < 0.02 ? 0 : kept;
+};
+
+/** Broken signal's strips: how high each one is and how far it's pulled at most, as shares of the picture (project.rs `STRIPS`). */
+const STRIPS = [[0.05, 0.1], [0.025, 0.22], [0.09, 0.06], [0.035, 0.16], [0.015, 0.3]];
+
+/** Broken signal `u` seconds in: its filter's name (`tearDefs` draws it), or none while it rests (project.rs `effect_filter`). */
+function tearFilter(u: number, s: number, v: number): string | undefined {
+  const n = Math.floor(u * 12 * v + 0.001);
+  return tearRandom(Math.floor(n / 4), 6) < 0.65 ? `url(#tear-${n}-${Math.round(s * 50)})` : undefined;
+}
+
+/** A number from 0 to 1 that looks random and is the same for the same `n` and `k`, here and in the export. */
+const tearRandom = (n: number, k: number) => Math.abs(Math.sin(n * 12.9898 + k * 78.233) * 43758.5453) % 1;
+
+/** One colour of the picture on its own. */
+const [RED, GREEN, BLUE] = ["1 0 0 0 0 0 0 0 0 0 0 0 0 0 0", "0 0 0 0 0 0 1 0 0 0 0 0 0 0 0", "0 0 0 0 0 0 0 0 0 0 0 0 1 0 0"].map((rows) => `${rows} 0 0 0 1 0`);
+
+/** One colour moved sideways, over itself where it was: the edge it leaves isn't without it (the export smears it). */
+const moved = (colour: string, dx: number, name: string) =>
+  `<feColorMatrix in="SourceGraphic" values="${colour}" result="${name}0"/><feOffset dx="${round4(dx)}" result="${name}1"/>` +
+  `<feMerge result="${name}"><feMergeNode in="${name}0"/><feMergeNode in="${name}1"/></feMerge>`;
+
+/** The Broken signal filters a CSS filter string points at: an RGB split, then strips of it pulled sideways. */
+export function tearDefs(filter?: string): string {
+  return (filter?.match(/tear-\d+-\d+/g) ?? [])
+    .map((id) => {
+      const [n, strength] = id.split("-").slice(1).map(Number);
+      const s = strength / 50;
+      return (
+        `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB" primitiveUnits="objectBoundingBox">` +
+        moved(RED, -RGB_SHARE * s, "r") +
+        `<feColorMatrix in="SourceGraphic" values="${GREEN}" result="g"/>` +
+        moved(BLUE, RGB_SHARE * s, "b") +
+        `<feComposite in="r" in2="g" operator="arithmetic" k2="1" k3="1" result="rg"/>` +
+        `<feComposite in="rg" in2="b" operator="arithmetic" k2="1" k3="1" result="p"/>` +
+        STRIPS.map(([high, reach], k) => {
+          const y = (1 - high) * tearRandom(n, k + 1);
+          return `<feOffset in="p" dx="${round4(2 * reach * s * (tearRandom(n, k + 21) - 0.5))}" x="0" y="${round4(y)}" width="1" height="${high}" result="s${k}"/>`;
+        }).join("") +
+        `<feMerge><feMergeNode in="p"/>${STRIPS.map((_, k) => `<feMergeNode in="s${k}"/>`).join("")}</feMerge></filter>`
+      );
+    })
+    .join("");
+}
+
+/** Film burn's picture: soft light needs no more pixels (project.rs `light`). */
+export const BURN_SIZE = [64, 36] as const;
+
+/**
+ * Film burn `u` seconds in, as a small picture to stretch over the whole one, mixed as Screen: three soft patches of heat
+ * that drift in from the sides and from below, flaring at their own pace, with a flicker; red first, then orange, then
+ * yellow-white where it's hottest (project.rs `effect_filter`, the same sums).
+ */
+export function filmBurn(u: number, s: number, v: number): Uint8ClampedArray<ArrayBuffer> {
+  const [W, H] = BURN_SIZE;
+  const turn = (f: number, p: number) => Math.sin(2 * Math.PI * f * v * u + p);
+  const wave = (f: number, p: number) => 0.5 + 0.5 * turn(f, p);
+  const flicker = s * (0.9 + 0.1 * turn(11, 0) * turn(7.3, 1));
+  // How strong each patch is now, its middle and its size, as shares of the picture.
+  const patches = [
+    [1.5 * wave(0.31, -0.4) ** 2, -0.1 + 0.55 * wave(0.23, -1), 0.35 + 0.2 * turn(0.17, 0), 0.38, 0.75],
+    [1.3 * wave(0.27, 1.9) ** 3, 1.08 - 0.4 * wave(0.19, 0.4), 0.7 - 0.25 * turn(0.13, 1), 0.3, 0.6],
+    [0.9 * wave(0.41, 3.4) ** 4, 0.5 + 0.5 * turn(0.11, 2), 1.1, 0.5, 0.35],
+  ];
+  const picture = new Uint8ClampedArray(W * H * 4);
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      let heat = 0;
+      for (const [k, x, y, rx, ry] of patches) heat += k * Math.exp(-((((i + 0.5) / W - x) / rx) ** 2 + (((j + 0.5) / H - y) / ry) ** 2));
+      heat *= flicker;
+      picture.set([255 * (1 - Math.exp(-2.6 * heat)), 255 * (1 - Math.exp(-1.5 * heat)) ** 2.2, 255 * (1 - Math.exp(-0.9 * heat)) ** 4.5, 255], (j * W + i) * 4);
+    }
+  }
+  return picture;
+}
 
 /** Vignette: FFmpeg's lens falloff, cos(angle × distance / half-diagonal)⁴, as a black see-through gradient over the picture. */
 export function vignetteGradient(s: number): string {
@@ -657,6 +743,9 @@ export function effectEdits(
   return { edits, target };
 }
 
+/** Something drawn over the picture: a CSS background, or Film burn's light now (`filmBurn`: seconds in, strength, speed). */
+export type FxLayer = { color: string; opacity: number; blend?: CSSProperties["mixBlendMode"]; burn?: [number, number, number] };
+
 /**
  * How the preview draws the blocks showing at `time` (lowest track first): a CSS filter, transform
  * and flip for the pictures, cinema bars, and colour layers over them for fades and flashes.
@@ -667,10 +756,10 @@ export function blocksStyle(
   time: number,
   width: number,
   height = (width * 9) / 16,
-): { filter?: string; mirror: boolean; transform?: string; bars: number; layers: { color: string; opacity: number; blend?: CSSProperties["mixBlendMode"] }[] } {
+): { filter?: string; mirror: boolean; transform?: string; bars: number; layers: FxLayer[] } {
   const filters: string[] = [];
   const transforms: string[] = [];
-  const layers: { color: string; opacity: number; blend?: CSSProperties["mixBlendMode"] }[] = [];
+  const layers: FxLayer[] = [];
   let mirror = false;
   let bars = 0;
   for (const b of blocks) {
@@ -769,6 +858,11 @@ export function blocksStyle(
         opacity: round4(p),
         blend: "screen",
       });
+    } else if (b.effect === "film-burn") {
+      layers.push({ color: "none", opacity: 1, blend: "screen", burn: [u, s, v] });
+    } else if (b.effect === "tear") {
+      const torn = tearFilter(u, s, v);
+      if (torn) filters.push(torn);
     } else if (b.effect === "rainbow") {
       filters.push(`hue-rotate(${round4((360 * v * u) % 360)}deg)`);
     } else if (b.effect === "old-film") {

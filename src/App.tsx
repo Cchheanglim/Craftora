@@ -111,7 +111,7 @@ import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
-import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, specAt, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
+import { cutModeApplies, formatSize, frameOf, inPlayOrder, planExport, sizeSamples, specAt, videosFolder, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import { editsOf, type CopiedEdits } from "./lib/batch";
 import { ManyPictures } from "./components/ManyPictures";
 import {
@@ -149,7 +149,9 @@ import {
   type TextFont,
   withImported,
   withOrigin,
+  SPOKEN,
 } from "./project/model";
+import { exportFacts } from "./project/exportFacts";
 import { canvasPatch, cropInPlace, layerBox } from "./project/layerBox";
 import { layerText, textLayout } from "./lib/textPicture";
 import { Toolbar } from "./components/Toolbar";
@@ -345,8 +347,6 @@ const inkOn = (background: string) => {
 const NO_IMAGE = { width: 0, height: 0 };
 /** Quiet time after the last edit before the project is saved. */
 const AUTOSAVE_MS = 600;
-/** The label of captions Craftora made from the sound (whisper). */
-const SPOKEN = "Made from the sound";
 
 /** Browser preview: the sample film already on the timeline, trimmed. */
 function demoProject(): Project {
@@ -1538,9 +1538,10 @@ export default function App() {
 
   /**
    * Queues a whole link to download, so it edits like a file on this PC. Returns the queue job's id.
-   * `forExport`: only an export needs it, so it's kept out of the Downloads folder (jobs.rs `sources_dir`).
+   * `forExport`: only an export needs it, so it's kept out of the Downloads folder (jobs.rs `sources_dir`). `place`: one
+   * of several videos of that export, in a folder of their own where it goes (jobs.rs `download_dir`).
    */
-  const downloadForEditing = (item: MediaItem, forExport = false) => {
+  const downloadForEditing = (item: MediaItem, forExport = false, place?: { title: string; folder: string; dir?: string }) => {
     if (!inDesktopApp || item.source.local) return;
     // Meanwhile, fill the preview's cache from the start, so scrubbing what's done is instant. Not
     // through the page window (bot-checked sites): that would fetch the whole video twice.
@@ -1560,7 +1561,7 @@ export default function App() {
       fileName: item.name,
       command: `yt-dlp -f "${format}" ${item.hasVideo ? "--merge-output-format mp4" : "-x --audio-format m4a"} "${item.source.url}"`,
       thumbnail: item.source.thumbnail,
-      prefetch: { mediaId: item.id, url: item.source.url, format, title: item.name, audioOnly: !item.hasVideo, forExport },
+      prefetch: { mediaId: item.id, url: item.source.url, format, title: item.name, audioOnly: !item.hasVideo, forExport, ...place },
     });
     return id;
   };
@@ -3155,8 +3156,12 @@ export default function App() {
         : [];
     const links =
       plan.kind === "render"
-        ? source.media.filter((m) => !m.source.local && !m.source.live && !copies.some((j) => j.record!.mediaId === m.id) && plan.spec.media.some((s) => s.id === m.id))
+        ? inPlayOrder(source.media.filter((m) => !m.source.local && !m.source.live && !copies.some((j) => j.record!.mediaId === m.id) && plan.spec.media.some((s) => s.id === m.id)), source.clips)
         : [];
+    // Several: they arrive one by one in a folder beside the export's file, numbered as they play.
+    const same = (m: MediaItem) => `${m.source.url}\n${wholeFormat(m)}`;
+    const videos = [...new Set(links.map(same))];
+    const placeOf = (m: MediaItem) => (videos.length > 1 ? { title: `${videos.indexOf(same(m)) + 1} - ${m.name}`, folder: videosFolder(plan.fileName), dir } : undefined);
     // One download per video: one already queued is reused, and the same link added twice (same quality) shares one.
     // (By link only while it's still to finish: a finished one has already handed its file to the media it was for.)
     const sharing = new Map<string, string>();
@@ -3171,12 +3176,11 @@ export default function App() {
     const after = [
       ...copies.map((j) => j.id),
       ...links.filter((m) => !reused.has(m.id)).flatMap((m) => {
-        const same = `${m.source.url}\n${wholeFormat(m)}`;
         const id =
           queue.jobs.find((j) => j.prefetch && j.status !== "failed" && (j.prefetch.mediaId === m.id || sameLink(j, m)))?.id ??
-          sharing.get(same) ??
-          downloadForEditing(m, true);
-        if (id) sharing.set(same, id);
+          sharing.get(same(m)) ??
+          downloadForEditing(m, true, placeOf(m));
+        if (id) sharing.set(same(m), id);
         return id ?? [];
       }),
     ].filter((id, i, all) => all.indexOf(id) === i);
@@ -3187,6 +3191,7 @@ export default function App() {
       kind: effective.output,
       status: "waiting",
       progress: 0,
+      seconds: source.image ? undefined : projectDuration(source),
       needsEncode: plan.kind === "render",
       sizeMb: plan.sizeMb,
       fileName: plan.fileName,
@@ -5035,7 +5040,7 @@ export default function App() {
               // Queued: the Queue button next to Export shows it, so the pop-up's job is done.
               closeExport();
             }}
-            captionsDrawn={showCaptions && project.media.some((m) => m.captions)}
+            facts={() => exportFacts(project, effective, showCaptions)}
             onPreset={(frameId, fill) => {
               setSettings((prev) => ({ ...prev, frameId }));
               // Every video and picture fits or fills the new frame, as one undo step (a split screen's fill their boxes).

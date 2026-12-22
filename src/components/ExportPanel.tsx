@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AudioContainer, ExportSettings, VideoContainer } from "../types";
-import { FRAMES, formatSize, type ExportPlan } from "../project/exportPlan";
+import { FRAMES, formatSize, videosFolder, type ExportPlan } from "../project/exportPlan";
 import { Icon } from "./Icon";
 import { ImageExportOptions } from "./ImageExportOptions";
 import { useConfirm } from "./ConfirmDialog";
@@ -18,8 +18,8 @@ interface ExportPanelProps {
   /** Whether anything on the timeline has a picture. */
   hasPicture: boolean;
   onAddToQueue: () => void;
-  /** Captions are on (CC) and will be drawn into the picture. */
-  captionsDrawn: boolean;
+  /** Everything that goes in the file, for the "Add to queue?" box (exportFacts.ts). */
+  facts: () => [string, string][];
   /** Bumps each time a job is queued, to replay the confirmation. */
   queuedCount: number;
   /** The usual export folder (Settings > Files). */
@@ -66,7 +66,7 @@ export function ExportPanel({
   cutModeApplies,
   hasPicture,
   onAddToQueue,
-  captionsDrawn,
+  facts,
   queuedCount,
   outputDir,
   folder = outputDir,
@@ -105,7 +105,8 @@ export function ExportPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sizeKey]);
   const size = measured?.for === sizeKey ? measured : null;
-  const sizeText = !size && !still && measuring === sizeKey ? "Measuring…" : `${size?.exact ? "" : "≈ "}${formatSize(size?.mb ?? (plan.kind === "empty" ? 0 : plan.sizeMb))}`;
+  const guess = `${size?.exact ? "" : "≈ "}${formatSize(size?.mb ?? (plan.kind === "empty" ? 0 : plan.sizeMb))}`;
+  const sizeText = !size && !still && measuring === sizeKey ? "Measuring…" : guess;
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; inside: Element | null } | null>(null);
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const folderItems: MenuItem[] = onFolder
@@ -153,14 +154,16 @@ export function ExportPanel({
             : settings.quality === "fast"
             ? `Re-made quickly${fastEncoder ? ` with ${fastEncoder}` : ""} (Fast).`
             : "Re-made at the best quality, slower and smaller (Best).";
+    // The same link twice is one download (App `queueExport`).
+    const sites = plan.kind === "render" ? new Set(plan.spec.media.filter((m) => !m.local).map((m) => `${m.src} ${m.format}`)).size : 0;
     const rows: [string, string][] = [
-      [isVideo ? "Picture" : "Sound", plan.quality],
-      ["How", how],
-      ["What", plan.summary],
-      ["File", `${plan.fileName} · ${sizeText}`],
+      ["File", `${plan.fileName} · ${guess}`],
       ["Saves to", folder],
+      ...(sites > 1 ? [["Website videos", `${sites}. Each one is saved in "${videosFolder(plan.fileName)}" in that folder as soon as it's downloaded, then they're joined into one ${isVideo ? "video" : "sound file"}.`] as [string, string]] : []),
+      ...(isVideo ? [["Picture", plan.quality] as [string, string]] : []),
+      ...facts(),
+      ["How", how],
     ];
-    if (isVideo && captionsDrawn) rows.push(["Captions", "On: drawn into the picture. Turn CC off on the preview to leave them out."]);
     const ok = await ask({
       title: "Add to queue?",
       message: (

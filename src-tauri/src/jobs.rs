@@ -296,15 +296,20 @@ pub async fn start_job(app: AppHandle, spec: JobSpec) -> Result<(), String> {
         return Err("Only web links can be downloaded.".into());
     }
     if !spec.local {
-        crate::background::track(&app, &spec.id, &spec.file_name);
+        crate::background::track(&app, &spec.id, &spec.file_name, false);
     }
     let task_app = app.clone();
     spawn_job(app, spec.id.clone(), async move { run_simple(&task_app, &spec).await })
 }
 
 #[tauri::command]
-pub fn cancel_job(jobs: State<'_, Jobs>, id: String) -> bool {
-    jobs.cancel(&id)
+pub fn cancel_job(app: AppHandle, jobs: State<'_, Jobs>, id: String) -> bool {
+    let running = jobs.cancel(&id);
+    // One that runs says it's cancelled when it has stopped; a paused export has nothing left to say it.
+    if !running {
+        crate::background::untrack(&app, &id);
+    }
+    running
 }
 
 /// Pauses a job; starting a download of a whole link again with the same id continues it, even
@@ -561,6 +566,23 @@ pub struct MediaDownload {
     /// folder gets just the edited video. The project still edits from it.
     #[serde(default)]
     for_export: bool,
+    /// An export of several links: each video goes in a folder of this name where the export goes (`dir`, the folder
+    /// picked in the Export window, else the usual one), where the user sees them arrive.
+    folder: Option<String>,
+    dir: Option<String>,
+}
+
+/// Where a download is saved. Its folder is made if it isn't there.
+fn download_dir(app: &AppHandle, spec: &MediaDownload) -> Result<PathBuf, String> {
+    match &spec.folder {
+        Some(name) if spec.for_export => {
+            let dir = export_dir(app, spec.dir.as_deref())?.join(safe_stem(name));
+            std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
+            Ok(dir)
+        }
+        _ if spec.for_export => sources_dir(app),
+        _ => downloads_dir(app),
+    }
 }
 
 /// Where links downloaded only for an export are kept (`MediaDownload::for_export`).
@@ -610,10 +632,10 @@ pub async fn download_media(app: AppHandle, spec: MediaDownload) -> Result<(), S
     if !is_web_link(&spec.url) || spec.format.is_empty() {
         return Err("Only web links can be downloaded.".into());
     }
-    crate::background::track(&app, &spec.id, &spec.title);
+    crate::background::track(&app, &spec.id, &spec.title, false);
     let task_app = app.clone();
     spawn_job(app, spec.id.clone(), async move {
-        let dir = if spec.for_export { sources_dir(&task_app)? } else { downloads_dir(&task_app)? };
+        let dir = download_dir(&task_app, &spec)?;
         // A paused download continues here: yt-dlp picks up the parts it already saved.
         let work = work_dir(&task_app, &spec.id)?;
         let _ = std::fs::write(work.join(PAUSED_MARK), b"");
@@ -644,14 +666,19 @@ pub async fn download_media(app: AppHandle, spec: MediaDownload) -> Result<(), S
         let result = match downloaded {
             Ok(file) => {
                 let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
-                deliver(&file, &dir, &safe_stem(&spec.title), &ext)
+                // Asked again: an export's folder may have been removed meanwhile (below, or by the user).
+                download_dir(&task_app, &spec).and_then(|dir| deliver(&file, &dir, &safe_stem(&spec.title), &ext))
             }
             // Signed links (a pass in the address) stop working after a while.
-            Err(e) if e.contains("401") => Err("This link has expired. Fetch its page again in Craftora to download it.".into()),
+            Err(e) if e.contains("401") || (e.contains("403") && e.contains(MISSING_PIECE)) => Err("This link has expired. Fetch its page again in Craftora to download it.".into()),
             Err(e) => Err(e),
         };
         if !task_app.state::<Jobs>().is_paused(&spec.id) {
-            let _ = std::fs::remove_dir_all(&work);
+            clear_parts(&work, &result);
+        }
+        if result.is_err() && spec.for_export && spec.folder.is_some() {
+            // Cancelled or failed: the export's folder goes if nothing is in it (this never removes a full one).
+            let _ = std::fs::remove_dir(&dir);
         }
         result
     })
@@ -672,9 +699,22 @@ async fn run_simple(app: &AppHandle, spec: &JobSpec) -> Result<PathBuf, String> 
     }
     let result = run_simple_in(app, spec, &dir, &work).await;
     if !(resumable && app.state::<Jobs>().is_paused(&spec.id)) {
-        let _ = std::fs::remove_dir_all(&work);
+        clear_parts(&work, &result);
     }
     result
+}
+
+/// A download that ended: its working folder goes. After trouble at the website (a 503) what it saved stays for Retry
+/// to go on from; without the mark, `clean_work_dirs` removes it when Craftora next starts.
+fn clear_parts(work: &Path, result: &Result<PathBuf, String>) {
+    match result {
+        Err(e) if crate::media::is_network_hiccup(e) => {
+            let _ = std::fs::remove_file(work.join(PAUSED_MARK));
+        }
+        _ => {
+            let _ = std::fs::remove_dir_all(work);
+        }
+    }
 }
 
 async fn run_simple_in(app: &AppHandle, spec: &JobSpec, dir: &Path, work: &Path) -> Result<PathBuf, String> {
@@ -737,16 +777,48 @@ pub(crate) struct Download<'a> {
     pub target: DownloadTarget<'a>,
 }
 
-/// yt-dlp downloads (only the requested section of) a link into `dir/stem.<ext>`.
+/// How yt-dlp ends when a piece of a stream won't come.
+const MISSING_PIECE: &str = "unable to continue";
+
+/// yt-dlp downloads (only the requested section of) a link into `dir/stem.<ext>`. Without a connection it waits, for as
+/// long as it takes, and goes on from the parts in `dir`.
 pub(crate) async fn download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str) -> Result<PathBuf, String> {
-    let downloaded = download_once(app, job_id, request, dir, stem).await;
+    let jobs = app.state::<Jobs>();
+    let mut skip_missing = false;
+    loop {
+        let downloaded = download_allowed(app, job_id, request, dir, stem, skip_missing).await;
+        let Err(e) = &downloaded else { return downloaded };
+        if crate::media::is_offline(e) {
+            let _ = app.emit("job-event", progress_event(job_id, OFFLINE, None));
+            for _ in 0..20 {
+                if jobs.is_cancelled(job_id) || jobs.is_paused(job_id) {
+                    return Err("Cancelled".into());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        } else if !skip_missing && e.contains("404") && e.contains(MISSING_PIECE) {
+            // The site itself doesn't have this piece: the rest without it.
+            // shortcut: from here on a dropped connection could leave out pieces too, as yt-dlp's switch covers both;
+            // compare the length with the link's if such videos come out short.
+            skip_missing = true;
+        } else {
+            return downloaded;
+        }
+    }
+}
+
+/// `progress_event`'s phase while a download can't reach its website.
+const OFFLINE: &str = "offline";
+
+async fn download_allowed(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool) -> Result<PathBuf, String> {
+    let downloaded = download_once(app, job_id, request, dir, stem, skip_missing).await;
     // Refused with the page alone (and not learned by the fetch or preview): once, with the page's Origin too.
     if let Err(e) = &downloaded
         && crate::media::is_refused(e)
         && let Some(page) = crate::signin::split_referer(request.url).1
         && crate::signin::note_needs_origin(page)
     {
-        let again = download_once(app, job_id, request, dir, stem).await;
+        let again = download_once(app, job_id, request, dir, stem, skip_missing).await;
         if again.is_err() {
             crate::signin::forget_needs_origin(page);
         }
@@ -755,7 +827,7 @@ pub(crate) async fn download(app: &AppHandle, job_id: &str, request: &Download<'
     downloaded
 }
 
-async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str) -> Result<PathBuf, String> {
+async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool) -> Result<PathBuf, String> {
     let engines = ffmpeg_dir(app)?;
     let template = dir.join(format!("{stem}.%(ext)s"));
 
@@ -798,6 +870,10 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
         let pieces = if playlist { " -extension_picky 0" } else { "" };
         args.extend(["--downloader-args".into(), format!("ffmpeg_i:-progress pipe:1 -nostats{pieces}")]);
     }
+    if !skip_missing {
+        // Its own way is to leave out pieces it couldn't get: a connection gone for a minute left holes in the video.
+        args.push("--abort-on-unavailable-fragments".into());
+    }
     let section_length = request.section.map(|(start, end)| (end - start).max(0.1));
     match request.target {
         DownloadTarget::Video(ext) => {
@@ -818,6 +894,10 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
         }
         if let Some(fields) = line.strip_prefix("CRAFTORA|") {
             return Some(progress_from_fields(job_id, fields));
+        }
+        // It tries 10 times by itself first, up to some minutes: "Got error: … Retrying (1/10)…".
+        if line.starts_with("[download] Got error:") && crate::media::is_offline(line) {
+            return Some(progress_event(job_id, OFFLINE, None));
         }
         if let (Some(length), Some(micros)) = (section_length, line.strip_prefix("out_time_us=")) {
             let seconds = micros.trim().parse::<f64>().ok()? / 1_000_000.0;

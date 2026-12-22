@@ -70,7 +70,8 @@ function FetchDetails({ source, link, canCheckSite, onClose }: { source: MediaSo
 
   const { hasVideo, hasAudio } = mediaFromSource(source);
   const qualities = [...new Set(source.streams.filter((s) => s.kind === "video").map((s) => s.label))];
-  const largest = Math.max(0, ...source.streams.map((s) => s.sizeMb));
+  // A video's size, not its sound's (worked out from the length even when the website doesn't list the video's).
+  const largest = Math.max(0, ...source.streams.filter((s) => s.kind === "video" || !hasVideo).map((s) => s.sizeMb));
   const rows: [string, ReactNode][] = [
     ["Website", websiteOf(link)],
     ["By", source.uploader || "Not given"],

@@ -1024,6 +1024,79 @@
   animation: fx-vignette 2.4s ease-in-out infinite;
 }
 
+/* Film burn: warm light drifts in from the side and flares. */
+.fx-tile.is-film-burn .fx-tile__stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 60% 90% at 10% 45%, #ffe9a0 0%, #ff9a2e 35%, #c22a08 65%, transparent 100%);
+  mix-blend-mode: screen;
+  animation: fx-film-burn 2.6s ease-in-out infinite;
+}
+
+@keyframes fx-film-burn {
+  0%,
+  100% {
+    transform: translateX(-45%);
+    opacity: 0.35;
+  }
+  45% {
+    transform: translateX(25%);
+    opacity: 1;
+  }
+  52% {
+    opacity: 0.75;
+  }
+  60% {
+    opacity: 1;
+  }
+}
+
+/* Broken signal: the preview's own torn strips (FxPanel.tsx draws these filters). */
+.fx-tile.is-tear img {
+  animation: fx-tear 1.2s steps(1) infinite;
+}
+
+@keyframes fx-tear {
+  0% {
+    filter: url(#tear-0-50);
+  }
+  15% {
+    filter: url(#tear-3-50);
+  }
+  30% {
+    filter: url(#tear-5-50);
+  }
+  45%,
+  100% {
+    filter: none;
+  }
+}
+
+/* Motion blur: sharp while it stands still, smeared while it moves. */
+.fx-tile.is-motion-blur img {
+  animation: fx-motion-blur 1.8s ease-in-out infinite;
+}
+
+@keyframes fx-motion-blur {
+  0%,
+  30%,
+  100% {
+    transform: translateX(-5%) scale(1.12);
+    filter: blur(0);
+  }
+  40%,
+  75% {
+    filter: blur(2.2px);
+  }
+  50%,
+  65% {
+    transform: translateX(5%) scale(1.12);
+    filter: blur(0);
+  }
+}
+
 .fx-tile.is-rainbow img {
   animation: fx-rainbow 2.4s linear infinite;
 }
@@ -1429,4 +1502,9 @@
 /* Halftone's own filter (Preview.tsx), at its smallest dots. */
 .fx-tile.is-halftone img {
   filter: url(#halftone-1);
+}
+
+/* "Camera" was cut to "Cam…" in a narrow panel: the room at its sides goes to the word. */
+.fx-panel__presets.segmented button {
+  padding-inline: 0;
 }

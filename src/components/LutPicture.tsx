@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { drawSteps, loadLut, lutsLoaded } from "../lib/lut";
+import { drawSteps, loadLut, lutsLoaded, mixIn } from "../lib/lut";
 import { isLut, type LookStep } from "../project/effects";
 
 type Shown = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
@@ -10,8 +10,10 @@ const sizeOf = (el: Shown) =>
 /**
  * The video, photo or GIF beside it, drawn with `steps` (its colour steps up to its last LUT, lib/lut.ts) in the same
  * place. `onDrawn`: whether it shows that; until then, or when the page can't read the picture, the plain one does.
+ * `kept`: Motion blur, how much of a frame is still there a 30th of a second later (effects.ts `trailKept`), with `speed`,
+ * the clip's own now. The trail builds up while it plays; a jump shows its one frame sharp.
  */
-export function LutPicture({ steps, before, width, className, style, onDrawn }: { steps: LookStep[]; before?: string; width: number; className: string; style: CSSProperties; onDrawn: (shown: boolean) => void }) {
+export function LutPicture({ steps, before, kept = 0, speed = 1, width, className, style, onDrawn }: { steps: LookStep[]; before?: string; kept?: number; speed?: number; width: number; className: string; style: CSSProperties; onDrawn: (shown: boolean) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [source, setSource] = useState<Shown | null>(null);
   const [, setLoaded] = useState(0);
@@ -23,17 +25,28 @@ export function LutPicture({ steps, before, width, className, style, onDrawn }: 
     setSource([...ref.current!.parentElement!.querySelectorAll<Shown>("video, img, canvas")].filter((el) => el !== ref.current).pop() ?? null);
   });
 
-  const paint = useRef(() => {});
-  paint.current = () => {
+  // Motion blur: the frame on its own before it's mixed in, and when the last one was (the video's seconds).
+  const alone = useRef<HTMLCanvasElement>(null);
+  const last = useRef<number | undefined>(undefined);
+  const paint = useRef<(at?: number) => void>(() => {});
+  paint.current = (at) => {
     const canvas = ref.current;
     if (!canvas || !source || !ready) return;
     const [w, h] = sizeOf(source);
     if (!w || !h) return;
     const k = Math.min(1, (width * window.devicePixelRatio) / w);
     const [cw, ch] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+    const passed = at === undefined || last.current === undefined ? Infinity : Math.abs(at - last.current) / speed;
+    last.current = at;
+    const fresh = canvas.width !== cw || canvas.height !== ch || passed > 0.25;
     if (canvas.width !== cw || canvas.height !== ch) [canvas.width, canvas.height] = [cw, ch];
     try {
-      drawSteps(canvas, source, steps, before);
+      if (kept && !fresh) {
+        const frame = (alone.current ??= document.createElement("canvas"));
+        if (frame.width !== cw || frame.height !== ch) [frame.width, frame.height] = [cw, ch];
+        drawSteps(frame, source, steps, before);
+        mixIn(canvas, frame, 1 - kept ** (passed * 30), Boolean(before) || !(source instanceof HTMLVideoElement));
+      } else drawSteps(canvas, source, steps, before);
       onDrawn(true);
     } catch {
       onDrawn(false);
@@ -50,8 +63,8 @@ export function LutPicture({ steps, before, width, className, style, onDrawn }: 
     let stop = () => {};
     if (source instanceof HTMLVideoElement) {
       let next = 0;
-      const watch = () => {
-        now();
+      const watch = (_: number, frame: VideoFrameCallbackMetadata) => {
+        paint.current(frame.mediaTime);
         next = source.requestVideoFrameCallback(watch);
       };
       next = source.requestVideoFrameCallback(watch);

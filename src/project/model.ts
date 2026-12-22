@@ -80,6 +80,9 @@ export function presetAt(x: number, y: number): Position | undefined {
   return (Object.keys(POSITIONS) as Position[]).find((p) => Math.abs(POSITIONS[p].x - x) < 0.005 && Math.abs(POSITIONS[p].y - y) < 0.005);
 }
 
+/** The name of captions made from the sound (`MediaItem.captions.label`). */
+export const SPOKEN = "Made from the sound";
+
 /** Something imported into the project: a file from this PC or a fetched link. */
 export interface MediaItem {
   id: string;

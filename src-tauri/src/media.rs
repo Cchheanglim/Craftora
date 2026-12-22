@@ -655,11 +655,21 @@ async fn run_with_steps(app: &AppHandle, url: &str, args: &[&str]) -> Result<std
 /// yt-dlp's words for trouble on the way to the site rather than with the link: a timeout, a
 /// dropped connection, a server that failed for a moment. (Not 429 "too many requests": trying
 /// again at once doesn't help there.)
-fn is_network_hiccup(error: &str) -> bool {
+pub(crate) fn is_network_hiccup(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    is_offline(error) || ["http error 500", "http error 502", "http error 503", "http error 504"].iter().any(|words| lower.contains(words))
+}
+
+/// yt-dlp's words for no answer at all: the connection is gone, or the site is.
+pub(crate) fn is_offline(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
-    ["timed out", "connection reset", "connection aborted", "remote end closed", "temporary failure in name resolution", "getaddrinfo failed", "incompleteread", "unexpected_eof", "http error 500", "http error 502", "http error 503", "http error 504"]
-        .iter()
-        .any(|words| error.contains(words))
+    [
+        "timed out", "connection reset", "connection was reset", "connection aborted", "remote end closed", "temporary failure in name resolution", "getaddrinfo failed",
+        "incompleteread", "more expected", "unexpected_eof", "failed to establish a new connection", "failed to resolve", "could not resolve host", "failed to connect to", "couldn't connect to server",
+        "network is unreachable", "unreachable network", "unreachable host", "[winerror 10053]", "[winerror 10054]",
+    ]
+    .iter()
+    .any(|words| error.contains(words))
 }
 
 /// yt-dlp's words for a server that won't hand the video over (`signin::is_refusal`).
@@ -991,7 +1001,7 @@ fn pick_stream(formats: &[Format], format_id: &str) -> Option<(Vec<StreamInput>,
 
 #[cfg(test)]
 mod tests {
-    use super::{first_served, is_bot_check, is_network_hiccup, other_pictures, parse_mpd_duration, pick_stream, preview_choices, Format, Info, MAX_PICTURES};
+    use super::{first_served, is_bot_check, is_network_hiccup, is_offline, other_pictures, parse_mpd_duration, pick_stream, preview_choices, Format, Info, MAX_PICTURES};
 
     #[test]
     fn keeps_the_other_pictures_best_first() {
@@ -1031,6 +1041,10 @@ mod tests {
         assert!(is_network_hiccup("[generic] Unable to download webpage: The read operation timed out"));
         assert!(is_network_hiccup("[vimeo] 123: Unable to download JSON metadata: HTTP Error 503: Service Unavailable"));
         assert!(!is_network_hiccup("[youtube] abc: Video unavailable. This video is private"));
+        // No answer at all: a download waits for it. A server that answers with a failure doesn't count.
+        assert!(is_offline("[download] Got error: HTTPConnection(host='shop.example', port=80): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it. Giving up after 10 retries (fragment 2 not found, unable to continue)"));
+        assert!(is_offline("[download] Got error: 1650000 bytes read, 9065205 more expected. Giving up after 10 retries"));
+        assert!(!is_offline("HTTP Error 503: Service Unavailable") && !is_offline("HTTP Error 403: Forbidden"));
         assert!(!is_network_hiccup("HTTP Error 429: Too Many Requests"));
         assert!(!is_network_hiccup("[generic] Unsupported URL: https://shop.example/"));
     }

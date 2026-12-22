@@ -17,7 +17,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, isLut, keyLine, lastLut, stepDefs, stepsFilter, tintMatrix, warmthMatrix, type LookStep, type LutLook } from "../project/effects";
+import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -727,6 +727,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     stageRef.current?.clientWidth ?? frame.width,
     stageRef.current?.clientHeight ?? frame.height,
   );
+  // A Motion blur block goes on each picture under it, as CSS can't keep the frames before (the export does the same).
+  const trailOver = liveBlocks.find((c) => c.effect === "motion-blur");
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const hasCaptions = project.media.some((m) => m.captions) || captionTracks.size > 0;
   const isCaption = (c: Clip) => c.trackId.startsWith(SHOWN_CAPTIONS) || captionTracks.has(c.trackId);
@@ -1304,6 +1306,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             className="preview__pictures"
             style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
           >
+          {blocks.filter?.includes("tear-") && <FxDefs markup={tearDefs(blocks.filter)} />}
           {over.length > 0 && <LutGround steps={over} />}
           {pictures.map((clip) => {
             const media = mediaOf(clip);
@@ -1343,6 +1346,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 framed={Boolean(frameOn) && isSelected}
                 poster={poster}
                 over={over}
+                trailOver={trailOver && effectStrength(trailOver)}
                 soon={cue !== undefined}
                 mask={still ? maskStyle(clip) : undefined}
                 maskFrame={editMask && isSelected && !still && maskParams(clip) ? (W, H) => <MaskFrame mask={maskParams(clip)!} W={W} H={H} onStart={(handle) => beginMaskGesture(clip, handle)} /> : undefined}
@@ -1438,9 +1442,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               </PictureLayer>
             );
           })}
-          {blocks.layers.map((layer, i) => (
-            <span key={i} className="preview__fx-layer" style={{ background: layer.color, opacity: layer.opacity, mixBlendMode: layer.blend }} aria-hidden="true" />
-          ))}
+          <FxLayers layers={blocks.layers} />
           </div>
           {blocks.bars > 0 && (
             <>
@@ -2093,6 +2095,25 @@ const WARMTH_FILTERS = (
   </svg>
 );
 
+/** SVG filters made for what's on screen now, for the CSS filters that point at them. */
+const FxDefs = ({ markup }: { markup: string }) => <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
+
+/** What an effect draws over the picture (effects.ts `blocksStyle`). */
+const FxLayers = ({ layers }: { layers: FxLayer[] }) =>
+  layers.map((layer, i) =>
+    layer.burn ? (
+      <BurnLight key={i} burn={layer.burn} />
+    ) : (
+      <span key={i} className="preview__fx-layer" style={{ background: layer.color, opacity: layer.opacity, mixBlendMode: layer.blend }} aria-hidden="true" />
+    ),
+  );
+
+function BurnLight({ burn: [u, s, v] }: { burn: [number, number, number] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => ref.current!.getContext("2d")!.putImageData(new ImageData(filmBurn(u, s, v), ...BURN_SIZE), 0, 0), [u, s, v]);
+  return <canvas ref={ref} width={BURN_SIZE[0]} height={BURN_SIZE[1]} className="preview__fx-layer" style={{ width: "100%", height: "100%", mixBlendMode: "screen" }} aria-hidden="true" />;
+}
+
 interface PictureLayerProps {
   clip: Clip;
   time: number;
@@ -2122,6 +2143,8 @@ interface PictureLayerProps {
   poster?: string;
   /** The colour steps of the blocks over it, when one is a LUT. */
   over: LookStep[];
+  /** A Motion blur block over it: its strength. */
+  trailOver?: number;
   /** Its turn is coming: its first frame is made ready. */
   soon: boolean;
   /** The Image editor: its layer mask over the box's pixels (lib/mask.ts `maskStyle`), not over the selection frame. */
@@ -2148,7 +2171,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, over, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2189,7 +2212,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const steps = useMemo(() => [...colourSteps(clip), ...over], [clip.look, clip.lookAmount, clip.adjust, over]);
   const lutAt = lastLut(steps);
   const drawnSteps = useMemo(() => steps.slice(0, lutAt + 1), [steps, lutAt]);
-  const withLut = lutAt >= 0 && (visible || soon);
+  // Motion blur keeps the frames before on that canvas too (its own, or a block's over it).
+  const kept = clip.effect === "motion-blur" ? trailKept(effectStrength(clip)) : trailOver ? trailKept(trailOver) : 0;
+  const withLut = (lutAt >= 0 || kept > 0) && (visible || soon);
   const [lutShown, setLutShown] = useState(false);
   if (!withLut && lutShown) setLutShown(false);
   const look = lutAt >= 0 ? plainColours(clip) : clip;
@@ -2269,7 +2294,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
       <div style={pixels?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...pixels } : { display: "contents" }}>
       {/* Clarity's filters, sized to this layer on screen (effects.ts `clarityDefs`). */}
-      {(fx?.filter?.includes("clarity-") || stack) && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: clarityDefs(fx?.filter) + (stack?.markup ?? "") }} />}
+      {(/clarity-|tear-/.test(fx?.filter ?? "") || stack) && <FxDefs markup={clarityDefs(fx?.filter) + tearDefs(fx?.filter) + (stack?.markup ?? "")} />}
       <div className="preview__crop" style={turned}>
         <div
           className="preview__clip-fx"
@@ -2312,6 +2337,8 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
             <LutPicture
               steps={drawnSteps}
               before={key}
+              kept={kept}
+              speed={speedAt(clip, time)}
               width={boxWidth / keptW}
               className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}
               style={lutShown ? video : { ...video, visibility: "hidden" }}
@@ -2348,9 +2375,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       </div>
       {/* A flash transition whitens the clip itself (the export fades its picture to white). */}
       {white > 0 && <span className="preview__fx-layer" style={{ background: "#fff", opacity: white }} aria-hidden="true" />}
-      {fx?.layers.map((layer, i) => (
-        <span key={i} className="preview__fx-layer" style={{ background: layer.color, opacity: layer.opacity, mixBlendMode: layer.blend }} aria-hidden="true" />
-      ))}
+      {fx && <FxLayers layers={fx.layers} />}
       {fx && fx.bars > 0 && (
         <>
           <span className="preview__bar is-top" style={{ height: `${fx.bars * 100}%` }} aria-hidden="true" />

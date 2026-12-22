@@ -23,7 +23,7 @@ export type JobEvent =
   | {
       kind: "progress";
       id: string;
-      phase: "downloading" | "processing" | "cutting" | "smoothing" | "steadying" | "encoding" | "recording" | "sharpening";
+      phase: "downloading" | "offline" | "processing" | "cutting" | "smoothing" | "steadying" | "encoding" | "recording" | "sharpening";
       percent: number | null;
       downloadedBytes: number | null;
       totalBytes: number | null;
@@ -644,8 +644,8 @@ export async function measureVideo(args: {
   }
 }
 
-/** Downloads a whole link into the Downloads folder (Craftora's own with `forExport`); progress arrives as job events. */
-export async function downloadMedia(spec: { id: string; url: string; format: string; title: string; audioOnly: boolean; forExport?: boolean }): Promise<void> {
+/** Downloads a whole link into the Downloads folder (with `forExport` Craftora's own, or `folder` where the export goes); progress arrives as job events. */
+export async function downloadMedia(spec: { id: string; url: string; format: string; title: string; audioOnly: boolean; forExport?: boolean; folder?: string; dir?: string }): Promise<void> {
   try {
     await invoke("download_media", { spec });
   } catch (err) {
