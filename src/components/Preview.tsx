@@ -68,7 +68,8 @@ interface PreviewProps {
   picks?: string[];
   onSelect: (id: string | null) => void;
   /** Saves a PNG snapshot of the current preview frame and imports it into Media. */
-  onSnapshot?: (bytes: Uint8Array) => Promise<void>;
+  /** `plain`: the page's own picture of the frame, without filters, text or effects (the browser preview has no export to draw it). */
+  onSnapshot?: (plain: () => Promise<Uint8Array | null>) => Promise<void>;
   /** A shape tile let go over the preview, with where its box goes (x/y like a clip's). */
   onDropShape?: (item: FxItem, x: number, y: number) => void;
   /** The Image editor's Text tool: a click on the picture adds text there (x, y: 0..1); a click on a text picks it. */
@@ -741,11 +742,11 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   })();
 
   const takeSnapshot = async () => {
-    if (!onSnapshot || !stageRef.current || snapping) return;
+    const stage = stageRef.current;
+    if (!onSnapshot || !stage || snapping) return;
     setSnapping(true);
     try {
-      const bytes = await captureStagePng(stageRef.current, frame.width, frame.height);
-      if (bytes) await onSnapshot(bytes);
+      await onSnapshot(() => captureStagePng(stage, frame.width, frame.height));
     } finally {
       setSnapping(false);
     }

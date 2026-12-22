@@ -691,7 +691,7 @@ export const SPEED_CURVES: { id: string; label: string; curve: [number, number][
 export const CURVE_SPEEDS = [0.1, 10] as const;
 
 /** A speed curve's straight pieces in seconds of the file played: [from, to, speed at from, speed at to]. */
-function curvePieces(c: Clip, curve: [number, number][]) {
+function curvePieces(c: Pick<Clip, "in" | "out">, curve: [number, number][]) {
   const d = c.out - c.in;
   // A piece of no width plays nothing (and would divide by zero).
   return curve.slice(1).flatMap(([u, s], i): [number, number, number, number][] => (u > curve[i][0] ? [[curve[i][0] * d, u * d, curve[i][1], s]] : []));
@@ -707,7 +707,7 @@ function curveSeconds(a: number, b: number, s0: number, s1: number, x: number): 
 }
 
 /** How long the clip lasts on the timeline. */
-export const clipLength = (c: Clip) => (c.curve ? curvePieces(c, c.curve).reduce((sum, [a, b, s0, s1]) => sum + curveSeconds(a, b, s0, s1, b), 0) : (c.out - c.in) / c.speed);
+export const clipLength = (c: Pick<Clip, "in" | "out" | "speed" | "curve">) => (c.curve ? curvePieces(c, c.curve).reduce((sum, [a, b, s0, s1]) => sum + curveSeconds(a, b, s0, s1, b), 0) : (c.out - c.in) / c.speed);
 export const clipEnd = (c: Clip) => c.start + clipLength(c);
 /** Seconds of its media a clip plays a second, on average: its speed, or its curve's. */
 export const averageSpeed = (c: Clip) => (c.curve ? (c.out - c.in) / clipLength(c) : c.speed);

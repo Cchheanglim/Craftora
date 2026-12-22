@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
@@ -69,6 +70,14 @@ export function setPreference(name: Preference, on: boolean) {
   if (name === "lessMotion") showMotion();
   window.dispatchEvent(new CustomEvent<{ name: Preference; on: boolean }>("craftora:preference", { detail: { name, on } }));
 }
+
+function onPreference(changed: () => void) {
+  window.addEventListener("craftora:preference", changed);
+  return () => window.removeEventListener("craftora:preference", changed);
+}
+
+/** `preference` for a component: it draws again when the choice changes, wherever that was. */
+export const usePreference = (name: Preference): boolean => useSyncExternalStore(onPreference, () => preference(name));
 
 /** Settings > Appearance "Less movement", or Windows' animation switch off: no sliding, fading or moving pictures. */
 export const lessMotion = () => preference("lessMotion") || matchMedia("(prefers-reduced-motion: reduce)").matches;

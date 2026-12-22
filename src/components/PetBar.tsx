@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inDesktopApp } from "../lib/engine";
-import { lessMotion, preference } from "../lib/preferences";
+import { lessMotion, preference, setPreference } from "../lib/preferences";
 import { GIFTS, HEADS, PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, clicked, keepPets, newPet, petPicture, petsOut, poseOf, type GiftKind, type Pet, type PetKind, type Pose } from "../lib/pets";
 import { MOST_GIFTS, newGift, stepBar, type Gift } from "../lib/petPlay";
 import { SEASON_CHOICES, drawAir, drawSeason, keepSeason, pickedSeason, seasonShown } from "../lib/seasons";
@@ -382,6 +382,12 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
                   {name}
                 </button>
               ))}
+            </div>
+            <div className="pets__off">
+              <p>Settings &gt; Appearance brings them back.</p>
+              <button type="button" className="btn btn--secondary" onClick={() => setPreference("homePets", false)}>
+                Turn pets off
+              </button>
             </div>
           </section>
         )}

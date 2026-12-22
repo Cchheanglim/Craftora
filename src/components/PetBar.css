@@ -105,6 +105,19 @@ body.is-carrying * {
   margin-top: 8px;
 }
 
+.pets__off {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.pets__off p {
+  margin: 0;
+}
+
 .pets__gifts {
   display: grid;
   grid-template-columns: repeat(7, 1fr);

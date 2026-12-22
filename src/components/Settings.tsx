@@ -10,7 +10,7 @@ import type { Updates } from "../lib/updates";
 import type { Colour, Theme } from "../lib/theme";
 import { MAX_RUNNING } from "../state/useQueue";
 import { formatSize } from "../project/exportPlan";
-import { captionsModel, preference, resetPreference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, type Preference } from "../lib/preferences";
+import { captionsModel, preference, resetPreference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, usePreference, type Preference } from "../lib/preferences";
 import { Select } from "./Select";
 import { useConfirm } from "./ConfirmDialog";
 import { setShowHiddenLists, showHiddenLists } from "./Hidden";
@@ -126,7 +126,7 @@ function Choice<T extends string | number | boolean>({
 
 /** A small on/off choice (lib/preferences.ts) as a two-button switch. */
 function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Preference; label: string; hint: string; choices: [string, string] }) {
-  const [on, setOn] = useState(() => preference(name));
+  const on = usePreference(name);
   return (
     <Row label={label} hint={hint}>
       <Choice
@@ -136,10 +136,7 @@ function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Prefer
           [false, no],
         ]}
         value={on}
-        onChange={(next) => {
-          setPreference(name, next);
-          setOn(next);
-        }}
+        onChange={(next) => setPreference(name, next)}
       />
     </Row>
   );
@@ -149,7 +146,7 @@ function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Prefer
 // its Move bar Auto-select.
 const PREFERENCES: [Category, Preference, string, string, [string, string]][] = [
   ["look", "lessMotion", "Less movement on screen", "Turns off sliding, fading and moving pictures, like the previews that play when you point at a card. For anyone who finds movement distracting or gets dizzy from it. Craftora does this by itself when Windows' animation effects are off.", ["On", "Off"]],
-  ["look", "homePets", "Pets in the top bar", "The little pixel pets that live along the top of every page but the Image editor. The button with a pet's face, next to Queue, picks who's out, their colours and the season, and has treats and toys to give them.", ["Show", "Hide"]],
+  ["look", "homePets", "Pets", "The little pixel pets that live along the top of every page but the Image editor. The button with a pet's face, next to Queue, picks who's out, their colours and the season, and has treats and toys to give them. Off takes them and that button away.", ["On", "Off"]],
   ["look", "petsInBackground", "Pets keep going while you use another program", "On: they carry on walking and playing for as long as you can see Craftora. Off: they lie down and sleep until you come back, which saves a little battery.", ["On", "Off"]],
   ["editor", "timelineSnap", "Clips jump into line on the timeline", "While you drag a clip, its edge or the playhead, it jumps to the nearest cut, clip edge or the playhead so they meet exactly. Turn it off to place things anywhere. A track's Magnet is something else: it keeps clips back to back.", ["On", "Off"]],
   ["notifications", "finishSound", "Sound when a download or export finishes", "So you know it's done without watching. Plays even while you're using another program.", ["On", "Off"]],
