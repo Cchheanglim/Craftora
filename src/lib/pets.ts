@@ -249,7 +249,7 @@ function drawDuck(grid: Grid, pose: Pose, head: string[]) {
 
 // --- How they move ---
 
-/** Everything a pet does by itself; a click makes it jump. `trick` is its own: yarn, digging, a pounce, a spin, quacking. */
+/** Everything a pet does. By itself, all but the jump; on clicks, one after another (`CLICKS`). `trick` is its own: yarn, digging, a pounce, a spin, quacking. */
 export const DOINGS = ["walk", "run", "sit", "look", "sleep", "stretch", "eat", "dance", "trick", "jump"] as const;
 export type Doing = (typeof DOINGS)[number];
 
@@ -263,6 +263,9 @@ export interface Pet {
   /** Steps left of what it's doing, and how many it has done. */
   left: number;
   done: number;
+  /** How often it was clicked, and steps left of the heart that shows for it. */
+  clicks: number;
+  heart: number;
 }
 
 /** Steps a second: each moves a walking pet one pixel, but for every so many-th (its own pace, so two don't walk glued together). */
@@ -274,11 +277,13 @@ const JUMP = [2, 3, 4, 4, 3, 2, 0];
 const POUNCE = { crouch: 14, leap: [1, 2, 3, 4, 4, 3, 2, 1], land: 10 };
 /** Steps each thing takes: fewest and most. */
 const TAKES: Record<Doing, [number, number]> = { walk: [40, 200], run: [24, 70], sit: [18, 60], look: [28, 40], sleep: [120, 260], stretch: [12, 16], eat: [32, 56], dance: [40, 72], trick: [40, 64], jump: [JUMP.length, JUMP.length] };
+/** What each click brings, in turn, so all of it is seen. */
+const CLICKS: Doing[] = ["jump", "trick", "dance", "eat", "run", "stretch", "look"];
 const RESTS: Doing[] = ["sit", "sit", "look", "eat", "eat", "dance", "trick", "trick", "sleep"];
 const moving = (doing: Doing) => doing === "walk" || doing === "run";
 const between = (low: number, high: number, random: () => number) => Math.round(low + (high - low) * random());
 
-export const newPet = (kind: PetKind, width: number, random = Math.random): Pet => ({ kind, x: between(0, Math.max(0, width - PET_W), random), way: random() < 0.5 ? 1 : -1, doing: "walk", left: between(20, 90, random), done: 0 });
+export const newPet = (kind: PetKind, width: number, random = Math.random): Pet => ({ kind, x: between(0, Math.max(0, width - PET_W), random), way: random() < 0.5 ? 1 : -1, doing: "walk", left: between(20, 90, random), done: 0, clicks: 0, heart: 0 });
 
 /** Whether another pet rests where this one is: it goes on instead of sitting on top of it. */
 export const crowded = (pet: Pet, pets: Pet[]) => pets.some((other) => other !== pet && !moving(other.doing) && Math.abs(other.x - pet.x) < PET_W - 2);
@@ -291,17 +296,20 @@ function nextDoing({ kind, doing }: Pet, random: () => number): Doing {
   return random() < 0.3 ? "run" : "walk";
 }
 
+function begin(pet: Pet, doing: Doing, random: () => number): Pet {
+  const pounce = doing === "trick" && pet.kind === "fox";
+  return { ...pet, doing, left: pounce ? POUNCE.crouch + POUNCE.leap.length + POUNCE.land : between(...TAKES[doing], random), done: 0 };
+}
+
 /** The next step of a pet on a bar `width` pixels long. */
 export function stepPet(pet: Pet, width: number, random = Math.random, noRoom = false): Pet {
   const most = Math.max(0, width - PET_W);
   if (pet.left <= 0) {
     if (moving(pet.doing) && noRoom) return { ...pet, left: 12 };
-    const doing = nextDoing(pet, random);
-    const pounce = doing === "trick" && pet.kind === "fox";
-    const left = pounce ? POUNCE.crouch + POUNCE.leap.length + POUNCE.land : between(...TAKES[doing], random);
-    return { ...pet, doing, left, done: 0, way: moving(doing) && random() < 0.4 ? (-pet.way as 1 | -1) : pet.way };
+    const next = begin(pet, nextDoing(pet, random), random);
+    return moving(next.doing) && random() < 0.4 ? { ...next, way: -pet.way as 1 | -1 } : next;
   }
-  const on = { ...pet, left: pet.left - 1, done: pet.done + 1, x: Math.min(pet.x, most) };
+  const on = { ...pet, left: pet.left - 1, done: pet.done + 1, heart: Math.max(0, pet.heart - 1), x: Math.min(pet.x, most) };
   const leaping = pet.doing === "trick" && pet.kind === "fox" && on.done > POUNCE.crouch && on.done <= POUNCE.crouch + POUNCE.leap.length;
   const far = pet.doing === "run" || leaping ? 2 : pet.doing === "walk" && on.done % PAUSE[pet.kind] !== 0 ? 1 : 0;
   if (!far) return on;
@@ -311,7 +319,11 @@ export function stepPet(pet: Pet, width: number, random = Math.random, noRoom = 
   return { ...on, x: Math.max(0, Math.min(most, x)), way: leaping ? pet.way : (-pet.way as 1 | -1) };
 }
 
-export const startled = (pet: Pet): Pet => ({ ...pet, doing: "jump", left: JUMP.length, done: 0 });
+/** A click: the next of its `CLICKS`, with a heart (a duck doesn't stretch). */
+export function clicked(pet: Pet, random = Math.random): Pet {
+  const all = CLICKS.filter((doing) => doing !== "stretch" || pet.kind !== "duck");
+  return { ...begin(pet, all[pet.clicks % all.length], random), clicks: pet.clicks + 1, heart: 9 };
+}
 
 /** Small things a pet plays with, drawn in front of it as it looks right; `upright` ones (letters) aren't mirrored. */
 export interface Thing {
@@ -335,13 +347,26 @@ const YARN: Pick<Thing, "art" | "colours">[] = [[".YYY.", "YDYYY", "YYDDY", "YDY
 const QUACK: Pick<Thing, "art" | "colours"> = { art: ["..Q", "QQ.", "...", "QQ.", "..Q"], colours: { Q: "#ffd447" } };
 
 /** What to draw: the picture, how many pixels above the ground, whether it's turned round for a moment, and its things. */
-export function poseOf({ kind, doing, done, left }: Pet): { pose: Pose; lift: number; turned?: boolean; things?: Thing[] } {
+export function poseOf(pet: Pet): Shown {
+  const shown = doingOf(pet);
+  // The heart for a click first; a dance's notes come after it.
+  if (!pet.heart || pet.doing === "sleep") return shown;
+  return { ...shown, things: [...(pet.doing === "dance" ? [] : (shown.things ?? [])), { ...HEART, x: PET_W - 1, y: 2 }] };
+}
+interface Shown {
+  pose: Pose;
+  lift: number;
+  turned?: boolean;
+  things?: Thing[];
+}
+
+function doingOf({ kind, doing, done, left }: Pet): Shown {
   const step = done % 4;
   const beat = Math.floor(done / 2);
   const ground = (thing: Pick<Thing, "art" | "colours">, x: number): Thing => ({ ...thing, x, y: PET_H - thing.art.length });
   switch (doing) {
     case "jump":
-      return { pose: "jump", lift: JUMP[Math.min(done, JUMP.length - 1)], things: [{ ...HEART, x: PET_W - 1, y: 2 }] };
+      return { pose: "jump", lift: JUMP[Math.min(done, JUMP.length - 1)] };
     case "sleep":
       return { pose: "sleep", lift: 0, things: [{ ...ZED, x: PET_W - 4, y: 4 - (Math.floor(done / 9) % 3), upright: true }] };
     case "sit":
@@ -371,7 +396,7 @@ export function poseOf({ kind, doing, done, left }: Pet): { pose: Pose; lift: nu
   }
 }
 
-function trick(kind: PetKind, done: number, ground: (thing: Pick<Thing, "art" | "colours">, x: number) => Thing): ReturnType<typeof poseOf> {
+function trick(kind: PetKind, done: number, ground: (thing: Pick<Thing, "art" | "colours">, x: number) => Thing): Shown {
   const beat = Math.floor(done / 2);
   if (kind === "cat") {
     // The ball rolls off at each push and comes back.

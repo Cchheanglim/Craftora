@@ -18,6 +18,8 @@ const SMALL: Art = ["..LLL..", ".LLMMM.", "LLMMMMD", "LMMMDMD", ".MMDDD.", "...T
 const FIR: Art = [".....L.....", "....LLM....", "...LMMMM...", "....LMM....", "...LMMMM...", "..LLMMMMM..", "...LMMMM...", "..LLMMMMM..", ".LLMMMMMMD.", "LLMMMMMMMDD", ".....T.....", ".....T....."];
 const SMALL_FIR: Art = ["...L...", "..LMM..", ".LMMMM.", "..LMM..", ".LMMMM.", "LLMMMMD", "...T..."];
 const SNOWMAN: Art = ["..KKKK..", "..KKKK..", ".KKKKKK.", "..WWWW..", "..WKWK..", "..WWWOO.", "..RRRR..", ".WWWRWW.", "WWWWWWWW", "WWWKWWWS", "WWWWWWSS", ".WWWSSS."];
+const PRESENT: Art = [".YY.YY.", "..YYY..", "RRRYRRR", "YYYYYYY", "RRRYRRR", "RRRYRRR"];
+const SNOW_PILE: Art = ["...WWW...", ".WWWWWWS.", "WWWWWWWSS"];
 const PUMPKIN: Art = ["...G...", ".OOGOO.", "OOYOOOR", "OYOOOOR", "OOOOORR", ".OORRR."];
 const MUSHROOM: Art = [".RRR.", "RWRRR", "RRRWR", "..S..", "..S.."];
 const FLOWER: Art = [".P.", "PYP", ".P.", ".G."];
@@ -62,7 +64,7 @@ const LOOKS: Record<Season, Look> = {
     hills: ["#a9c4e038", "#c7d8ea4d"],
     ground: ["#f2f7fc", "#c5d5e6"],
     trees: [[FIR, ["#f2f7fc", "#4f8f7f", "#2f6358"]], [SMALL_FIR, ["#f2f7fc", "#4f8f7f", "#2f6358"]], [FIR, ["#f2f7fc", "#3f7d86", "#285560"]]],
-    things: [[SNOWMAN, { K: "#2b2b33", W: "#ffffff", S: "#c5d5e6", O: "#f2832a", R: "#e11d3c" }]],
+    things: [[SNOWMAN, { K: "#2b2b33", W: "#ffffff", S: "#c5d5e6", O: "#f2832a", R: "#e11d3c" }], [PRESENT, { R: "#e11d3c", Y: "#ffd447" }], [PRESENT, { R: "#3a8fd6", Y: "#f2f7fc" }], [SNOW_PILE, { W: "#f2f7fc", S: "#c5d5e6" }]],
     air: ["#ffffff", "#dbe8f5"],
   },
 };
@@ -101,7 +103,9 @@ export function drawSeason(season: Season, width: number, height: number, dot: D
     }
     x += 5 + Math.round(26 * chance(i + 300));
   }
-  for (let x = 0; x < width - 8; x++) {
+  for (let x = 0; x < width; x++) {
+    // It thins out pixel by pixel at the end.
+    if (chance(x + 900) > (width - x) / 36) continue;
     dot(x, height - 2, look.ground[0]);
     dot(x, height - 1, look.ground[1]);
     // Blades, or the snow's bumps.

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DOINGS, PETS, PET_H, PET_KINDS, PET_W, POSES, crowded, newPet, petPicture, poseOf, readPets, startled, stepPet, type Pet } from "../src/lib/pets";
+import { DOINGS, PETS, PET_H, PET_KINDS, PET_W, POSES, clicked, crowded, newPet, petPicture, poseOf, readPets, stepPet, type Pet } from "../src/lib/pets";
 import { SEASONS, SEASON_CHOICES, drawAir, drawSeason, readSeason, seasonOf, seasonShown } from "../src/lib/seasons";
 
 test("every pet's pictures are whole, in colours it has", () => {
@@ -13,7 +13,7 @@ test("every pet's pictures are whole, in colours it has", () => {
   }
 });
 
-test("pets stay on the bar, do all they can both ways, and jump when clicked", () => {
+test("pets stay on the bar, do all they can both ways, and something else at each click", () => {
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (const [kind, width] of [...PET_KINDS.map((k) => [k, 400] as const), ["fox", PET_W], ["dog", 3]] as const) {
@@ -33,7 +33,13 @@ test("pets stay on the bar, do all they can both ways, and jump when clicked", (
     // All but the jump (a click's), both ways; a duck looks round after a nap instead of stretching.
     expect(seen.size).toBe(2 * (DOINGS.length - 1 - (kind === "duck" ? 1 : 0)));
   }
-  let pet: Pet = startled(newPet("cat", 400, random));
+  for (const kind of PET_KINDS) {
+    let pet: Pet = newPet(kind, 400, random);
+    const shown = Array.from({ length: 14 }, () => ((pet = clicked(pet, random)), expect(poseOf(pet).things?.length).toBeGreaterThan(0), pet.doing));
+    expect(new Set(shown).size).toBe(kind === "duck" ? 6 : 7);
+    shown.forEach((doing, i) => i && expect(doing).not.toBe(shown[i - 1]));
+  }
+  let pet: Pet = clicked(newPet("cat", 400, random));
   const lifts = [];
   while (pet.doing === "jump") (lifts.push(poseOf(pet).lift), (pet = stepPet(pet, 400, random)));
   expect(Math.max(...lifts)).toBe(4);
@@ -69,7 +75,7 @@ test("each season comes in its months, and its scenery stays on the bar", () => 
         expect(y).toBeLessThan(23);
         if (width === 520) expect(x).toBeLessThan(width);
       });
-      expect(ground).toBe(Math.max(0, width - 8));
+      if (width === 520) expect(ground).toBeGreaterThan(width - 36);
       for (let step = 0; step < 400; step += 7) drawAir(season, width, 23, step, (x, y, colour) => expect([Number.isInteger(x), Number.isInteger(y), /^#[0-9a-f]{6}$/.test(colour)]).toEqual([true, true, true]));
     }
   }

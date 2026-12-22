@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { lessMotion } from "../lib/preferences";
-import { PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, crowded, keepPets, newPet, petPicture, petsOut, poseOf, startled, stepPet, type Pet, type PetKind, type Pose } from "../lib/pets";
+import { lessMotion, preference } from "../lib/preferences";
+import { PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, clicked, crowded, keepPets, newPet, petPicture, petsOut, poseOf, stepPet, type Pet, type PetKind, type Pose } from "../lib/pets";
 import { SEASON_CHOICES, drawAir, drawSeason, keepSeason, pickedSeason, seasonShown } from "../lib/seasons";
 import { Icon } from "./Icon";
 import "./PetBar.css";
@@ -40,8 +40,9 @@ const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y:
 
 /**
  * The pixel pets along the top of Home (owner 2026-12-22, after the VS Code pets) in a season's scenery, with the paw
- * button that picks who's out, their colours and the season. A click makes one jump. They sleep, and nothing is drawn,
- * while Craftora isn't in front; with less movement they sit still.
+ * button that picks who's out, their colours and the season. Each click brings the next thing a pet can do. Nothing is drawn while Craftora
+ * can't be seen, or, with Settings' "Pets keep going" off, while another program is in front (they sleep then); with less
+ * movement they sit still.
  */
 export function PetBar() {
   const [choice, setChoice] = useState(petsOut);
@@ -106,7 +107,8 @@ export function PetBar() {
       context.restore();
     };
 
-    const awake = () => document.hasFocus() && !document.hidden;
+    const always = preference("petsInBackground");
+    const awake = () => !document.hidden && (always || document.hasFocus());
     const wake = () => {
       window.clearInterval(timer);
       draw(!awake() && !still);
@@ -119,6 +121,7 @@ export function PetBar() {
     };
     const fit = () => {
       const box = canvas.parentElement!;
+      const mostBefore = Math.max(1, long() - PET_W);
       const [width, height] = [box.clientWidth, box.clientHeight].map((px) => Math.floor(px * window.devicePixelRatio));
       const scene = sceneRef.current!;
       for (const each of [canvas, scene]) {
@@ -135,8 +138,9 @@ export function PetBar() {
       if (shownSeason) drawSeason(shownSeason, Math.floor(width / size), Math.floor(height / size), dots(behind, size));
       const most = Math.max(0, long() - PET_W);
       pets.current = PET_KINDS.filter((kind) => choice[kind].out).map((kind) => {
-        const pet = pets.current.find((p) => p.kind === kind) ?? newPet(kind, long());
-        return pet.x > most ? { ...pet, x: most } : pet;
+        const pet = pets.current.find((p) => p.kind === kind);
+        // In a narrower or wider window they keep their places along it, instead of piling up at the end.
+        return pet ? { ...pet, x: Math.min(most, Math.round((pet.x * most) / mostBefore)) } : newPet(kind, long());
       });
       wake();
     };
@@ -183,7 +187,7 @@ export function PetBar() {
           onPointerMove={(e) => (e.currentTarget.style.cursor = under(e) ? "pointer" : "")}
           onPointerDown={(e) => {
             const hit = under(e);
-            if (hit && !lessMotion()) pets.current = pets.current.map((pet) => (pet === hit ? startled(pet) : pet));
+            if (hit && !lessMotion()) pets.current = pets.current.map((pet) => (pet === hit ? clicked(pet) : pet));
           }}
         />
       </div>
@@ -194,7 +198,7 @@ export function PetBar() {
         {open && (
           <section id="pets-panel" className="pets__panel" aria-label="Your pets">
             <h2>Your pets</h2>
-            <p>Click one to let it out or send it home. On the bar, a click makes it jump.</p>
+            <p>Click one to let it out or send it home. Click it on the bar to see what it can do.</p>
             <ul>
               {PET_KINDS.map((kind) => (
                 <li key={kind}>
