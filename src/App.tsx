@@ -5125,7 +5125,6 @@ export default function App() {
         ) : inEditor && (
           <div
             className="app__editor"
-            data-sized={timelineHeight ? "" : undefined}
             style={timelineHeight ? ({ "--tl-h": `${timelineHeight}px` } as CSSProperties) : undefined}
           >
             <div className="app__top">
