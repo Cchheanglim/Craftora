@@ -1703,7 +1703,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {!hasCaptions && !captionStatus && onMakeCaptions && (
             <button
               type="button"
-              className="btn btn--icon preview__cc"
+              className="btn btn--icon"
               aria-label="Make captions from the sound"
               title="No captions yet: click to make them from the sound"
               onClick={() => {
@@ -1717,7 +1717,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {(hasCaptions || captionStatus) && (
             <button
               type="button"
-              className={showCaptions ? "btn btn--icon preview__cc is-on" : "btn btn--icon preview__cc"}
+              className="btn btn--icon"
               aria-label="Captions"
               aria-pressed={showCaptions}
               title={showCaptions ? "Captions on: click to hide them" : "Captions off: click to show them"}

@@ -4,7 +4,7 @@ import { BLEND_MODES, clipBase, layersOf, type BlendMode, type Clip, type Projec
 import type { ProjectApi } from "../project/useProject";
 import { ADJUSTMENT_KINDS, type AdjustmentKind } from "../project/adjustments";
 import { SHAPES, colourName, shapeLabel } from "../project/shapes";
-import { ContextMenu, type MenuItem as PopItem } from "./ContextMenu";
+import { ContextMenu, keepInside, type MenuItem as PopItem } from "./ContextMenu";
 import { Icon } from "./Icon";
 import type { MenuItem } from "./MenuBar";
 import { Select } from "./Select";
@@ -18,20 +18,6 @@ const PCT_FIELDS = [
 ] as const;
 type PctKey = (typeof PCT_FIELDS)[number][0];
 const pct = (v?: number) => Math.round((v ?? 1) * 100);
-
-/** A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). */
-function keepInside(el: HTMLElement | null) {
-  if (!el) return;
-  // Measured where it opened (React may call this twice) and without its pop-in, which shrinks it for a moment (it
-  // still plays after).
-  el.style.translate = "";
-  el.style.animation = "none";
-  const r = el.getBoundingClientRect();
-  el.style.animation = "";
-  const dx = Math.max(8 - r.left, Math.min(0, window.innerWidth - 8 - r.right));
-  const dy = Math.max(8 - r.top, Math.min(0, window.innerHeight - 8 - r.bottom));
-  el.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
-}
 
 interface DragState {
   index: number;

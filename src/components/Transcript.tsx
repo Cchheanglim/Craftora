@@ -78,6 +78,9 @@ function OpenCaptions({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** Focus on the track in use, else the first, when the list opens (a ref callback; written in place, it would run on every redraw and take the focus back). */
+const startThere = (list: HTMLElement | null) => (list?.querySelector<HTMLButtonElement>("[aria-current] button") ?? list?.querySelector("button"))?.focus();
+
 /**
  * The website's own caption tracks, in a panel under the button: a tab per language, one line per track (a
  * site can list dozens), scrolling past a few. One click loads it; clicking the ticked one takes it off.
@@ -138,7 +141,7 @@ function SiteCaptions({ tracks, current, onPick }: { tracks: SiteCaption[]; curr
                 </div>
               )}
               {/* The track in use, else the first: in view and focused, so arrows and Enter start there. */}
-              <ul className="site-captions__list" ref={(el) => (el?.querySelector<HTMLButtonElement>("[aria-current] button") ?? el?.querySelector("button"))?.focus()}>
+              <ul className="site-captions__list" ref={startThere}>
                 {tracks.filter((t) => languageOf(t) === language).map((track) => (
                   <li key={track.url} aria-current={track.url === current || undefined}>
                     <button type="button" onClick={() => pick(track)} title={track.label.length > 34 ? track.label : undefined}>
