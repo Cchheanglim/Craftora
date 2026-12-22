@@ -24,9 +24,10 @@ pub async fn small_frames(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
     }
     let start = start.max(0.0);
     let (from, length) = (format!("{start:.3}"), format!("{:.3}", (end - start).clamp(0.05, MAX_SECONDS)));
-    // At most 320 px on the long side, in the shape it's shown in (a video's own pixels needn't be square).
+    // At most 320 px on the long side, in the shape it's shown in (a video's own pixels needn't be square). RGB before
+    // `scdet`: in a video's own format it compares brightness alone, and misses a cut between equally bright shots.
     let filter = format!(
-        "scale=w='2*trunc(160*min(1,iw*sar/ih))':h='2*trunc(160*min(1,ih/(iw*sar)))':flags=fast_bilinear,setsar=1,scdet=threshold=10,fps={RATE}:start_time=0:round=up,format=rgba"
+        "scale=w='2*trunc(160*min(1,iw*sar/ih))':h='2*trunc(160*min(1,ih/(iw*sar)))':flags=fast_bilinear,setsar=1,format=rgba,scdet=threshold=8,fps={RATE}:start_time=0:round=up"
     );
     let args = ["-hide_banner", "-nostats", "-ss", &from, "-t", &length, "-i", &path.to_string_lossy(), "-an", "-sn", "-dn", "-vf", &filter, "-c:v", "pam", "-f", "image2pipe", "pipe:1"];
     let output = run_to_end(&app, FFMPEG, &args).await?;

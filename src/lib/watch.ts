@@ -22,10 +22,17 @@ export async function watchClip(path: string, clip: Clip, stage: number, onPerce
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
 
+  // One picture earlier than needed, so a cut right where two parts meet is seen.
+  const startOf = (from: number) => Math.max(0, from - 1 / RATE);
+  const read = (from: number) => smallFrames(path, startOf(from), Math.min(clip.out, from + PART));
+  let coming = read(clip.in);
+  let lookedForPerson = -1;
+
   for (let from = clip.in; from < clip.out; from += PART) {
-    // One picture earlier than needed, so a cut right where two parts meet is seen.
-    const start = Math.max(0, from - 1 / RATE);
-    const bytes = await smallFrames(path, start, Math.min(clip.out, from + PART));
+    const start = startOf(from);
+    const bytes = await coming;
+    // The next part is read while this one is looked through; if that fails, it says so when its turn comes.
+    if (from + PART < clip.out) (coming = read(from + PART)).catch(() => {});
     const [width, height, count] = new Uint32Array(bytes, 0, 3);
     if (!width || !height) continue;
     const found = [...new Float32Array(bytes, 12, count)];
@@ -69,9 +76,11 @@ export async function watchClip(path: string, clip: Clip, stage: number, onPerce
         const along = face.map((p) => p[axis === "x" ? 0 : 1] / long);
         return [Math.min(...along), Math.max(...along)];
       };
-      if (cuts.some((c) => c <= t && c > t - 1 / RATE)) [last, before] = [null, undefined];
+      if (cuts.some((c) => c <= t && c > t - 1 / RATE)) [last, before, lookedForPerson] = [null, undefined, -1];
       let who = middleOfFaces((await findFaces(canvas)).map(span), last, view);
-      if (who === null) {
+      // Ten times slower than looking for faces: once a second is enough for someone far away or turned round.
+      if (who === null && (lookedForPerson < 0 || t - lookedForPerson > 0.99)) {
+        lookedForPerson = t;
         const person = await findPerson(canvas);
         const sums = totals((p) => (person[p] > 0.5 ? 1 : 0));
         // Under 1% of the picture is a guess, not a person.

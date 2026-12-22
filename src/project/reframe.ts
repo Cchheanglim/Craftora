@@ -70,9 +70,9 @@ export function middleOfFaces(faces: [number, number][], last: number | null, vi
 /** The camera's way through one shot, [seconds, place] with straight lines between: one point when it can stay put. */
 function shotPath(seen: { t: number; at: number }[], from: number, to: number, view: number): [number, number][] {
   if (!seen.length) return [[from, 0.5]];
-  // The middle of five: one picture where something else was taken for the person doesn't count.
+  // The middle one of those within half a second: one picture where something else was taken for the person doesn't count.
   const calm = seen.map((s, i) => {
-    const near = seen.slice(Math.max(0, i - 2), i + 3).map((n) => n.at).sort((a, b) => a - b);
+    const near = seen.slice(Math.max(0, i - 2), i + 3).filter((n) => Math.abs(n.t - s.t) < 0.6).map((n) => n.at).sort((a, b) => a - b);
     return { t: s.t, at: near[near.length >> 1] };
   });
   const [lo, hi] = [Math.min(...calm.map((c) => c.at)), Math.max(...calm.map((c) => c.at))];
@@ -130,6 +130,7 @@ export function followKeys(samples: Sample[], cuts: number[], length: number, vi
     if (!inside.length) return;
     const pick = (what: "who" | "moved") => inside.flatMap((s) => (s[what] === null ? [] : [{ t: s.t, at: s[what] }]));
     const who = pick("who");
+    // The person's shape is only looked for once a second (lib/watch.ts): one in five is someone there all along.
     const path = shotPath(who.length * 5 >= inside.length ? who : pick("moved"), from, to, view);
     // `x` and `y` are shares of what's cut off: 0 shows the left (top) end, 1 the right (bottom).
     const shot = path.map(([t, at], n): Key => {
