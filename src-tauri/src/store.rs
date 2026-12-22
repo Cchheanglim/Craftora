@@ -209,6 +209,9 @@ struct Settings {
     /// Where downloads and live recordings are saved; the default is Downloads in the export folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     downloads_dir: Option<String>,
+    /// The numbers Windows knows those two folders by (folders.rs), to find them again after they're renamed.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    folder_numbers: std::collections::HashMap<String, u64>,
     /// The proxy Craftora's connections go through (privacy.rs); none for a direct connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     proxy: Option<String>,
@@ -358,14 +361,53 @@ pub(crate) fn change_sites_used(app: &AppHandle, change: impl FnOnce(&mut SitesU
     }
 }
 
-/// The save folder the user chose, if it still exists.
+/// The save folder the user chose, wherever it is now; None when it can't be used (its drive isn't there).
 pub(crate) fn chosen_output_dir(app: &AppHandle) -> Option<PathBuf> {
-    read_settings(app).output_dir.map(PathBuf::from).filter(|dir| dir.is_dir())
+    let settings = read_settings(app);
+    chosen(&settings, settings.output_dir.as_deref())
 }
 
-/// The downloads folder the user chose, if it still exists.
+/// The downloads folder the user chose, the same way.
 pub(crate) fn chosen_downloads_dir(app: &AppHandle) -> Option<PathBuf> {
-    read_settings(app).downloads_dir.map(PathBuf::from).filter(|dir| dir.is_dir())
+    let settings = read_settings(app);
+    chosen(&settings, settings.downloads_dir.as_deref())
+}
+
+fn chosen(settings: &Settings, dir: Option<&str>) -> Option<PathBuf> {
+    let dir = dir?;
+    if let Some(&number) = settings.folder_numbers.get(dir) {
+        crate::folders::know(Path::new(dir), number);
+    }
+    crate::folders::ready(Path::new(dir))
+}
+
+/// Looks whether the save folders, and `dirs` (picked for one export or download), are still there, and says what
+/// changed since the last look. The settings follow a renamed folder.
+#[tauri::command]
+pub fn check_folders(app: AppHandle, dirs: Vec<String>) -> Result<Vec<crate::folders::News>, String> {
+    let settings = read_settings(&app);
+    let mut numbers = std::collections::HashMap::new();
+    let mut follow = |dir: &Option<String>| {
+        let now = chosen(&settings, dir.as_deref())?.to_string_lossy().into_owned();
+        let _ = crate::folders::ready(Path::new(&now));
+        numbers.extend(crate::folders::number_of(Path::new(&now)).map(|n| (now.clone(), n)));
+        Some(now)
+    };
+    // One that can't be used now stays chosen: its drive may come back.
+    let output_dir = follow(&settings.output_dir).or(settings.output_dir.clone());
+    let downloads_dir = follow(&settings.downloads_dir).or(settings.downloads_dir.clone());
+    for dir in [&output_dir, &downloads_dir].into_iter().flatten() {
+        if let (false, Some(&n)) = (numbers.contains_key(dir), settings.folder_numbers.get(dir)) {
+            numbers.insert(dir.clone(), n);
+        }
+    }
+    if output_dir != settings.output_dir || downloads_dir != settings.downloads_dir || numbers != settings.folder_numbers {
+        change_settings(&app, |settings| (settings.output_dir, settings.downloads_dir, settings.folder_numbers) = (output_dir, downloads_dir, numbers))?;
+    }
+    for dir in &dirs {
+        crate::folders::ready(Path::new(dir));
+    }
+    Ok(crate::folders::take_news())
 }
 
 /// Whether ads and trackers are blocked (Settings → Privacy); on unless turned off.

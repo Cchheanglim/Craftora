@@ -385,6 +385,20 @@
   color: var(--text);
 }
 
+/* Behind a text style's "Aa": a grey that white, black and coloured letters all show on, in every theme. */
+.insp__style-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 6px 0;
+  background: #5a606c;
+}
+
+.insp__style:has(> .insp__style-stage) {
+  padding-top: 0;
+  overflow: hidden;
+}
+
 .insp__style-sample {
   font-family: "Segoe UI", var(--font-ui);
   font-size: 20px;

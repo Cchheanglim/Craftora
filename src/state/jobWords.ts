@@ -1,10 +1,19 @@
 /** A running job in words, for its row in the Queue box, Exports and Downloads. (The tray's: background.rs.) */
 import type { Job } from "../types";
+import type { FolderNews } from "../lib/engine";
 import { formatClock } from "../lib/timecode";
 import { formatSize } from "../project/exportPlan";
 import { resumable } from "./useQueue";
 
 const mb = (bytes: number) => formatSize(bytes / 1_000_000);
+
+/** What happened to a save folder, for the message on top (folders.rs `News`). */
+export function folderText({ kind, was, now }: FolderNews): string {
+  if (kind === "moved") return `Your save folder is now called ${now}. Craftora follows it, so nothing gets lost.`;
+  if (kind === "remade") return `Your save folder was gone, so Craftora made it again: ${was}. If you moved it, pick where it is now.`;
+  if (kind === "gone") return `Craftora can't find your save folder: ${was}. Finished files go to your Videos folder until it's back.`;
+  return `Craftora couldn't save in ${was}, so your file is in ${now}.`;
+}
 
 /** What it's doing now. */
 export function statusText(job: Job): string {
@@ -18,7 +27,7 @@ export function statusText(job: Job): string {
       if (job.phase === "smoothing") return "Making smooth slow-mo";
       if (job.phase === "steadying") return "Steadying the video";
       if (job.phase === "sharpening") return "Sharpening with AI";
-      return job.phase === "processing" ? "Finishing with FFmpeg" : job.phase === "cutting" ? "Cutting with FFmpeg" : "Encoding with FFmpeg";
+      return job.phase === "processing" ? "Finishing" : job.phase === "cutting" ? "Cutting with FFmpeg" : "Encoding with FFmpeg";
     case "paused":
       // An export can't go on from the middle of a cut or an encode.
       // (Still downloading its video: that part goes on.)

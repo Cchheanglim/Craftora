@@ -229,6 +229,8 @@ export interface Clip {
   trackId: string;
   /** Absent for text clips. */
   mediaId?: string;
+  /** Video editor: clips with the same one are picked and moved as one (`withGroups`). */
+  group?: string;
   /** Timeline position, seconds. */
   start: number;
   /** Part of the media used, in media seconds. Text clips: 0..length. */
@@ -1144,6 +1146,13 @@ export const mainTrack = (p: Project) => {
   const has = (t: Track, test: (c: Clip) => boolean) => p.clips.some((c) => c.trackId === t.id && test(c));
   return up.find((t) => t.magnetic) ?? up.find((t) => has(t, (c) => showsPicture(p, c))) ?? up.find((t) => !has(t, (c) => Boolean(c.mediaId))) ?? up[0];
 };
+/** `ids` and the clips grouped with them (`Clip.group`), without any on a locked track. */
+export function withGroups(p: Project, ids: string[]): string[] {
+  const picked = new Set(ids);
+  const groups = new Set(p.clips.flatMap((c) => (c.group && picked.has(c.id) ? [c.group] : [])));
+  const locked = new Set(p.tracks.filter((t) => t.locked).map((t) => t.id));
+  return p.clips.filter((c) => (picked.has(c.id) || (c.group && groups.has(c.group))) && !locked.has(c.trackId)).map((c) => c.id);
+}
 export const trackOf = (p: Project, c: Clip) => p.tracks.find((t) => t.id === c.trackId);
 export const mediaOf = (p: Project, c: Clip) => p.media.find((m) => m.id === c.mediaId);
 /** A clip that draws a picture: a video or a still image (not a sound file, text or a block). */

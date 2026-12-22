@@ -337,9 +337,11 @@ pub(crate) fn is_web_link(url: &str) -> bool {
 
 /// The save folder the user chose, or `Videos\Craftora` (created on first use).
 pub(crate) fn output_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(dir) = crate::store::chosen_output_dir(app) {
-        return Ok(dir);
-    }
+    crate::store::chosen_output_dir(app).map_or_else(|| usual_dir(app), Ok)
+}
+
+/// `Videos\Craftora`.
+fn usual_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .video_dir()
@@ -356,12 +358,7 @@ pub(crate) fn export_dir(app: &AppHandle, picked: Option<&str>) -> Result<PathBu
 }
 
 fn picked_dir(dir: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(dir);
-    if path.is_dir() {
-        Ok(path)
-    } else {
-        Err(format!("The folder {dir} isn't there any more. Pick another one in the Export window."))
-    }
+    crate::folders::ready(Path::new(dir)).ok_or_else(|| format!("The folder {dir} isn't there any more. Pick another one in the Export window."))
 }
 
 /// Why saving into `dir` failed. Windows Security's Controlled folder access answers "access
@@ -446,6 +443,30 @@ pub(crate) fn deliver(finished: &Path, dir: &Path, stem: &str, ext: &str) -> Res
     }
     Err("There are too many files with this name in the export folder.".into())
 }
+
+/// `deliver` at the end of a job, which may have run for hours: `dir` is followed if it was renamed and made again if it
+/// was deleted, and the file goes in `Videos\Craftora` when it can't be saved there at all.
+pub(crate) fn deliver_late(app: &AppHandle, finished: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let saved = crate::folders::ready(dir).ok_or_else(|| format!("The folder {} isn't there any more.", dir.display())).and_then(|now| deliver(finished, &now, stem, ext));
+    if saved.is_err()
+        && let Ok(usual) = usual_dir(app)
+        && usual != dir
+        && let Ok(path) = deliver(finished, &usual, stem, ext)
+    {
+        crate::folders::saved_elsewhere(dir, &usual);
+        return Ok(path);
+    }
+    saved
+}
+
+/// Marks a working folder to stay when Craftora starts again (`clean_work_dirs`).
+pub(crate) fn keep_work(work: &Path) -> &Path {
+    let _ = std::fs::write(work.join(PAUSED_MARK), b"");
+    work
+}
+
+/// Ends the message of a finished file that couldn't be saved anywhere: its working folder stays (`clear_parts`).
+const KEPT: &str = "The finished file is kept: pick another save folder, then press Retry.";
 
 /// Removes working folders left behind when Craftora was closed during an export or a
 /// download. Called at startup, when nothing can be running.
@@ -578,6 +599,8 @@ fn download_dir(app: &AppHandle, spec: &MediaDownload) -> Result<PathBuf, String
         Some(name) if spec.for_export => {
             let dir = export_dir(app, spec.dir.as_deref())?.join(safe_stem(name));
             std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
+            // Seen now, so it's followed if it's renamed before its video is in.
+            crate::folders::ready(&dir);
             Ok(dir)
         }
         _ if spec.for_export => sources_dir(app),
@@ -666,8 +689,7 @@ pub async fn download_media(app: AppHandle, spec: MediaDownload) -> Result<(), S
         let result = match downloaded {
             Ok(file) => {
                 let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
-                // Asked again: an export's folder may have been removed meanwhile (below, or by the user).
-                download_dir(&task_app, &spec).and_then(|dir| deliver(&file, &dir, &safe_stem(&spec.title), &ext))
+                deliver_late(&task_app, &file, &dir, &safe_stem(&spec.title), &ext).map_err(|e| format!("{e} {KEPT}"))
             }
             // Signed links (a pass in the address) stop working after a while.
             Err(e) if e.contains("401") || (e.contains("403") && e.contains(MISSING_PIECE)) => Err("This link has expired. Fetch its page again in Craftora to download it.".into()),
@@ -705,9 +727,13 @@ async fn run_simple(app: &AppHandle, spec: &JobSpec) -> Result<PathBuf, String> 
 }
 
 /// A download that ended: its working folder goes. After trouble at the website (a 503) what it saved stays for Retry
-/// to go on from; without the mark, `clean_work_dirs` removes it when Craftora next starts.
+/// to go on from; without the mark, `clean_work_dirs` removes it when Craftora next starts. A finished file that couldn't
+/// be saved is never deleted: Retry finds it there and only saves it.
 fn clear_parts(work: &Path, result: &Result<PathBuf, String>) {
     match result {
+        Err(e) if e.ends_with(KEPT) => {
+            keep_work(work);
+        }
         Err(e) if crate::media::is_network_hiccup(e) => {
             let _ = std::fs::remove_file(work.join(PAUSED_MARK));
         }
@@ -737,7 +763,7 @@ async fn run_simple_in(app: &AppHandle, spec: &JobSpec, dir: &Path, work: &Path)
         args.push(temp.to_string_lossy().into_owned());
         let clip = if whole { spec.duration } else { spec.end - spec.start };
         run_ffmpeg(app, &spec.id, args, clip, "cutting", None).await?;
-        return deliver(&temp, dir, &stem, ext);
+        return deliver_late(app, &temp, dir, &stem, ext);
     }
 
     let request = Download {
@@ -755,7 +781,7 @@ async fn run_simple_in(app: &AppHandle, spec: &JobSpec, dir: &Path, work: &Path)
     crate::scan::check_saved(app, &downloaded).await?;
     // yt-dlp picks the final extension (e.g. after merging or converting).
     let downloaded_ext = downloaded.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| ext.to_string());
-    deliver(&downloaded, dir, &stem, &downloaded_ext)
+    deliver_late(app, &downloaded, dir, &stem, &downloaded_ext).map_err(|e| format!("{e} {KEPT}"))
 }
 
 pub(crate) enum DownloadTarget<'a> {
@@ -843,7 +869,11 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
         "-f".into(),
         request.format.to_string(),
         "--progress-template".into(),
-        "download:CRAFTORA|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s".into(),
+        "download:CRAFTORA|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s".into(),
+        "--progress-template".into(),
+        "postprocess:CRAFTORA_JOIN|%(progress.status)s".into(),
+        "--print".into(),
+        "before_dl:CRAFTORA_PARTS|%(requested_formats.:.{format_id,filesize,filesize_approx,tbr,vcodec})j|%(duration)s".into(),
         "--print".into(),
         "after_move:CRAFTORA_FILE|%(filepath)s".into(),
         "-o".into(),
@@ -886,14 +916,19 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
     args.extend(link);
 
     let mut final_file: Option<PathBuf> = None;
-    let mut phase = "downloading";
+    let mut parts = Parts::default();
+    let mut joining = false;
     run_streaming(app, job_id, YT_DLP, args, None, |line| {
         if let Some(path) = line.strip_prefix("CRAFTORA_FILE|") {
             final_file = Some(PathBuf::from(path.trim()));
             return None;
         }
         if let Some(fields) = line.strip_prefix("CRAFTORA|") {
-            return Some(progress_from_fields(job_id, fields));
+            return Some(parts.progress(job_id, fields));
+        }
+        if let Some(plan) = line.strip_prefix("CRAFTORA_PARTS|") {
+            parts = Parts::planned(plan);
+            return None;
         }
         // It tries 10 times by itself first, up to some minutes: "Got error: … Retrying (1/10)…".
         if line.starts_with("[download] Got error:") && crate::media::is_offline(line) {
@@ -901,13 +936,12 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
         }
         if let (Some(length), Some(micros)) = (section_length, line.strip_prefix("out_time_us=")) {
             let seconds = micros.trim().parse::<f64>().ok()? / 1_000_000.0;
-            return Some(progress_event(job_id, "downloading", Some((seconds / length * 100.0).clamp(0.0, 100.0))));
+            return Some(progress_event(job_id, "downloading", Some((seconds / length * 100.0).clamp(0.0, NEARLY))));
         }
-        // yt-dlp's post-processors announce themselves like "[Merger] Merging formats…".
-        let post = ["[Merger]", "[ExtractAudio]", "[VideoRemuxer]", "[VideoConvertor]", "[FixupM3u8]", "[ModifyChapters]"];
-        if phase == "downloading" && post.iter().any(|p| line.starts_with(p)) {
-            phase = "processing";
-            return Some(progress_event(job_id, "processing", None));
+        // All in: picture and sound are put together, or converted.
+        if !joining && line.starts_with("CRAFTORA_JOIN|started") {
+            joining = true;
+            return Some(progress_event(job_id, "processing", Some(NEARLY)));
         }
         None
     })
@@ -949,24 +983,66 @@ pub(crate) fn progress_event(id: &str, phase: &'static str, percent: Option<f64>
     }
 }
 
-fn progress_from_fields(id: &str, fields: &str) -> JobEvent {
-    // status|downloaded|total|total_estimate|speed|eta; yt-dlp writes "NA" for unknowns.
-    let parts: Vec<&str> = fields.split('|').collect();
-    let num = |i: usize| parts.get(i).and_then(|s| s.trim().parse::<f64>().ok());
-    let downloaded = num(1);
-    let total = num(2).or(num(3));
-    let percent = match (downloaded, total) {
-        (Some(d), Some(t)) if t > 0.0 => Some((d / t * 100.0).clamp(0.0, 100.0)),
-        _ => None,
-    };
-    JobEvent::Progress {
-        id: id.to_string(),
-        phase: "downloading",
-        percent,
-        downloaded_bytes: downloaded,
-        total_bytes: total,
-        speed_bps: num(4),
-        eta_seconds: num(5),
+/// A download's percent until its file is saved: 100% means it's done.
+const NEARLY: f64 = 99.0;
+
+/// The files a link is downloaded as (many sites keep picture and sound apart, and yt-dlp gets one after the other),
+/// counted as one download from 0 to 100%.
+#[derive(Default)]
+struct Parts {
+    /// Each one's yt-dlp format id and size in bytes, guessed until its download starts.
+    files: Vec<(String, f64)>,
+    /// The highest shown so far: sizes are guesses for a while, and the count never goes back.
+    percent: f64,
+}
+
+impl Parts {
+    /// From yt-dlp's `[{format_id, filesize, …}, …]|duration`; empty when it's one file.
+    fn planned(plan: &str) -> Self {
+        let (list, duration) = plan.rsplit_once('|').unwrap_or((plan, ""));
+        let list: Vec<serde_json::Value> = serde_json::from_str(list).unwrap_or_default();
+        let duration = duration.trim().parse::<f64>().unwrap_or(0.0);
+        let mut files: Vec<(String, f64)> = list
+            .iter()
+            .map(|f| {
+                let number = |name: &str| f[name].as_f64();
+                // Sound without a size: about 128 kbps.
+                let rate = number("tbr").or((f["vcodec"] == "none").then_some(128.0)).unwrap_or(0.0);
+                (f["format_id"].as_str().unwrap_or_default().to_string(), number("filesize").or(number("filesize_approx")).unwrap_or(rate * 125.0 * duration))
+            })
+            .collect();
+        let largest = files.iter().map(|f| f.1).fold(0.0, f64::max);
+        files.iter_mut().filter(|f| f.1 <= 0.0).for_each(|f| f.1 = largest / 10.0);
+        Self { files, percent: 0.0 }
+    }
+
+    /// status|downloaded|total|total_estimate|speed|eta|format_id; yt-dlp writes "NA" for unknowns.
+    fn progress(&mut self, id: &str, fields: &str) -> JobEvent {
+        let fields: Vec<&str> = fields.split('|').map(str::trim).collect();
+        let num = |i: usize| fields.get(i).and_then(|s| s.parse::<f64>().ok());
+        let (mut downloaded, mut total) = (num(1), num(2).or(num(3)));
+        if let Some(at) = self.files.iter().position(|f| fields.get(6) == Some(&f.0.as_str())) {
+            if let Some(size) = total {
+                self.files[at].1 = size;
+            }
+            let sum = |files: &[(String, f64)]| files.iter().map(|f| f.1).sum::<f64>();
+            let before = sum(&self.files[..at]);
+            let after = sum(&self.files[at + 1..]);
+            (downloaded, total) = (downloaded.map(|d| before + d), total.map(|t| before + t + after));
+        }
+        let percent = match (downloaded, total) {
+            (Some(d), Some(t)) if t > 0.0 => {
+                self.percent = (d / t * 100.0).clamp(self.percent, NEARLY);
+                Some(self.percent)
+            }
+            _ => None,
+        };
+        let speed = num(4);
+        let left = match (downloaded, total, speed) {
+            (Some(d), Some(t), Some(s)) if s > 0.0 => Some(((t - d) / s).max(0.0)),
+            _ => num(5),
+        };
+        JobEvent::Progress { id: id.to_string(), phase: "downloading", percent, downloaded_bytes: downloaded, total_bytes: total, speed_bps: speed, eta_seconds: left }
     }
 }
 
@@ -1035,9 +1111,42 @@ mod tests {
     fn a_picked_folder_is_used_while_it_is_there() {
         let here = std::env::temp_dir();
         assert_eq!(picked_dir(&here.to_string_lossy()), Ok(here.clone()));
-        let gone = here.join("craftora-no-such-folder-4f1c");
+        // Can't be made again either: a file is in its way.
+        let file = here.join("craftora-no-such-folder-4f1c");
+        std::fs::write(&file, b"x").unwrap();
+        let gone = file.join("in");
         let err = picked_dir(&gone.to_string_lossy()).unwrap_err();
         assert!(err.contains("isn't there any more"), "{err}");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn picture_and_sound_count_as_one_download() {
+        let mut parts = Parts::planned(r#"[{"format_id": "720", "tbr": 800.0, "vcodec": "avc1"}, {"format_id": "snd", "vcodec": "none"}]|100"#);
+        let mut at = |fields: &str| match parts.progress("a", fields) {
+            JobEvent::Progress { percent, downloaded_bytes, total_bytes, eta_seconds, .. } => (percent.unwrap().round(), downloaded_bytes.unwrap(), total_bytes.unwrap(), eta_seconds),
+            _ => unreachable!(),
+        };
+        // 10 MB of picture, then about 1.6 MB of sound: the picture alone isn't 100%, and the sound goes on from there.
+        assert_eq!(at("downloading|5000000|NA|10000000|1000000|NA|720"), (43.0, 5e6, 11.6e6, Some(6.6)));
+        assert_eq!(at("finished|10000000|10000000|NA|1000000|NA|720"), (86.0, 1e7, 11.6e6, Some(1.6)));
+        // Bigger than guessed: it waits instead of going back.
+        assert_eq!(at("downloading|100000|NA|4000000|1000000|NA|snd").0, 86.0);
+        assert_eq!(at("finished|4000000|4000000|NA|NA|NA|snd"), (99.0, 14e6, 14e6, None));
+        // One file, as before.
+        let mut one = Parts::planned("NA|NA");
+        assert!(matches!(one.progress("a", "downloading|50|200|NA|NA|3|18"), JobEvent::Progress { percent: Some(p), eta_seconds: Some(3.0), .. } if p == 25.0));
+    }
+
+    #[test]
+    fn a_finished_file_that_cannot_be_saved_is_kept() {
+        let work = std::env::temp_dir().join(format!("craftora-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("download.mp4"), b"hours").unwrap();
+        clear_parts(&work, &Err(format!("Couldn't save the file to E:/Clips. {KEPT}")));
+        assert!(work.join("download.mp4").is_file() && work.join(PAUSED_MARK).is_file());
+        clear_parts(&work, &Err("Cancelled".into()));
+        assert!(!work.exists());
     }
 
     #[cfg(windows)]

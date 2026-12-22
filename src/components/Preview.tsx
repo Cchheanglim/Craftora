@@ -835,7 +835,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       // The other picked layers go as far as it went (snapped), keeping their places to it.
       const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
       for (const o of g.others) {
-        drag(o.id, { x: Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, y: Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY });
+        const [x, y] = [Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY];
+        // A video's clips stay in the frame.
+        drag(o.id, still ? { x, y } : { x: clamp(x, 0, 1), y: clamp(y, 0, 1) });
       }
       return;
     }
@@ -945,7 +947,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           : elBox;
     const box = boxOf(clip, el, elBox);
     const others =
-      still && mode === "move" && picks.includes(clip.id)
+      mode === "move" && picks.includes(clip.id)
         ? picks.flatMap((id) => {
             const other = project.clips.find((c) => c.id === id);
             const otherEl = stageRef.current!.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
@@ -1589,7 +1591,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameOn) && isSelected)}
                 data-clip={clip.id}
                 style={{
-                  left: `${clip.x * 100}%`,
+                  left: `calc(${clip.x * 100}% + ${pose.dx * 100}cqw)`,
                   top: `calc(${clip.y * 100}% + ${pose.dy * 100}cqh)`,
                   translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
                   scale: pose.scale,

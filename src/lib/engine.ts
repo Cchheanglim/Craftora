@@ -11,6 +11,17 @@ import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
 import { textLayout, textPng } from "./textPicture";
+import { turns } from "../project/textMotion";
+
+/** What happened to a save folder (folders.rs): renamed or moved, made again, its drive gone, or a file saved elsewhere. */
+export interface FolderNews {
+  kind: "moved" | "remade" | "gone" | "elsewhere";
+  was: string;
+  now: string | null;
+}
+
+/** Looks whether the save folders and `dirs` are still there; what changed since the last look. */
+export const checkFolders = (dirs: string[]): Promise<FolderNews[]> => invoke("check_folders", { dirs });
 
 export const inDesktopApp = "__TAURI_INTERNALS__" in window;
 
@@ -547,7 +558,8 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
   // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
   const video = spec.output !== "image";
-  const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
+  // An animation places a video, picture or shape by itself too; a text only when it turns.
+  const posed = (c: RenderClip) => video && (turns(c.motion) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
   // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
   const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
     box = picture ? (box ?? (await inkBox(picture))) : undefined;

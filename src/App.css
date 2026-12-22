@@ -163,6 +163,32 @@
   flex-shrink: 0;
 }
 
+/* Several clips picked on the timeline: how many, which one the settings below are for, and Group. */
+.app__picks {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+
+.app__picks > div {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app__picks span {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
 /* The right panel's groups (Video, Sound, Text, AI) over their tabs. */
 .app__groups {
   flex-shrink: 0;
