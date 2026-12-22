@@ -225,6 +225,11 @@
   saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
   packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens
   it, ready to edit. Videos from links stay links. A file that's no longer on this PC is left out, and Craftora says so.
+- **Auto reframe**: turns a wide video into a tall one (or the other way round) with the person kept in the picture. Pick
+  the frame's shape under the player, then press Auto reframe in the video's Edit panel. The frame stays put while they
+  do, follows them when they move, and jumps with each cut; two people close together are both kept, and with nobody
+  there it follows what moves. It makes ordinary keyframes, so you can change any of them, and one undo takes it all
+  back. It works on this PC, on files on this PC.
 - **Beat markers**: pick a clip with sound, then Beats in the timeline's toolbar, to mark every beat, every 2nd or every
   4th (from where a bar starts). Yellow dots show them on the clip, and clips, cuts and the playhead snap to them. M adds
   a marker of your own at the playhead: on the picked video or sound, or on the timeline's ruler with nothing picked. M
@@ -340,6 +345,8 @@
 - **Exported colours match the preview**: photos, text, shapes and smaller videos came out with slightly shifted colours
   in most players (pure red a little orange), and so did effects and filters on videos that don't say how their colours
   are stored. Exports are now made in HD colour from the start and say so.
+- **Keyframes stay on the same moments of the picture** when a clip's speed or speed curve changes. They used to stay at
+  the old times, so a move came too late in a faster clip.
 - **The timeline's zoom buttons stay in view** in a smaller window: the tools' names step aside sooner, leaving their
   icons. The buttons used to be pushed off the edge.
 - **Home lines up**: the buttons on a recent export sit in the middle of its card, and Your projects is level with its

@@ -64,8 +64,9 @@ test("a sped up or reversed clip is followed in its own time, and other keyframe
   expect([patch.fill, patch.size, patch.keys?.volume?.length]).toEqual([true, 1, 1]);
   // The cut at 5 s of the file is 1.5 s into a clip that starts at 2 s and plays twice as fast.
   expect(patch.keys!.x!.map((k) => k.t)).toEqual([0, 1.492]);
-  const back = reframed({ ...clip, reverse: true }, seen).keys!.x!;
-  expect(back[0].v).toBeGreaterThan(back[1].v);
+  // Backwards: the later shot first, and the picture right on the cut is that shot's.
+  const back = reframed({ ...clip, reverse: true }, { ...seen, samples: seen.samples.filter((s) => s.t === 4.75 || s.t >= 5) }).keys!.x!;
+  expect(back.map((k) => [k.t, k.v < 0.5])).toEqual([[0, false], [1.492, true]]);
   // One place all along: no keys, so it can be dragged as usual.
   expect(reframed({ ...clip, keys: undefined }, { ...seen, cuts: [], samples: walk(10, () => 0.5) })).toMatchObject({ x: 0.5, keys: undefined });
 });

@@ -2417,7 +2417,7 @@ export default function App() {
         return;
       }
       api.commit(applyEdit(projectRef.current, { type: "updateClip", clipId: now.id, patch: reframed(now, seen) }), false, "Auto reframe");
-      if (seen.samples.every((s) => s.who === null)) setError("Nobody was found in this video, so the frame follows what moves, or stays in the middle.");
+      if (!seen.samples.some((s) => typeof s.who === "number")) setError("Nobody was found in this video, so the frame follows what moves, or stays in the middle.");
     } catch (err) {
       if (going()) setError(errorText(err));
     } finally {

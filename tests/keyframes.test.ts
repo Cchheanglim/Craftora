@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { addKeys, easeKeys, keyedClip, keyedPatch, keyMoments, keyPoints, keyValue, removeKeys, splitKeys, type Key } from "../src/project/keyframes";
 import { applyEdit } from "../src/project/actions";
-import { emptyProject, type Clip, type Project } from "../src/project/model";
+import { emptyProject, mediaFromSource, mediaTimeAt, type Clip, type Project } from "../src/project/model";
 
 const keys = (...pairs: [number, number, Key["ease"]?][]): Key[] => pairs.map(([t, v, ease]) => ({ t, v, ...(ease && { ease }) }));
 
@@ -62,4 +62,18 @@ test("the timeline keeps keys on their moments when a clip is split or its start
   const t = trimmed.clips[0];
   expect(t.start).toBe(1);
   expect(keyValue(t.keys!.opacity, 0, 1)).toBeCloseTo(keyValue(p.clips[0].keys!.opacity, 1, 1));
+});
+
+test("a new speed keeps keyframes on the same moments of the picture", () => {
+  const video = mediaFromSource({ url: "C:\\made-up.mp4", title: "made-up", uploader: "", duration: 10, local: true, previewUrl: "", streams: [{ id: "v", kind: "video", label: "", detail: "", sizeMb: 1 }] });
+  const c = clip({ mediaId: video.id, keys: { x: [{ t: 0, v: 0 }, { t: 4, v: 0.2, ease: "hold" }, { t: 6, v: 1 }, { t: 12, v: 0.5 }] } });
+  const p = { ...emptyProject(), media: [video], tracks: [{ ...emptyProject().tracks[0], id: "t" }], clips: [c] };
+  const shown = (q: typeof p) => q.clips[0].keys!.x!.slice(0, 3).map((k) => mediaTimeAt(q.clips[0], q.clips[0].start + k.t));
+  const fast = applyEdit(p, { type: "setSpeed", clipId: "c", speed: 2 }) as typeof p;
+  // The last key is trimmed off (past the clip's end): it moves in step, for when the clip is made longer again.
+  expect(fast.clips[0].keys!.x).toEqual([{ t: 0, v: 0 }, { t: 2, v: 0.2, ease: "hold" }, { t: 3, v: 1 }, { t: 6, v: 0.5 }]);
+  const curved = applyEdit(fast, { type: "updateClip", clipId: "c", patch: { curve: [[0, 0.5], [0.5, 3], [1, 0.5]] } }) as typeof p;
+  shown(curved).forEach((m, i) => expect(m).toBeCloseTo([0, 4, 6][i], 3));
+  const back = applyEdit(curved, { type: "setSpeed", clipId: "c", speed: 1 }) as typeof p;
+  back.clips[0].keys!.x!.forEach((k, i) => expect(k.t).toBeCloseTo([0, 4, 6, 12][i], 3));
 });
