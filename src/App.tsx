@@ -169,7 +169,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintSettings, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, withRoom, type PaintColours, type PaintSettings, type PaintTool, type Room } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -2749,10 +2749,12 @@ export default function App() {
     await img.decode().catch(() => {});
     return { path, source };
   };
-  /** A painted layer's pixels become its photo (one undo step); the new file's path. */
-  const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool) => {
+  /** A painted layer's pixels become its photo, with `room` added round it if painted past its edges (one undo step); the new file's path. */
+  const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool, room?: Room) => {
     const { path, source } = await saveLayerSource(png);
-    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
+    const { width, height } = projectRef.current.image ?? NO_IMAGE;
+    const clip = room && projectRef.current.clips.find((c) => c.id === clipId);
+    api.edit({ type: "paint", clipId, place: clip && withRoom(clip, room, width, height), source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
     return path;
   };
   /** A layer's photo's width / height (the picture's for text and shapes). */

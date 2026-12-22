@@ -1315,7 +1315,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           >
           {blocks.filter?.includes("tear-") && <FxDefs markup={tearDefs(blocks.filter)} />}
           {over.length > 0 && <LutGround steps={over} />}
-          {pictures.map((clip) => {
+          {pictures.map((own) => {
+            // Painted past its edges: as big as its live pixels.
+            const clip = live?.place && live.clipId === own.id ? { ...own, ...live.place } : own;
             const media = mediaOf(clip);
             const reversed = reversedUrl(clip);
             // The picture plays from: its reversed copy, its steadied copy (sound still its own), or the file.

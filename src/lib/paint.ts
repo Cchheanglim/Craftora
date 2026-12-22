@@ -1,5 +1,5 @@
 import type { Clip } from "../project/model";
-import { layerBox } from "../project/layerBox";
+import { layerBox, placeAt } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 
 /**
@@ -444,6 +444,45 @@ export function photoToImage(clip: Placed, natural: { width: number; height: num
   // The window turned a quarter in the box, then the box placed and turned about its middle.
   m = chain(translate(bw / 2, bh / 2), rotate(turn), translate(-iw / 2, -ih / 2), m);
   return chain(translate(box.left + bw / 2, box.top + bh / 2), rotate(clip.angle ?? 0), translate(-bw / 2, -bh / 2), m);
+}
+
+/** A layer's own pixels (`width` × `height`), and the edges it grows to so paint can land past them, from its old corner. */
+export interface Room {
+  width: number;
+  height: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+// shortcut: a photo much finer than the picture would need a huge canvas for every stroke, so past this many pixels its
+// edges still cut the paint; grow it only where the stroke goes if that gets in the way.
+const MAX_ROOM = 24_000_000;
+
+/** The room a photo layer needs for paint to land anywhere on the picture; null when it covers it, or would get too big. */
+export function roomFor(clip: Placed, natural: { width: number; height: number }, W: number, H: number): Room | null {
+  const { width, height } = natural;
+  const toLayer = invert(photoToImage(clip, natural, W, H));
+  const corners = ([[0, 0], [W, 0], [0, H], [W, H]] as const).map((p) => apply(toLayer, p));
+  const [xs, ys] = [corners.map((p) => p[0]), corners.map((p) => p[1])];
+  // Not for a hair's breadth (rounding).
+  const [x0, y0] = [Math.min(0, Math.floor(Math.min(...xs) + 0.01)), Math.min(0, Math.floor(Math.min(...ys) + 0.01))];
+  const [x1, y1] = [Math.max(width, Math.ceil(Math.max(...xs) - 0.01)), Math.max(height, Math.ceil(Math.max(...ys) - 0.01))];
+  const more = x0 < 0 || y0 < 0 || x1 > width || y1 > height;
+  return more && clip.size <= 8 && (x1 - x0) * (y1 - y0) <= MAX_ROOM ? { width, height, x0, y0, x1, y1 } : null;
+}
+
+/** The clip fields that keep an uncropped photo layer's pixels where they are once its photo has `room` round them. */
+export function withRoom(clip: Placed, room: Room, W: number, H: number): Partial<Clip> {
+  const [w, h] = [room.x1 - room.x0, room.y1 - room.y0];
+  const box = layerBox(clip, room.width / room.height, W, H);
+  const sideways = clip.rotate === 90 || clip.rotate === 270;
+  const width = box.width * (sideways ? h / room.height : w / room.width);
+  const height = box.height * (sideways ? w / room.width : h / room.height);
+  const [cx, cy] = apply(photoToImage(clip, room, W, H), [(room.x0 + room.x1) / 2, (room.y0 + room.y1) / 2]);
+  const stretched = clip.aspect && { aspect: height / width };
+  return { ...stretched, ...placeAt({ ...clip, ...stretched }, w / h, W, H, { left: cx - width / 2, top: cy - height / 2, width, height }) };
 }
 
 /**

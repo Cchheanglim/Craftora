@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { apply, dabsAlong, floodMask, invert, multiply, photoToImage, scaleOf, tipStops } from "../src/lib/paint";
+import { apply, dabsAlong, floodMask, invert, multiply, photoToImage, roomFor, scaleOf, tipStops, withRoom } from "../src/lib/paint";
 
 const NO_CROP = { left: 0, top: 0, right: 0, bottom: 0 };
 const layer = (patch: object = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, mirror: false, ...patch });
@@ -91,4 +91,26 @@ test("the paint bucket fills the joined area within the tolerance, or every matc
   // See-through pixels all match each other whatever colour they hold.
   const clear = new Uint8ClampedArray([0, 0, 0, 0, 255, 0, 0, 0]);
   expect(filled(floodMask(clear, 2, 1, 0, 0, 0, true))).toBe("11");
+});
+
+test("painting past a layer's edges makes it bigger with every pixel staying where it was", () => {
+  expect(roomFor(layer(), photo, W, H)).toBeNull();
+  // Moved, small, turned, mirrored, stretched, filling the picture.
+  for (const patch of [{ pastX: 0.2, pastY: -0.1 }, { size: 0.3, x: 0.1 }, { size: 0.5, rotate: 90 }, { size: 0.6, angle: 25, x: 0 }, { size: 0.4, mirror: true, x: 0.9 }, { size: 0.5, aspect: 1.3 }, { size: 0.5, rotate: 270, aspect: 0.4, mirror: true }, { fill: true, pastX: -0.4 }]) {
+    const clip = layer(patch);
+    const room = roomFor(clip, photo, W, H)!;
+    const was = photoToImage(clip, photo, W, H);
+    // The whole picture is in it.
+    for (const corner of [[0, 0], [W, 0], [0, H], [W, H]] as const) {
+      const [x, y] = apply(invert(was), corner);
+      expect(x >= room.x0 - 0.02 && x <= room.x1 + 0.02 && y >= room.y0 - 0.02 && y <= room.y1 + 0.02).toBe(true);
+    }
+    // All of that room, or only a piece on two sides.
+    for (const r of [room, { ...room, x0: 0, y0: Math.min(0, room.y0 + 5), x1: photo.width + 7 }]) {
+      const now = photoToImage({ ...clip, ...withRoom(clip, r, W, H) }, { width: r.x1 - r.x0, height: r.y1 - r.y0 }, W, H);
+      for (const p of [[0, 0], [200, 100], [37, 81]] as const) near(apply(now, [p[0] - r.x0, p[1] - r.y0]), apply(was, p));
+    }
+  }
+  // A photo far finer than the picture keeps its edges: its canvas would be huge.
+  expect(roomFor(layer({ size: 0.1 }), { width: 6000, height: 3000 }, W, H)).toBeNull();
 });

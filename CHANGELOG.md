@@ -10,6 +10,11 @@
 - **Fill the black bars**: when a video doesn't fill the frame, Video > Background > Behind the video puts something
   there: a blurred copy of the video itself, a colour or a picture of yours. Use on all videos does the rest in one click.
 - **More text styles and animations**: 24 styles, and 30 animations: 12 to come in, 9 to go out and 9 that keep moving.
+- **Move any layer in the Image editor**: a photo or painting as big as the picture can be dragged, nudged with the arrow
+  keys and placed by numbers like any other layer. Before, it stood still. The Size slider no longer throws a layer that
+  hangs over the edge far away.
+- **Paint past a layer's edge**: the brush, paint bucket and gradient carry on where a moved photo or painting ends, and
+  the layer grows by just that much. Before, the paint stopped at the edge.
 - **Finished videos never get lost**: rename or move your save folder while Craftora works and it follows. If the folder
   is deleted it's made again, and if it can't be used at all (an unplugged drive) the file goes in your backup folder,
   which you pick in Settings > Files. Craftora says so as soon as it happens. Before, a download that took hours was
