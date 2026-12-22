@@ -95,7 +95,7 @@ export function CollagePanel({
         })}
       </div>
       {!scattered && (
-        <div onPointerDownCapture={grab} onKeyDownCapture={grab}>
+        <div className="stickers__sliders" onPointerDownCapture={grab} onKeyDownCapture={grab}>
           <PaintSlider id="collage-spacing" label="Spacing" min={0} max={80} value={Math.round(collage.spacing * 1000)} display={`${Math.round(collage.spacing * 1000) / 10}%`} onChange={(v) => set({ spacing: v / 1000 }, false)} />
           <PaintSlider id="collage-corner" label="Corners" min={0} max={50} value={Math.round(collage.corner * 100)} display={`${Math.round(collage.corner * 100)}%`} onChange={(v) => set({ corner: v / 100 }, false)} />
         </div>

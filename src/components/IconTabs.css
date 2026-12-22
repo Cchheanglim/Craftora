@@ -14,8 +14,9 @@
   padding: 8px;
 }
 
-/* Seven tabs (left panel with GIFs): four across leaves "Transitions" too narrow for its label, so three. */
+/* Seven tabs or more (left panel): four or five across leave "Transitions" too narrow for its label, so three. */
 .icon-tabs[data-count="7"],
+.icon-tabs[data-count="9"],
 .media-panel .icon-tabs[data-count="8"] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -37,6 +38,12 @@
   .icon-tabs[data-count="8"],
   .media-panel .icon-tabs[data-count="8"] {
     grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 720px) {
+  .icon-tabs[data-count="9"] {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
   }
 }
 

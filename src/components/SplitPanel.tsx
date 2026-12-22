@@ -49,13 +49,7 @@ export function SplitPanel({
   const ready = cell || showing > 0;
   return (
     <section className="fx-panel stickers" aria-label="Split screen">
-      <p className="stickers__hint">
-        {cell
-          ? "Click + in an empty box to add a video. Drag a video to move it in its box, or onto another box to swap them."
-          : ready
-            ? "Pick a layout. The videos under the playhead go in its boxes."
-            : "Move the playhead onto a video first, then pick a layout."}
-      </p>
+      {!ready && <p className="stickers__hint">Move the playhead onto a video first, then pick a layout.</p>}
       <div className="segmented fx-panel__presets" role="group" aria-label="How many videos">
         {COUNTS.map((n) => (
           <button key={n} type="button" aria-pressed={n === count} aria-label={`${n} videos`} disabled={n < used} onClick={() => setPicking(n)}>
@@ -84,9 +78,16 @@ export function SplitPanel({
           </button>
         ))}
       </div>
+      {ready && (
+        <p className="stickers__hint">
+          {cell
+            ? "Click + in an empty box to add a video. Drag a video to move it in its box, or onto another box to swap them."
+            : "The videos under the playhead go in the boxes, then + on the picture adds more."}
+        </p>
+      )}
       {cell && (
         <>
-          <div onPointerDownCapture={onGrab} onKeyDownCapture={onGrab}>
+          <div className="stickers__sliders" onPointerDownCapture={onGrab} onKeyDownCapture={onGrab}>
             <PaintSlider id="split-spacing" label="Spacing" min={0} max={80} value={Math.round(cell.gap * 1000)} display={`${Math.round(cell.gap * 1000) / 10}%`} onChange={(v) => onGap(v / 1000)} />
             {picked?.cell && (
               <PaintSlider id="split-zoom" label="Zoom" min={100} max={300} value={Math.round((picked.cell.zoom ?? 1) * 100)} display={`${Math.round((picked.cell.zoom ?? 1) * 100)}%`} onChange={(v) => onZoom(v / 100)} />

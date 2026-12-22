@@ -44,15 +44,17 @@ export function splitAt(p: Project, t: number): { cell: SplitCell; clips: Clip[]
 
 /**
  * `p` with split screen `id` laid out on a `W` × `H` frame: each clip cropped to fill its box
- * (where it was moved to in it kept). `shapes`: each file's own width / height by media id; one not known yet is left as
- * it is. Keyframes for the place, size and angle go, or they would pull the clip out of its box.
+ * (where it was moved to in it kept). `shapes`: each file's own width / height by media id. One not known yet is left as
+ * it is, or with `guess` placed as 16:9 for now (`fits` stays unset, so it's done again). Keyframes for the place, size
+ * and angle go, or they would pull the clip out of its box.
  */
-export function laySplit(p: Project, id: string, W: number, H: number, shapes: Record<string, number | undefined>): Project {
+export function laySplit(p: Project, id: string, W: number, H: number, shapes: Record<string, number | undefined>, guess = false): Project {
   let next = p;
   for (const clip of p.clips) {
     if (clip.cell?.id !== id) continue;
     const cell = clip.cell;
-    const picture = shapes[clip.mediaId ?? ""];
+    const known = shapes[clip.mediaId ?? ""];
+    const picture = known ?? (guess ? 16 / 9 : undefined);
     const box = splitBoxes(cell.layout, W, H, cell.gap)[cell.box];
     if (!picture || !box) continue;
     // The crop is set on the upright picture, then turned.
@@ -61,7 +63,7 @@ export function laySplit(p: Project, id: string, W: number, H: number, shapes: R
     const placed = { crop, fill: false, angle: undefined, aspect: box.height / box.width };
     const { x: _x, y: _y, size: _size, angle: _angle, ...others } = clip.keys ?? {};
     const keys = Object.keys(others).length ? others : undefined;
-    next = applyEdit(next, { type: "updateClip", clipId: clip.id, patch: { ...placed, ...placeAt({ ...clip, ...placed }, picture, W, H, box), keys, cell: { ...cell, fits: fitsOf(clip, W, H) } } });
+    next = applyEdit(next, { type: "updateClip", clipId: clip.id, patch: { ...placed, ...placeAt({ ...clip, ...placed }, picture, W, H, box), keys, cell: { ...cell, fits: known ? fitsOf(clip, W, H) : undefined } } });
   }
   return next;
 }
@@ -113,15 +115,10 @@ export const takeOut = (p: Project, which: (clip: Clip) => boolean): Project =>
     .reduce((next, c) => applyEdit(next, { type: "updateClip", clipId: c.id, patch: { cell: undefined, crop: NO_CROP, aspect: undefined, size: 1, x: 0.5, y: 0.5 } }), p);
 
 const shapes = new Map<string, number>();
+const reading = new Set<string>();
 
-/**
- * A video's or picture's own width / height, read from its file. A stream the page can't open by itself is read off the
- * preview once `clipId` plays there (up to 10 seconds).
- */
-export async function pictureShape(media: MediaItem, clipId?: string): Promise<number | undefined> {
-  const { url, image, previewUrl, previewHls } = media.source;
-  const known = shapes.get(url);
-  if (known) return known;
+/** Reads a video's or picture's own width / height from its file into `shapes`. */
+async function readShape({ url, image, previewUrl, previewHls }: MediaItem["source"]) {
   let shape = 0;
   if (image) {
     const img = new Image();
@@ -134,19 +131,29 @@ export async function pictureShape(media: MediaItem, clipId?: string): Promise<n
     video.preload = "metadata";
     await new Promise<void>((done) => {
       video.onloadedmetadata = video.onerror = () => done();
-      window.setTimeout(done, 10_000);
       video.src = previewUrl;
     });
     shape = video.videoWidth / video.videoHeight;
     video.removeAttribute("src");
     video.load();
   }
-  for (let i = 0; !(shape > 0) && !image && clipId && i < 50; i++) {
-    const shown = document.querySelector<HTMLVideoElement>(`[data-clip="${CSS.escape(clipId)}"] video`);
-    shape = (shown?.videoWidth ?? 0) / (shown?.videoHeight ?? 0);
-    if (!(shape > 0)) await new Promise((next) => window.setTimeout(next, 200));
+  if (shape > 0) shapes.set(url, shape);
+}
+
+/**
+ * A video's or picture's own width / height, waiting for it at most `wait` ms: off the preview when clip `clipId` plays
+ * there (the only way for a stream the page can't open by itself), or read from its file.
+ */
+export async function pictureShape(media: MediaItem, clipId: string, wait: number): Promise<number | undefined> {
+  const { source } = media;
+  if (!shapes.has(source.url) && !reading.has(source.url)) {
+    reading.add(source.url);
+    void readShape(source).finally(() => reading.delete(source.url));
   }
-  if (!(shape > 0 && Number.isFinite(shape))) return undefined;
-  shapes.set(url, shape);
-  return shape;
+  for (const until = performance.now() + wait; ; await new Promise((next) => window.setTimeout(next, 50))) {
+    const shown = source.image ? null : document.querySelector<HTMLVideoElement>(`.preview__stage [data-clip="${CSS.escape(clipId)}"] video`);
+    if (shown?.videoWidth) shapes.set(source.url, shown.videoWidth / shown.videoHeight);
+    const shape = shapes.get(source.url);
+    if (shape || performance.now() > until) return shape;
+  }
 }

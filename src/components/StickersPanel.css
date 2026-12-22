@@ -77,14 +77,18 @@
   text-transform: none;
 }
 
-.portrait .paint-opts__slider {
+:is(.portrait, .stickers__sliders) .paint-opts__slider {
   display: grid;
   grid-template-columns: 108px minmax(0, 1fr) 40px;
   width: 100%;
   margin: 0;
 }
 
-.portrait .paint-opts__range {
+.stickers__sliders .paint-opts__slider {
+  grid-template-columns: 52px minmax(0, 1fr) 40px;
+}
+
+:is(.portrait, .stickers__sliders) .paint-opts__range {
   width: 100%;
 }
 

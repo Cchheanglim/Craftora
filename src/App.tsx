@@ -2435,23 +2435,23 @@ export default function App() {
     return splitNow ? splitBoxes(splitNow.cell.layout, W, H, splitNow.cell.gap).map((b) => ({ left: b.left / W, top: b.top / H, width: b.width / W, height: b.height / H })) : [];
   };
   const [boxMenu, setBoxMenu] = useState<{ box: number; x: number; y: number } | null>(null);
-  /** The own shapes of split screen `id`'s videos; `playing`: they're on the preview, where a stream's can be read. */
-  const splitShapes = async (p: Project, id: string, playing: boolean) =>
+  /** The own shapes of split screen `id`'s videos, waiting at most `wait` ms for them. */
+  const splitShapes = async (p: Project, id: string, wait: number) =>
     Object.fromEntries(
       await Promise.all(
         p.clips
           .filter((c) => c.cell?.id === id)
           .map(async (c) => {
             const media = p.media.find((m) => m.id === c.mediaId);
-            return [c.mediaId!, media && (await pictureShape(media, playing ? c.id : undefined))] as const;
+            return [c.mediaId!, media && (await pictureShape(media, c.id, wait))] as const;
           }),
       ),
     );
   /** Changes split screen `id` and lays it out again: one undo step (`name`), or in the open one (`live`: a drag). */
   const changeSplit = async (id: string, change: (p: Project) => Project, live = false, name = "Split screen") => {
-    const shapes = await splitShapes(change(projectRef.current), id, false);
+    const shapes = await splitShapes(change(projectRef.current), id, 400);
     const { width: W, height: H } = frameOf(effective);
-    api.commit(laySplit(change(projectRef.current), id, W, H, shapes), live, name);
+    api.commit(laySplit(change(projectRef.current), id, W, H, shapes, true), live, name);
   };
   const fillBox = (box: number, mediaId: string) => {
     if (!splitNow) return;
@@ -2471,14 +2471,14 @@ export default function App() {
     }
   };
   // Another frame shape (Ratio), a replaced file or a turned clip: its split screen is laid out again, in the same undo
-  // step. A stream's video is placed here once its own shape is known.
+  // step. A video whose own shape wasn't known in time (a slow link) is placed here once it is.
   useEffect(() => {
     if (imageMode) return;
     const { width: W, height: H } = frameOf(effective);
     const stale = [...new Set(project.clips.flatMap((c) => (c.cell && c.cell.fits !== fitsOf(c, W, H) ? [c.cell.id] : [])))];
     if (!stale.length) return;
     let off = false;
-    void Promise.all(stale.map((id) => splitShapes(project, id, true))).then((shapes) => {
+    void Promise.all(stale.map((id) => splitShapes(project, id, 10_000))).then((shapes) => {
       if (!off) api.commit(stale.reduce((p, id, i) => laySplit(p, id, W, H, shapes[i]), projectRef.current), true);
     });
     return () => {
