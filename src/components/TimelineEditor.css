@@ -709,6 +709,24 @@
   z-index: 2;
 }
 
+/* Beats and markers: a dot at each along the bottom of the clip or the ruler (round line ends drawn as dots). */
+.tl__marks {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 100%;
+  height: 8px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tl__marks path {
+  stroke: var(--warn);
+  stroke-width: 5px;
+  stroke-linecap: round;
+}
+
 /* Keyframes: a small ◇ at each, low on the clip (above the sound wave); the toolbar's ◇ shows when one is at the playhead. */
 .tl__key {
   position: absolute;

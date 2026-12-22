@@ -6,13 +6,14 @@ import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
 import { animSpans } from "../project/textMotion";
-import { MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipPeaks, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
+import { HALF_FRAME, MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipMarks, clipPeaks, clipToMark, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
 import { LOOKS, PICTURE_EFFECTS, blockLabel, type FxItem } from "../project/effects";
 import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
+import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
 
@@ -74,6 +75,9 @@ interface TimelineEditorProps {
   onDuplicate: () => void;
   onCutSilences: () => void;
   cuttingSilences?: boolean;
+  /** Marks the selected clip's beats: every one, every 2nd or every 4th. */
+  onMarkBeats: (every: number) => void;
+  findingBeats?: boolean;
   onDelete: () => void;
   onAddText: () => void;
   /** The ◇ button: a keyframe at the playhead for the picked clip (`on`: there is one; off the clip it's greyed). */
@@ -161,6 +165,8 @@ export function TimelineEditor({
   onDuplicate,
   onCutSilences,
   cuttingSilences,
+  onMarkBeats,
+  findingBeats,
   onDelete,
   onAddText,
   keyframe,
@@ -281,6 +287,7 @@ export function TimelineEditor({
   /** The clip whose right-click menu is open, where, and at what time it acts. */
   const [clipMenu, setClipMenu] = useState<{ clipId: string; x: number; y: number; time: number } | null>(null);
   const [coverMenu, setCoverMenu] = useState<{ x: number; y: number } | null>(null);
+  const [beatMenu, setBeatMenu] = useState<{ x: number; y: number } | null>(null);
   const main = mainTrack(project);
   /** The main track or one above it (pictures, text, effects). */
   const overMain = (t: Track) => !main || project.tracks.indexOf(t) <= project.tracks.indexOf(main);
@@ -464,23 +471,27 @@ export function TimelineEditor({
   const getTimeAt = (clientX: number, g: Extract<Gesture, { kind: "clip" }>) =>
     contentRef.current ? timeAt(clientX) : g.originEdge + (clientX - g.originX) / pps;
 
-  /** Snaps to the playhead and to other clips' edges when within a few pixels. */
+  /** Snaps to the playhead and to other clips' edges when within a few pixels, or else to a marker or beat. */
   // `playhead`: also the playhead itself (not when it's the playhead being dragged: it would stick to itself).
   const snap = (t: number, ignore: string, playhead = true) => {
     // Settings > Video editor: snapping off places everything freely.
     if (!preference("timelineSnap")) return t;
-    const targets = playhead ? [0, playback.time] : [0];
-    for (const c of project.clips) if (c.id !== ignore) targets.push(c.start, clipEnd(c));
-    let best = t;
-    let bestPx = SNAP_PX;
-    for (const target of targets) {
-      const px = Math.abs(target - t) * pps;
-      if (px < bestPx) {
-        best = target;
-        bestPx = px;
+    const nearest = (targets: number[]) => {
+      let best = t;
+      let bestPx = SNAP_PX;
+      for (const target of targets) {
+        const px = Math.abs(target - t) * pps;
+        if (px < bestPx) {
+          best = target;
+          bestPx = px;
+        }
       }
-    }
-    return best;
+      return best;
+    };
+    const others = project.clips.filter((c) => c.id !== ignore);
+    const edge = nearest([...(playhead ? [0, playback.time] : [0]), ...others.flatMap((c) => [c.start, clipEnd(c)])]);
+    // Edges first: zoomed out, a beat is always closer than the edge being joined.
+    return edge !== t ? edge : nearest([...(project.marks ?? []), ...others.flatMap(clipMarks)]);
   };
 
   const laneAt = (clientY: number) => {
@@ -700,6 +711,11 @@ export function TimelineEditor({
   const canSplit = selected && playback.time > selected.start && playback.time < clipEnd(selected);
   const canCutSilences = Boolean(selected && selectedMedia?.hasAudio && !selectedMedia.source.image);
 
+  // The Beats menu: a marker goes on the picked clip under the playhead, or on the timeline (`clipToMark`).
+  const marked = clipToMark(project, selectedId, playback.time);
+  const markedHere = (marked ? clipMarks(marked) : (project.marks ?? [])).some((m) => Math.abs(m - playback.time) < HALF_FRAME);
+  const markable = (selected && clipMarks(selected).length ? clipMarks(selected) : project.marks) ?? [];
+
   const toggleAiMode = () => {
     if (aiMode) {
       turnAiOff();
@@ -911,6 +927,7 @@ export function TimelineEditor({
                           const frac = (clip.reverse ? clip.out - ch.start : ch.start - clip.in) / Math.max(0.1, clip.out - clip.in);
                           return <span key={ch.start} className="tl__chapter" style={{ left: `${frac * 100}%` }} title={ch.title} />;
                         })}
+                      {(clip.beats || clip.marks) && <Marks at={clipMarks(clip).map((t) => (t - clip.start) * pps)} />}
                       {/* Keyframes: a ◇ at each; a click takes the playhead there. */}
                       {clip.keys &&
                         keyMoments(clip)
@@ -1048,6 +1065,40 @@ export function TimelineEditor({
           <Icon name="waveform" size={14} />
           {cuttingSilences ? "Cutting…" : "Cut silences"}
         </button>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          title="Mark the beats, or a moment of your own, for clips to snap to"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(beatMenu)}
+          disabled={findingBeats}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setBeatMenu({ x: r.left, y: r.bottom + 4 });
+          }}
+        >
+          <Icon name="music" size={14} />
+          {findingBeats ? "Listening…" : "Beats"}
+        </button>
+        {beatMenu && (
+          <ContextMenu
+            {...beatMenu}
+            label="Beats"
+            onClose={() => setBeatMenu(null)}
+            items={[
+              ...(canCutSilences
+                ? [
+                    { label: "Mark every beat", onClick: () => onMarkBeats(1) },
+                    { label: "Mark every 2nd beat", onClick: () => onMarkBeats(2) },
+                    { label: "Mark every 4th beat", onClick: () => onMarkBeats(4) },
+                    "sep" as const,
+                  ]
+                : []),
+              { label: markedHere ? "Remove the marker here" : "Add a marker here", shortcut: "M", onClick: () => api.edit({ type: "toggleMark", at: playback.time, clipId: selectedId ?? undefined }) },
+              ...(markable.length ? [{ label: "Clear markers", onClick: () => api.edit({ type: "clearMarks", clipId: selected && clipMarks(selected).length ? selected.id : undefined }) }] : []),
+            ]}
+          />
+        )}
         <button type="button" className="btn btn--ghost" title="Delete the selected clip (Delete)" onClick={onDelete} disabled={!selected}>
           <Icon name="trash" size={14} />
           Delete
@@ -1327,6 +1378,7 @@ export function TimelineEditor({
                   {Number.isInteger(t) ? formatClock(t) : `${Math.round((t % 1) * FPS)}f`}
                 </span>
               ))}
+              <Marks at={(project.marks ?? []).map((t) => t * pps)} />
             </div>
 
             <div className="tl__lanes">
@@ -1445,6 +1497,15 @@ export function TimelineEditor({
         </div>
       </div>
     </section>
+  );
+}
+
+/** Markers: a dot at each place (pixels), all in one drawing however many beats there are. */
+function Marks({ at }: { at: number[] }) {
+  return (
+    <svg className="tl__marks" aria-hidden="true">
+      <path d={at.map((x) => `M${x.toFixed(1)} 4h0`).join("")} />
+    </svg>
   );
 }
 
