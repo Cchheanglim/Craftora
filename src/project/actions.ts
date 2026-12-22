@@ -115,6 +115,7 @@ export type ClipPatch = Partial<
     | "soundFadeIn"
     | "soundFadeOut"
     | "crop"
+    | "behind"
     | "cell"
     | "straighten"
     | "fx"
@@ -604,7 +605,7 @@ function edit(p: Project, action: EditAction): Project {
       const own = action.type === "paint" ? { clipId: action.clipId, mediaId: action.newMediaId } : action.own;
       const photo = p.media.find((m) => m.id === mediaId);
       if (!photo) return p;
-      if (own && p.clips.some((c) => c.mediaId === mediaId && c.id !== own.clipId)) {
+      if (own && p.clips.some((c) => (c.mediaId === mediaId && c.id !== own.clipId) || (c.behind?.kind === "picture" && c.behind.mediaId === mediaId))) {
         return {
           ...p,
           media: [...p.media, { ...change(photo), id: own.mediaId }],

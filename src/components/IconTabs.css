@@ -27,6 +27,13 @@
   padding: 8px 4px;
 }
 
+/* The right panel's Video tabs: two rows instead of three, once "Background" fits. */
+@container (min-width: 330px) {
+  .icon-tabs[data-count="7"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 /* All in one row once each tab has room for its label: six or seven tabs (left panel) or eight (right panel). */
 @container (min-width: 490px) {
   .icon-tabs[data-count="7"] {

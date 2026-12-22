@@ -200,6 +200,14 @@
   pointer-events: none;
 }
 
+/* What fills the frame behind a picture (its blurred edges go past it). */
+.preview__behind {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+
 .preview__crop,
 .preview__clip-fx {
   position: absolute;

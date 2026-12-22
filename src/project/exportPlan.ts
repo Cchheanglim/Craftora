@@ -3,6 +3,7 @@
  * full timeline render (`RenderSpec`), with the size estimate, summary and the command
  * preview the Export panel shows.
  */
+import { behindOf, behindPicture } from "./behind";
 import { isKeyed, keyPoints } from "./keyframes";
 import { maskParams } from "./maskShapes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
@@ -10,6 +11,7 @@ import { layerText } from "../lib/textPicture";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { adjustSteps, effectSpeed, effectStrength, keyLine, lookSteps } from "./effects";
 import { pointsAt, textMotion } from "./textMotion";
+import { clipMotion } from "./clipMotion";
 import { MAX_IMAGE_SIDE, duckKeys, isBlock, clipLength, isCropped, meets, projectDuration, showsPicture, trackOrder, trackSilent, textLines, transitionLength, type Clip, type MediaItem, type Project } from "./model";
 
 export const FRAMES: Frame[] = [
@@ -95,6 +97,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !isKeyed(clip, ["x", "y", "size", "angle", "opacity", "volume"]) &&
     !clip.angle &&
     !clip.maskShape &&
+    !behindOf(project, clip) &&
     !(clip.blend && clip.blend !== "normal") &&
     (clip.opacity ?? 1) >= 0.999 &&
     clip.start < 0.001;
@@ -271,11 +274,12 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       x: c.x,
       y: c.y,
       text: layerText(c, frame.width, frame.height),
-      motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : undefined,
+      motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : role === "video" ? clipMotion(c) : undefined,
       // Videos and pictures in the video editor: their mask (Video → Mask), worked out by project.rs as maskShapes.ts does.
       shapeMask: !still && role === "video" ? maskParams(c) : undefined,
       // And how they mix with what's under them (Video → Edit → Blend).
       blend: !still && role === "video" && c.blend && c.blend !== "normal" ? c.blend : undefined,
+      behind: role === "video" ? behindOf(project, c) : undefined,
       shape: c.shape ? { shape: c.shape, color: c.color, size: keys?.size ? largest : c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,
@@ -286,7 +290,9 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       ...(still && role === "text" && { edgeBlur: c.edgeBlur, spacing: c.spacing, bend: c.bend, wrap: c.wrap, align: c.align, leading: c.leading }),
     };
   });
-  const plain = used.map((m) => {
+  // The pictures behind clips too, on the timeline or not.
+  const behind = project.media.filter((m) => !used.includes(m) && project.clips.some((c) => !hidden.has(c.trackId) && behindPicture(project, c) === m));
+  const plain = [...used, ...behind].map((m) => {
     // Sound-only use of a link downloads just the audio stream.
     const pictureNeeded = m.hasVideo && project.clips.some((c) => c.mediaId === m.id && !hidden.has(c.trackId));
     return {
@@ -427,7 +433,7 @@ const SIZE_SAMPLES = 6;
 
 /**
  * The Export window's samples for a video's size. Only what shows counts: from the top layer down, a clip at full size
- * (not see-through or cropped) hides everything under it; a smaller one (picture in picture) counts for its share of
+ * (not see-through or cropped) or with something behind it hides everything under it; a smaller one (picture in picture) counts for its share of
  * the frame. Each sample is a second of a file on this PC from a part of its clip that shows, standing for its share of
  * that clip's showing seconds; clips that show most get samples first (up to 3 each). `other`: showing seconds of clips
  * not sampled (links, past the limit), which take the samples' average. Gaps are black: next to nothing.
@@ -455,7 +461,7 @@ export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample
     const on = pictures.filter((c) => c.start <= mid && mid < c.start + len(c)).sort((x, y) => y.layer - x.layer);
     for (const c of on) {
       shown.set(c, [...(shown.get(c) ?? []), [a, b - a, covers(c) ? 1 : share(c, a, b)]]);
-      if (covers(c)) break;
+      if (covers(c) || c.behind) break;
     }
   }
   const seconds = (c: RenderClip) => (shown.get(c) ?? []).reduce((sum, [, d, share]) => sum + d * share, 0);

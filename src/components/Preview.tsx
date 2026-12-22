@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Crop, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -11,6 +11,7 @@ import { filteredPicture, partsOf, photo } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
+import { clipMotion } from "../project/clipMotion";
 import type { FxItem } from "../project/effects";
 import { fxDrag, mediaDrag } from "./TimelineEditor";
 import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "../project/actions";
@@ -18,6 +19,7 @@ import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
 import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
+import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -26,6 +28,7 @@ import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
 import { loadLut } from "../lib/lut";
+import { BehindPicture } from "./BehindPicture";
 import { Icon } from "./Icon";
 import { LutPicture } from "./LutPicture";
 import { MaskFrame, type MaskHandle } from "./MaskFrame";
@@ -1325,6 +1328,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const voiced = voicedUrl(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
+            // Its animation at this moment; picked and paused it shows as set, so it can be placed (as a text does).
+            const pose = !clip.anim || still || t === null || (isSelected && !playing) ? undefined : motionAt(clipMotion(clip), time - clip.start, "");
             const rate = playback.speed * speedAt(clip, time);
             return (
               <PictureLayer
@@ -1336,6 +1341,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 stageWidth={stageRef.current?.clientWidth ?? frame.width}
                 visible={t !== null && !trackHidden(clip)}
                 opacity={t === null ? 0 : mix(clip).picture * (clip.opacity ?? 1) * ownFill(clip)}
+                pose={pose}
                 white={t === null ? 0 : mix(clip).white}
                 shift={t === null ? 0 : mix(clip).shift}
                 lift={t === null ? 0 : mix(clip).lift}
@@ -1347,6 +1353,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
                 framed={Boolean(frameOn) && isSelected}
                 poster={poster}
+                behind={behindOf(project, clip)}
+                behindSrc={behindPicture(project, clip)?.source.previewUrl}
                 over={over}
                 trailOver={trailOver && effectStrength(trailOver)}
                 soon={cue !== undefined}
@@ -1595,7 +1603,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   top: `calc(${clip.y * 100}% + ${pose.dy * 100}cqh)`,
                   translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
                   scale: pose.scale,
-                  transform: transTransform,
+                  // Its animation's turn inside a transition's move, so that one still goes straight across the frame.
+                  transform: [transTransform, pose.turn !== 0 && `rotate(${pose.turn}deg)`].filter(Boolean).join(" ") || undefined,
                   fontSize: `${clip.size * 100}cqh`,
                   color: clip.color,
                   opacity: viewingMask ? 1 : m.picture * pose.alpha * (clip.opacity ?? 1) * ownFill(clip),
@@ -1933,17 +1942,22 @@ function AdjustFilters({ clips }: { clips: Clip[] }) {
 /** A clip or block without its colour steps, for when they're drawn elsewhere (`LutPicture`). */
 const plainColours = (c: Clip): Clip => ({ ...c, look: undefined, adjust: undefined });
 
-/** The black behind the pictures under a LUT block, as the block changes it too. */
-function LutGround({ steps }: { steps: LookStep[] }) {
+/** The black (or `colour`) behind the pictures under a LUT block, as the block changes it too. */
+function LutGround({ steps, colour = "#000" }: { steps: LookStep[]; colour?: string }) {
   const last = lastLut(steps);
   const drawn = useMemo(() => steps.slice(0, last + 1), [steps, last]);
   const [shown, setShown] = useState(false);
-  const black = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => black.current!.getContext("2d")!.fillRect(0, 0, 1, 1), []);
+  const ground = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = ground.current!.getContext("2d")!;
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, 1, 1);
+    ground.current!.dispatchEvent(new Event("drawn")); // for LutPicture
+  }, [colour]);
   const fill: CSSProperties = { inset: 0, width: "100%", height: "100%" };
   return (
     <div style={{ position: "absolute", inset: 0, filter: stepsFilter(shown ? steps.slice(last + 1) : steps) }} aria-hidden="true">
-      <canvas ref={black} width={1} height={1} className="preview__video" style={fill} />
+      <canvas ref={ground} width={1} height={1} className="preview__video" style={fill} />
       <LutPicture steps={drawn} width={1} className="preview__video" style={fill} onDrawn={setShown} />
     </div>
   );
@@ -2123,6 +2137,8 @@ interface PictureLayerProps {
   stageWidth: number;
   visible: boolean;
   opacity: number;
+  /** Its animation now (clipMotion.ts): moved, sized, turned and faded on its own, over what's behind it. */
+  pose?: { alpha: number; dx: number; dy: number; scale: number; turn: number };
   /** 0–1: how white a flash transition makes it now. */
   white: number;
   /** Frame widths moved right by a slide transition (negative = left). */
@@ -2143,6 +2159,9 @@ interface PictureLayerProps {
   /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   poster?: string;
+  /** What fills the frame behind it (behind.ts `behindOf`), and that picture's address when it's one. */
+  behind?: Behind;
+  behindSrc?: string;
   /** The colour steps of the blocks over it, when one is a LUT. */
   over: LookStep[];
   /** A Motion blur block over it: its strength. */
@@ -2173,7 +2192,16 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+  // With something behind it, its opacity, fades and transition go on the two together, as in the export, not on its box.
+  const whole: CSSProperties[] = [{ display: "contents" }, { display: "contents" }];
+  const flash = behind ? white : 0;
+  if (behind) {
+    const place: CSSProperties = { position: "absolute", inset: 0 };
+    whole[0] = { ...place, isolation: "isolate", visibility: visible ? "visible" : "hidden", opacity, transform: `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)`, ...revealStyle(reveal) };
+    whole[1] = { ...place, filter: transFilter || undefined, transform: `rotate(${turn}deg) scale(${zoom * scaleX}, ${zoom})` };
+    [opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter] = [1, 0, 0, 0, 1, 0, "", 1, ""];
+  }
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2239,9 +2267,10 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const box: CSSProperties = {
     width: `${fitWidth * clip.size * 100}%`,
     aspectRatio: String(aspect),
-    left: `${clip.x * 100}%`,
-    top: `${clip.y * 100}%`,
+    left: pose?.dx ? `calc(${clip.x * 100}% + ${pose.dx * 100}cqw)` : `${clip.x * 100}%`,
+    top: pose?.dy ? `calc(${clip.y * 100}% + ${pose.dy * 100}cqh)` : `${clip.y * 100}%`,
     translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
+    scale: pose && pose.scale !== 1 ? pose.scale : undefined,
     transform: shift !== 0 || lift !== 0 ? `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)` : undefined,
     ...revealStyle(reveal),
   };
@@ -2267,17 +2296,29 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const clipLocal = boxFrame(clip.x * (stageWidth - boxWidth), clip.y * (stageWidth / stageAspect - boxHeight), boxWidth, boxHeight, clip.angle ?? 0);
 
   return (
+    // Always there, or the video would load again when something is put behind it.
+    <div style={whole[0]}>
+    <div style={whole[1]}>
+    {behind && (visible || soon) && (
+      behind.kind === "color" ? (
+        <div className="preview__behind" style={{ background: behind.color }} aria-hidden="true">
+          {over.length > 0 && <LutGround steps={over} colour={behind.color} />}
+        </div>
+      ) : (
+        <BehindPicture key={behind.kind} clip={clip} blur={behind.kind === "blur" ? behind.amount : undefined} src={behindSrc} over={over} width={stageWidth} aspect={stageAspect} />
+      )
+    )}
     <div
       className={selected && !fillsFrame ? `preview__picture is-selected${framed ? " is-framed" : ""}` : "preview__picture"}
       data-clip={clip.id}
       style={{
         ...box,
         visibility: visible || viewingMask ? "visible" : "hidden",
-        opacity: viewingMask ? 1 : opacity,
+        opacity: viewingMask ? 1 : opacity * (pose?.alpha ?? 1),
         mixBlendMode: viewingMask ? undefined : clip.blend,
         zIndex: viewingMask ? 99991 : z,
         filter: viewingMask || clipped ? undefined : styled(clip),
-        rotate: clip.angle ? `${clip.angle}deg` : undefined,
+        rotate: clip.angle || pose?.turn ? `${(clip.angle ?? 0) + (pose?.turn ?? 0)}deg` : undefined,
         // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it). A
         // frame round the picture lets them through too (its middle is see-through).
         pointerEvents: (clipped || clip.frame) && !selected ? "none" : undefined,
@@ -2397,6 +2438,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
       {visible && !ready && !poster && <span className="preview__loading">Loading video…</span>}
       {handles}
       {maskFrame?.(boxWidth, boxHeight)}
+    </div>
+    {flash > 0 && <span className="preview__fx-layer" style={{ background: "#fff", opacity: flash }} aria-hidden="true" />}
+    </div>
     </div>
   );
 }

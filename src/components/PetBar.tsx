@@ -175,10 +175,12 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
       }, 1000 / STEPS_A_SECOND);
     };
     const fit = () => {
-      const box = canvas.parentElement!;
+      const box = canvas.parentElement;
+      // The strip just went away: the watcher below can still call once before it's switched off.
+      if (!box || !sceneRef.current) return;
       const mostBefore = Math.max(1, long() - PET_W);
       const [width, height] = [box.clientWidth, box.clientHeight].map((px) => Math.floor(px * window.devicePixelRatio));
-      const scene = sceneRef.current!;
+      const scene = sceneRef.current;
       for (const each of [canvas, scene]) {
         if (each.width === width && each.height === height) continue;
         [each.width, each.height] = [width, height];

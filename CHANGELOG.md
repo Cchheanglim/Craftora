@@ -4,6 +4,12 @@
 
 **New**
 
+- **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
+  keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own
+  picture, a click plays it once in the player, and you set how long it takes. The saved video matches the preview.
+- **Fill the black bars**: when a video doesn't fill the frame, Video > Background > Behind the video puts something
+  there: a blurred copy of the video itself, a colour or a picture of yours. Use on all videos does the rest in one click.
+- **More text styles and animations**: 24 styles, and 30 animations: 12 to come in, 9 to go out and 9 that keep moving.
 - **Finished videos never get lost**: rename or move your save folder while Craftora works and it follows. If the folder
   is deleted it's made again, and if it can't be used at all (an unplugged drive) the file goes in your backup folder,
   which you pick in Settings > Files. Craftora says so as soon as it happens. Before, a download that took hours was
@@ -13,6 +19,8 @@
 - **Pick several clips**: drag a box over the timeline, Ctrl+click clips, or press Ctrl+A. Then move, copy, delete,
   duplicate or split them together, or make them a group (Ctrl+G) that stays together. Texts and pictures picked
   together also move together in the player.
+- **Small pictures that show the right moment**: some pictures on the timeline, in Media and on projects came out black or
+  from another moment of the video.
 - **Text styles you can read**: the style tiles show their letters on grey, so white ones don't disappear in Light.
 - **See an export's website videos arrive**: exporting a project made of several links makes a folder beside the finished
   file ("Trip_edit videos") where each video appears as soon as it's downloaded, numbered as they play. Then they're

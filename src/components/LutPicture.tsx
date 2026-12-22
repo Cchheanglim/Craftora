@@ -1,11 +1,46 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { drawSteps, loadLut, lutsLoaded, mixIn } from "../lib/lut";
 import { isLut, type LookStep } from "../project/effects";
 
 type Shown = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
 
-const sizeOf = (el: Shown) =>
+export const sizeOf = (el: Shown) =>
   el instanceof HTMLVideoElement ? [el.readyState >= 2 ? el.videoWidth : 0, el.videoHeight] : el instanceof HTMLImageElement ? [el.naturalWidth, el.naturalHeight] : [el.width, el.height];
+
+/** The video, photo or GIF inside what `within` finds, `paint` called whenever it has a new frame (`at`: a playing video's own time). */
+export function useShown(within: () => Element | null | undefined, paint: RefObject<(at?: number) => void>): Shown | null {
+  const [source, setSource] = useState<Shown | null>(null);
+
+  // The last one there: a video's poster comes before it, and a video that failed comes back as another element.
+  useLayoutEffect(() => {
+    setSource([...(within()?.querySelectorAll<Shown>("video, img, canvas:not([data-drawn])") ?? [])].pop() ?? null);
+  });
+
+  // A video says when it has a new frame, a photo when it's in, a GIF's canvas when it has drawn (GifLayer).
+  useEffect(() => {
+    if (!source) return;
+    const now = () => paint.current();
+    // A jump's frame is announced before the video can be read again: "seeked" draws it.
+    const events = source instanceof HTMLVideoElement ? ["loadeddata", "seeked"] : ["load", "drawn"];
+    for (const e of events) source.addEventListener(e, now);
+    let stop = () => {};
+    if (source instanceof HTMLVideoElement) {
+      let next = 0;
+      const watch = (_: number, frame: VideoFrameCallbackMetadata) => {
+        paint.current(frame.mediaTime);
+        next = source.requestVideoFrameCallback(watch);
+      };
+      next = source.requestVideoFrameCallback(watch);
+      stop = () => source.cancelVideoFrameCallback(next);
+    }
+    return () => {
+      stop();
+      for (const e of events) source.removeEventListener(e, now);
+    };
+  }, [source, paint]);
+
+  return source;
+}
 
 /**
  * The video, photo or GIF beside it, drawn with `steps` (its colour steps up to its last LUT, lib/lut.ts) in the same
@@ -15,20 +50,15 @@ const sizeOf = (el: Shown) =>
  */
 export function LutPicture({ steps, before, kept = 0, speed = 1, width, className, style, onDrawn }: { steps: LookStep[]; before?: string; kept?: number; speed?: number; width: number; className: string; style: CSSProperties; onDrawn: (shown: boolean) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [source, setSource] = useState<Shown | null>(null);
   const [, setLoaded] = useState(0);
   const key = JSON.stringify([before, steps]);
   const ready = lutsLoaded(steps);
-
-  // The last one there: a video's poster comes before it, and a video that failed comes back as another element.
-  useLayoutEffect(() => {
-    setSource([...ref.current!.parentElement!.querySelectorAll<Shown>("video, img, canvas")].filter((el) => el !== ref.current).pop() ?? null);
-  });
+  const paint = useRef<(at?: number) => void>(() => {});
+  const source = useShown(() => ref.current!.parentElement, paint);
 
   // Motion blur: the frame on its own before it's mixed in, and when the last one was (the video's seconds).
   const alone = useRef<HTMLCanvasElement>(null);
   const last = useRef<number | undefined>(undefined);
-  const paint = useRef<(at?: number) => void>(() => {});
   paint.current = (at) => {
     const canvas = ref.current;
     if (!canvas || !source || !ready) return;
@@ -52,29 +82,7 @@ export function LutPicture({ steps, before, kept = 0, speed = 1, width, classNam
       onDrawn(false);
     }
   };
-  // After that a video says when it has a new frame, a photo when it's in, a GIF's canvas when it has drawn (GifLayer).
   useLayoutEffect(() => paint.current(), [key, width, source, ready]);
-  useEffect(() => {
-    if (!source) return;
-    const now = () => paint.current();
-    // A jump's frame is announced before the video can be read again: "seeked" draws it.
-    const events = source instanceof HTMLVideoElement ? ["loadeddata", "seeked"] : ["load", "drawn"];
-    for (const e of events) source.addEventListener(e, now);
-    let stop = () => {};
-    if (source instanceof HTMLVideoElement) {
-      let next = 0;
-      const watch = (_: number, frame: VideoFrameCallbackMetadata) => {
-        paint.current(frame.mediaTime);
-        next = source.requestVideoFrameCallback(watch);
-      };
-      next = source.requestVideoFrameCallback(watch);
-      stop = () => source.cancelVideoFrameCallback(next);
-    }
-    return () => {
-      stop();
-      for (const e of events) source.removeEventListener(e, now);
-    };
-  }, [source]);
 
   useEffect(() => {
     if (ready) return;
@@ -88,5 +96,5 @@ export function LutPicture({ steps, before, kept = 0, speed = 1, width, classNam
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ready]);
 
-  return <canvas ref={ref} className={className} style={style} aria-hidden="true" />;
+  return <canvas ref={ref} data-drawn className={className} style={style} aria-hidden="true" />;
 }

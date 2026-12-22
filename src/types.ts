@@ -298,6 +298,8 @@ export interface RenderClip {
   shapeMask?: import("./project/maskShapes").MaskParams;
   /** Video editor videos and pictures: how they mix with what's under them (model.ts `VIDEO_BLENDS`); normal when absent. */
   blend?: string;
+  /** Video editor videos and pictures: what fills the frame behind it (project.rs `Behind`). */
+  behind?: import("./project/model").Behind;
   /** A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, with their own box. */
   steps?: { picture?: string; reference: [number, number] }[];
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */

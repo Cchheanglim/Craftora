@@ -1,23 +1,45 @@
 /**
- * Animations as numbers (a text's here, a video's or picture's in clipMotion.ts): the preview (Preview.tsx) and the export (project.rs `Motion`) draw the same points, joined
- * by straight lines, so both show the same thing at every moment.
+ * Animations as numbers (a text's here, a video's or picture's in clipMotion.ts): the preview (Preview.tsx) and the
+ * export (project.rs `Motion`) draw the same points, joined by straight lines, so both show the same thing at every moment.
  */
-import { clipLength, type Clip, type TextIn, type TextLoop, type TextOut } from "./model";
+import { clipLength, type Clip, type TextAnim, type TextIn, type TextLoop, type TextOut } from "./model";
 
 /** The Text tab's choices, with the length (seconds) or loop time a new pick starts with. */
 export const TEXT_IN: { kind: TextIn; label: string; length: number }[] = [
   { kind: "fade", label: "Fade", length: 0.5 },
   { kind: "pop", label: "Pop", length: 0.5 },
   { kind: "slide-up", label: "Slide up", length: 0.5 },
+  { kind: "slide-down", label: "Slide down", length: 0.5 },
+  { kind: "slide-left", label: "Slide left", length: 0.5 },
+  { kind: "slide-right", label: "Slide right", length: 0.5 },
+  { kind: "zoom-in", label: "Zoom in", length: 0.5 },
+  { kind: "zoom-out", label: "Zoom out", length: 0.5 },
+  { kind: "spin-in", label: "Spin in", length: 0.7 },
+  { kind: "drop", label: "Drop", length: 0.8 },
+  { kind: "swing-in", label: "Swing in", length: 0.9 },
   { kind: "typewriter", label: "Typewriter", length: 1.5 },
 ];
 export const TEXT_OUT: { kind: TextOut; label: string; length: number }[] = [
   { kind: "fade", label: "Fade", length: 0.5 },
   { kind: "shrink", label: "Shrink", length: 0.5 },
+  { kind: "slide-up", label: "Slide up", length: 0.5 },
+  { kind: "slide-down", label: "Slide down", length: 0.5 },
+  { kind: "slide-left", label: "Slide left", length: 0.5 },
+  { kind: "slide-right", label: "Slide right", length: 0.5 },
+  { kind: "grow", label: "Grow", length: 0.5 },
+  { kind: "spin-out", label: "Spin out", length: 0.7 },
+  { kind: "drop-out", label: "Drop out", length: 0.6 },
 ];
 export const TEXT_LOOP: { kind: TextLoop; label: string; period: number }[] = [
   { kind: "bounce", label: "Bounce", period: 1 },
   { kind: "pulse", label: "Pulse", period: 1 },
+  { kind: "shake", label: "Shake", period: 0.5 },
+  { kind: "wiggle", label: "Wiggle", period: 1 },
+  { kind: "swing", label: "Swing", period: 2 },
+  { kind: "float", label: "Float", period: 3 },
+  { kind: "spin", label: "Spin", period: 3 },
+  { kind: "blink", label: "Blink", period: 1 },
+  { kind: "heartbeat", label: "Heartbeat", period: 1.2 },
 ];
 
 /** [seconds, value] points: straight lines between them, the first and last values held outside them. */
@@ -53,14 +75,75 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const easeOut = (p: number) => 1 - (1 - p) ** 3;
 /** Grows past its size a little and settles back: 0 at the start, 1 at the end. */
 const overshoot = (p: number) => 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2;
+/** Falls from 1 to 0, then bounces twice, lower each time. */
+const fall = (p: number) => {
+  const [middle, half, high] = p < 5 / 12 ? [0, 5 / 12, 1] : p < 9 / 12 ? [7 / 12, 2 / 12, 0.16] : [10 / 12, 1 / 12, 0.04];
+  return Math.max(0, high * (1 - ((p - middle) / half) ** 2));
+};
+/** The move sideways that makes a turn of `degrees` hang from a point above the text, not spin on its middle. */
+const hung = (degrees: number) => -0.1 * Math.sin((degrees * Math.PI) / 180);
+const swingIn = (p: number) => -35 * Math.cos(2.5 * Math.PI * p) * (1 - p) ** 2;
+const swing = (p: number) => 8 * Math.sin(2 * Math.PI * p);
+const seen = (p: number) => clamp(p * 2, 0, 1);
+/** The export can't shrink the outline with the letters: they fade while small. */
+const small = (p: number) => clamp(p / 0.4, 0, 1);
+
+/**
+ * What a kind does at 0–1 of its time (`TextMotion`'s units). An in ends at rest, an out starts there, a loop ends as it
+ * began. Sharp turns sit on twelfths, where `curve` has its points (`SAMPLES`).
+ */
+type Moves = Partial<Record<"alpha" | "scale" | "dx" | "dy" | "turn", (p: number) => number>>;
+const IN: Record<TextIn, Moves> = {
+  fade: { alpha: (p) => p },
+  pop: { alpha: small, scale: overshoot },
+  "slide-up": { alpha: seen, dy: (p) => 0.1 * (1 - easeOut(p)) },
+  "slide-down": { alpha: seen, dy: (p) => -0.1 * (1 - easeOut(p)) },
+  "slide-left": { alpha: seen, dx: (p) => 0.1 * (1 - easeOut(p)) },
+  "slide-right": { alpha: seen, dx: (p) => -0.1 * (1 - easeOut(p)) },
+  "zoom-in": { alpha: small, scale: (p) => 0.3 + 0.7 * easeOut(p) },
+  "zoom-out": { alpha: seen, scale: (p) => 1.8 - 0.8 * easeOut(p) },
+  "spin-in": { alpha: small, scale: (p) => 0.3 + 0.7 * easeOut(p), turn: (p) => -360 * (1 - easeOut(p)) },
+  drop: { alpha: (p) => clamp(p * 4, 0, 1), dy: (p) => -0.4 * fall(p) },
+  "swing-in": { alpha: seen, dx: (p) => hung(swingIn(p)), turn: swingIn },
+  // Their words come in steps (`typing`).
+  typewriter: {},
+  words: {},
+  word: {},
+};
+const OUT: Record<TextOut, Moves> = {
+  fade: { alpha: (q) => 1 - q },
+  shrink: { alpha: (q) => small(1 - q), scale: (q) => 1 - q * q },
+  "slide-up": { alpha: (q) => seen(1 - q), dy: (q) => -0.1 * q ** 3 },
+  "slide-down": { alpha: (q) => seen(1 - q), dy: (q) => 0.1 * q ** 3 },
+  "slide-left": { alpha: (q) => seen(1 - q), dx: (q) => -0.1 * q ** 3 },
+  "slide-right": { alpha: (q) => seen(1 - q), dx: (q) => 0.1 * q ** 3 },
+  grow: { alpha: (q) => seen(1 - q), scale: (q) => 1 + 0.8 * q ** 3 },
+  "spin-out": { alpha: (q) => small(1 - q), scale: (q) => 1 - 0.7 * q ** 3, turn: (q) => 360 * q ** 3 },
+  // A small hop, then down.
+  "drop-out": { alpha: (q) => small(1 - q), dy: (q) => q * (0.9 * q - 0.2) },
+};
+const LOOP: Record<TextLoop, Moves> = {
+  bounce: { dy: (p) => -0.04 * Math.sin(Math.PI * p) },
+  pulse: { scale: (p) => 1 + 0.08 * Math.sin(2 * Math.PI * p) },
+  shake: { dx: (p) => 0.008 * Math.sin(6 * Math.PI * p), dy: (p) => 0.005 * Math.sin(4 * Math.PI * p) },
+  // Rocks twice, then rests.
+  wiggle: { turn: (p) => (p < 2 / 3 ? 6 * Math.sin(6 * Math.PI * p) : 0) },
+  swing: { dx: (p) => hung(swing(p)), turn: swing },
+  float: { dx: (p) => 0.006 * Math.sin(4 * Math.PI * p), dy: (p) => -0.015 * Math.sin(2 * Math.PI * p) },
+  spin: { turn: (p) => 360 * p },
+  blink: { alpha: (p) => (p < 0.55 || p === 1 ? 1 : 0) },
+  // Two beats, the second weaker, then rests.
+  heartbeat: { scale: (p) => 1 + (p < 1 / 6 ? 0.18 : p < 1 / 3 ? 0.1 : 0) * Math.abs(Math.sin(6 * Math.PI * p)) },
+};
 
 /** `f` of 0–1 as points over `from`..`from + length`. */
-export const curve = (from: number, length: number, f: (p: number) => number): Points =>
-  Array.from({ length: SAMPLES + 1 }, (_, i): [number, number] => [round4(from + (length * i) / SAMPLES), round4(f(i / SAMPLES))]);
+export const curve = (from: number, length: number, f: (p: number) => number, samples = SAMPLES): Points =>
+  Array.from({ length: samples + 1 }, (_, i): [number, number] => [round4(from + (length * i) / samples), round4(f(i / samples))]);
 
 /** In's points then out's, each time later than the one before (project.rs checks that). */
 export function join(...parts: (Points | undefined)[]): Points | undefined {
-  const points = parts.flatMap((p) => p ?? []).filter((p, i, all) => i === 0 || p[0] > all[i - 1][0]);
+  const points: Points = [];
+  for (const p of parts.flatMap((p) => p ?? [])) if (!points.length || p[0] > points[points.length - 1][0]) points.push(p);
   return points.length ? points : undefined;
 }
 
@@ -73,23 +156,18 @@ export function animSpans(clip: Clip): { in: number; out: number } {
 
 /** A text clip's animation; `shown` is its text as drawn (model.ts `textLines`). Undefined when it has none. */
 export function textMotion(clip: Clip, shown: string): TextMotion | undefined {
-  const { in: enter, out: leave, loop } = clip.anim ?? {};
+  const { in: enter, out: leave, loop } = (clip.anim ?? {}) as TextAnim;
   if (!enter && !leave && !loop) return undefined;
   const length = clipLength(clip);
   const { in: a, out: b } = animSpans(clip);
   const from = length - b;
-  const inAlpha = enter && { fade: curve(0, a, (p) => p), pop: curve(0, a, (p) => clamp(p / 0.4, 0, 1)), "slide-up": curve(0, a, (p) => clamp(p * 2, 0, 1)), typewriter: undefined, words: undefined, word: undefined }[enter.kind];
-  // The export can't shrink the outline with the letters: they fade while small.
-  const outAlpha = leave && (leave.kind === "fade" ? curve(from, b, (q) => 1 - q) : curve(from, b, (q) => clamp((1 - q) / 0.4, 0, 1)));
-  const motion: TextMotion = {
-    alpha: join(inAlpha, outAlpha),
-    scale: join(enter?.kind === "pop" ? curve(0, a, overshoot) : undefined, leave?.kind === "shrink" ? curve(from, b, (q) => 1 - q * q) : undefined),
-    dy: enter?.kind === "slide-up" ? curve(0, a, (p) => 0.1 * (1 - easeOut(p))) : undefined,
-  };
+  const drawn = (moves: Moves | undefined, key: keyof Moves, start: number, seconds: number) => moves?.[key] && curve(start, seconds, moves[key]);
+  const both = (key: keyof Moves) => join(enter && drawn(IN[enter.kind], key, 0, a), leave && drawn(OUT[leave.kind], key, from, b));
+  const motion: TextMotion = { alpha: both("alpha"), scale: both("scale"), dx: both("dx"), dy: both("dy"), turn: both("turn") };
   if (loop) {
     const period = clamp(loop.period, 0.1, 10);
-    motion.loop =
-      loop.kind === "pulse" ? { period, scale: curve(0, period, (p) => 1 + 0.08 * Math.sin(2 * Math.PI * p)) } : { period, dy: curve(0, period, (p) => -0.04 * Math.sin(Math.PI * p)) };
+    const cycle = (key: keyof Moves) => drawn(LOOP[loop.kind], key, 0, period);
+    motion.loop = { period, alpha: cycle("alpha"), scale: cycle("scale"), dx: cycle("dx"), dy: cycle("dy"), turn: cycle("turn") };
   }
   if (enter?.kind === "typewriter") {
     const letters = [...LETTERS.segment(shown)].map((s) => s.segment);

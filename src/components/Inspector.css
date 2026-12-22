@@ -380,7 +380,7 @@
 }
 
 .insp__style[aria-pressed="true"] {
-  border-color: var(--line-hover);
+  border-color: var(--text-2);
   background: var(--bg-selected);
   color: var(--text);
 }
@@ -420,6 +420,33 @@
 }
 
 /* Text → Animation: animated samples in tiles, resting a moment between cycles. */
+.insp__moves {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.insp__style.insp__move {
+  padding: 0 0 6px;
+  overflow: hidden;
+}
+
+/* The frame the sample moves in: grey, so a dark picture still shows moving. */
+.insp__move-stage {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #5a606c;
+}
+
+.insp__move-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #c9ced8 center / cover;
+}
+
 .insp__anim-sample {
   display: inline-block;
   font-family: "Segoe UI", var(--font-ui);
@@ -436,8 +463,41 @@
   animation: insp-in-pop 1.8s ease-out infinite;
 }
 
-.insp__anim-sample.is-in-slide-up {
-  animation: insp-in-slide-up 1.8s ease-out infinite;
+.insp__anim-sample:is(.is-in-slide-up, .is-in-slide-down, .is-in-slide-left, .is-in-slide-right) {
+  --from: 0, 10px;
+  animation: insp-in-slide 1.8s ease-out infinite;
+}
+
+.insp__anim-sample.is-in-slide-down {
+  --from: 0, -10px;
+}
+
+.insp__anim-sample.is-in-slide-left {
+  --from: 14px, 0;
+}
+
+.insp__anim-sample.is-in-slide-right {
+  --from: -14px, 0;
+}
+
+.insp__anim-sample.is-in-zoom-in {
+  animation: insp-in-zoom-in 1.8s ease-out infinite;
+}
+
+.insp__anim-sample.is-in-zoom-out {
+  animation: insp-in-zoom-out 1.8s ease-out infinite;
+}
+
+.insp__anim-sample.is-in-spin-in {
+  animation: insp-in-spin 1.8s ease-out infinite;
+}
+
+.insp__anim-sample.is-in-drop {
+  animation: insp-in-drop 1.8s infinite;
+}
+
+.insp__anim-sample.is-in-swing-in {
+  animation: insp-in-swing 1.8s ease-in-out infinite;
 }
 
 .insp__anim-sample.is-in-typewriter {
@@ -452,12 +512,71 @@
   animation: insp-out-shrink 1.8s ease-out infinite;
 }
 
+.insp__anim-sample:is(.is-out-slide-up, .is-out-slide-down, .is-out-slide-left, .is-out-slide-right) {
+  --to: 0, -10px;
+  animation: insp-out-slide 1.8s ease-in infinite;
+}
+
+.insp__anim-sample.is-out-slide-down {
+  --to: 0, 10px;
+}
+
+.insp__anim-sample.is-out-slide-left {
+  --to: -14px, 0;
+}
+
+.insp__anim-sample.is-out-slide-right {
+  --to: 14px, 0;
+}
+
+.insp__anim-sample.is-out-grow {
+  animation: insp-out-grow 1.8s ease-in infinite;
+}
+
+.insp__anim-sample.is-out-spin-out {
+  animation: insp-out-spin 1.8s ease-in infinite;
+}
+
+.insp__anim-sample.is-out-drop-out {
+  animation: insp-out-drop 1.8s ease-in infinite;
+}
+
 .insp__anim-sample.is-loop-bounce {
   animation: insp-loop-bounce 1.8s ease-in-out infinite;
 }
 
 .insp__anim-sample.is-loop-pulse {
   animation: insp-loop-pulse 1.8s ease-in-out infinite;
+}
+
+.insp__anim-sample.is-loop-shake {
+  animation: insp-loop-shake 1.8s linear infinite;
+}
+
+.insp__anim-sample.is-loop-wiggle {
+  animation: insp-loop-wiggle 1.8s ease-in-out infinite;
+}
+
+/* It hangs from a point above it. */
+.insp__anim-sample.is-loop-swing {
+  transform-origin: 50% -8px;
+  animation: insp-loop-swing 0.9s ease-in-out infinite alternate;
+}
+
+.insp__anim-sample.is-loop-float {
+  animation: insp-loop-float 1.5s ease-in-out infinite alternate;
+}
+
+.insp__anim-sample.is-loop-spin {
+  animation: insp-loop-spin 2.4s linear infinite;
+}
+
+.insp__anim-sample.is-loop-blink {
+  animation: insp-loop-blink 1.8s linear infinite;
+}
+
+.insp__anim-sample.is-loop-heartbeat {
+  animation: insp-loop-heartbeat 1.8s ease-in-out infinite;
 }
 
 @keyframes insp-in-fade {
@@ -483,15 +602,94 @@
   }
 }
 
-@keyframes insp-in-slide-up {
+@keyframes insp-in-slide {
   0% {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translate(var(--from));
   }
   50%,
   100% {
     opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes insp-in-zoom-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes insp-in-zoom-out {
+  0% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes insp-in-spin {
+  0% {
+    opacity: 0;
+    transform: rotate(-360deg) scale(0.3);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: rotate(0) scale(1);
+  }
+}
+
+@keyframes insp-in-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px);
+    animation-timing-function: ease-in;
+  }
+  10% {
+    opacity: 1;
+  }
+  22% {
     transform: translateY(0);
+    animation-timing-function: ease-out;
+  }
+  31% {
+    transform: translateY(-4px);
+    animation-timing-function: ease-in;
+  }
+  40%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes insp-in-swing {
+  0% {
+    opacity: 0;
+    transform: translateX(4px) rotate(-35deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateX(-2px) rotate(14deg);
+  }
+  36% {
+    transform: translateX(1px) rotate(-5deg);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: translateX(0) rotate(0);
   }
 }
 
@@ -527,6 +725,64 @@
   }
 }
 
+@keyframes insp-out-slide {
+  0%,
+  20% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: translate(var(--to));
+  }
+}
+
+@keyframes insp-out-grow {
+  0%,
+  20% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+@keyframes insp-out-spin {
+  0%,
+  20% {
+    opacity: 1;
+    transform: rotate(0) scale(1);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: rotate(360deg) scale(0.3);
+  }
+}
+
+@keyframes insp-out-drop {
+  0%,
+  20% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  28% {
+    transform: translateY(-2px);
+  }
+  45% {
+    opacity: 1;
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
 @keyframes insp-loop-bounce {
   0%,
   100% {
@@ -550,6 +806,93 @@
   }
   75% {
     transform: scale(0.92);
+  }
+}
+
+@keyframes insp-loop-shake {
+  0%,
+  60%,
+  100% {
+    transform: translate(0, 0);
+  }
+  5%,
+  25%,
+  45% {
+    transform: translate(2px, 1px);
+  }
+  15%,
+  35%,
+  55% {
+    transform: translate(-2px, -1px);
+  }
+}
+
+@keyframes insp-loop-wiggle {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0);
+  }
+  8%,
+  38% {
+    transform: rotate(10deg);
+  }
+  23%,
+  53% {
+    transform: rotate(-10deg);
+  }
+}
+
+@keyframes insp-loop-swing {
+  from {
+    transform: rotate(-12deg);
+  }
+  to {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes insp-loop-float {
+  from {
+    transform: translateY(3px);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes insp-loop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes insp-loop-blink {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  58%,
+  92% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes insp-loop-heartbeat {
+  0%,
+  20%,
+  40%,
+  100% {
+    transform: scale(1);
+  }
+  10% {
+    transform: scale(1.22);
+  }
+  30% {
+    transform: scale(1.12);
   }
 }
 

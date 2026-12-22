@@ -1,3 +1,4 @@
+import { BehindField, type BehindSettings } from "./BehindField";
 import { MaskShapePanel } from "./MaskShapePanel";
 import { Fragment, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { KeyBar, KeyContext, KeyDiamond } from "./KeyDiamond";
@@ -38,6 +39,7 @@ import { keepPresets, savedPresets, type SavedPreset } from "../lib/adjustPreset
 import { photoTones } from "../lib/tones";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
+import { ClipAnimations } from "./ClipAnimations";
 import { LayerPlace } from "./LayerPlace";
 import { VOICES, useVoiceTracks } from "../lib/voiceFx";
 import { useSteadyCopies } from "../lib/steady";
@@ -63,7 +65,7 @@ const CROP_SIDES: { side: keyof Crop; label: string }[] = [
 const MAX_FADE = 5;
 
 /** The right panel's tab this is: Edit, or one of the clip's own tabs. */
-export type ClipSection = "edit" | "text" | "adjust" | "enhance" | "background" | "mask" | "speed" | "voicefx";
+export type ClipSection = "edit" | "text" | "adjust" | "enhance" | "background" | "mask" | "animation" | "speed" | "voicefx";
 
 interface InspectorProps {
   /** Which settings to show (Edit when absent). */
@@ -94,6 +96,8 @@ interface InspectorProps {
   onDelete: () => void;
   /** A moved or renamed file: let the user find it. */
   onRelink: (media: MediaItem) => void;
+  /** Behind the video (BehindField): not in the Image editor, nor in a split screen. */
+  behind?: BehindSettings;
   /** Remove a colour → Pick: the next click on the preview picks the colour (App `pickColour`). */
   onPickColour?: () => void;
   /** Text tab with something else picked: a new text at the playhead (its letter height, or the usual). */
@@ -141,6 +145,7 @@ export function Inspector({
   onSplitChapters,
   onDelete,
   onRelink,
+  behind,
   onPickColour,
   onAddText,
   textFont,
@@ -354,10 +359,21 @@ export function Inspector({
           <RemoveBackground cutOut={Boolean(still ? clip.mask : media.original)} onCutOut={onCutOut} onRestore={onRestore} onPeek={onPeek} start={startCut} onStarted={onCutStarted} />
         )}
         {!still && <RemoveColour clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPick={onPickColour} />}
+        {behind && <BehindField {...behind} onChange={onChange} onCheckpoint={onCheckpoint} onRelink={onRelink} />}
       </>
     ),
     // The Image editor has painted layer masks instead (MaskPanel).
     mask: isPicture && !still && <MaskShapePanel clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} />,
+    // In a split screen the video stays in its box.
+    animation: isPicture && !still && !clip.cell && (
+      <ClipAnimations
+        clip={clip}
+        picture={media?.source.thumbnail?.includes("#t=") ? undefined : media?.source.thumbnail}
+        onChange={onChange}
+        onCheckpoint={onCheckpoint}
+        onPreview={onPreview}
+      />
+    ),
     speed: moving && (
       <>
         <div className="segmented" role="group" aria-label="Kind of speed">
@@ -1236,15 +1252,31 @@ export function RemoveColour({ clip, onChange, onCheckpoint, onPick }: { clip: C
 
 /** Text style presets: the letters' colour and their edge (Preview.css draws them, project.rs the same in the export). */
 const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize" | "glow" | "glowColor"> }[] = [
+  // Rows of four; the four that glow last, as captions leave them out.
   { label: "Classic", patch: { color: "#ffffff", edge: undefined, edgeColor: undefined, edgeSize: undefined } },
   { label: "Outline", patch: { color: "#ffffff", edge: "outline", edgeColor: undefined, edgeSize: undefined } },
+  { label: "Subtitle", patch: { color: "#ffffff", edge: "box", edgeColor: undefined, edgeSize: undefined } },
+  { label: "Paper", patch: { color: "#111111", edge: "box", edgeColor: "#ffffff", edgeSize: undefined } },
   { label: "Bold", patch: { color: "#ffd60a", edge: "outline", edgeColor: "#000000", edgeSize: 2 } },
+  { label: "Meme", patch: { color: "#ffffff", edge: "outline", edgeColor: "#000000", edgeSize: 3 } },
   { label: "Pop", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d78", edgeSize: 2 } },
+  { label: "Cut-out", patch: { color: "#111111", edge: "outline", edgeColor: "#ffffff", edgeSize: 3 } },
   { label: "3D", patch: { color: "#ffffff", edge: undefined, edgeColor: "#d81e3a", edgeSize: 1.5 } },
   { label: "Retro", patch: { color: "#ffd60a", edge: undefined, edgeColor: "#2b59c3", edgeSize: 2 } },
+  { label: "Arcade", patch: { color: "#00e5ff", edge: undefined, edgeColor: "#c2187a", edgeSize: 2 } },
+  { label: "Vlog", patch: { color: "#fff1d6", edge: "outline", edgeColor: "#7a4a2b", edgeSize: 2 } },
   { label: "Label", patch: { color: "#111111", edge: "box", edgeColor: "#ffd60a", edgeSize: undefined } },
   { label: "Sticker", patch: { color: "#ffffff", edge: "box", edgeColor: "#d81e3a", edgeSize: undefined } },
+  { label: "News", patch: { color: "#ffffff", edge: "box", edgeColor: "#0b4fb3", edgeSize: undefined } },
+  { label: "Taxi", patch: { color: "#ffd60a", edge: "box", edgeColor: "#111111", edgeSize: undefined } },
+  { label: "Candy", patch: { color: "#ff6fae", edge: "outline", edgeColor: "#ffffff", edgeSize: 2 } },
+  { label: "Mint", patch: { color: "#0f5a3c", edge: "box", edgeColor: "#c8f5dc", edgeSize: undefined } },
+  { label: "Gaming", patch: { color: "#7dff3a", edge: "outline", edgeColor: "#2b0a4f", edgeSize: 2 } },
+  { label: "Fire", patch: { color: "#ff9a1f", edge: "outline", edgeColor: "#8a1200", edgeSize: 2 } },
   { label: "Neon", patch: { color: "#ffffff", edge: "outline", edgeColor: "#00d8ff", edgeSize: undefined, glow: 0.3, glowColor: "#00d8ff" } },
+  { label: "Hot pink", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d9b", edgeSize: undefined, glow: 0.3, glowColor: "#ff2d9b" } },
+  { label: "Laser", patch: { color: "#ffffff", edge: "outline", edgeColor: "#19e34a", edgeSize: undefined, glow: 0.3, glowColor: "#19e34a" } },
+  { label: "Glow", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ffffff", edgeSize: 0.5, glow: 0.4, glowColor: "#ffffff" } },
 ];
 
 /** Text tab: the style presets as tiles, each "Aa" drawn in its style. `glow`: whether the text can glow (captions can't):
@@ -1399,7 +1431,7 @@ function TextAnimations({
   onPreview?: (from: number, seconds: number) => void;
 }) {
   const [part, setPart] = useState<keyof TextAnim>("in");
-  const anim = clip.anim ?? {};
+  const anim = (clip.anim ?? {}) as TextAnim;
   // No part left: no `anim` at all, as before any was picked.
   const set = (next: TextAnim, live?: boolean) => onChange({ anim: next.in || next.out || next.loop ? next : undefined }, live);
   const on = anim[part];

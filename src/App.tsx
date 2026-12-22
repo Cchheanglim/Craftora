@@ -112,6 +112,7 @@ import { applyTheme, saveTheme, savedTheme, windowsLight, type Theme } from "./l
 import { captionsLanguage, captionsModel, preference, setCaptionsModel, setPreference, type Preference } from "./lib/preferences";
 import { gridLines } from "./lib/guides";
 import { useGlideScroll } from "./lib/glide";
+import { behindAll, behindOf, behindPicture } from "./project/behind";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
@@ -269,7 +270,7 @@ const DEMO = DEMO_SOURCES[0];
 const FX_TABS = ["filters", "effects", "transitions", "shapes"] as const;
 /** The right panel's tabs, in the owner's order (2026-11-12); those that don't fit go under More. */
 /** A selected clip's own tabs beside Edit (Inspector `section`). */
-const CLIP_TABS = ["text", "adjust", "enhance", "background", "mask", "speed", "voicefx"] as const;
+const CLIP_TABS = ["text", "adjust", "enhance", "background", "mask", "animation", "speed", "voicefx"] as const;
 /** The right panel's row: the selected clip's settings (Filters, Effects, Transitions and Shapes are in the left panel, MediaPanel). */
 const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistant" | (typeof CLIP_TABS)[number]; label: string; icon: IconName }[] = [
   { id: "edit", label: "Edit", icon: "pencil" },
@@ -278,6 +279,7 @@ const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistan
   { id: "enhance", label: "Enhance", icon: "wand" },
   { id: "background", label: "Background", icon: "image" },
   { id: "mask", label: "Mask", icon: "mask" },
+  { id: "animation", label: "Animation", icon: "motion" },
   { id: "speed", label: "Speed", icon: "clock" },
   { id: "sound", label: "Sound", icon: "volume" },
   { id: "voicefx", label: "Voice", icon: "mic" },
@@ -287,7 +289,7 @@ const PANEL_TABS: { id: "edit" | "sound" | "transcript" | "captions" | "assistan
 ];
 /** The right panel's groups (owner 2026-12-03): the row on top picks one, and only its tabs show under it. */
 const PANEL_GROUPS: { id: string; label: string; tabs: (typeof PANEL_TABS)[number]["id"][] }[] = [
-  { id: "video", label: "Video", tabs: ["edit", "adjust", "enhance", "background", "mask", "speed"] },
+  { id: "video", label: "Video", tabs: ["edit", "adjust", "enhance", "background", "mask", "animation", "speed"] },
   { id: "sound", label: "Sound", tabs: ["sound", "voicefx"] },
   { id: "text", label: "Text", tabs: ["text", "captions", "transcript"] },
   { id: "ai", label: "AI", tabs: ["assistant"] },
@@ -2534,6 +2536,21 @@ export default function App() {
     const clipId = crypto.randomUUID();
     void changeSplit(splitNow.cell.id, (p) => addToBox(p, playback.time, box, mediaId, clipId)).then(() => setSelectedId(clipId));
   };
+  /** Behind the video → Picture: one from this PC, in the project's media too. One undo step. */
+  const pickBehind = async (clipId: string) => {
+    try {
+      const path = await pickPicture();
+      if (!path) return;
+      const source = await openLocal(path);
+      const had = projectRef.current.media.find((m) => m.source.local && m.source.image && !m.missing && m.source.url === source.url);
+      const item = had ?? mediaFromSource(source);
+      const next = had ? projectRef.current : applyEdit(projectRef.current, { type: "importMedia", item });
+      api.commit(applyEdit(next, { type: "updateClip", clipId, patch: { behind: { kind: "picture", mediaId: item.id } } }), false, "Behind the video");
+      if (!had) prepare(item.id, source);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
   /** + in an empty box → Import: a video or picture from this PC straight into it. */
   const importIntoBox = async (box: number) => {
     const [path] = await pickMediaFiles();
@@ -3952,7 +3969,7 @@ export default function App() {
 
   const exported = history ?? [];
   const shownExports = exported.filter((j) => !j.hidden);
-  const usedMedia = new Set(project.clips.map((c) => c.mediaId).filter((id): id is string => Boolean(id)));
+  const usedMedia = new Set(project.clips.flatMap((c) => [c.mediaId, behindPicture(project, c)?.id]).filter((id): id is string => Boolean(id)));
   const selectedTrack = selected ? project.tracks.find((t) => t.id === selected.trackId) : undefined;
 
   /** Signing out of websites, checking links and updating yt-dlp (Settings); absent in the browser preview. */
@@ -5003,6 +5020,17 @@ export default function App() {
               }
               downloading={Boolean(selected.mediaId && downloadingIds.has(selected.mediaId))}
               onRelink={(item) => void relink(item)}
+              behind={
+                imageMode || selected.cell || !showsPicture(project, selected)
+                  ? undefined
+                  : {
+                      now: behindOf(project, selected),
+                      picture: behindPicture(project, selected),
+                      onPick: () => void pickBehind(selected.id),
+                      onAll: project.clips.some((c) => c.id !== selected.id && !c.cell && showsPicture(project, c)) ? () => api.commit(behindAll(projectRef.current, selected.id), false, "Behind all videos") : undefined,
+                      onAllNow: behindAll(project, selected.id) === project,
+                    }
+              }
               onPickColour={() => startPick(selected)}
               onAddText={addText}
               textFont={newTextFont}
