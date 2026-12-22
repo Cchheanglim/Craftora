@@ -31,12 +31,12 @@
   height: 13px;
 }
 
-/* A narrow timeline (wide side panels) keeps only the tools' icons; each still names itself on hover. */
+/* A timeline too narrow for the tools' names (they need about 1150px) keeps their icons; each still names itself on hover. */
 .tl {
   container-type: inline-size;
 }
 
-@container (max-width: 820px) {
+@container (max-width: 1180px) {
   .tl__toolbar .btn--ghost {
     gap: 0;
     font-size: 0;

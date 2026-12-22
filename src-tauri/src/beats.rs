@@ -71,7 +71,8 @@ fn beats_in(samples: &[f32]) -> Beats {
     // A bar starts on the beat of four with the most bass.
     let bass = |k: usize| beats.iter().skip(k).step_by(4).map(|&b| near(&low, b)).sum::<f32>() / beats.len().saturating_sub(k).div_ceil(4).max(1) as f32;
     let first = (0..4).max_by(|&a, &b| bass(a).total_cmp(&bass(b))).unwrap_or(0);
-    Beats { times: beats.iter().map(|&b| (b * HOP) as f64 / RATE as f64).collect(), first }
+    // The window hears a start just before its middle gets there: one moment later is the start itself.
+    Beats { times: beats.iter().map(|&b| ((b + 1) * HOP) as f64 / RATE as f64).collect(), first }
 }
 
 /// How strongly something new starts at each moment, over all the sound and in the bass alone: each band's rise in
@@ -209,7 +210,7 @@ mod tests {
             assert!((found.times.len() as f64 - expected).abs() <= 3.0, "{bpm}: {} beats", found.times.len());
             for t in &found.times {
                 let beat = ((t - start) / step).round();
-                assert!((t - start - beat * step).abs() < 0.03, "{bpm}: a beat at {t}");
+                assert!((t - start - beat * step).abs() < 0.02, "{bpm}: a beat at {t}");
             }
             let first = ((found.times[found.first] - start) / step).round() as i64;
             assert_eq!(first.rem_euclid(4), bar as i64, "{bpm}: bars");
