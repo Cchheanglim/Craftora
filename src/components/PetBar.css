@@ -20,9 +20,10 @@
   margin-right: calc(var(--space-2) - var(--space-4));
 }
 
+/* Under the bar's line, so it doesn't cover the pets' feet. */
 .pets__panel {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 14px);
   right: 0;
   z-index: 60;
   width: max-content;
@@ -47,6 +48,9 @@
 }
 
 .pets__panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   display: flex;
   gap: 8px;
 }
@@ -77,11 +81,15 @@
   opacity: 0.4;
 }
 
+.pets__seasons {
+  margin-top: 8px;
+}
+
 .pets__colours {
   display: flex;
   justify-content: center;
   gap: 6px;
-  margin-top: 8px;
+  margin: 8px 0 14px;
 }
 
 .pets__colours button {

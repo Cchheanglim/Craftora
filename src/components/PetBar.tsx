@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { lessMotion } from "../lib/preferences";
 import { PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, crowded, keepPets, newPet, petPicture, petsOut, poseOf, startled, stepPet, type Pet, type PetKind, type Pose } from "../lib/pets";
+import { SEASON_CHOICES, drawAir, drawSeason, keepSeason, pickedSeason, seasonShown } from "../lib/seasons";
 import { Icon } from "./Icon";
 import "./PetBar.css";
 
@@ -31,22 +32,24 @@ function picture(kind: PetKind, colour: string, pose: Pose): HTMLCanvasElement {
   return canvas;
 }
 
-const HEART = [".H.H.", "HHHHH", "HHHHH", ".HHH.", "..H.."];
-const ZED = ["ZZZ", "..Z", ".Z.", "ZZZ"];
-function stamp(context: CanvasRenderingContext2D, art: string[], colour: string, x: number, y: number, size: number) {
+/** Puts pixels down on a canvas `size` screen pixels each. */
+const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y: number, colour: string) => {
   context.fillStyle = colour;
-  art.forEach((row, j) => [...row].forEach((c, i) => c !== "." && context.fillRect((x + i) * size, (y + j) * size, size, size)));
-}
+  context.fillRect(x * size, y * size, size, size);
+};
 
 /**
- * The pixel pets along the top of Home (owner 2026-12-22, after the VS Code pets), with the paw button that picks who's
- * out and in what colour. A click makes one jump. They sleep, and nothing is drawn, while Craftora isn't in front; with
- * less movement they sit still.
+ * The pixel pets along the top of Home (owner 2026-12-22, after the VS Code pets) in a season's scenery, with the paw
+ * button that picks who's out, their colours and the season. A click makes one jump. They sleep, and nothing is drawn,
+ * while Craftora isn't in front; with less movement they sit still.
  */
 export function PetBar() {
   const [choice, setChoice] = useState(petsOut);
+  const [season, setSeason] = useState(pickedSeason);
   const [open, setOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** The scenery, drawn once: only the pets and what's in the air are drawn each step. */
+  const sceneRef = useRef<HTMLCanvasElement>(null);
   const pets = useRef<Pet[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -60,39 +63,56 @@ export function PetBar() {
     const canvas = canvasRef.current!;
     const context = canvas.getContext("2d")!;
     const still = lessMotion();
+    const shownSeason = seasonShown(season);
+    let step = 0;
     let timer = 0;
     const long = () => Math.floor(canvas.width / pixelSize()) - 2;
 
     const draw = (asleep: boolean) => {
       const size = pixelSize();
-      const ground = Math.floor(canvas.height / size) - 1;
+      const rows = Math.floor(canvas.height / size);
+      // On the ground of the scenery, or on the bar's line.
+      const ground = rows - (shownSeason ? 2 : 1);
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.imageSmoothingEnabled = false;
+      const dot = dots(context, size);
+      // Stands on the canvas's foot, where the picture's last row is.
+      const foot = canvas.height / size - rows;
+      context.save();
+      context.translate(0, foot * size);
+      if (shownSeason) drawAir(shownSeason, Math.floor(canvas.width / size), rows, step, dot);
       for (const pet of pets.current) {
         const shown: Pet = asleep ? { ...pet, doing: "sleep", done: 0 } : still ? { ...pet, doing: "sit", done: 0 } : pet;
-        const { pose, lift } = poseOf(shown);
+        const { pose, lift, turned, things = [] } = poseOf(shown);
         const art = picture(pet.kind, choice[pet.kind].colour, pose);
-        const top = ground - PET_H - lift;
+        const left = pet.way < 0 !== Boolean(turned);
         context.save();
-        if (pet.way < 0) {
-          context.translate((pet.x + art.width) * size, 0);
-          context.scale(-1, 1);
-        } else context.translate(pet.x * size, 0);
-        context.drawImage(art, 0, top * size, art.width * size, art.height * size);
+        context.translate((pet.x + (left ? art.width : 0)) * size, (ground - PET_H - lift) * size);
+        context.scale(left ? -1 : 1, 1);
+        context.drawImage(art, 0, 0, art.width * size, art.height * size);
         context.restore();
-        // Beside its head, on the side it looks to.
-        const beside = pet.way > 0 ? pet.x + PET_W - 1 : pet.x - 2;
-        if (shown.doing === "jump") stamp(context, HEART, "#ff4d6a", beside, ground - PET_H + 1, size);
-        if (shown.doing === "sleep") stamp(context, ZED, "#9aa0ad", beside - (pet.way > 0 ? 2 : -2), ground - 15 - (Math.floor(shown.done / 9) % 3), size);
+        // Its things, on the side it faces: they stay put while it turns round for a moment.
+        for (const { art: rowsOf, colours, x, y, upright } of things) {
+          rowsOf.forEach((row, j) => {
+            const wide = row.length;
+            for (let i = 0; i < wide; i++) {
+              if (row[i] === ".") continue;
+              const at = pet.way > 0 ? x + i : PET_W - 1 - x - (upright ? wide - 1 - i : i);
+              dot(pet.x + 1 + at, ground - PET_H + 1 + y + j, colours[row[i]]);
+            }
+          });
+        }
       }
+      context.restore();
     };
 
     const awake = () => document.hasFocus() && !document.hidden;
     const wake = () => {
       window.clearInterval(timer);
       draw(!awake() && !still);
-      if (still || !awake() || pets.current.length === 0) return;
+      if (still || !awake() || (pets.current.length === 0 && !shownSeason)) return;
       timer = window.setInterval(() => {
+        step++;
         pets.current = pets.current.map((pet) => stepPet(pet, long(), Math.random, crowded(pet, pets.current)));
         draw(false);
       }, 1000 / STEPS_A_SECOND);
@@ -100,11 +120,19 @@ export function PetBar() {
     const fit = () => {
       const box = canvas.parentElement!;
       const [width, height] = [box.clientWidth, box.clientHeight].map((px) => Math.floor(px * window.devicePixelRatio));
-      if (canvas.width !== width || canvas.height !== height) {
-        [canvas.width, canvas.height] = [width, height];
-        canvas.style.width = `${width / window.devicePixelRatio}px`;
-        canvas.style.height = `${height / window.devicePixelRatio}px`;
+      const scene = sceneRef.current!;
+      for (const each of [canvas, scene]) {
+        if (each.width === width && each.height === height) continue;
+        [each.width, each.height] = [width, height];
+        each.style.width = `${width / window.devicePixelRatio}px`;
+        each.style.height = `${height / window.devicePixelRatio}px`;
       }
+      const size = pixelSize();
+      const behind = scene.getContext("2d")!;
+      behind.setTransform(1, 0, 0, 1, 0, 0);
+      behind.clearRect(0, 0, width, height);
+      behind.translate(0, height % size);
+      if (shownSeason) drawSeason(shownSeason, Math.floor(width / size), Math.floor(height / size), dots(behind, size));
       const most = Math.max(0, long() - PET_W);
       pets.current = PET_KINDS.filter((kind) => choice[kind].out).map((kind) => {
         const pet = pets.current.find((p) => p.kind === kind) ?? newPet(kind, long());
@@ -124,7 +152,7 @@ export function PetBar() {
       window.removeEventListener("blur", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [choice]);
+  }, [choice, season]);
 
   // The panel closes on a click anywhere else, or Escape.
   useEffect(() => {
@@ -148,6 +176,7 @@ export function PetBar() {
   return (
     <>
       <div className="pets">
+        <canvas ref={sceneRef} aria-hidden="true" />
         <canvas
           ref={canvasRef}
           aria-hidden="true"
@@ -189,6 +218,14 @@ export function PetBar() {
                 </li>
               ))}
             </ul>
+            <h2>Season</h2>
+            <div className="segmented pets__seasons" role="group" aria-label="Season">
+              {SEASON_CHOICES.map(([id, name]) => (
+                <button key={id} type="button" aria-pressed={season === id} onClick={() => (setSeason(id), keepSeason(id))}>
+                  {name}
+                </button>
+              ))}
+            </div>
           </section>
         )}
       </div>
