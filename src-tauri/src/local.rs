@@ -58,6 +58,8 @@ struct ProbeStream {
     #[serde(default)]
     side_data_list: Vec<SideData>,
     color_transfer: Option<String>,
+    color_space: Option<String>,
+    pix_fmt: Option<String>,
     channels: Option<u32>,
 }
 
@@ -118,6 +120,10 @@ impl ProbeStream {
     fn is_hdr(&self) -> bool {
         matches!(self.color_transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
     }
+    /// `ProbeInfo.assumed_hd`.
+    fn assumed_hd(&self) -> bool {
+        matches!(self.color_space.as_deref(), None | Some("unknown")) && self.height.is_some_and(|h| h >= 720) && self.pix_fmt.as_deref().is_some_and(|p| p.starts_with("yuv"))
+    }
 }
 
 /// FFmpeg filters that turn an HDR picture (PQ or HLG, BT.2020) into ordinary colours (SDR, BT.709): its usual white
@@ -133,7 +139,7 @@ pub const HDR_TO_PQ: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=t=s
 /// For an HDR export: an ordinary picture (read as BT.709, as players read our SDR exports) raised to PQ, BT.2020, its
 /// white at 203 nits as HDR videos' usual white, its see-through kept. zscale loses the see-through of the lower part when
 /// it writes 4:2:0 with alpha itself, so it writes 4:4:4.
-pub const SDR_TO_PQ: &str = "format=yuva420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,zscale=t=linear:npl=203,format=gbrapf32le,zscale=p=2020:t=smpte2084:m=2020_ncl:r=tv:npl=203,format=yuva444p10le";
+pub const SDR_TO_PQ: &str = "format=yuva420p:color_spaces=bt709:color_ranges=tv,setparams=color_primaries=bt709:color_trc=bt709,zscale=t=linear:npl=203,format=gbrapf32le,zscale=p=2020:t=smpte2084:m=2020_ncl:r=tv:npl=203,format=yuva444p10le";
 
 /// What the export step needs to know about an input file.
 pub struct ProbeInfo {
@@ -146,6 +152,9 @@ pub struct ProbeInfo {
     pub turned: bool,
     /// An HDR video (`HDR_TO_SDR`): converted on the processor, so not exported on the graphics card either.
     pub hdr: bool,
+    /// The video doesn't say how its colours are stored and is 720 or taller: the player reads those as HD colour
+    /// (BT.709), FFmpeg as SD's, so the export labels them (project.rs `colours_first`).
+    pub assumed_hd: bool,
     /// The picture's size as it's shown (a video stored on its side, turned), when known: where a keyframed clip's box
     /// sits in the export (project.rs `reference_box`).
     pub size: Option<(u32, u32)>,
@@ -171,6 +180,7 @@ pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
         fps: video.and_then(|v| v.avg_frame_rate.as_deref()).and_then(frame_rate),
         turned: video.is_some_and(|v| v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| r.rem_euclid(360.0) != 0.0))),
         hdr: video.is_some_and(ProbeStream::is_hdr),
+        assumed_hd: video.is_some_and(ProbeStream::assumed_hd),
         size: video.and_then(|v| {
             let (w, h) = (v.width?, v.height?);
             let sideways = v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| (r.rem_euclid(180.0) - 90.0).abs() < 1.0));
