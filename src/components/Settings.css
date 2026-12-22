@@ -97,6 +97,17 @@
   flex-wrap: wrap;
 }
 
+/* 110% on a laptop screen: the twelve tabs stay on one line. */
+@media (max-width: 1300px) {
+  .set-body .pc-tabs {
+    column-gap: 0;
+  }
+
+  .set-body .pc-tab {
+    padding: 0 7px;
+  }
+}
+
 .set-content {
   display: flex;
   flex-direction: column;

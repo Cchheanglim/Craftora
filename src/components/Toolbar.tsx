@@ -184,7 +184,9 @@ export function Toolbar({
 
   return (
     <header className={image ? "toolbar toolbar--image" : "toolbar"}>
-      <div className="toolbar__brand">
+      {/* No logo or name here: the window's title bar right above has both (owner). */}
+      {(menu || image) && (
+      <div className="toolbar__start">
         {menu && (
         <div
           ref={navRef}
@@ -212,9 +214,9 @@ export function Toolbar({
           )}
         </div>
         )}
-        <img src="/craftora.svg" width={22} height={22} alt="" className="toolbar__logo" />
-        {image ? image.start : <span>Craftora</span>}
+        {image?.start}
       </div>
+      )}
 
       {image ? (
         <div className="toolbar__form toolbar__form--image">

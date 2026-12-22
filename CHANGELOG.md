@@ -171,8 +171,8 @@
   same screen, maximized or not (un-maximizing gives back the size it had before). If that screen is unplugged, it
   opens maximized as before.
 - **Interface size**: Settings > Appearance makes text, buttons and pictures all larger or smaller at once (90%, 100%,
-  110%, 125%; 100% is the size Craftora always had). It changes straight away, and a window too small for the new size
-  grows to fit. Sizes too big for your screen are greyed, with a note saying so.
+  110%, 125%; 100% is the size Craftora always had). It changes straight away and the window stays
+  the size it is. Sizes too big for your screen are greyed, with a note saying so.
 - **Start with Windows**: switch it on in Settings > General and Craftora opens by itself when you turn on your PC,
   quietly: just its icon by the clock, no window, until you click it.
 - **Follow Windows light and dark**: Settings > Appearance can make Craftora Light while Windows is light and your
@@ -349,6 +349,7 @@
   the old times, so a move came too late in a faster clip.
 - **The timeline's zoom buttons stay in view** in a smaller window: the tools' names step aside sooner, leaving their
   icons. The buttons used to be pushed off the edge.
+- **The Settings tabs stay on one line** at 110% size on a laptop screen: About used to drop onto a line of its own.
 - **Home lines up**: the buttons on a recent export sit in the middle of its card, and Your projects is level with its
   tabs.
 - **The player bar stays one tidy row** when a side panel is dragged wide: the total time steps aside first, then the
