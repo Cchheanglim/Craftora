@@ -352,6 +352,10 @@ export interface Clip {
   /** Fractions of the free space, like `POSITIONS`. */
   x: number;
   y: number;
+  /** Image editor: how much further a layer goes, as shares of the picture's width and height: past its edges, or as big
+   *  as it, where there's no free space for `x` and `y` to be a share of (layerBox.ts `spotAt` sets all four). */
+  pastX?: number;
+  pastY?: number;
   text?: string;
   /** Text or shape colour, #rrggbb. */
   color?: string;

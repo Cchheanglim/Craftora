@@ -95,6 +95,8 @@ export type ClipPatch = Partial<
     | "fill"
     | "x"
     | "y"
+    | "pastX"
+    | "pastY"
     | "text"
     | "color"
     | "font"
@@ -1000,6 +1002,11 @@ function edit(p: Project, action: EditAction): Project {
       const [lo, hi] = p.image ? [-5, 6] : [0, 1];
       if (patch.x !== undefined) patch.x = clamp(patch.x, lo, hi);
       if (patch.y !== undefined) patch.y = clamp(patch.y, lo, hi);
+      if (p.image) {
+        // A place set by its share alone (Align, Center in frame) is exactly there.
+        if (patch.x !== undefined) patch.pastX = patch.pastX && clamp(patch.pastX, -5, 5);
+        if (patch.y !== undefined) patch.pastY = patch.pastY && clamp(patch.pastY, -5, 5);
+      }
       if (patch.lookAmount !== undefined) patch.lookAmount = clamp(patch.lookAmount, 0, 1);
       if (patch.effectStrength !== undefined) patch.effectStrength = clamp(patch.effectStrength, 0, 100);
       if (patch.effectSpeed !== undefined) patch.effectSpeed = clamp(patch.effectSpeed, 0.5, 3);

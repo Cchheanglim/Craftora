@@ -4,7 +4,7 @@ import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
-import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
@@ -219,8 +219,8 @@ interface Gesture {
   /** Where it was (shares of the free space), kept when it can't move along an axis. */
   x: number;
   y: number;
-  /** Image editor: the other picked layers, moved as far (where they were and their free space, px). */
-  others: { id: string; x: number; y: number; freeX: number; freeY: number }[];
+  /** Image editor: the other picked layers, moved as far (as they were, and their own width and height, px). */
+  others: { clip: Clip; width: number; height: number }[];
   /** Image editor, View > Snap on: the lines a moved layer snaps to besides the picture's (screen px from its corner). */
   lines?: { x: number[]; y: number[] };
   /** Its W/H link (`keepsShape`): a shape's corner drags keep its shape (Shift: the other way). */
@@ -238,16 +238,16 @@ function placeAlong(offset: number, free: number): number {
   return clamp(offset / free, 0, 1);
 }
 
-/**
- * The Image editor's `placeAlong`: past the edges too, and a layer bigger than the picture moves as well (its share
- * of the free space, which is then negative). `old` stays when the layer is exactly as big as the picture.
- */
-function placeFree(offset: number, free: number, old: number, snaps: Snap[]): { share: number; line?: number } {
-  if (Math.abs(free) < 1) return { share: old };
-  // The nearest snap within reach (lib/guides.ts), and the line it lined up on.
+/** The Image editor's `placeAlong`: where a layer dragged to `offset` px goes (past the edges too), snapped to the nearest
+ *  of `snaps` within reach (lib/guides.ts), and the line it lined up on. */
+function placeFree(offset: number, snaps: Snap[]): { at: number; line?: number } {
   const near = nearestSnap(offset, snaps, SNAP_PX);
-  return { share: (near?.at ?? offset) / free, line: near?.line };
+  return { at: near?.at ?? offset, line: near?.line };
 }
+
+/** A clip's `left` or `top` in CSS: its share of the free space (`translate` takes the same share of itself off) and how much
+ *  further it goes, a share of the stage. */
+const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `calc(${at * 100}% + ${further * 100}${unit})` : `${at * 100}%`);
 
 
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
@@ -479,8 +479,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     if (!still || !clip.wrap) return {};
     const [W, H] = [frame.width, frame.height];
     const height = (next: string) => layerText({ ...clip, text: next }, W, H).split("\n").length * (clip.leading ?? 1.15) * clip.size * H;
-    const top = (H - height(clip.text ?? "")) * clip.y;
-    return { y: share(top, H - height(text), clip.y) };
+    const top = (H - height(clip.text ?? "")) * clip.y + (clip.pastY ?? 0) * H;
+    const { y, pastY } = spotAt(clip, { left: 0, top, width: 0, height: height(text) }, W, H);
+    return { y, pastY };
   };
   /** Typing over: an emptied text goes, as in photo editors. */
   const doneTyping = (clip: Clip, text: string) => {
@@ -820,14 +821,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     }
     const left0 = box.left - stage.left;
     const top0 = box.top - stage.top;
-    const change = (patch: { x: number; y: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
+    const change = (patch: { x: number; y: number; pastX?: number; pastY?: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
-      // View > Snap off: none; on: the picture's edges and middle, and the guides.
       // View > Snap off: none; on: the picture's edges and middle, the guides and (smart guides) the other layers.
-      const sx = placeFree(left0 + dx, freeX, g.x, g.lines ? snapTargets(freeX, box.width, g.lines.x) : []);
-      const sy = placeFree(top0 + dy, freeY, g.y, g.lines ? snapTargets(freeY, box.height, g.lines.y) : []);
-      const to = still ? { x: sx.share, y: sy.share } : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
+      const sx = placeFree(left0 + dx, g.lines ? snapTargets(freeX, box.width, g.lines.x) : []);
+      const sy = placeFree(top0 + dy, g.lines ? snapTargets(freeY, box.height, g.lines.y) : []);
+      const to = still ? spotAt(g, { left: sx.at, top: sy.at, width: box.width, height: box.height }, stage.width, stage.height) : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
       if (still?.smart) {
         // `px`: one screen pixel in the stage's own pixels (the work area shows it zoomed).
         const px = (stageRef.current?.offsetWidth ?? stage.width) / stage.width;
@@ -836,16 +836,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       }
       change(to);
       // The other picked layers go as far as it went (snapped), keeping their places to it.
-      const [px, py] = [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
+      const [px, py] = still ? [sx.at - left0, sy.at - top0] : [Math.abs(freeX) < 1 ? dx : to.x * freeX - left0, Math.abs(freeY) < 1 ? dy : to.y * freeY - top0];
       for (const o of g.others) {
-        const [x, y] = [Math.abs(o.freeX) < 1 ? o.x : o.x + px / o.freeX, Math.abs(o.freeY) < 1 ? o.y : o.y + py / o.freeY];
+        const { x, y, ...past } = movedBy(o.clip, o, px, py, stage.width, stage.height);
         // A video's clips stay in the frame.
-        drag(o.id, still ? { x, y } : { x: clamp(x, 0, 1), y: clamp(y, 0, 1) });
+        drag(o.clip.id, still ? { x, y, ...past } : { x, y });
       }
       return;
     }
     // The Image editor lets a layer sit past the picture's edges or outgrow it (as a move does); a video stays inside.
-    const free = (total: number, used: number, offset: number, old: number) => (still ? share(offset, total - used, old) : total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
+    const inFrame = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
+    const spot = (left: number, top: number, width: number, height: number) =>
+      still ? spotAt(g, { left, top, width, height }, stage.width, stage.height) : { x: inFrame(stage.width, width, left), y: inFrame(stage.height, height, top) };
     if (g.isText && (g.mode === "e" || g.mode === "w")) {
       // A text box's side: its width (the lines wrap to it again), the other side and its top staying where they are.
       const clip = saved.clips.find((c) => c.id === g.clipId);
@@ -855,7 +857,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       const lines = layerText({ ...clip, wrap }, frame.width, frame.height).split("\n").length;
       const height = lines * (clip.leading ?? 1.15) * clip.size * stage.height;
       const left = g.mode === "w" ? left0 + box.width - width : left0;
-      drag(g.clipId, { wrap, x: share(left, stage.width - width, g.x), y: share(top0, stage.height - height, g.y) });
+      drag(g.clipId, { wrap, ...spot(left, top0, width, height) });
       return;
     }
     if (g.isShape && !(g.linked !== e.shiftKey && g.mode.length === 2)) {
@@ -866,7 +868,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       const height = clamp(box.height + (has("n") ? -dy : has("s") ? dy : 0), width * MIN_ASPECT, width * MAX_ASPECT);
       const left = has("w") ? left0 + box.width - width : left0;
       const top = has("n") ? top0 + box.height - height : top0;
-      change({ size: width / stage.width, aspect: height / width, x: free(stage.width, width, left, g.x), y: free(stage.height, height, top, g.y) });
+      change({ size: width / stage.width, aspect: height / width, ...spot(left, top, width, height) });
       return;
     }
     if (g.mode.length === 1) {
@@ -894,7 +896,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const height = box.height * ratio;
     const left = fromLeft ? left0 + box.width - width : left0;
     const top = fromTop ? top0 + box.height - height : top0;
-    change({ size, x: free(stage.width, width, left, g.x), y: free(stage.height, height, top, g.y), ...(g.isText && g.wrap && { wrap: g.wrap * ratio }) });
+    change({ size, ...spot(left, top, width, height), ...(g.isText && g.wrap && { wrap: g.wrap * ratio }) });
   };
 
   /**
@@ -915,6 +917,26 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     return lines;
   };
 
+  /**
+   * A clip's own box on screen, for drag maths: a turned one's DOM rect is its wider upright envelope, so a shape's is
+   * worked out and a text's or photo's is its layout size (scaled as the stage is shown) about the same middle.
+   */
+  const ownBox = (clip: Clip, el: HTMLElement, stage: DOMRect): DOMRect => {
+    const r = el.getBoundingClientRect();
+    if (isShape(clip) && clip.rotate && stage.width > 0 && stage.height > 0) {
+      const b = shapeBox(clip, stage.width, stage.height);
+      return new DOMRect(stage.left + b.left, stage.top + b.top, b.width, b.height);
+    }
+    if (isShape(clip) || !(clip.mediaId ? clip.angle : clip.rotate)) return r;
+    const k = stage.width / Math.max(1, stageRef.current!.offsetWidth);
+    const [width, height] = [el.offsetWidth * k, el.offsetHeight * k];
+    return new DOMRect(r.left + (r.width - width) / 2, r.top + (r.height - height) / 2, width, height);
+  };
+  /** Image editor: moves `clip` by (`dx`, `dy`) screen px, past the picture's edges too. */
+  const moveLayer = (clip: Clip, dx: number, dy: number, stage: DOMRect) => {
+    const el = stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(clip.id)}"]`);
+    if (el) api.editLive({ type: "updateClip", clipId: clip.id, patch: movedBy(clip, ownBox(clip, el, stage), dx, dy, stage.width, stage.height) });
+  };
   const beginGesture = (pressed: Clip, mode: Gesture["mode"]) => (e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0 || !stageRef.current) return;
     e.stopPropagation();
@@ -936,27 +958,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     // A handle sits in the layer, or (Image editor) in the frame copied from it: measured on the layer itself.
     const el = mode !== "move" ? (still && own) || e.currentTarget.parentElement! : clip === pressed ? e.currentTarget : (own ?? e.currentTarget);
     const elBox = el.getBoundingClientRect();
-    // A rotated shape's DOM bounding rect is its wider axis-aligned envelope; keep the unrotated box for drag maths.
-    // A turned text or photo: its own box, about the same middle (its layout size, scaled as the stage is shown).
-    const k = stage.width / Math.max(1, stageRef.current.offsetWidth);
-    const boxOf = (clip: Clip, el: HTMLElement, elBox: DOMRect) =>
-      isShape(clip) && clip.rotate && stage.width > 0 && stage.height > 0
-        ? (() => {
-            const b = shapeBox(clip, stage.width, stage.height);
-            return new DOMRect(stage.left + b.left, stage.top + b.top, b.width, b.height);
-          })()
-        : !isShape(clip) && (clip.mediaId ? clip.angle : clip.rotate)
-          ? new DOMRect(elBox.left + (elBox.width - el.offsetWidth * k) / 2, elBox.top + (elBox.height - el.offsetHeight * k) / 2, el.offsetWidth * k, el.offsetHeight * k)
-          : elBox;
-    const box = boxOf(clip, el, elBox);
+    const box = ownBox(clip, el, stage);
     const others =
       mode === "move" && picks.includes(clip.id)
         ? picks.flatMap((id) => {
             const other = project.clips.find((c) => c.id === id);
             const otherEl = stageRef.current!.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
             if (id === clip.id || !other || !otherEl) return [];
-            const b = boxOf(other, otherEl, otherEl.getBoundingClientRect());
-            return [{ id, x: other.x, y: other.y, freeX: stage.width - b.width, freeY: stage.height - b.height }];
+            const { width, height } = ownBox(other, otherEl, stage);
+            return [{ clip: other, width, height }];
           })
         : [];
     const cell = mode === "move" && split && clip.cell?.id === split.id ? clip.cell.box : undefined;
@@ -1088,18 +1098,12 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const el = e.target as HTMLElement;
     if (!still || !dir || !clip || !stageRef.current || e.defaultPrevented || project.tracks.find((t) => t.id === clip.trackId)?.locked || e.ctrlKey || e.altKey || e.metaKey || el.closest("input, textarea, select, [contenteditable]")) return;
     const stage = stageRef.current.getBoundingClientRect();
-    const boxOf = (c: Clip) => (isShape(c) ? shapeBox(c, stage.width, stage.height) : stageRef.current?.querySelector(`[data-clip="${CSS.escape(c.id)}"]`)?.getBoundingClientRect());
-    if (!boxOf(clip) || stage.width <= 0) return;
+    if (!stageRef.current.querySelector(`[data-clip="${CSS.escape(clip.id)}"]`) || stage.width <= 0) return;
     e.preventDefault();
     const step = ((e.shiftKey ? 10 : 1) * stage.width) / frame.width;
-    // As a drag (`placeFree`): past the picture's edges too, and a layer bigger than the picture moves the other way round.
-    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + (d * step) / free);
     if (!e.repeat) api.checkpoint();
     // Every picked layer (Layers panel) together.
-    for (const c of picks.includes(clip.id) ? project.clips.filter((c) => picks.includes(c.id)) : [clip]) {
-      const box = boxOf(c);
-      if (box) api.editLive({ type: "updateClip", clipId: c.id, patch: { x: along(c.x, stage.width - box.width, dir[0]), y: along(c.y, stage.height - box.height, dir[1]) } });
-    }
+    for (const c of picks.includes(clip.id) ? project.clips.filter((c) => picks.includes(c.id)) : [clip]) moveLayer(c, dir[0] * step, dir[1] * step, stage);
   };
   // Image editor: the Move bar's Align (several picked layers, to their joint box) and Distribute (even gaps), on what the
   // layers show (their outer boxes, as the arrows' nudge measures them); one undo step, locked layers left where they are.
@@ -1116,12 +1120,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const moves = arrangeMoves(layers.map((l) => ({ ...l, id: l.c.id })), how);
     if (!moves.size) return;
     api.checkpoint();
-    // As the nudge moves a layer: x and y are shares of the room left beside it.
-    const along = (now: number, free: number, d: number) => (Math.abs(free) < 1 ? now : now + d / free);
     for (const l of layers) {
       const m = moves.get(l.c.id);
-      if (m && (Math.abs(m.dx) > 0.01 || Math.abs(m.dy) > 0.01))
-        api.editLive({ type: "updateClip", clipId: l.c.id, patch: { x: along(l.c.x, stage.width - l.width, m.dx), y: along(l.c.y, stage.height - l.height, m.dy) } });
+      if (m && (Math.abs(m.dx) > 0.01 || Math.abs(m.dy) > 0.01)) moveLayer(l.c, m.dx, m.dy, stage);
     }
   };
   useEffect(() => {
@@ -1243,7 +1244,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 if (width < 12) return placeText(clamp((from.x - r.left) / r.width, 0, 1), clamp((from.y - r.top) / r.height, 0, 1));
                 // A box: its left and top where the drag began (its first line tall at first), lines wrapped to its width.
                 const [left, top] = [Math.min(from.x, e.clientX) - r.left, Math.min(from.y, e.clientY) - r.top];
-                placeText(share(left, r.width - width, 0.5), share(top, r.height - 1.15 * TEXT_SIZE * r.height, 0.5), width / r.width);
+                const { x, y } = spotAt({ x: 0.5, y: 0.5 }, { left, top, width, height: 1.15 * TEXT_SIZE * r.height }, r.width, r.height);
+                placeText(x, y, width / r.width);
               }}
             >
               {boxDraft && <span className="preview__box-draft" style={{ left: boxDraft.left, top: boxDraft.top, width: boxDraft.width, height: boxDraft.height }} />}
@@ -1599,8 +1601,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameOn) && isSelected)}
                 data-clip={clip.id}
                 style={{
-                  left: `calc(${clip.x * 100}% + ${pose.dx * 100}cqw)`,
-                  top: `calc(${clip.y * 100}% + ${pose.dy * 100}cqh)`,
+                  left: cssAt(clip.x, pose.dx + (clip.pastX ?? 0), "cqw"),
+                  top: cssAt(clip.y, pose.dy + (clip.pastY ?? 0), "cqh"),
                   translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
                   scale: pose.scale,
                   // Its animation's turn inside a transition's move, so that one still goes straight across the frame.
@@ -2263,12 +2265,12 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, p
   const fx = key || colours || stack ? { mirror: false, bars: 0, layers: [], ...own, filter: extra } : own;
   // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
   // still resize it.
-  const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001;
+  const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001 && !clip.pastX && !clip.pastY;
   const box: CSSProperties = {
     width: `${fitWidth * clip.size * 100}%`,
     aspectRatio: String(aspect),
-    left: pose?.dx ? `calc(${clip.x * 100}% + ${pose.dx * 100}cqw)` : `${clip.x * 100}%`,
-    top: pose?.dy ? `calc(${clip.y * 100}% + ${pose.dy * 100}cqh)` : `${clip.y * 100}%`,
+    left: cssAt(clip.x, (pose?.dx ?? 0) + (clip.pastX ?? 0), "cqw"),
+    top: cssAt(clip.y, (pose?.dy ?? 0) + (clip.pastY ?? 0), "cqh"),
     translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
     scale: pose && pose.scale !== 1 ? pose.scale : undefined,
     transform: shift !== 0 || lift !== 0 ? `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)` : undefined,
@@ -2293,7 +2295,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, p
   // Video editor: its mask (Video → Mask) over the box's pixels, as the export cuts them.
   const shaped = useMaskPicture(maskParams(clip), boxWidth, boxHeight);
   const pixels = mask?.maskImage ? mask : shaped;
-  const clipLocal = boxFrame(clip.x * (stageWidth - boxWidth), clip.y * (stageWidth / stageAspect - boxHeight), boxWidth, boxHeight, clip.angle ?? 0);
+  const clipLocal = boxFrame(clip.x * (stageWidth - boxWidth) + (clip.pastX ?? 0) * stageWidth, clip.y * (stageWidth / stageAspect - boxHeight) + ((clip.pastY ?? 0) * stageWidth) / stageAspect, boxWidth, boxHeight, clip.angle ?? 0);
 
   return (
     // Always there, or the video would load again when something is put behind it.
@@ -2515,7 +2517,7 @@ function drawnPhoto(path: string) {
 }
 
 /** What only places, blends or masks the box: changing it doesn't draw the crop window again. */
-const PLACE_ONLY = new Set(["x", "y", "angle", "opacity", "fillOpacity", "blend", "mask", "maskOff", "maskDensity", "maskFeather", "style", "clipped", "start"]);
+const PLACE_ONLY = new Set(["x", "y", "pastX", "pastY", "angle", "opacity", "fillOpacity", "blend", "mask", "maskOff", "maskDensity", "maskFeather", "style", "clipped", "start"]);
 
 /**
  * The Image editor: a photo whose effect stack turns or grows it (radial and zoom blur), its crop window drawn by

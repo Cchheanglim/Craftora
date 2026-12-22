@@ -125,20 +125,20 @@ export const starPath = (n: number) =>
 
 /** A shape clip's bounding box in frame pixels (`W` × `H`). */
 export function shapeBox(
-  clip: Partial<Pick<Clip, "size" | "aspect" | "x" | "y">>,
+  clip: Partial<Pick<Clip, "size" | "aspect" | "x" | "y" | "pastX" | "pastY">>,
   W: number,
   H: number,
 ): { left: number; top: number; width: number; height: number } {
   const width = (clip.size ?? 0.25) * W;
   const height = width * (clip.aspect ?? 1);
-  const left = (W - width) * (clip.x ?? 0.5);
-  const top = (H - height) * (clip.y ?? 0.5);
+  const left = (W - width) * (clip.x ?? 0.5) + (clip.pastX ?? 0) * W;
+  const top = (H - height) * (clip.y ?? 0.5) + (clip.pastY ?? 0) * H;
   return { left, top, width, height };
 }
 
 /** Whole-frame SVG document for a shape clip on a `W` × `H` frame. */
 export function shapeSvg(
-  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "opacity" | "outline" | "rotate" | "points">>,
+  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "points">>,
   W: number,
   H: number,
 ): string {
@@ -159,7 +159,7 @@ export function shapeSvg(
 
 /** Rasterises `shapeSvg` onto a `W` × `H` canvas as a PNG data URL (undefined on failure). */
 export function shapePng(
-  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "opacity" | "outline" | "rotate" | "points">>,
+  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "points">>,
   W: number,
   H: number,
 ): Promise<string | undefined> {

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Clip } from "../src/project/model";
 import { NO_CROP } from "../src/project/model";
-import { MAX_STILL_PICTURE, arrangeMoves, canvasPatch, cropInPlace, layerBox, placeAt } from "../src/project/layerBox";
+import { applyEdit } from "../src/project/actions";
+import { shapeBox } from "../src/project/shapes";
+import { MAX_STILL_PICTURE, arrangeMoves, canvasPatch, cropInPlace, layerBox, movedBy, placeAt } from "../src/project/layerBox";
 
 const pic = (more: Partial<Clip> = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, ...more }) as Clip;
 const near = (a: Record<string, number>, b: Record<string, number>) => Object.keys(b).forEach((k) => expect(a[k]).toBeCloseTo(b[k], 6));
@@ -96,4 +98,30 @@ test("canvas size keeps every layer's pixel box, from the anchor", () => {
   const tp = canvasPatch(t, true, tBox, 1, 1600, 900, 1200, 1800, [0.5, 0]) as Record<string, number>;
   near(tp, { size: 0.05, wrap: (0.5 * 1600) / 1200 });
   near({ left: (1200 - 800) * tp.x, top: (1800 - 100) * tp.y }, { left: 200 - 200, top: 400 });
+});
+
+test("a layer as big as the picture moves, and so does one nearly as big or hanging far out", () => {
+  // As big as it, a hair smaller, half as big, bigger; from the middle and from a corner; turned a quarter.
+  for (const c of [pic(), pic({ size: 0.999 }), pic({ size: 0.5, x: 0, y: 1 }), pic({ size: 2.5 }), pic({ x: 0.2 }), pic({ rotate: 90 })])
+    for (const [dx, dy] of [[70, -40], [-900, 1300], [0.5, 0]]) {
+      const from = layerBox(c, 1, 1080, 1080);
+      const moved = { ...c, ...movedBy(c, from, dx, dy, 1080, 1080) } as Clip;
+      near({ ...layerBox(moved, 1, 1080, 1080) }, { left: from.left + dx, top: from.top + dy, width: from.width, height: from.height });
+      // The share stays one of the free space: Size (which keeps it) can't throw the layer far away.
+      expect(moved.x).toBeGreaterThanOrEqual(0);
+      expect(moved.x).toBeLessThanOrEqual(1);
+      // And back: nothing left over.
+      const back = { ...moved, ...movedBy(moved, from, -dx, -dy, 1080, 1080) } as Clip;
+      near({ ...layerBox(back, 1, 1080, 1080) }, { left: from.left, top: from.top });
+    }
+  const s = { ...pic({ size: 1, aspect: 1 }), shape: "rect" } as Clip;
+  near({ ...shapeBox({ ...s, ...movedBy(s, { width: 1000, height: 1000 }, 30, 60, 1000, 1000) }, 1000, 1000) }, { left: 30, top: 60 });
+});
+
+test("a place set by its share alone (Align, Center in frame) is exactly there", () => {
+  const clip = { ...pic({ pastX: 0.2, pastY: -0.3 }), id: "a", trackId: "t", start: 0, in: 0, out: 5, speed: 1 } as Clip;
+  const p = { image: { width: 100, height: 100 }, tracks: [{ id: "t", name: "T" }], media: [], clips: [clip] } as unknown as Parameters<typeof applyEdit>[0];
+  const after = applyEdit(p, { type: "updateClip", clipId: "a", patch: { x: 0 } }).clips[0];
+  expect([after.x, after.pastX, after.pastY]).toEqual([0, undefined, -0.3]);
+  expect(applyEdit(p, { type: "updateClip", clipId: "a", patch: { size: 0.5 } }).clips[0].pastX).toBe(0.2);
 });

@@ -418,7 +418,7 @@ export function ellipsePath(e: { cx: number; cy: number; rx: number; ry: number;
 /** How many of the picture's pixels one pixel of the mapped thing covers (the map's scale, same both ways). */
 export const scaleOf = (m: Affine) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 
-type Placed = Pick<Clip, "size" | "x" | "y" | "crop" | "straighten" | "rotate" | "fill" | "shape" | "aspect" | "mirror" | "angle">;
+type Placed = Pick<Clip, "size" | "x" | "y" | "pastX" | "pastY" | "crop" | "straighten" | "rotate" | "fill" | "shape" | "aspect" | "mirror" | "angle">;
 
 /**
  * A photo layer's own pixel → the picture's pixel (`W` × `H`), as compose.ts `drawPicture` draws it and the preview
