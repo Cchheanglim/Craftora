@@ -93,17 +93,17 @@ export const HEADS: Record<PetKind, string[]> = {
     "..WWWWWW..",
   ],
   bunny: [
-    "..FF...FF.",
-    "..FPF..FPF",
-    "..FPF..FPF",
-    "...FPF.FPF",
-    "...FFF.FFF",
-    ".FFFFFFFF.",
-    "FFFFFFFFFF",
-    "FFFEFFFEFF",
-    "FFFEFFFEFF",
-    "FFPFFNFFPF",
-    ".FFFFFFFF.",
+    ".FF..FF.",
+    ".FP..PF.",
+    ".FP..PF.",
+    ".FP..PF.",
+    ".FP..PF.",
+    ".FFFFFF.",
+    "FFFFFFFF",
+    "FFEFFFEF",
+    "FFEFFFEF",
+    "FPFFNFFP",
+    ".FFWWWF.",
   ],
   duck: [
     "..FFFF...",
@@ -115,15 +115,23 @@ export const HEADS: Record<PetKind, string[]> = {
   ],
 };
 
-/** A bunny's ears fly back as it jumps, and lie down as it sleeps. */
-const EARS_BACK = ["FFFFF.....", "FPPPFFFFF.", ".FFFFFFFFF", "FFFFFFFFFF", "FFFEFFFEFF", "FFFEFFFEFF", "FFPFFNFFPF", ".FFFFFFFF."];
+/** The bunny's own body (the others share theirs: long, on four straight legs, it looked like a hippo): a round back on big
+ *  back legs, kept round as it hops up and comes down (stretched out it looked like a cat), its ears down as it sleeps. */
+const BUNNY = {
+  napping: [".SSSSS......", "SPPPPSSS....", ".SSSSPPSFFF.", "...FFFFFFFFF", "....FFFFFFFF", "....FFEFFFEF", "....FFEFFFEF", "....FPFFNFFP", ".....FFWWWF."],
+  crouched: ["....FFFFF....", "..FFFFFFFFF..", ".FFFFFFFFFFF.", ".FFFSSSFFFFF.", "FFFSFFFSFFFF.", "FFSFFFFFSFFF.", "FFSFFFFFSFFF.", "FFSFFFFFSFFF.", ".FFFFFFFSSFF.", ".SFFFFFFFSFFF"],
+  rising: [".......FFFFF.", "....FFFFFFFFF", "..FFFFFFFFFFF", ".FFFSSSFFFFFF", "FFFSFFFSFFFFF", "FFSFFFFFSFSFF", "FFSFFFFFS.FFF", ".FFFFFFS.....", ".SFFFS.......", "FFFF........."],
+  falling: ["....FFFFF....", "..FFFFFFFFF..", ".FFFFFFFFFFF.", "FFFSSSFFFFFFF", "FFSFFFSFFFFFF", "FFSFFFFSFFFFF", ".FFFFFFFSFFSF", "..SFFFFFF.FSF", "....SFFFF.FFF"],
+  upright: ["...FFFFF....", "..FFFFFFF...", ".FFFFFWWFF..", ".FFFFFWWWF..", "FFFSSFFWWF..", "FFSFFSFWWF..", "FFSFFFSFWF..", "FFSFFFSFFF..", ".FFFFFFFFFF.", ".SFFFFFFSFFF"],
+};
 
 /** Behind the body's back end, bottom right corner at the body's top left. */
-const TAILS: Record<Exclude<PetKind, "duck">, string[]> = {
+const TAILS: Record<PetKind, string[]> = {
   cat: ["FF...", ".FF..", "..F..", "..FF.", "...FF"],
   dog: [".FF..", ".FF..", "..FF.", "...FF"],
   fox: ["WWW....", "WWFF...", "FFFFF..", ".FFFFF.", "..FFFFF", "...FFFF"],
-  bunny: [".WW", "WWW", ".WW"],
+  bunny: [".WW.", "WWWW", "WWWW", ".WW."],
+  duck: [],
 };
 
 /** Width and height every picture is drawn in, and the row the feet stand on. */
@@ -162,12 +170,13 @@ const STANCES: Partial<Record<Pose, Stance>> = {
 export function petPicture(kind: PetKind, pose: Pose): string[] {
   const grid: Grid = Array.from({ length: PET_H }, () => Array(PET_W).fill("."));
   const asleep = pose === "sleep" || pose === "breathe";
-  const art = kind === "bunny" && (asleep || pose === "jump" || pose === "run0") ? EARS_BACK : HEADS[kind];
+  const art = kind !== "bunny" ? HEADS[kind] : asleep ? BUNNY.napping : HEADS.bunny;
   // Closed eyes: a short line where each eye's lower half was.
   const eyes = art.map((row) => row.includes("E")).lastIndexOf(true);
   const shut = (row: string, y: number) => (y === eyes ? row.replace(/FE/g, "ZZ") : row.replace(/E/g, "F"));
   const head = asleep || pose === "blink" || pose === "bow" ? art.map(shut) : art;
   if (kind === "duck") drawDuck(grid, pose, head);
+  else if (kind === "bunny") drawBunny(grid, pose, head);
   else if (asleep) drawCurled(grid, kind, head, pose === "breathe");
   else if (pose === "sit" || pose === "blink" || pose === "wag" || pose === "paw") drawSitting(grid, kind, pose, head);
   else if (pose === "bow") drawBow(grid, kind, head);
@@ -175,7 +184,7 @@ export function petPicture(kind: PetKind, pose: Pose): string[] {
   return grid.map((row) => row.join(""));
 }
 
-type FourLegged = Exclude<PetKind, "duck">;
+type FourLegged = Exclude<PetKind, "duck" | "bunny">;
 const hasCollar = (kind: FourLegged) => kind === "cat" || kind === "dog";
 
 function drawStanding(grid: Grid, kind: FourLegged, { up = 0, head: [hx, hy] = [0, 0], legs = [0, 1, 0, 1], off = [0, 0, 0, 0] }: Stance, head: string[], pose: Pose) {
@@ -185,7 +194,7 @@ function drawStanding(grid: Grid, kind: FourLegged, { up = 0, head: [hx, hy] = [
   const tail = TAILS[kind];
   // A dog's tail wags as it walks and digs.
   const wag = kind === "dog" && (pose === "walk2" || pose === "dig1") ? -1 : 0;
-  put(grid, tail, 5 - tail[0].length + (kind === "bunny" ? 1 : 2), 11 - tail.length + (kind === "bunny" ? 4 : kind === "fox" ? 3 : 1) - up + wag);
+  put(grid, tail, 7 - tail[0].length, 11 - tail.length + (kind === "fox" ? 3 : 1) - up + wag);
   put(grid, [".FFFFFFFFFFF..", "FFFFFFFFFFFFF.", "FFFFFFFFFFFFF.", "FFFFFFFFFFFFF.", "FFFFFFFFFFFFF.", ".SSSSSSSSSSS.."], 4, 10 - up);
   if (kind === "dog" || kind === "fox") block(grid, "W", 13, 13 - up, 3, 2);
   // Head down: the collar shows as a band behind it.
@@ -199,7 +208,6 @@ function drawCurled(grid: Grid, kind: FourLegged, head: string[], breathing: boo
   if (breathing) put(grid, [".....FFFFF...."], 3, 10);
   put(grid, [".....FFFFF....", "...FFFFFFFFF..", "..FFFFFFFFFFF.", ".FFFFFFFFFFFF.", ".FFFFFFFFFFFFF", "FFFFFFFFFFFFFF", "SSFFFFFFFFFFFF", ".SSSSSSSSSSSS."], 3, 11);
   if (kind === "fox") put(grid, ["..FFFFFFWW", ".FFFFFFWWW"], 3, 17);
-  else if (kind === "bunny") put(grid, TAILS.bunny, 2, 13);
   put(grid, head, 12, PET_H - head.length);
 }
 
@@ -207,8 +215,7 @@ function drawSitting(grid: Grid, kind: FourLegged, pose: Pose, head: string[]) {
   const body = ["....FFFF.", "...FFFFF.", "..FFFFFF.", ".FFFFFWWF", ".FFFFFWWF", "FFFFFFFWF", "FFFFFFFFF", "FFSFFSFFS", "SFFFFFFFF"];
   put(grid, kind === "cat" ? body.map((row) => row.replace(/W/g, "F")) : body, 7, 10);
   const up = pose === "wag" ? 1 : 0;
-  if (kind === "bunny") put(grid, TAILS.bunny, 5, 15 - up);
-  else if (kind === "fox") put(grid, ["WW....", "WWFF..", "FFFFF.", ".FFFFF", "..FFFF"], 2, 14 - up);
+  if (kind === "fox") put(grid, ["WW....", "WWFF..", "FFFFF.", ".FFFFF", "..FFFF"], 2, 14 - up);
   else put(grid, up ? ["FF....", "FFF...", "..FFFF", "...FFF"] : ["FF...", "FF...", ".FFFF", "..FFF"], up ? 3 : 4, 15 - up);
   // One front paw out, to play.
   if (pose === "paw") block(grid, "F", 15, 13, 5, 2);
@@ -219,13 +226,41 @@ function drawSitting(grid: Grid, kind: FourLegged, pose: Pose, head: string[]) {
 /** A stretch after a nap: the front down and the paws far out, the back up. */
 function drawBow(grid: Grid, kind: FourLegged, head: string[]) {
   const tail = TAILS[kind];
-  put(grid, tail, 6 - tail[0].length, 11 - tail.length + (kind === "bunny" ? 2 : 0));
+  put(grid, tail, 6 - tail[0].length, 11 - tail.length);
   block(grid, "S", 7, 14, 2, 5);
   block(grid, kind === "fox" ? "D" : "F", 5, 14, 2, 5);
   for (let x = 4; x < 16; x++) block(grid, "F", x, 9 + Math.floor((x - 3) / 2.6), 1, 5);
   block(grid, "S", 13, 18, 10, 1);
   block(grid, "F", 14, 17, 9, 1);
   put(grid, head, 11, 18 - head.length);
+}
+
+function drawBunny(grid: Grid, pose: Pose, head: string[]) {
+  const tail = (x: number, y: number) => put(grid, TAILS.bunny, x, y);
+  if (pose === "sleep" || pose === "breathe") {
+    drawCurled(grid, "cat", [], pose === "breathe");
+    tail(1, 13);
+    return put(grid, head, 11, PET_H - head.length);
+  }
+  if (pose === "jump" || pose === "run0") {
+    const up = pose === "jump";
+    tail(up ? 1 : 0, up ? 12 : 10);
+    put(grid, up ? BUNNY.rising : BUNNY.falling, 3, up ? 8 : 9);
+    return put(grid, head, up ? 13 : 12, up ? 0 : 1);
+  }
+  if (pose === "sit" || pose === "blink" || pose === "wag" || pose === "paw") {
+    // It wiggles its tail.
+    tail(pose === "wag" ? 3 : 4, 14);
+    put(grid, BUNNY.upright, 6, 9);
+    if (pose === "paw") block(grid, "F", 14, 13, 5, 2);
+    return put(grid, head, 9, 0);
+  }
+  const low = { eat0: 6, eat1: 5, bow: 7, crouch: 4, dig0: 4, dig1: 5 }[pose as string] ?? 0;
+  tail(1, 12);
+  put(grid, BUNNY.crouched, 3, 9);
+  // A stretch after a nap: the front paws far out.
+  if (pose === "bow") block(grid, "S", 14, 18, 9, 1);
+  put(grid, head, low ? 14 : 12, low + (pose === "walk1" || pose === "walk3" ? 0 : 1));
 }
 
 function drawDuck(grid: Grid, pose: Pose, head: string[]) {
@@ -279,7 +314,10 @@ export interface Pet {
 
 /** Steps a second: each moves a walking pet one pixel, but for every so many-th (its own pace, so two don't walk glued together). */
 export const STEPS_A_SECOND = 9;
-const PAUSE: Record<PetKind, number> = { cat: 4, dog: 7, fox: 12, bunny: 5, duck: 2 };
+const PAUSE: Record<Exclude<PetKind, "bunny">, number> = { cat: 4, dog: 7, fox: 12, duck: 2 };
+/** The bunny's hops, step by step above the ground: it only gets further in the air. */
+const HOPS = { walk: [0, 0, 0, 2, 4, 5, 4, 2], run: [0, 3, 5, 5, 3] };
+const hop = (doing: "walk" | "run", done: number) => HOPS[doing][done % HOPS[doing].length];
 /** How high above the ground, step by step. */
 const JUMP = [2, 3, 4, 4, 3, 2, 0];
 /** The fox crouches and wiggles, leaps, and lands nose down. */
@@ -322,7 +360,8 @@ export function stepPet(pet: Pet, width: number, random = Math.random, noRoom = 
   }
   const on = { ...pet, left: pet.left - 1, done: pet.done + 1, heart: Math.max(0, pet.heart - 1), x: Math.min(pet.x, most) };
   const leaping = pet.doing === "trick" && pet.kind === "fox" && on.done > POUNCE.crouch && on.done <= POUNCE.crouch + POUNCE.leap.length;
-  const far = pet.doing === "run" || leaping ? 2 : pet.doing === "walk" && on.done % PAUSE[pet.kind] !== 0 ? 1 : 0;
+  const hops = pet.kind === "bunny" && (pet.doing === "walk" || pet.doing === "run") ? (hop(pet.doing, on.done) ? (pet.doing === "run" ? 3 : 2) : 0) : undefined;
+  const far = hops ?? (pet.doing === "run" || leaping ? 2 : pet.doing === "walk" && pet.kind !== "bunny" && on.done % PAUSE[pet.kind] !== 0 ? 1 : 0);
   if (!far) return on;
   const x = on.x + pet.way * far;
   if (x >= 0 && x <= most) return { ...on, x };
@@ -380,6 +419,10 @@ function doingOf({ kind, doing, done, left, up, food, bed }: Pet): Shown {
   if (up) return { pose: kind === "duck" ? (done % 2 ? "flap1" : "flap0") : "jump", lift: up };
   const step = done % 4;
   const beat = Math.floor(done / 2);
+  if (kind === "bunny" && (doing === "walk" || doing === "run")) {
+    const now = hop(doing, done);
+    return { pose: !now ? "walk0" : hop(doing, done + 1) < now ? "run0" : "jump", lift: now };
+  }
   const ground = (thing: Pick<Thing, "art" | "colours">, x: number): Thing => ({ ...thing, x, y: PET_H - thing.art.length });
   switch (doing) {
     case "jump":
@@ -403,12 +446,10 @@ function doingOf({ kind, doing, done, left, up, food, bed }: Pet): Shown {
         things: [0, 1].map((i) => ({ ...NOTES[(Math.floor(done / 6) + i) % 3], x: i ? PET_W : -5, y: 6 - (Math.floor(done / 2 + i * 2) % 5), upright: true })),
       };
     case "run":
-      return kind === "duck" ? { pose: `walk${step}` as Pose, lift: 0 } : { pose: beat % 2 ? "run1" : "run0", lift: kind === "bunny" && beat % 2 === 0 ? 2 : 0 };
+      return kind === "duck" ? { pose: `walk${step}` as Pose, lift: 0 } : { pose: beat % 2 ? "run1" : "run0", lift: 0 };
     case "trick":
       return trick(kind, done, ground);
     case "walk":
-      // A bunny hops: up in the middle of each four steps.
-      if (kind === "bunny") return { pose: step === 1 || step === 2 ? "jump" : "walk1", lift: [0, 2, 2, 0][step] };
       return { pose: `walk${step}` as Pose, lift: 0 };
   }
 }
