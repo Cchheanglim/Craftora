@@ -19,6 +19,20 @@
   animation: pop-in var(--dur-fast) var(--ease-out) backwards;
 }
 
+/* A long list (the videos for a split screen's box) scrolls; one with sub-menus can't, or it would cut them off. */
+.ctx-menu:not(:has(.ctx-menu__sub)) {
+  max-width: 320px;
+  max-height: min(420px, 100vh - 16px);
+  overflow-y: auto;
+}
+
+.ctx-menu__pic {
+  flex: none;
+  width: 32px;
+  height: 20px;
+  object-fit: cover;
+}
+
 .ctx-menu button {
   display: flex;
   align-items: center;

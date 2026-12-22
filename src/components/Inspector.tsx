@@ -733,7 +733,7 @@ export function Inspector({
 
           {isPicture && !still && (
             <>
-              <p className="insp__hint">Drag the picture on the preview to move it; drag a corner to resize.</p>
+              <p className="insp__hint">{clip.cell ? "In a split screen: drag it on the preview to move it in its box." : "Drag the picture on the preview to move it; drag a corner to resize."}</p>
               <Slider id="insp-size" label="Size" min={0.1} max={1} step={0.01} value={clip.size} format={pct} onCheckpoint={onCheckpoint} onChange={(size) => onChange({ size }, true)} keyGroup="size" />
               <PositionSelect clip={clip} onChange={onChange} />
               <Slider id="insp-rotation" label="Rotation" min={-180} max={180} step={1} value={clip.angle ?? 0} format={(v) => `${Math.round(v)}°`} onCheckpoint={onCheckpoint} onChange={(angle) => onChange({ angle }, true)} keyGroup="angle" />

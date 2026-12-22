@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sizeSamples, videoSizeMb } from "../src/project/exportPlan";
+import { sizeSamples, specAt, videoSizeMb } from "../src/project/exportPlan";
 import type { RenderClip, RenderSpec } from "../src/types";
 
 /** A clip with just what the size samples read. */
@@ -44,4 +44,20 @@ test("export size: bytes a second times seconds, the start once, the rest at the
   const mb = videoSizeMb(samples, found, 2, 12, 12, 30)!;
   expect(mb).toBeCloseTo((1_000_000 + 50_000 + 200_000 + 12 * 24_000 + 16 * (12 * 30 + 12 * 47)) / 1e6, 6);
   expect(videoSizeMb(samples, samples.map(() => null), 0, 0, 10, 30)).toBeNull();
+});
+
+test("export size: a split screen's halves count for half the frame each", () => {
+  const half = (id: string, layer: number) => clip(id, 0, 8, layer, { aspect: 1080 / 960, crop: [0.25, 0, 0.25, 0] });
+  const { samples } = sizeSamples({ ...spec([half("left", 10), half("right", 20)], [file("left"), file("right")]), width: 1920, height: 1080 });
+  expect(samples.reduce((sum, s) => sum + s.seconds, 0)).toBeCloseTo(8);
+});
+
+test("a snapshot's spec holds only what shows at that moment, without sound", () => {
+  const all = spec([clip("first", 0, 4, 10, { curve: [] }), clip("second", 4, 4, 10, { curve: [] }), clip("song", 0, 8, 0, { role: "audio", curve: [] })], []) as RenderSpec;
+  const shown = (time: number) => specAt(all, time).spec.clips.map((c) => c.mediaId);
+  expect(shown(2)).toEqual(["first"]);
+  // Right on the cut, the clip that starts there; at the very end, the last one still.
+  expect(shown(4)).toEqual(["second"]);
+  expect(shown(8)).toEqual(["second"]);
+  expect(specAt(all, 2).at).toBeCloseTo(2.001);
 });

@@ -78,6 +78,27 @@
   pointer-events: none;
 }
 
+/* A split screen's empty box: only its button takes clicks. */
+.preview__box {
+  position: absolute;
+  z-index: 99980;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border: 1px dashed rgba(255, 255, 255, 0.4);
+  pointer-events: none;
+}
+
+.preview__box .btn {
+  pointer-events: auto;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.preview__box .btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
 .preview__swap {
   position: absolute;
   z-index: 99992;

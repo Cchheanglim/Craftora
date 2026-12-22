@@ -328,6 +328,8 @@ export interface Clip {
   straighten?: number;
   /** Image editor: the photo's effect stack (layerFx.ts), drawn over it in order after its Adjust. */
   fx?: LayerFx[];
+  /** Its box in a split screen (lib/splitScreen.ts), which gave it its size, place and crop. */
+  cell?: SplitCell;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
   transition?: Transition;
   /**
@@ -596,6 +598,22 @@ export interface Project {
   groups?: LayerGroup[];
   /** Image editor: a live collage (lib/collage.ts): changing it places its photos again. */
   collage?: Collage;
+}
+
+/** A clip's box in a split screen. Kept on the clip, so both halves of a cut clip stay in it and a deleted one frees it. */
+export interface SplitCell {
+  /** The split screen it belongs to; its clips change together. */
+  id: string;
+  /** lib/collage.ts `LAYOUTS` id. */
+  layout: string;
+  /** Which of the layout's boxes. */
+  box: number;
+  /** The room between the boxes, a share of the frame's shorter side. */
+  gap: number;
+  /** How far the picture is zoomed in inside its box (1 when absent). */
+  zoom?: number;
+  /** What it was last placed for (`fitsOf`): another frame shape, file or quarter turn places it again. */
+  fits?: string;
 }
 
 /** A live collage: its layout, the room between and round the photos, round corners and its photos in cell order. */

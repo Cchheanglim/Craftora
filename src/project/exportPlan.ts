@@ -426,9 +426,14 @@ export function sizeSamples(spec: Omit<RenderSpec, "id">): { samples: SizeSample
   // Turned, or sized by keyframes below full size: never hides what's under it.
   const covers = (c: RenderClip) =>
     c.size >= 0.999 && (c.opacity ?? 1) >= 0.999 && c.crop.every((v) => v < 0.001) && !c.angle && !c.keys?.angle && !c.keys?.opacity && !c.keys?.size?.some(([, v]) => v < 0.999);
+  // A box with its own shape (stretched, or in a split screen) at size 1: how much of the frame it covers.
+  const boxed = (c: RenderClip) => {
+    const across = c.aspect ? (spec.height / spec.width) / c.aspect : 1;
+    return Math.min(across, 1 / across);
+  };
   // Its share of the frame over timeline seconds a–b: its size squared, keyframed sizes averaged over 8 moments.
   const share = (c: RenderClip, a: number, b: number) =>
-    Array.from({ length: 8 }, (_, k) => Math.min(1, (c.size * pointsAt(c.keys?.size, a + ((b - a) * (k + 0.5)) / 8 - c.start, 1)) ** 2)).reduce((x, y) => x + y) / 8;
+    Array.from({ length: 8 }, (_, k) => Math.min(1, boxed(c) * (c.size * pointsAt(c.keys?.size, a + ((b - a) * (k + 0.5)) / 8 - c.start, 1)) ** 2)).reduce((x, y) => x + y) / 8;
   const times = [...new Set(pictures.flatMap((c) => [c.start, c.start + len(c)]))].sort((a, b) => a - b);
   // Each clip's showing stretches: [timeline start, seconds, share of the frame].
   const shown = new Map<RenderClip, [number, number, number][]>();

@@ -14,8 +14,7 @@ const BACKGROUNDS = [
 ] as const;
 
 /** A layout's tile: its cells as boxes, or Scattered's turned prints. */
-function layoutTile(layout: Layout | null, count: number) {
-  const [W, H] = [120, 90];
+export function layoutTile(layout: Layout | null, count: number, [W, H] = [120, 90]) {
   const shapes = layout
     ? cellBoxes(layout, W, H, 5).map((b) => `<rect x="${b.left}" y="${b.top}" width="${b.width}" height="${b.height}" fill="#3b4048"/>`)
     : Array.from({ length: Math.min(count, 6) }, (_, i) => {
@@ -96,7 +95,7 @@ export function CollagePanel({
         })}
       </div>
       {!scattered && (
-        <div onPointerDownCapture={grab} onKeyDownCapture={grab}>
+        <div className="stickers__sliders" onPointerDownCapture={grab} onKeyDownCapture={grab}>
           <PaintSlider id="collage-spacing" label="Spacing" min={0} max={80} value={Math.round(collage.spacing * 1000)} display={`${Math.round(collage.spacing * 1000) / 10}%`} onChange={(v) => set({ spacing: v / 1000 }, false)} />
           <PaintSlider id="collage-corner" label="Corners" min={0} max={50} value={Math.round(collage.corner * 100)} display={`${Math.round(collage.corner * 100)}%`} onChange={(v) => set({ corner: v / 100 }, false)} />
         </div>

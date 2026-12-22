@@ -4,9 +4,9 @@ import { Icon, type IconName } from "./Icon";
 import "./ContextMenu.css";
 
 /** `items`: a sub-menu that opens beside it (pointing at it, or Right arrow), instead of `onClick`. */
-/** `shortcut`: its key, at the right; `current`: the one in use (a tool flyout's shown tool). */
+/** `shortcut`: its key, at the right; `current`: the one in use (a tool flyout's shown tool); `picture`: a small one instead of an icon. */
 export type MenuItem =
-  | { label: string; icon?: IconName; onClick?: () => void; danger?: boolean; items?: MenuItem[]; shortcut?: string; current?: boolean }
+  | { label: string; icon?: IconName; onClick?: () => void; danger?: boolean; items?: MenuItem[]; shortcut?: string; current?: boolean; picture?: string }
   | "sep";
 
 /** A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). */
@@ -111,7 +111,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
       </span>
     ) : (
       <button
-        key={item.label}
+        key={i}
         type="button"
         role="menuitem"
         className={item.danger ? "is-danger" : item.current ? "is-current" : undefined}
@@ -120,7 +120,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
           item.onClick?.();
         }}
       >
-        {item.icon && <Icon name={item.icon} size={13} />}
+        {item.picture ? <img className="ctx-menu__pic" src={item.picture} alt="" /> : item.icon && <Icon name={item.icon} size={13} />}
         {item.label}
         {item.shortcut && <kbd className="ctx-menu__key">{item.shortcut}</kbd>}
       </button>

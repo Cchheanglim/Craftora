@@ -1497,7 +1497,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || clip.look.len() > MAX_LOOK_STEPS
             || !clip.look.iter().all(|(op, amount)| look_filter(op, *amount).is_some())
             || clip.key.is_some_and(|k| key_filter(k).is_none())
-            || clip.aspect.is_some_and(|a| !a.is_finite() || !(0.05..=5.0).contains(&a))
+            || clip.aspect.is_some_and(|a| !a.is_finite() || !(0.05..=8.0).contains(&a))
         {
             return Err("A clip on the timeline has an invalid setting.".into());
         }
