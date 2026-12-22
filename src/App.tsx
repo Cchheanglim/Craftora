@@ -191,6 +191,8 @@ import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, type FrameStyle } from "./lib/frames";
 import { CollagePanel } from "./components/CollagePanel";
 import { layCollage, layoutsFor } from "./lib/collage";
+import { addToBox, fitsOf, laySplit, pictureShape, rebox, showingAt, splitAt, splitBoxes, swapBoxes, takeOut, usedBoxes, withLayout } from "./lib/splitScreen";
+import { SplitPanel } from "./components/SplitPanel";
 import { PORTRAIT_LOOKS, PortraitPanel, portraitFx } from "./components/PortraitPanel";
 import { findFaces, findParts } from "./lib/face";
 import { keptFaces } from "./lib/portrait";
@@ -2425,6 +2427,64 @@ export default function App() {
       if (going()) setReframing(undefined);
     }
   };
+  // Split screen (lib/splitScreen.ts): the one under the playhead, and the empty box whose list of videos is open.
+  const splitNow = imageMode ? undefined : splitAt(project, playback.time);
+  /** Its boxes, as shares of the frame. */
+  const splitShares = () => {
+    const { width: W, height: H } = frameOf(effective);
+    return splitNow ? splitBoxes(splitNow.cell.layout, W, H, splitNow.cell.gap).map((b) => ({ left: b.left / W, top: b.top / H, width: b.width / W, height: b.height / H })) : [];
+  };
+  const [boxMenu, setBoxMenu] = useState<{ box: number; x: number; y: number } | null>(null);
+  /** The own shapes of split screen `id`'s videos; `playing`: they're on the preview, where a stream's can be read. */
+  const splitShapes = async (p: Project, id: string, playing: boolean) =>
+    Object.fromEntries(
+      await Promise.all(
+        p.clips
+          .filter((c) => c.cell?.id === id)
+          .map(async (c) => {
+            const media = p.media.find((m) => m.id === c.mediaId);
+            return [c.mediaId!, media && (await pictureShape(media, playing ? c.id : undefined))] as const;
+          }),
+      ),
+    );
+  /** Changes split screen `id` and lays it out again: one undo step (`name`), or in the open one (`live`: a drag). */
+  const changeSplit = async (id: string, change: (p: Project) => Project, live = false, name = "Split screen") => {
+    const shapes = await splitShapes(change(projectRef.current), id, false);
+    const { width: W, height: H } = frameOf(effective);
+    api.commit(laySplit(change(projectRef.current), id, W, H, shapes), live, name);
+  };
+  const fillBox = (box: number, mediaId: string) => {
+    if (!splitNow) return;
+    const clipId = crypto.randomUUID();
+    void changeSplit(splitNow.cell.id, (p) => addToBox(p, playback.time, box, mediaId, clipId)).then(() => setSelectedId(clipId));
+  };
+  /** + in an empty box → Import: a video or picture from this PC straight into it. */
+  const importIntoBox = async (box: number) => {
+    const [path] = await pickMediaFiles();
+    if (!path) return;
+    try {
+      const item = importSource(await openLocal(path), false);
+      if (!item.hasVideo) return setError("That file has no picture. Pick a video or a photo for the box.");
+      fillBox(box, item.id);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  // Another frame shape (Ratio), a replaced file or a turned clip: its split screen is laid out again, in the same undo
+  // step. A stream's video is placed here once its own shape is known.
+  useEffect(() => {
+    if (imageMode) return;
+    const { width: W, height: H } = frameOf(effective);
+    const stale = [...new Set(project.clips.flatMap((c) => (c.cell && c.cell.fits !== fitsOf(c, W, H) ? [c.cell.id] : [])))];
+    if (!stale.length) return;
+    let off = false;
+    void Promise.all(stale.map((id) => splitShapes(project, id, true))).then((shapes) => {
+      if (!off) api.commit(stale.reduce((p, id, i) => laySplit(p, id, W, H, shapes[i]), projectRef.current), true);
+    });
+    return () => {
+      off = true;
+    };
+  }, [project, effective, imageMode]);
   /** Every caption as exported, as an .srt file the user saves (for YouTube and video players). */
   const saveCaptionsFile = async () => {
     const lines = timelineCaptions(project);
@@ -4069,6 +4129,23 @@ export default function App() {
           onForget={(path) => changeLibrary((entries) => entries.map((e) => (e.path === path ? { ...e, sfx: undefined } : e)))}
         />
       }
+      split={
+        <SplitPanel
+          cell={splitNow?.cell}
+          used={splitNow ? usedBoxes(project, splitNow.cell.id).length : 0}
+          showing={showingAt(project, playback.time).length}
+          picked={splitNow?.clips.find((c) => c.id === selectedId)}
+          aspect={frameOf(effective).width / frameOf(effective).height}
+          onLayout={(layout) => {
+            const id = splitNow?.cell.id ?? crypto.randomUUID();
+            void changeSplit(id, (p) => withLayout(p, playback.time, layout, id));
+          }}
+          onGrab={api.checkpoint}
+          onGap={(gap) => splitNow && void changeSplit(splitNow.cell.id, (p) => rebox(p, (c) => (c.cell?.id === splitNow.cell.id ? { ...c.cell, gap } : undefined)), true)}
+          onZoom={(zoom) => splitNow && void changeSplit(splitNow.cell.id, (p) => rebox(p, (c) => (c.cell && c.id === selectedId ? { ...c.cell, zoom } : undefined)), true)}
+          onTakeOut={(all) => splitNow && api.commit(takeOut(projectRef.current, (c) => c.cell?.id === splitNow.cell.id && (all || c.id === selectedId)), false, all ? "Remove split screen" : "Take out of split screen")}
+        />
+      }
       only={only}
     />
   );
@@ -4101,6 +4178,22 @@ export default function App() {
     <Preview
       onItemMenu={(clipId, x, y) => setItemMenu({ clipId, x, y })}
       editMask={!imageMode && rightTab === "mask"}
+      split={
+        splitNow && {
+          id: splitNow.cell.id,
+          boxes: splitShares(),
+          filled: splitShares().map((_, i) => splitNow.clips.some((c) => c.cell?.box === i)),
+          onAdd: (box, x, y) => setBoxMenu({ box, x, y }),
+          onDrop: fillBox,
+          onMove: (clipId, box) => {
+            const clip = projectRef.current.clips.find((c) => c.id === clipId);
+            if (!clip?.cell) return;
+            const from = clip.cell.box;
+            // It moved inside its own box on the way: in the new one it starts in the middle.
+            void changeSplit(splitNow.cell.id, (p) => swapBoxes(applyEdit(p, { type: "updateClip", clipId, patch: { crop: NO_CROP } }), splitNow.cell.id, from, box), true, "Swap videos");
+          },
+        }
+      }
       ratio={imageMode ? undefined : { value: settings.frameId, onChange: (frameId) => setSettings((prev) => ({ ...prev, frameId })) }}
       light={
         fxWindow && windowFx && hasPoint(windowFx.kind)
@@ -4845,7 +4938,7 @@ export default function App() {
                   : undefined
               }
               cuttingSilences={cuttingSilences}
-              onReframe={project.media.some((m) => m.id === selected.mediaId && m.hasVideo && !m.source.image) ? () => void autoReframe() : undefined}
+              onReframe={!selected.cell && project.media.some((m) => m.id === selected.mediaId && m.hasVideo && !m.source.image) ? () => void autoReframe() : undefined}
               reframing={reframing}
               onSplitChapters={
                 selected.mediaId &&
@@ -4943,8 +5036,8 @@ export default function App() {
             captionsDrawn={showCaptions && project.media.some((m) => m.captions)}
             onPreset={(frameId, fill) => {
               setSettings((prev) => ({ ...prev, frameId }));
-              // Every video and picture fits or fills the new frame, as one undo step.
-              const pictures = project.clips.filter((c) => showsPicture(project, c));
+              // Every video and picture fits or fills the new frame, as one undo step (a split screen's fill their boxes).
+              const pictures = project.clips.filter((c) => showsPicture(project, c) && !c.cell);
               const next = pictures.reduce((p, c) => applyEdit(p, { type: "updateClip", clipId: c.id, patch: { fill } }), project);
               if (next !== project) api.commit(next, false);
             }}
@@ -5276,6 +5369,23 @@ export default function App() {
 
 
       <TextMenu />
+      {boxMenu && splitNow && (
+        <ContextMenu
+          x={boxMenu.x}
+          y={boxMenu.y}
+          label="Pick a video for this box"
+          items={[
+            ...project.media
+              .filter((m) => m.hasVideo && !m.missing)
+              .map((m) => {
+                const thumb = m.source.thumbnail ?? (m.source.image ? m.source.previewUrl : undefined);
+                return { label: m.name, icon: (m.source.image ? "image" : "film") as IconName, picture: thumb && !thumb.includes("#t=") ? thumb : undefined, onClick: () => fillBox(boxMenu.box, m.id) };
+              }),
+            ...(inDesktopApp ? ["sep" as const, { label: "Import a video…", icon: "upload" as const, onClick: () => void importIntoBox(boxMenu.box) }] : []),
+          ]}
+          onClose={() => setBoxMenu(null)}
+        />
+      )}
       {itemMenu &&
         (() => {
           const clip = project.clips.find((c) => c.id === itemMenu.clipId);

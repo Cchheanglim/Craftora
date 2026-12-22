@@ -14,8 +14,7 @@ const BACKGROUNDS = [
 ] as const;
 
 /** A layout's tile: its cells as boxes, or Scattered's turned prints. */
-function layoutTile(layout: Layout | null, count: number) {
-  const [W, H] = [120, 90];
+export function layoutTile(layout: Layout | null, count: number, [W, H] = [120, 90]) {
   const shapes = layout
     ? cellBoxes(layout, W, H, 5).map((b) => `<rect x="${b.left}" y="${b.top}" width="${b.width}" height="${b.height}" fill="#3b4048"/>`)
     : Array.from({ length: Math.min(count, 6) }, (_, i) => {

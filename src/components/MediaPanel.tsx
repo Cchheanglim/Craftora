@@ -39,13 +39,15 @@ export interface MediaPanelProps {
   gifs?: ReactNode;
   /** The user's Sound FX tab (SoundFxPanel), next to GIFs. */
   soundFx?: ReactNode;
+  /** Split screen (SplitPanel), the video editor's last tab. */
+  split?: ReactNode;
   /** The Image editor: its own Text, Size and Stickers tabs instead of Audio and Transitions. */
   still?: { text: ReactNode; size: ReactNode; stickers: ReactNode; frames: ReactNode; collage: ReactNode; portrait: ReactNode };
   /** The Image editor's tool strip picked this tab: shown alone, without the panel's own tab row. */
   only?: Tab;
 }
 
-export type Tab = "media" | "audio" | "text" | "size" | "stickers" | "frames" | "collage" | "portrait" | "gifs" | "sfx" | FxTab;
+export type Tab = "media" | "audio" | "text" | "size" | "stickers" | "frames" | "collage" | "portrait" | "gifs" | "sfx" | "split" | FxTab;
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "media", label: "Media", icon: "film" },
   { id: "audio", label: "Audio", icon: "music" },
@@ -55,6 +57,7 @@ const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "gifs", label: "GIFs", icon: "gif" },
   { id: "sfx", label: "Sound FX", icon: "waveform" },
   { id: "shapes", label: "Shapes", icon: "star" },
+  { id: "split", label: "Split screen", icon: "grid" },
 ];
 const STILL_TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "media", label: "Media", icon: "image" },
@@ -85,6 +88,7 @@ export function MediaPanel({
   fx,
   gifs,
   soundFx,
+  split,
   still,
   only,
 }: MediaPanelProps) {
@@ -180,13 +184,13 @@ export function MediaPanel({
         </div>
       )}
 
-      {(tab === "gifs" || tab === "sfx") && (
+      {(tab === "gifs" || tab === "sfx" || tab === "split") && (
         <div className="media-panel__fx" id="media-panel-body" role="tabpanel" aria-labelledby={`media-panel-tab-${tab}`}>
-          {tab === "gifs" ? gifs : soundFx}
+          {tab === "gifs" ? gifs : tab === "sfx" ? soundFx : split}
         </div>
       )}
 
-      {tab !== "media" && tab !== "audio" && tab !== "text" && tab !== "size" && tab !== "stickers" && tab !== "frames" && tab !== "collage" && tab !== "portrait" && tab !== "gifs" && tab !== "sfx" && (
+      {tab !== "media" && tab !== "audio" && tab !== "text" && tab !== "size" && tab !== "stickers" && tab !== "frames" && tab !== "collage" && tab !== "portrait" && tab !== "gifs" && tab !== "sfx" && tab !== "split" && (
         <div className="media-panel__fx" id="media-panel-body" role="tabpanel" aria-labelledby={`media-panel-tab-${tab}`}>
           {fx(tab)}
         </div>

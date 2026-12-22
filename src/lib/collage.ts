@@ -81,11 +81,11 @@ export function cellBoxes(layout: Layout, W: number, H: number, gap: number): Pi
 
 /**
  * The crop that fills a `cell` (width / height) with a photo of shape `picture` (width / height), keeping the photo's
- * place in it from `old` (its share of what's cut each side), centred when it had none.
+ * place in it from `old` (its share of what's cut each side), centred when it had none. `zoom`: that much closer.
  */
-export function cellCrop(picture: number, cell: number, old: Crop = NO_CROP): Crop {
+export function cellCrop(picture: number, cell: number, old: Crop = NO_CROP, zoom = 1): Crop {
   // The share of the photo's width and height that shows.
-  const [w, h] = picture > cell ? [cell / picture, 1] : [1, picture / cell];
+  const [w, h] = (picture > cell ? [cell / picture, 1] : [1, picture / cell]).map((share) => share / zoom);
   const pan = (a: number, b: number) => (a + b > 1e-6 ? a / (a + b) : 0.5);
   const [px, py] = [pan(old.left, old.right), pan(old.top, old.bottom)];
   const round = (v: number) => Math.round(v * 1e6) / 1e6;

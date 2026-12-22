@@ -4,7 +4,7 @@ import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Clip, type Crop, type Project } from "../project/model";
-import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange } from "../project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, share, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
@@ -56,6 +56,18 @@ const MAX_ASPECT = 5;
 interface PreviewProps {
   /** The video editor's frame shape (export setting `frameId`, exportPlan.ts `FRAMES`): the player bar's Ratio. */
   ratio?: { value: string; onChange: (frameId: string) => void };
+  /** The split screen under the playhead: its boxes (shares of the frame), which are filled, and what filling and moving do. */
+  split?: {
+    id: string;
+    boxes: PixelBox[];
+    filled: boolean[];
+    /** + in an empty box was clicked, at (x, y) on the page. */
+    onAdd: (box: number, x: number, y: number) => void;
+    /** A video from the Media list let go over an empty box. */
+    onDrop: (box: number, mediaId: string) => void;
+    /** A clip dragged onto another box: the two change places (in the drag's undo step). */
+    onMove: (clipId: string, box: number) => void;
+  };
   /** Video → Mask is open: the picked clip's mask shows its frame, and drags on the clip move the mask. */
   editMask?: boolean;
   project: Project;
@@ -182,6 +194,10 @@ interface Gesture {
   clipId: string;
   /** A live collage's grid photo: a drag slides it inside its cell (this was its crop), the cell staying put. */
   pan?: Crop;
+  /** A split screen's video: its box. A drag slides it inside that, as in a collage. */
+  cell?: number;
+  /** Quarter turns: a drag slides the picture along its own sides. */
+  rotate?: number;
   /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
   mode: "move" | "turn" | Corner | Edge;
   originX: number;
@@ -329,7 +345,7 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -400,7 +416,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const [turning, setTurning] = useState<{ x: number; y: number; angle: number } | null>(null);
   // A collage photo dragged over another cell: that cell (shares of the stage) is outlined, a drop swaps them.
   const [swapTo, setSwapTo] = useState<{ id: string; left: number; top: number; width: number; height: number; px: number } | null>(null);
+  /** The split screen's box at (x, y) on the page. */
+  const boxUnder = (x: number, y: number) => {
+    const s = stageRef.current?.getBoundingClientRect();
+    if (!s || !split) return -1;
+    const [px, py] = [(x - s.left) / s.width, (y - s.top) / s.height];
+    return split.boxes.findIndex((b) => px >= b.left && px <= b.left + b.width && py >= b.top && py <= b.top + b.height);
+  };
   const cellUnder = (x: number, y: number, g: Gesture) => {
+    if (g.cell !== undefined) {
+      const i = boxUnder(x, y);
+      return i < 0 || i === g.cell || !split ? null : { id: `box ${i}`, ...split.boxes[i], px: (stageRef.current?.offsetWidth ?? g.stage.width) / g.stage.width };
+    }
     for (const id of project.collage?.cells ?? []) {
       const el = id === g.clipId ? null : stageRef.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
       const r = el?.getBoundingClientRect();
@@ -777,8 +804,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     }
     const { stage, box } = g;
     if (g.pan) {
-      drag(g.clipId, { crop: panCrop(g.pan, dx / box.width, dy / box.height) });
-      if (still?.onSwap) {
+      const [sx, sy] = [dx / box.width, dy / box.height];
+      const [px, py] = g.rotate === 90 ? [sy, -sx] : g.rotate === 180 ? [-sx, -sy] : g.rotate === 270 ? [-sy, sx] : [sx, sy];
+      drag(g.clipId, { crop: panCrop(g.pan, px, py) });
+      if (still?.onSwap || split) {
         const hit = cellUnder(e.clientX, e.clientY, g);
         setSwapTo((old) => (old?.id === hit?.id ? old : hit));
       }
@@ -923,10 +952,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             return [{ id, x: other.x, y: other.y, freeX: stage.width - b.width, freeY: stage.height - b.height }];
           })
         : [];
-    const inCell = still && mode === "move" && project.collage && project.collage.layout !== SCATTERED && project.collage.cells.includes(clip.id);
+    const cell = mode === "move" && split && clip.cell?.id === split.id ? clip.cell.box : undefined;
+    const inCell = cell !== undefined || (still && mode === "move" && project.collage && project.collage.layout !== SCATTERED && project.collage.cells.includes(clip.id));
     gestureRef.current = {
       clipId: clip.id,
       pan: inCell ? clip.crop : undefined,
+      cell,
+      rotate: clip.rotate,
       mode,
       originX: e.clientX,
       originY: e.clientY,
@@ -955,12 +987,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const move = (ev: PointerEvent) => onPointerMove.current(ev);
     const up = (ev: PointerEvent) => {
       const g = gestureRef.current;
-      const onto = g?.pan && g.moved && ev.type === "pointerup" ? cellUnder(ev.clientX, ev.clientY, g)?.id : undefined;
+      const dropped = g?.pan && g.moved && ev.type === "pointerup";
+      const onto = dropped && g.cell === undefined ? cellUnder(ev.clientX, ev.clientY, g)?.id : undefined;
+      const intoBox = dropped && g.cell !== undefined ? boxUnder(ev.clientX, ev.clientY) : -1;
       settle();
       setSmartLine(null);
       setTurning(null);
       setSwapTo(null);
       if (g && onto) still?.onSwap?.(g.clipId, onto);
+      if (g && intoBox >= 0 && intoBox !== g.cell) split?.onMove(g.clipId, intoBox);
       if (gestureRef.current) {
         justDragged.current = true;
         window.setTimeout(() => (justDragged.current = false), 100);
@@ -1143,6 +1178,11 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               onDropMedia(mediaId, clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
               return;
             }
+            if (split && mediaId) {
+              const box = boxUnder(e.clientX, e.clientY);
+              if (box >= 0 && !split.filled[box]) split.onDrop(box, mediaId);
+              return;
+            }
             // A shape tile dragged from the right panel and let go here lands centred where the pointer is.
             const item = fxDrag.current;
             if (item?.kind !== "shape" || !onDropShape || !stageRef.current) return;
@@ -1236,6 +1276,28 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               aria-hidden="true"
             />
           )}
+          {split &&
+            !playback.playing &&
+            split.boxes.map(
+              (b, i) =>
+                !split.filled[i] && (
+                  <span key={i} className="preview__box" style={{ left: `${b.left * 100}%`, top: `${b.top * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` }}>
+                    <button
+                      type="button"
+                      className="btn btn--icon"
+                      aria-label={`Add a video to box ${i + 1}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        split.onAdd(i, r.left, r.bottom + 4);
+                      }}
+                    >
+                      <Icon name="plus" size={18} />
+                    </button>
+                  </span>
+                ),
+            )}
           {/* The angle while turning, beside the pointer (on the page itself: the zoomed stage would scale it). */}
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div
@@ -1290,7 +1352,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 faceMarks={faceMarks?.clipId === clip.id ? faceMarks : undefined}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
-                handles={isSelected && !still && !(editMask && maskParams(clip)) ? handles(clip) : null}
+                handles={isSelected && !still && !clip.cell && !(editMask && maskParams(clip)) ? handles(clip) : null}
               >
                 {(onShape, style, onReady, onLoadedMetadata) =>
                   media.source.image ? (
