@@ -297,8 +297,8 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
       const over = ev.type === "pointerup" && ev.clientX >= box.left - 12 && ev.clientX <= box.right + 12 && ev.clientY >= box.top - 12 && ev.clientY <= box.bottom + 24;
       // It falls from where it's let go of, as high as the bar shows.
       const drop = (tall: number) => Math.round(Math.max(1, Math.min(bar.current.ground - tall / 2, high - tall / 2)));
-      if ("pet" in what) setPet(what.pet, (pet) => ({ ...pet, held: false, way, done: 0, up: drop(PET_H), x: Math.max(0, Math.min(most - PET_W, Math.round(along - PET_W / 2))) }));
-      else if (over) setGift({ ...newGift(gift!.kind, gift!.x, drop(GIFTS[gift!.kind].art.length), way), id: gift!.id });
+      if ("pet" in what) setPet(what.pet, (pet) => ({ ...pet, held: false, way, done: 0, up: over ? drop(PET_H) : Math.round(bar.current.ground - PET_H / 2), x: Math.max(0, Math.min(most - PET_W, Math.round(along - PET_W / 2))) }));
+      else if (over) setGift({ ...newGift(gift!.kind, gift!.x, drop(GIFTS[gift!.kind].art.length), way), id: gift!.id, held: false });
       else gifts.current = gifts.current.filter((g) => g.id !== gift!.id);
       bar.current.draw();
     };
