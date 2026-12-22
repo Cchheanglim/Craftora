@@ -772,6 +772,8 @@ export const onSpeechProgress = (handler: (progress: SpeechProgress) => void): P
 export const detectSilences = (path: string, start: number, end: number) => invoke<[number, number][]>("detect_silences", { path, start, end });
 /** The beats of a file's sound between `start` and `end` (its own seconds), and which of the first four starts a bar. */
 export const findBeats = (path: string, start: number, end: number) => invoke<{ times: number[]; first: number }>("find_beats", { path, start, end });
+/** Small pictures of a video, 4 a second, and its cuts (frames.rs says how they're packed): at most 30 s a call. */
+export const smallFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("small_frames", { path, start, end });
 export const saveSnapshot = (bytes: number[], title: string) => invoke<string>("save_snapshot", { bytes, title });
 /** Saves a voice-over take (the recorder's WebM, sent as raw bytes) as an .m4a in the export folder; its path. */
 export const saveVoice = (take: Uint8Array) => invoke<string>("save_voice", take);

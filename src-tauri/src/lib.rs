@@ -10,6 +10,7 @@ mod encoders;
 mod engine;
 mod cutout;
 mod fonts;
+mod frames;
 mod jobs;
 mod live;
 mod local;
@@ -279,6 +280,7 @@ pub fn run() {
             local::link_peaks,
             local::detect_silences,
             beats::find_beats,
+            frames::small_frames,
             jobs::start_job,
             project::start_render,
             project::measure_video,
