@@ -222,6 +222,9 @@ export const TRANSITION_TABS: { id: string; label: string; kinds: Transition["ki
   { id: "zoom", label: "Zoom", kinds: ["zoom", "zoom-in-blur", "spin", "squeeze"] },
 ];
 
+/** What's behind a clip (Video → Background): its own picture blurred (`amount` 1–100), one colour (#rrggbb) or a picture of the project's media. */
+export type Behind = { kind: "blur"; amount: number } | { kind: "color"; color: string } | { kind: "picture"; mediaId: string };
+
 export const isCropped = (c: Crop) => c.left > 0 || c.top > 0 || c.right > 0 || c.bottom > 0;
 
 export interface Clip {
@@ -333,6 +336,8 @@ export interface Clip {
   straighten?: number;
   /** Image editor: the photo's effect stack (layerFx.ts), drawn over it in order after its Adjust. */
   fx?: LayerFx[];
+  /** Video editor: what fills the whole frame behind it while it plays (behind.ts `behindOf`); nothing when absent. */
+  behind?: Behind;
   /** Its box in a split screen (lib/splitScreen.ts), which gave it its size, place and crop. */
   cell?: SplitCell;
   /** Magnetic tracks only: the transition from the previous clip into this one. */
@@ -378,8 +383,9 @@ export interface Clip {
   leading?: number;
   /** A layer's own name (Image editor); its text, shape or file name when absent. */
   name?: string;
-  /** Text animations (Text tab → Animation; drawn by textMotion.ts); still text when absent. */
-  anim?: TextAnim;
+  /** Its animations: a text's (Text tab → Animation, textMotion.ts) or a video's or picture's (Video → Animation,
+   *  clipMotion.ts); still when absent. */
+  anim?: TextAnim | PictureAnim;
   /** Keyframes (video editor): place, size, angle, opacity and volume moving between set moments (keyframes.ts). */
   keys?: Keys;
   /** Video editor mask (Video → Mask, maskShapes.ts): the picture shows only inside this shape; none when absent. */
@@ -408,9 +414,34 @@ export interface Clip {
 }
 
 /** "words" and "word": captions shown as they're said, the words so far or just the one (`CaptionLayout.reveal`). */
-export type TextIn = "fade" | "pop" | "slide-up" | "typewriter" | "words" | "word";
-export type TextOut = "fade" | "shrink";
-export type TextLoop = "bounce" | "pulse";
+export type TextIn =
+  | "fade"
+  | "pop"
+  | "slide-up"
+  | "slide-down"
+  | "slide-left"
+  | "slide-right"
+  | "zoom-in"
+  | "zoom-out"
+  | "spin-in"
+  | "drop"
+  | "swing-in"
+  | "typewriter"
+  | "words"
+  | "word";
+export type TextOut = "fade" | "shrink" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "grow" | "spin-out" | "drop-out";
+export type TextLoop = "bounce" | "pulse" | "shake" | "wiggle" | "swing" | "float" | "spin" | "blink" | "heartbeat";
+
+export type PictureIn = "fade" | "zoom-in" | "zoom-out" | "pop" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "spin" | "swing" | "bounce";
+export type PictureOut = "fade" | "zoom-in" | "zoom-out" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "spin" | "drop";
+export type PictureLoop = "pulse" | "bounce" | "float" | "swing" | "shake" | "spin" | "blink";
+
+/** The same as `TextAnim` for a video or picture (clipMotion.ts). */
+export interface PictureAnim {
+  in?: { kind: PictureIn; length: number };
+  out?: { kind: PictureOut; length: number };
+  loop?: { kind: PictureLoop; period: number };
+}
 
 /** How a text comes in and goes out (each over `length` seconds), and how it moves while shown (once every `period` seconds). */
 export interface TextAnim {

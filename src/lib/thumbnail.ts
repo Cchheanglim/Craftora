@@ -56,6 +56,34 @@ export function playStream(video: HTMLVideoElement, url: string, width: number, 
   };
 }
 
+/**
+ * Jumps to `time` and calls `then` once its frame can be drawn. "seeked" alone can come before the picture (measured: a
+ * third were black, or the frame before the jump) and a frame's own callback before "seeked", so it waits for both.
+ */
+function jumpTo(video: HTMLVideoElement, time: number, then: () => void) {
+  let [framed, seeked, over, timer] = [false, false, false, 0];
+  const ready = () => {
+    if (over) return;
+    over = true;
+    window.clearTimeout(timer);
+    then();
+  };
+  const watch = () => {
+    framed = true;
+    if (seeked) ready();
+  };
+  video.requestVideoFrameCallback(watch);
+  video.onseeked = () => {
+    // hls.js moves to its start place itself: only the frame asked for counts.
+    if (over || seeked || Math.abs(video.currentTime - time) > 0.5) return;
+    seeked = true;
+    if (framed || !video.videoWidth) ready();
+    // Already on that frame: no new one comes.
+    else timer = window.setTimeout(ready, 500);
+  };
+  video.currentTime = time;
+}
+
 /** `previewUrl` must be playable here (a file on this PC, or a cached preview). Resolves undefined when it can't be read. */
 export function captureThumbnail(previewUrl: string, image?: boolean, hls?: boolean, time?: number, width = WIDTH): Promise<string | undefined> {
   return new Promise((resolve) => {
@@ -83,13 +111,11 @@ export function captureThumbnail(previewUrl: string, image?: boolean, hls?: bool
     video.preload = time === undefined ? "metadata" : "auto";
     // One second in skips the black first frame most videos start with, unless a time is asked for.
     video.onloadedmetadata = () =>
-      (video.currentTime =
-        time === undefined ? Math.min(1, video.duration / 2 || 0) : Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05)));
-    video.onseeked = () => {
-      done(video.videoWidth ? draw(video, video.videoWidth, video.videoHeight, width) : undefined);
-      video.removeAttribute("src");
-      video.load();
-    };
+      jumpTo(video, time === undefined ? Math.min(1, video.duration / 2 || 0) : Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05)), () => {
+        done(video.videoWidth ? draw(video, video.videoWidth, video.videoHeight, width) : undefined);
+        video.removeAttribute("src");
+        video.load();
+      });
     video.onerror = () => done();
     if (hls) {
       stop = playStream(video, previewUrl, width, time ?? 1, () => done());
@@ -186,10 +212,9 @@ function drawStrip(previewUrl: string, duration: number, hls?: boolean, partly?:
       video.crossOrigin = "anonymous";
       video.muted = true;
       video.preload = "auto";
-      video.onloadedmetadata = () => (video.currentTime = at(cell, video));
-      video.onseeked = () => {
-        // hls.js moves to its start place itself: only the frame asked for is drawn.
-        if (gone || Math.abs(video.currentTime - at(cell, video)) > 0.5) return;
+      video.onloadedmetadata = () => jumpTo(video, at(cell, video), drawCell);
+      const drawCell = () => {
+        if (gone) return;
         // Cover the frame, keeping the picture's shape.
         const scale = Math.max(FRAME_W / video.videoWidth, FRAME_H / video.videoHeight);
         const [w, h] = [video.videoWidth * scale, video.videoHeight * scale];
@@ -209,7 +234,7 @@ function drawStrip(previewUrl: string, duration: number, hls?: boolean, partly?:
         wait();
         // After each round of the players (the first already spans the whole video).
         if (partly && drawn % lanes === 0 && drawn < frames) showSoFar();
-        if (++cell < end) video.currentTime = at(cell, video);
+        if (++cell < end) jumpTo(video, at(cell, video), drawCell);
         if (drawn === frames) {
           try {
             finish({ url: canvas.toDataURL("image/jpeg", 0.7), frames });
@@ -396,8 +421,7 @@ function frameAt(video: HTMLVideoElement, time: number, playOn: number): Promise
       void video.play().catch(() => done());
     } else {
       video.pause();
-      video.onseeked = grab;
-      video.currentTime = target;
+      jumpTo(video, target, grab);
     }
   });
 }
@@ -416,8 +440,7 @@ export function captureFrame(previewUrl: string, time: number): Promise<Uint8Arr
     video.crossOrigin = "anonymous";
     video.muted = true;
     video.preload = "auto";
-    video.onloadedmetadata = () => (video.currentTime = Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05)));
-    video.onseeked = () => {
+    video.onloadedmetadata = () => jumpTo(video, Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05)), () => {
       try {
         const canvas = document.createElement("canvas");
         canvas.width = video.videoWidth;
@@ -427,7 +450,7 @@ export function captureFrame(previewUrl: string, time: number): Promise<Uint8Arr
       } catch {
         done();
       }
-    };
+    });
     video.onerror = () => done();
     video.src = previewUrl;
   });

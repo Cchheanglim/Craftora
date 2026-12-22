@@ -2,6 +2,7 @@
 import type { ExportSettings } from "../types";
 import { formatClock } from "../lib/timecode";
 import { SHOWN_CAPTIONS, withShownCaptions } from "./actions";
+import { behindOf, behindPicture } from "./behind";
 import { PICTURE_EFFECTS, adjustSteps, lookLabel } from "./effects";
 import { SPOKEN, TRANSITION_KINDS, isBlock, isCropped, isShape, isText, projectDuration, showsPicture, trackSilent, type Clip, type MediaItem, type Project } from "./model";
 
@@ -74,6 +75,7 @@ export function exportFacts(p: Project, settings: ExportSettings, captionsOn: bo
   ]);
   const looks = unique(pictures.map((c) => lookLabel(c.look)));
   const effects = unique(pictures.map((c) => PICTURE_EFFECTS.find((e) => e.id === c.effect)?.label));
+  const behind = unique(pictures.map((c) => ({ blur: "its own picture, blurred", color: "one colour", picture: `a picture (${behindPicture(p, c)?.name})`, none: undefined })[behindOf(p, c)?.kind ?? "none"]));
   const transitions = inIt.filter((c) => c.transition);
   const edits = unique([
     some(inIt, (c) => c.speed !== 1 || c.curve, "speed"),
@@ -106,6 +108,7 @@ export function exportFacts(p: Project, settings: ExportSettings, captionsOn: bo
     ["Effects", effects.join(", ")],
     ["Transitions", transitions.length > 0 && `${number(transitions.length)} (${unique(transitions.map((c) => TRANSITION_KINDS.find((t) => t.kind === c.transition!.kind)?.label)).join(", ")})`],
     ["Edits", edits.join(", ")],
+    ["Behind the video", behind.join(", ")],
     ["Cover", video && !gif && p.cover && "Your cover picture"],
     ["Left out", leftOut],
   ];

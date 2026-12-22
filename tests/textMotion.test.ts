@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Clip, TextAnim } from "../src/project/model";
-import { motionAt, pointsAt, textMotion } from "../src/project/textMotion";
+import { TEXT_IN, TEXT_LOOP, TEXT_OUT, motionAt, pointsAt, textMotion } from "../src/project/textMotion";
 
 const text = (anim: TextAnim | undefined, length = 4): Clip =>
   ({ id: "t", trackId: "x", start: 10, in: 0, out: length, speed: 1, volume: 1, mirror: false, reverse: false, fadeIn: 0, fadeOut: 0, crop: { left: 0, top: 0, right: 0, bottom: 0 }, size: 0.1, x: 0.5, y: 0.5, text: "Hi", anim }) as Clip;
@@ -71,4 +71,46 @@ test("captions as they're said: the words so far, or one at a time, from each wo
   // Times that don't fit the words (a name in front): spread evenly.
   const even = textMotion({ ...said, wordTimes: [0, 1] }, line)!;
   expect(even.typing!.map((s) => s.until)).toEqual([0, 1, 2, 3]);
+});
+
+/** project.rs `Motion::valid`: what the export takes over `span` seconds. */
+const LIMITS = { alpha: [0, 1], scale: [0, 3], dx: [-2, 2], dy: [-2, 2], turn: [-1080, 1080] } as const;
+const KEYS = Object.keys(LIMITS) as (keyof typeof LIMITS)[];
+type Moves = { [K in keyof typeof LIMITS]?: [number, number][] };
+const exportable = (moves: Moves, span: number) =>
+  KEYS.every((k) => {
+    const p = moves[k] ?? [];
+    return p.length <= 64 && p.every(([t, v], i) => t >= 0 && t <= span + 0.01 && v >= LIMITS[k][0] && v <= LIMITS[k][1] && (i === 0 || t - p[i - 1][0] > 0.00005));
+  });
+/** Its first (0) or last (-1) points leave the text as set (a full turn is no turn). */
+const rests = (moves: Moves, end: 0 | -1) => KEYS.every((k) => Math.abs((moves[k]?.at(end)![1] ?? 0) % 360 - (moves[k] && (k === "alpha" || k === "scale") ? 1 : 0)) < 0.0001);
+
+test("every in ends at rest, every out starts there, and the export takes any two together", () => {
+  for (const length of [0.2, 4, 600]) {
+    for (const enter of TEXT_IN) {
+      const m = textMotion(text({ in: enter }, length), "Hi")!;
+      expect([enter.kind, length, rests(m, -1)]).toEqual([enter.kind, length, true]);
+      // Unseen at its first moment.
+      if (enter.kind !== "typewriter") expect(motionAt(m, 0, "Hi").alpha).toBe(0);
+      for (const leave of TEXT_OUT) expect([enter.kind, leave.kind, length, exportable(textMotion(text({ in: enter, out: leave }, length), "Hi")!, length)]).toEqual([enter.kind, leave.kind, length, true]);
+    }
+    for (const leave of TEXT_OUT) {
+      const m = textMotion(text({ out: leave }, length), "Hi")!;
+      expect([leave.kind, length, rests(m, 0), motionAt(m, length, "Hi").alpha]).toEqual([leave.kind, length, true, 0]);
+    }
+  }
+});
+
+test("every loop starts and ends at rest, so its cycles join up, and the export takes it", () => {
+  for (const { kind, period } of TEXT_LOOP)
+    for (const seconds of [0.1, period, 10]) {
+      const loop = textMotion(text({ loop: { kind, period: seconds } }), "Hi")!.loop!;
+      expect([kind, seconds, exportable(loop, seconds), rests(loop, 0), rests(loop, -1)]).toEqual([kind, seconds, true, true, true]);
+      expect(KEYS.some((k) => new Set(loop[k]?.map(([, v]) => v)).size > 1)).toBe(true);
+    }
+});
+
+test("a long in and a short out on a clip cut short still give points in order", () => {
+  const m = textMotion(text({ in: { kind: "slide-up", length: 3 }, out: { kind: "slide-up", length: 0.1 } }, 0.2), "Hi")!;
+  expect(exportable(m, 0.2)).toBe(true);
 });

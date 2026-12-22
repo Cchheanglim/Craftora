@@ -166,10 +166,13 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
     dissolve, blur, squeeze, slides, covers, reveals, zoom, zoom-in blur, wipes, smooth slides, circle,
     circle close, radial, wind and spin) plus **Fade in** and **Fade out** on a clip, with a **Volume**
     slider and **Apply to all cuts**.
+  - **Animations:** 11 ways for a video or picture to come in, 9 to go out and 7 that keep moving (zoom,
+    slide, spin, bounce, swing, shake and more).
+  - **Behind the video:** a blurred copy, a colour or a picture instead of black bars.
   - **Shapes:** 30 shapes (rectangles, circles, stars, hearts, arrows, speech bubbles, lines and more)
     with colour, fill or outline, opacity and angle.
-- **Text:** 18 free fonts, 8 style presets, size, colour wheel, edge (shadow, outline or box), place,
-  and **Animations** (In: Fade, Pop, Slide up, Typewriter; Out: Fade, Shrink; Loop: Bounce, Pulse).
+- **Text:** 18 free fonts, 24 style presets, size, colour wheel, edge (shadow, outline or box), place,
+  and 30 **Animations** (12 In such as Fade, Pop, Slide and Typewriter, 9 Out, 9 Loop such as Bounce and Float).
 
 ### Image editor
 
