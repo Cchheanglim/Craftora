@@ -227,7 +227,7 @@ export function FxPanel({
       type="button"
       aria-pressed={still && block ? (item.kind === "filter" && block.look === item.id) || (item.kind === "effect" && block.effect === item.id) : undefined}
       className={`fx-tile is-${item.kind === "filter" || item.kind === "adjust" ? "filter" : item.kind === "shape" ? "shape" : item.kind === "fade" ? `fade-${item.id}` : item.id}`}
-      title={still ? undefined : "Drag onto the timeline, or click to add at the playhead"}
+      title={still || isLut(item.id) ? undefined : "Drag onto the timeline, or click to add at the playhead"}
       onPointerDown={(e: ReactPointerEvent) => {
         if (e.button === 0) beginFxDrag(item, e);
       }}

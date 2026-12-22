@@ -3,7 +3,6 @@ import { addLut, listLuts, pickLuts, removeLut, type Lut } from "../lib/engine";
 import { drawSteps, loadLut } from "../lib/lut";
 import { type LutLook } from "../project/effects";
 import { Icon } from "./Icon";
-import "./StickersPanel.css";
 
 const lookOf = (lut: Lut): LutLook => `lut:${lut.id}:${lut.name}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -28,6 +27,7 @@ export function useLuts(on: boolean) {
 /** Filters > LUTs: a tile for each LUT, the picture under the playhead (`frame`, or Craftora's cat) drawn with it. */
 export function LutTiles({ luts, frame, onRemove, tile }: { luts: Lut[]; frame?: string; onRemove: (lut: Lut) => void; tile: (look: LutLook, name: string, picture?: string) => ReactNode }) {
   const [drawn, setDrawn] = useState<Record<string, string>>({});
+  const shown = luts.map((l) => l.id).join();
   useEffect(() => {
     let stop = false;
     const img = new Image();
@@ -47,11 +47,13 @@ export function LutTiles({ luts, frame, onRemove, tile }: { luts: Lut[]; frame?:
       }
     }, () => {});
     return () => void (stop = true);
-  }, [luts, frame]);
+    // The panel draws again every frame while playing: only other LUTs or another picture need new tiles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, frame]);
   return luts.map((lut) => (
-    <div key={lut.id} className="stickers__mine">
+    <div key={lut.id} className="fx-lut" title={lut.name}>
       {tile(lookOf(lut), lut.name, drawn[lut.id])}
-      <button type="button" className="btn btn--ghost stickers__forget" aria-label={`Remove ${lut.name} from the list`} onClick={() => onRemove(lut)}>
+      <button type="button" className="fx-lut__remove" aria-label={`Remove ${lut.name} from the list`} onClick={() => onRemove(lut)}>
         <Icon name="x" size={12} />
       </button>
     </div>
