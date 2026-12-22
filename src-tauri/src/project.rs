@@ -696,6 +696,28 @@ impl ClipSpec {
     fn end(&self) -> f64 {
         self.start + self.length()
     }
+    /// Seconds of the file played `u` seconds into the clip: `length`'s sums the other way (model.ts `playedAt`).
+    fn played(&self, u: f64) -> f64 {
+        if self.curve.is_empty() {
+            return u * self.speed;
+        }
+        let mut left = u;
+        for (a, b, s0, s1) in self.curve_pieces() {
+            let whole = curve_seconds(a, b, s0, s1, b);
+            if left <= whole {
+                let k = (s1 - s0) / (b - a);
+                return a + if k.abs() < 1e-9 { left * s0 } else { s0 * ((k * left).exp() - 1.0) / k };
+            }
+            left -= whole;
+        }
+        self.out - self.in_point
+    }
+    /// A snapshot `at` seconds on the timeline: how many of the clip's first frames it can leave out, all but the last
+    /// two before it. None until its transition in is over, which is made from its first frames (`reveal_in`).
+    fn skipped(&self, at: f64, fps: u32) -> u64 {
+        let u = at - self.start;
+        if u < self.transition_in + 0.1 { 0 } else { ((u * f64::from(fps)) as u64).saturating_sub(2) }
+    }
 
     /// Every fade the clip has, in its own time: fades, and its share of transitions. A
     /// crossfade fades the incoming clip in over the outgoing one (whose picture stays); a dip
@@ -1552,13 +1574,32 @@ struct Source {
     info: ProbeInfo,
 }
 
-/// FFmpeg input flags before and including `-i` for one clip.
-fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32) -> Vec<String> {
+/// FFmpeg input flags before and including `-i` for one clip. `lead`: seconds of the file a snapshot leaves out at the
+/// start (as the clip plays it).
+fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64) -> Vec<String> {
     let mut args = if source.animated.is_some() {
         vec!["-ignore_loop".into(), "0".into(), "-t".into(), secs(clip.length())]
     } else if source.image {
         // One picture, repeated at the frame rate for as long as the clip lasts.
         vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), secs(clip.length())]
+    } else if lead > 0.0 {
+        let whole = clip.out - clip.in_point - lead;
+        let from = |skipped: f64| format!("{:.6}", (clip.in_point - source.offset + skipped).max(0.0));
+        // Finer than `secs`: a thousandth more would let one more frame of the file in.
+        let length = |s: f64| format!("{s:.6}");
+        if clip.reverse {
+            // Played from its end: the second of the file it's in.
+            // shortcut: a file whose picture holds still for over a second there comes out empty; read more of it then.
+            let before = (whole - 1.0).max(0.0);
+            vec!["-ss".into(), from(before), "-t".into(), length(whole - before)]
+        } else if clip.smooth {
+            // In-between frames are slow to make: only from half a second before (`draw` adds the lead back).
+            vec!["-ss".into(), from(lead), "-t".into(), length(whole)]
+        } else {
+            // From the keyframe before, so there's a picture in time however far apart the file's frames are. No `-t`:
+            // it would count from that keyframe (FFmpeg stops at the one picture anyway).
+            vec!["-noaccurate_seek".into(), "-ss".into(), from(lead)]
+        }
     } else {
         let from = (clip.in_point - source.offset).max(0.0);
         vec!["-ss".into(), secs(from), "-t".into(), secs(clip.out - clip.in_point)]
@@ -1692,20 +1733,23 @@ fn jpg_q(quality: Option<u32>) -> u32 {
     2 + (100 - quality.unwrap_or(95).clamp(1, 100)) * 29 / 99
 }
 
-/// `background`: the colour under every layer instead of the spec's (a see-through PNG draws on black and on white).
-async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Path, background: Option<&str>) -> Result<(), String> {
-    for (op, amount) in spec.clips.iter().flat_map(|c| &c.look) {
-        crate::lut::write_for_export(app, op, *amount, work)?;
-    }
-    // 1. Every media file used, as a local path (links: just the part the clips use).
+/// Every media file `spec` uses, as a local path (links: just the part the clips use). `at`: only the ones that show at
+/// that many seconds (a snapshot).
+async fn open_sources<'a>(app: &AppHandle, spec: &'a RenderSpec, work: &Path, at: Option<f64>) -> Result<HashMap<&'a str, Source>, String> {
     let mut sources: HashMap<&str, Source> = HashMap::new();
     for (n, media) in spec.media.iter().enumerate() {
-        let used: Vec<&ClipSpec> = spec.clips.iter().filter(|c| c.media_id.as_deref() == Some(media.id.as_str())).collect();
+        let used: Vec<&ClipSpec> = spec.clips.iter().filter(|c| c.media_id.as_deref() == Some(media.id.as_str()) && at.is_none_or(|at| c.start <= at && at < c.end())).collect();
         if used.is_empty() {
             continue;
         }
-        let from = used.iter().map(|c| c.in_point).fold(f64::INFINITY, f64::min);
-        let to = used.iter().map(|c| c.out).fold(0.0, f64::max);
+        let mut from = used.iter().map(|c| c.in_point).fold(f64::INFINITY, f64::min);
+        let mut to = used.iter().map(|c| c.out).fold(0.0, f64::max);
+        if let Some(at) = at.filter(|_| !media.local) {
+            // A snapshot downloads the seconds round its moment.
+            let there = |c: &&ClipSpec| if c.reverse { c.out - c.played(at - c.start) } else { c.in_point + c.played(at - c.start) };
+            from = from.max(used.iter().map(there).fold(f64::INFINITY, f64::min) - 2.0);
+            to = to.min(used.iter().map(there).fold(0.0, f64::max) + 2.0);
+        }
         let (path, offset) = if media.local && media.steady > 0 {
             // Made now if the preview hasn't made it yet (each steadied clip is an entry of its own: exportPlan.ts).
             let report = |percent| {
@@ -1722,6 +1766,52 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         let info = probe(app, &path).await?;
         sources.insert(media.id.as_str(), Source { path, offset, info, image: media.image, animated: media.animated });
     }
+    Ok(sources)
+}
+
+/// The timeline's picture at `at` seconds as a PNG in the save folder, opened for the editor: one picture of the export,
+/// drawn by the same filters, so it has everything the saved video has there.
+#[tauri::command]
+pub async fn snapshot(app: AppHandle, spec: RenderSpec, at: f64, title: String) -> Result<String, String> {
+    if !at.is_finite() || at < 0.0 {
+        return Err("Couldn't save the snapshot.".into());
+    }
+    validate(&app, &spec)?;
+    let work = work_dir(&app, &spec.id)?;
+    app.state::<Jobs>().register(&spec.id);
+    let made = snapshot_in(&app, &spec, at, &work).await;
+    app.state::<Jobs>().finish(&spec.id);
+    let saved = made.and_then(|png| crate::store::keep_snapshot(&app, &png, &title));
+    let _ = std::fs::remove_dir_all(&work);
+    saved
+}
+
+async fn snapshot_in(app: &AppHandle, spec: &RenderSpec, at: f64, work: &Path) -> Result<PathBuf, String> {
+    for (op, amount) in spec.clips.iter().flat_map(|c| &c.look) {
+        crate::lut::write_for_export(app, op, *amount, work)?;
+    }
+    let sources = open_sources(app, spec, work, Some(at)).await?;
+    let args = snapshot_args(draw(spec, &sources, &HashSet::new(), work, None, None, Some(at))?, work)?;
+    run_streaming(app, &spec.id, FFMPEG, args, Some(work), |_| None).await?;
+    Ok(work.join("snapshot.png"))
+}
+
+/// FFmpeg's arguments for a snapshot, run in `work`: `snapshot.png`.
+fn snapshot_args(drawing: Drawing, work: &Path) -> Result<Vec<String>, String> {
+    std::fs::write(work.join("graph.txt"), drawing.graph.join(";")).map_err(|e| format!("Couldn't prepare the snapshot: {e}"))?;
+    let mut args: Vec<String> = ["-y", "-hide_banner", "-nostats"].map(String::from).to_vec();
+    args.extend(drawing.inputs);
+    args.extend(["-/filter_complex", "graph.txt", "-map", "[outv]", "-frames:v", "1", "-update", "1", "snapshot.png"].map(String::from));
+    Ok(args)
+}
+
+/// `background`: the colour under every layer instead of the spec's (a see-through PNG draws on black and on white).
+async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Path, background: Option<&str>) -> Result<(), String> {
+    for (op, amount) in spec.clips.iter().flat_map(|c| &c.look) {
+        crate::lut::write_for_export(app, op, *amount, work)?;
+    }
+    // 1. Every media file used, as a local path.
+    let sources = open_sources(app, spec, work, None).await?;
 
     // Pre-render each Smooth slow-mo video clip in up to 4 pieces side by side.
     let (w, h, fps) = (spec.width, spec.height, spec.fps);
@@ -1845,7 +1935,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         }
         Some(parts[0])
     };
-    let Drawing { mut inputs, input_at, input_of, graph, sound_from, sound } = draw(spec, &sources, &smoothed, work, background, window)?;
+    let Drawing { mut inputs, input_at, input_of, graph, sound_from, sound } = draw(spec, &sources, &smoothed, work, background, window, None)?;
 
     // The cover: a picture stream marked as the file's cover, which players and File Explorer show.
     let cover = if is_video && matches!(spec.container, Container::Mp4 | Container::Mkv) { cover_file(&spec.cover, work)? } else { None };
@@ -2018,7 +2108,9 @@ struct Drawing<'a> {
 
 /// One input per clip, starting at the clip's first frame, and the filter graph: `[outv]` the picture, `sound` the
 /// sound. `window`: only export frames `first..last`, from the clips that show in them; the picture and sound then start
-/// at its first frame (sound kept on through it, silent where there is none, so parts join without a gap).
+/// at its first frame (sound kept on through it, silent where there is none, so parts join without a gap). `at`: a
+/// snapshot, just the picture at that many seconds, no sound: each clip starts a frame or two before it, and what counts
+/// frames (`in`) is told how many went before.
 fn draw<'a>(
     spec: &RenderSpec,
     sources: &'a HashMap<&str, Source>,
@@ -2026,12 +2118,21 @@ fn draw<'a>(
     work: &Path,
     background: Option<&str>,
     window: Option<(u64, u64)>,
+    at: Option<f64>,
 ) -> Result<Drawing<'a>, String> {
     let (w, h, fps) = (spec.width, spec.height, spec.fps);
     let still = spec.output == Output::Image;
     let is_video = spec.output != Output::Audio;
     let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
-    let shows = |c: &ClipSpec| window.is_none_or(|part| in_part(c.start, c.end(), part, fps));
+    let shows = |c: &ClipSpec| match at {
+        Some(at) => c.role != Role::Audio && c.start <= at && at < c.end(),
+        None => window.is_none_or(|part| in_part(c.start, c.end(), part, fps)),
+    };
+    // shortcut: a GIF is drawn from its start (it can't be jumped into); jump by whole loops if a long one takes too long.
+    let skipped = |c: &ClipSpec, source: Option<&Source>| at.filter(|_| source.is_none_or(|s| s.animated.is_none())).map_or(0, |at| c.skipped(at, fps));
+    // Half a second less for Smooth slow-mo, which needs the frames on both sides.
+    let lead = |c: &ClipSpec, skip: u64| (c.played(skip as f64 / f64::from(fps)) - if c.smooth { 0.5 } else { 0.0 }).max(0.0);
+    let counted = |line: String, before: f64| if before > 0.0 { line.replace("(in-1)", &format!("(in-1+{before})")) } else { line };
     let mut inputs: Vec<String> = Vec::new();
     let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
     let mut input_at: HashMap<usize, usize> = HashMap::new();
@@ -2045,7 +2146,7 @@ fn draw<'a>(
         if many {
             inputs.extend(["-threads".into(), "2".into()]);
         }
-        inputs.extend(clip_input_args(clip, source, fps));
+        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source)))));
         input_of.insert(i, (next_input, source));
         next_input += 1;
         if smoothed.contains(&i) {
@@ -2108,7 +2209,8 @@ fn draw<'a>(
         } else {
             (":color_spaces=bt709:color_ranges=tv".into(), format!(",{HD_TAGS}"))
         };
-        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{made}[base]", secs(total)));
+        let begins = at.map_or(String::new(), |at| format!(",settb=AVTB,setpts=PTS+{at:.6}/TB"));
+        graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{made}{begins}[base]", secs(if at.is_some() { 1.0 } else { total })));
         let mut picture = String::from("base");
         let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio && shows(c)).collect();
         // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
@@ -2122,17 +2224,27 @@ fn draw<'a>(
                     if !source.info.has_video {
                         continue;
                     }
-                    let chain = match smooth_of.get(&i) {
+                    let mut chain = match smooth_of.get(&i) {
                         Some(&s) => format!("[{s}:v]setpts=PTS-STARTPTS"),
                         None => format!("[{k}:v]{}{}", colours_first(source, hdr), clip.picture_chain(w, h, fps)),
                     };
+                    let skip = skipped(clip, Some(source));
+                    let mut from_there = String::new();
+                    if skip > 0 {
+                        // Its frames keep their own times in the clip; the ones before `skip` go.
+                        let from_zero = if clip.reverse || source.image { "PTS-STARTPTS" } else { "PTS" };
+                        chain = chain.replacen("PTS-STARTPTS", &format!("{from_zero}+{:.6}/TB", lead(clip, skip)), 1);
+                        // By `fps`'s own frame numbers: a time would be rounded to a frame, now and then the wrong one.
+                        from_there = format!(",trim=start_pts={skip}");
+                    }
                     // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
                     let (raise, layer) = match hdr {
                         true if !source.info.hdr => (format!(",{SDR_TO_PQ}"), "yuva420p10le"),
                         true => (String::new(), "yuva420p10le"),
                         false => (String::new(), "yuva420p"),
                     };
-                    let mut reveal = clip.reveal_in(i, fps);
+                    // Over by then, when frames are left out.
+                    let mut reveal = if skip > 0 { String::new() } else { clip.reveal_in(i, fps) };
                     if hdr {
                         reveal = reveal.replace(",format=yuva420p[", ",format=yuva420p10le[");
                     }
@@ -2152,12 +2264,13 @@ fn draw<'a>(
                         (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
                     };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
-                    graph.push(format!(
-                        "{chain},fps={fps}{own}{raise},format={layer}{}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
+                    let line = format!(
+                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{reveal}{}{posing},setpts=PTS+{start}/TB[v{i}]",
                         clip.masking(i),
                         clip.transition_moves(fps),
                         clip.picture_fades()
-                    ));
+                    );
+                    graph.push(counted(line, skip as f64));
                     let place = format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", clip.slide('W'), clip.slide('H'));
                     let on = format!("enable='between(t,{start},{end})'");
                     match clip.blend {
@@ -2187,16 +2300,19 @@ fn draw<'a>(
                         None => (String::new(), "0".to_string(), "0".to_string()),
                     };
                     // Typewriter steps come as pictures with their times: one frame each `fps`.
-                    let repeat = if clip.steps.is_empty() { format!("loop=loop={frames}:size=1:start=0") } else { format!("fps={fps}") };
-                    graph.push(format!(
-                        "[{k}:v]format=rgba,{repeat},setpts=N/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
+                    let skip = skipped(clip, None);
+                    let (n, from_there) = if skip > 0 { (format!("(N+{skip})"), format!(",trim=start_frame={skip}")) } else { ("N".to_string(), String::new()) };
+                    let repeat = if clip.steps.is_empty() { format!("loop=loop={frames}:size=1:start=0") } else { format!("fps={fps}{from_there}") };
+                    let line = format!(
+                        "[{k}:v]format=rgba,{repeat},setpts={n}/{fps}/TB{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
                         clip.picture_fades(),
                         if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
-                    ));
+                    );
+                    graph.push(counted(line, skip as f64));
                     graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
                     picture = format!("p{i}");
                 }
-                Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix, hdr)?,
+                Role::Text => picture = draw_text(&mut graph, i, clip, &picture, work, (w, h, fps), mix, hdr, skipped(clip, None) as f64 / f64::from(fps))?,
                 Role::Effect => {
                     // For the block's time only.
                     let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
@@ -2208,7 +2324,8 @@ fn draw<'a>(
                     if filters.is_empty() {
                         continue;
                     }
-                    graph.push(format!("[{picture}]{}[p{i}]", filters.join(",")));
+                    // Without the thousandth `at` is ahead by (exportPlan.ts `specAt`), or a glitch could start early.
+                    graph.push(counted(format!("[{picture}]{}[p{i}]", filters.join(",")), at.map_or(0.0, |at| (at - 0.001) * f64::from(fps))));
                     picture = format!("p{i}");
                 }
                 Role::Audio => {}
@@ -2225,7 +2342,7 @@ fn draw<'a>(
     let mut sounds: Vec<String> = Vec::new();
     for (i, clip) in spec.clips.iter().enumerate() {
         let Some(&(k, source)) = input_of.get(&i) else { continue };
-        if !source.info.has_audio || clip.volume <= 0.0 {
+        if at.is_some() || !source.info.has_audio || clip.volume <= 0.0 {
             continue;
         }
         let delay = (clip.start * 1000.0).round() as u64;
@@ -2285,7 +2402,7 @@ async fn render_parts(
     for encoder in [Some(encoder), encoder.is_hardware().then_some(Encoder::Software)].into_iter().flatten() {
         for (j, &part) in parts.iter().enumerate() {
             let args;
-            (args, sound) = part_args(spec, draw(spec, sources, smoothed, work, background, Some(part))?, work, j, encoder)?;
+            (args, sound) = part_args(spec, draw(spec, sources, smoothed, work, background, Some(part), None)?, work, j, encoder)?;
             let from = part.0 as f64 / f64::from(spec.fps);
             result = run_streaming(app, &spec.id, FFMPEG, args, Some(work), |line| {
                 let micros: f64 = line.strip_prefix("out_time_us=")?.trim().parse().ok()?;
@@ -2437,9 +2554,9 @@ fn colours_first(source: &Source, hdr: bool) -> String {
 }
 
 /// Draws text clip `i` over `picture` as the preview does (Preview.css, textMotion.ts): its glow, then its letters.
-/// The new picture's label.
+/// The new picture's label. `skip`: seconds of the glow a snapshot leaves out at the start.
 #[allow(clippy::too_many_arguments)]
-fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str, hdr: bool) -> Result<String, String> {
+fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str, hdr: bool, skip: f64) -> Result<String, String> {
     let (start, end) = (secs(clip.start), secs(clip.end()));
     // drawtext takes a colour, not a filter: an HDR export's colours are worked out here (`pq_colour`).
     let paint = |hex: &str| if hdr { pq_colour(hex) } else { format!("0x{hex}") };
@@ -2529,15 +2646,15 @@ fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, 
     // one is blurred at half size, the same to within 2% and about 4× faster (a whole-frame blur is the slow part).
     if let Some(glow) = clip.glow.filter(|g| *g > 0.0) {
         let glow_color = clip.glow_color.as_deref().unwrap_or("#ffffff").trim_start_matches('#');
-        let sheet = format!("s={w}x{h}:r={fps}:d={}", secs(clip.length()));
+        let (from, sheet) = (secs(clip.start + skip), format!("s={w}x{h}:r={fps}:d={}", secs(clip.length() - skip)));
         let radius = 0.94 * glow * f64::from(size);
         let blur = if radius >= 4.0 {
             format!("scale=iw/2:ih/2:flags=area,boxblur={}:3,scale={w}:{h}:flags=bilinear", (radius / 2.0).round().min(f64::from(w.min(h) / 4)))
         } else {
             format!("boxblur={}:3", radius.round().max(1.0))
         };
-        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{start}/TB,{},{blur}[gm{i}]", draws(place("white", &edge(true)))));
-        graph.push(format!("color={}:{sheet},format=rgba,setpts=PTS+{start}/TB[gc{i}]", paint(glow_color)));
+        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{from}/TB,{},{blur}[gm{i}]", draws(place("white", &edge(true)))));
+        graph.push(format!("color={}:{sheet},format=rgba,setpts=PTS+{from}/TB[gc{i}]", paint(glow_color)));
         graph.push(format!("[gc{i}][gm{i}]alphamerge[g{i}]"));
         graph.push(format!("[{picture}][g{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[q{i}]"));
         picture = format!("q{i}");
@@ -2985,7 +3102,7 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
+        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
@@ -2997,12 +3114,12 @@ mod tests {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
         let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
-        let gif_args = clip_input_args(&clip, &gif, 30);
+        let gif_args = clip_input_args(&clip, &gif, 30, 0.0);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
         assert!(!gif_args.contains(&"-loop".to_string()));
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
-        assert_eq!(clip_input_args(&clip, &photo, 30), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
     }
 
     #[test]
@@ -3393,7 +3510,7 @@ mod tests {
         let cut = parts(&input_spans(&spec, &sources, &none), 30, export_frames(total, 30)).unwrap();
         let mut sound = false;
         for (j, &part) in cut.iter().enumerate() {
-            let (part_args, has_sound) = part_args(&spec, draw(&spec, &sources, &none, &dir, None, Some(part)).unwrap(), &dir, j, Encoder::Software).unwrap();
+            let (part_args, has_sound) = part_args(&spec, draw(&spec, &sources, &none, &dir, None, Some(part), None).unwrap(), &dir, j, Encoder::Software).unwrap();
             sound = has_sound;
             run_bundled("ffmpeg", &part_args, &dir);
         }
@@ -3411,7 +3528,7 @@ mod tests {
 
         if n <= 96 {
             let clock = std::time::Instant::now();
-            let one = draw(&spec, &sources, &none, &dir, None, None).unwrap();
+            let one = draw(&spec, &sources, &none, &dir, None, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), one.graph.join(";")).unwrap();
             let mut pass: Vec<String> = args("-y -v error");
             pass.extend(one.inputs);
@@ -3470,7 +3587,7 @@ mod tests {
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);
-            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None).unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
             let mut pass: Vec<String> = args("-y -v error");
             pass.extend(drawing.inputs);
@@ -3493,6 +3610,78 @@ mod tests {
         // The see-through clip (from 1.5 s) is blended as PQ numbers, so it comes out a little brighter (measured 25.7 dB
         // where it's alone over black); the rest matches as closely as the encoding allows (measured 36.1 dB).
         assert!(db.len() == 105 && low(&db[..45]) > 34.0 && low(&db) > 24.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_snapshot_starts_where_the_clip_has_played_to() {
+        let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r#"{{"role":"video","start":2,"in":1,"out":9,{json}}}"#)).unwrap();
+        // The whole clip plays the whole of its part, whatever its speed does on the way.
+        for c in [clip(r#""speed":2"#), clip(r#""curve":[[0,1],[0.4,4],[0.6,0.5],[1,0.5]]"#)] {
+            assert!((c.played(c.length()) - 8.0).abs() < 1e-6 && c.played(0.0).abs() < 1e-9);
+            // `played` undoes `curve_seconds`: halfway through the timeline and back.
+            let half = c.played(c.length() / 2.0);
+            let back: f64 = if c.curve.is_empty() { half / c.speed } else { c.curve_pieces().map(|(a, b, s0, s1)| if half <= a { 0.0 } else { super::curve_seconds(a, b, s0, s1, half.min(b)) }).sum() };
+            assert!((back - c.length() / 2.0).abs() < 1e-6);
+        }
+        // Two frames before the moment; from the start while its transition in still runs.
+        let c = clip(r#""transitionIn":1"#);
+        assert_eq!((c.skipped(2.5, 30), c.skipped(3.05, 30), c.skipped(5.0, 30)), (0, 0, 88));
+    }
+
+    /// Snapshots all over a busy timeline (speeds, a curve, reverse, slow motion, keyframes, a mask, a blend, transitions,
+    /// effects, animated and glowing text) are the pictures the export has there, and take about as long late as early.
+    /// `cargo test --lib snapshots_match -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for about 20 seconds"]
+    fn snapshots_match_the_exported_frames() {
+        let dir = std::env::temp_dir().join(format!("craftora-snap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        // Keyframes 8 s apart, as x264 leaves them; moving bars with a clock, so a frame out of place shows.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=640x360:r=30:d=40 -c:v libx264 -preset veryfast -pix_fmt yuv420p clip.mp4"), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=300x400:r=1:d=1 -frames:v 1 photo.png"), &dir);
+        let clips = [
+            r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":2,"out":26,"speed":1.5}"#,
+            r#"{"role":"video","layer":1,"mediaId":"a","start":0,"in":5,"out":17,"curve":[[0,1],[0.4,4],[0.6,0.5],[1,2]],"size":0.3,"x":0.02,"y":0.05,"effect":"shake","look":[["saturate",0.3]],"transitionOut":0.6,"transitionOutKind":"zoom"}"#,
+            r#"{"role":"video","layer":2,"mediaId":"a","start":0,"in":3,"out":15,"reverse":true,"size":0.3,"x":0.5,"y":0.05,"rotate":90}"#,
+            r#"{"role":"video","layer":3,"mediaId":"p","start":1,"in":0,"out":14,"size":0.4,"x":0.98,"y":0.1,"keys":{"angle":[[0,0],[12,300]],"size":[[0,0.5],[6,1],[13,0.4]],"opacity":[[0,1],[10,0.2]],"x":[[2,1],[9,0.3]]}}"#,
+            r#"{"role":"video","layer":4,"mediaId":"a","start":2,"in":20,"out":32,"size":0.35,"x":0.02,"y":0.95,"mirror":true,"shapeMask":{"kind":"heart","x":0.5,"y":0.5,"w":0.8,"h":0.8,"angle":10,"soft":0.05,"round":0,"invert":false},"transitionIn":0.8,"transitionInKind":"wipe"}"#,
+            r#"{"role":"video","layer":5,"mediaId":"a","start":4,"in":1,"out":11,"size":0.35,"x":0.98,"y":0.95,"blend":"screen","crop":[0.1,0,0.1,0],"fadeIn":1,"fadeOut":2,"angle":12}"#,
+            r##"{"role":"text","layer":6,"start":1,"in":0,"out":14,"text":"Hello there","size":0.1,"x":0.5,"y":0.5,"color":"#ffee00","edge":"outline","glow":0.3,"glowColor":"#00e5ff","motion":{"scale":[[0,0.2],[0.5,1]],"dy":[],"alpha":[[0,0],[0.5,1],[12,1],[13,0.3]],"typing":[]}}"##,
+            r#"{"role":"effect","layer":7,"start":3,"in":0,"out":5,"effect":"zoom-in"}"#,
+            r#"{"role":"effect","layer":7,"start":9,"in":0,"out":5,"effect":"glitch"}"#,
+            r#"{"role":"effect","layer":7,"start":6,"in":0,"out":3,"look":[["saturate",0.2]]}"#,
+        ];
+        let spec: RenderSpec = serde_json::from_str(&format!(
+            r#"{{"id":"t","media":[],"clips":[{}],"width":640,"height":360,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#,
+            clips.join(",")
+        ))
+        .unwrap();
+        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
+        let sources = HashMap::from([("a", source("clip.mp4", false)), ("p", source("photo.png", true))]);
+        let whole = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+        std::fs::write(dir.join("whole.txt"), whole.graph.join(";")).unwrap();
+        let mut pass = args("-y -v error");
+        pass.extend(whole.inputs);
+        pass.extend(args("-/filter_complex whole.txt -map [outv] -c:v ffv1 -r 30 -t 16 whole.mkv"));
+        let clock = std::time::Instant::now();
+        run_bundled("ffmpeg", &pass, &dir);
+        eprintln!("the export: {:.1} s", clock.elapsed().as_secs_f64());
+        let mut worst = f64::INFINITY;
+        for frame in [0u64, 7, 31, 44, 65, 100, 128, 170, 201, 239, 260, 299, 333, 371, 402, 415, 455, 479] {
+            let clock = std::time::Instant::now();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, Some(frame as f64 / 30.0 + 0.001)).unwrap();
+            run_bundled("ffmpeg", &snapshot_args(drawing, &dir).unwrap(), &dir);
+            let took = clock.elapsed().as_secs_f64();
+            let compare = format!("-i whole.mkv -i snapshot.png -lavfi [0:v]trim=start_frame={frame}:end_frame={},setpts=PTS-STARTPTS,format=gbrp[a];[1:v]format=gbrp[b];[a][b]psnr=stats_file=psnr.txt -f null -", frame + 1);
+            run_bundled("ffmpeg", &args(&compare), &dir);
+            let db = std::fs::read_to_string(dir.join("psnr.txt")).unwrap().split("psnr_avg:").nth(1).unwrap().split_whitespace().next().unwrap().parse::<f64>().unwrap_or(f64::INFINITY);
+            eprintln!("frame {frame}: {db:.1} dB, {took:.2} s");
+            let _ = std::fs::copy(dir.join("snapshot.png"), dir.join(format!("snapshot-{frame}.png")));
+            worst = worst.min(db);
+        }
+        assert!(worst > 34.0, "{worst:.1} dB");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3530,7 +3719,7 @@ mod tests {
         let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r##"{{"role":"text","layer":1,"start":1,"in":0,"out":2,"color":"#ffffff","size":0.1,{json}}}"##)).unwrap();
         let mut graph = Vec::new();
         let neon = clip(r##""text":"Hi\nthere","x":0.5,"y":0.5,"edge":"outline","glow":0.1,"glowColor":"#ff2d78""##);
-        assert_eq!(super::draw_text(&mut graph, 3, &neon, "p2", &work, (1280, 720, 30), "", false).unwrap(), "p3");
+        assert_eq!(super::draw_text(&mut graph, 3, &neon, "p2", &work, (1280, 720, 30), "", false, 0.0).unwrap(), "p3");
         std::fs::write(work.join("graph.txt"), format!("color=0x203040:s=1280x720:r=30:d=4[p2];{}", graph.join(";"))).unwrap();
         // A sheet in the glow's colour for the clip's 2 s from 1 s, seen through the letters blurred by 0.1 × 72 px.
         assert!(graph[0].starts_with("color=black:s=1280x720:r=30:d=2.000,format=gray,setpts=PTS+1.000/TB,drawtext="));
@@ -3544,7 +3733,7 @@ mod tests {
         }
         // One line, no glow: just the letters, as before.
         graph.clear();
-        super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "", false).unwrap();
+        super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "", false, 0.0).unwrap();
         assert_eq!(graph.len(), 1);
         assert!(!graph[0].contains("line_spacing") && graph[0].contains("shadowcolor=black@0.6:shadowx=2:shadowy=2"));
     }

@@ -239,19 +239,15 @@
   background: #ffffff;
 }
 
-:root[data-colour="light"] .btn--icon:not(:is(.app--image, .layer-style-dialog) *) {
+:root[data-colour="light"] .btn--icon:not(:is(.app--image, .layer-style-dialog, .preview__transport) *) {
   border-color: rgb(15 23 42 / 0.08);
   background: rgb(255 255 255 / 0.65);
   box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgb(15 23 42 / 0.06);
 }
 
-:root[data-colour="light"] .btn--icon:hover:not(:disabled):not(:is(.app--image, .layer-style-dialog) *) {
+:root[data-colour="light"] .btn--icon:hover:not(:disabled):not(:is(.app--image, .layer-style-dialog, .preview__transport) *) {
   border-color: rgb(15 23 42 / 0.14);
   background: #ffffff;
-}
-
-:root[data-colour="light"] .preview__play:hover:not(:disabled):not(:is(.app--image, .layer-style-dialog) *) {
-  background: #000000;
 }
 
 :root[data-colour="light"] .preview__wave > span:not(:is(.app--image, .layer-style-dialog) *) {

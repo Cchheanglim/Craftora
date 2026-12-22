@@ -314,6 +314,7 @@ pub fn run() {
             lut::remove_lut,
             jobs::start_job,
             project::start_render,
+            project::snapshot,
             project::measure_video,
             jobs::cancel_job,
             jobs::pause_job,

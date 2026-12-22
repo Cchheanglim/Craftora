@@ -520,52 +520,66 @@ async function inkBox(png: string): Promise<[number, number] | undefined> {
 /** Renders a whole timeline in one FFmpeg pass. */
 export async function startRender(spec: RenderSpec): Promise<void> {
   try {
-    // A text's library font must be on this PC: the export draws with its file (fonts.rs), an image's text with the page's.
-    await Promise.all(spec.clips.map((c) => loadFont(c.font))).catch(() => {
-      throw new Error("Couldn't download a font this video's text uses. Check the internet connection, then export again.");
-    });
-    // Shapes are drawn here, at the export's size, with the preview's own drawing (shapes.ts), so both look the same; so is
-    // an image's text (textPicture.ts), laid over it like a shape.
-    // Keyframed (or turned) text and shapes in a video: drawn once centred at their largest size, upright, then
-    // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
-    // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
-    const video = spec.output !== "image";
-    const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
-    // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
-    const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
-      box = picture ? (box ?? (await inkBox(picture))) : undefined;
-      return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, picture, reference: box } : { ...c, picture };
-    };
-    const textBox = (c: RenderClip): [number, number] | undefined => {
-      const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
-      return width > 0 && height > 0 ? [width, height] : undefined;
-    };
-    const drawCentred = (c: RenderClip) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
-    const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
-    const posedText = async (c: RenderClip) => {
-      const whole = await referenced(c, drawCentred(c), textBox(c));
-      const box = whole.reference;
-      if (!box || !c.motion?.typing?.length) return whole;
-      return { ...whole, steps: c.motion.typing.map((s) => ({ picture: s.text ? drawCentred({ ...c, text: s.text }) : blank(), reference: (s.text && textBox({ ...c, text: s.text })) || box })) };
-    };
-    const clips = await Promise.all(
-      spec.clips.map(async (c) =>
-        c.role === "shape" && c.shape
-          ? posed(c)
-            ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
-            : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
-          : c.role === "text" && posed(c)
-            ? posedText(c)
-            : c.role === "text" && spec.output === "image"
-              ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
-              : c,
-      ),
-    );
-    if (clips.some((c) => c.role === "shape" && (!c.picture || c.steps?.some((s) => !s.picture)))) throw new Error("A shape or text couldn't be drawn for the export.");
-    await invoke("start_render", { spec: { ...spec, clips } });
+    await invoke("start_render", { spec: await drawnByPage(spec) });
   } catch (err) {
     throw new Error(message(err));
   }
+}
+
+/** The timeline's picture at `at` seconds, drawn as the export draws it, saved as a PNG in the export folder; its path. */
+export async function snapshot(spec: RenderSpec, at: number, title: string): Promise<string> {
+  try {
+    return await invoke<string>("snapshot", { spec: await drawnByPage(spec), at, title });
+  } catch (err) {
+    throw new Error(message(err));
+  }
+}
+
+/** `spec` with what the page draws for it: shapes, and keyframed text. */
+async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
+  // A text's library font must be on this PC: the export draws with its file (fonts.rs), an image's text with the page's.
+  await Promise.all(spec.clips.map((c) => loadFont(c.font))).catch(() => {
+    throw new Error("Couldn't download a font this video's text uses. Check the internet connection, then export again.");
+  });
+  // Shapes are drawn here, at the export's size, with the preview's own drawing (shapes.ts), so both look the same; so is
+  // an image's text (textPicture.ts), laid over it like a shape.
+  // Keyframed (or turned) text and shapes in a video: drawn once centred at their largest size, upright, then
+  // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
+  // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
+  const video = spec.output !== "image";
+  const posed = (c: RenderClip) => video && (Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
+  // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
+  const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
+    box = picture ? (box ?? (await inkBox(picture))) : undefined;
+    return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, picture, reference: box } : { ...c, picture };
+  };
+  const textBox = (c: RenderClip): [number, number] | undefined => {
+    const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
+    return width > 0 && height > 0 ? [width, height] : undefined;
+  };
+  const drawCentred = (c: RenderClip) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
+  const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
+  const posedText = async (c: RenderClip) => {
+    const whole = await referenced(c, drawCentred(c), textBox(c));
+    const box = whole.reference;
+    if (!box || !c.motion?.typing?.length) return whole;
+    return { ...whole, steps: c.motion.typing.map((s) => ({ picture: s.text ? drawCentred({ ...c, text: s.text }) : blank(), reference: (s.text && textBox({ ...c, text: s.text })) || box })) };
+  };
+  const clips = await Promise.all(
+    spec.clips.map(async (c) =>
+      c.role === "shape" && c.shape
+        ? posed(c)
+          ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+          : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
+        : c.role === "text" && posed(c)
+          ? posedText(c)
+          : c.role === "text" && spec.output === "image"
+            ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
+            : c,
+    ),
+  );
+  if (clips.some((c) => c.role === "shape" && (!c.picture || c.steps?.some((s) => !s.picture)))) throw new Error("A shape or text couldn't be drawn for the export.");
+  return { ...spec, clips };
 }
 
 /** Saves the Image editor's picture (drawn by lib/compose.ts) into `dir` (the usual export folder when absent) as job

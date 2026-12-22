@@ -13,7 +13,7 @@ import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
-import { ContextMenu } from "./ContextMenu";
+import { ContextMenu, keepInside } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
 
@@ -287,7 +287,7 @@ export function TimelineEditor({
   /** The clip whose right-click menu is open, where, and at what time it acts. */
   const [clipMenu, setClipMenu] = useState<{ clipId: string; x: number; y: number; time: number } | null>(null);
   const [coverMenu, setCoverMenu] = useState<{ x: number; y: number } | null>(null);
-  const [beatMenu, setBeatMenu] = useState<{ x: number; y: number } | null>(null);
+  const [beatMenu, setBeatMenu] = useState<{ x: number; y: number; at: number } | null>(null);
   const main = mainTrack(project);
   /** The main track or one above it (pictures, text, effects). */
   const overMain = (t: Track) => !main || project.tracks.indexOf(t) <= project.tracks.indexOf(main);
@@ -711,9 +711,11 @@ export function TimelineEditor({
   const canSplit = selected && playback.time > selected.start && playback.time < clipEnd(selected);
   const canCutSilences = Boolean(selected && selectedMedia?.hasAudio && !selectedMedia.source.image);
 
-  // The Beats menu: a marker goes on the picked clip under the playhead, or on the timeline (`clipToMark`).
-  const marked = clipToMark(project, selectedId, playback.time);
-  const markedHere = (marked ? clipMarks(marked) : (project.marks ?? [])).some((m) => Math.abs(m - playback.time) < HALF_FRAME);
+  // The Beats menu: a marker goes on the picked clip under the playhead, or on the timeline (`clipToMark`). "Here" is
+  // where the playhead was when it opened: while a video plays, Add and Remove would swap under the mouse.
+  const here = beatMenu?.at ?? 0;
+  const marked = clipToMark(project, selectedId, here);
+  const markedHere = (marked ? clipMarks(marked) : (project.marks ?? [])).some((m) => Math.abs(m - here) < HALF_FRAME);
   const markable = (selected && clipMarks(selected).length ? clipMarks(selected) : project.marks) ?? [];
 
   const toggleAiMode = () => {
@@ -1074,7 +1076,7 @@ export function TimelineEditor({
           disabled={findingBeats}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            setBeatMenu({ x: r.left, y: r.bottom + 4 });
+            setBeatMenu({ x: r.left, y: r.bottom + 4, at: playback.time });
           }}
         >
           <Icon name="music" size={14} />
@@ -1082,7 +1084,8 @@ export function TimelineEditor({
         </button>
         {beatMenu && (
           <ContextMenu
-            {...beatMenu}
+            x={beatMenu.x}
+            y={beatMenu.y}
             label="Beats"
             onClose={() => setBeatMenu(null)}
             items={[
@@ -1094,7 +1097,7 @@ export function TimelineEditor({
                     "sep" as const,
                   ]
                 : []),
-              { label: markedHere ? "Remove the marker here" : "Add a marker here", shortcut: "M", onClick: () => api.edit({ type: "toggleMark", at: playback.time, clipId: selectedId ?? undefined }) },
+              { label: markedHere ? "Remove the marker here" : "Add a marker here", shortcut: "M", onClick: () => api.edit({ type: "toggleMark", at: here, clipId: selectedId ?? undefined }) },
               ...(markable.length ? [{ label: "Clear markers", onClick: () => api.edit({ type: "clearMarks", clipId: selected && clipMarks(selected).length ? selected.id : undefined }) }] : []),
             ]}
           />
@@ -1615,20 +1618,6 @@ const ClipFrames = memo(function ClipFrames({ clip, strip, pps, cellHeight, dura
   );
 });
 
-/** A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). */
-function keepInside(el: HTMLElement | null) {
-  if (!el) return;
-  // Measured where it opened (React may call this twice) and without its pop-in, which shrinks it for a moment (it
-  // still plays after).
-  el.style.translate = "";
-  el.style.animation = "none";
-  const r = el.getBoundingClientRect();
-  el.style.animation = "";
-  const dx = Math.max(8 - r.left, Math.min(0, window.innerWidth - 8 - r.right));
-  const dy = Math.max(8 - r.top, Math.min(0, window.innerHeight - 8 - r.bottom));
-  el.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
-}
-
 /**
  * A clip's right-click menu: copy, cut, paste, delete, delete and close gap, split, duplicate, Edit ▸ (freeze,
  * reverse, mirror, rotate, crop), Speed ▸, mute, copy/paste effects, export it, replace it, open its file. Escape or
@@ -1862,8 +1851,8 @@ function AiEditBox({
   }, [scrollRef, pickRef]);
 
   useLayoutEffect(() => {
-    if (boxRef.current) keepInside(boxRef.current);
-  });
+    keepInside(boxRef.current);
+  }, [pos, text]);
 
   const handleSend = () => {
     const trimmed = text.trim();
@@ -1874,10 +1863,7 @@ function AiEditBox({
 
   return createPortal(
     <div
-      ref={(el) => {
-        boxRef.current = el;
-        keepInside(el);
-      }}
+      ref={boxRef}
       className="tl__ai-box"
       role="dialog"
       aria-label="AI edit"

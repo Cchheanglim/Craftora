@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefOb
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { checkSite, errorText } from "../lib/engine";
 import { siteVerdict, type Verdict } from "./Home";
-import { preference } from "../lib/preferences";
+import { usePreference } from "../lib/preferences";
 import { Icon } from "./Icon";
 import { PetBar } from "./PetBar";
 import "./Toolbar.css";
@@ -61,6 +61,7 @@ export function Toolbar({
   update,
   image,
 }: ToolbarProps) {
+  const pets = usePreference("homePets");
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
@@ -319,7 +320,7 @@ export function Toolbar({
         )}
       </form>
       )}
-      {preference("homePets") ? <PetBar whole={hideLink} /> : hideLink && <div className="toolbar__form" />}
+      {pets ? <PetBar whole={hideLink} /> : hideLink && <div className="toolbar__form" />}
       </>
       )}
 

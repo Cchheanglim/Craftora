@@ -41,6 +41,7 @@ import {
   pickFolder,
   saveGifFrom,
   saveSnapshot,
+  snapshot,
   saveVoice,
   saveSrt,
   openCaptionsFile,
@@ -110,7 +111,7 @@ import { useGlideScroll } from "./lib/glide";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { usePlayback } from "./project/usePlayback";
-import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
+import { cutModeApplies, formatSize, frameOf, planExport, sizeSamples, specAt, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import { editsOf, type CopiedEdits } from "./lib/batch";
 import { ManyPictures } from "./components/ManyPictures";
 import {
@@ -2494,13 +2495,20 @@ export default function App() {
       setError(errorText(err));
     }
   };
-  const takeSnapshot = async (bytes: Uint8Array) => {
+  const takeSnapshot = async (plain: () => Promise<Uint8Array | null>) => {
     setError(null);
     try {
       if (inDesktopApp) {
-        const path = await saveSnapshot(Array.from(bytes), projectName(project));
-        importSource(await openLocal(path), false);
+        // A frame of the export, so it has everything the preview shows. Planned as a GIF, which is always drawn, never
+        // copied from the file.
+        const plan = planExport(toExport, { ...settings, output: "video", videoContainer: "gif" });
+        if (plan.kind === "empty") throw new Error(plan.reason);
+        if (plan.kind !== "render") return;
+        const { spec, at } = specAt({ ...plan.spec, id: crypto.randomUUID() }, playback.time);
+        importSource(await openLocal(await snapshot(spec, at, projectName(project))), false);
       } else {
+        const bytes = await plain();
+        if (!bytes) return;
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/png" }));
         importSource(
           {

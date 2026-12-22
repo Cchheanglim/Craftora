@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 import "./ContextMenu.css";
@@ -9,10 +10,15 @@ export type MenuItem =
   | "sep";
 
 /** A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). */
-function keepInside(el: HTMLElement | null) {
+export function keepInside(el: HTMLElement | null) {
   if (!el) return;
+  // Measured where it opened (React may call this twice) and without its pop-in, which shrinks it for a moment (it
+  // still plays after; once it's over it's left alone, or it would play again).
+  const popping = el.getAnimations().length > 0;
   el.style.translate = "";
+  if (popping) el.style.animation = "none";
   const r = el.getBoundingClientRect();
+  if (popping) el.style.animation = "";
   const dx = Math.max(8 - r.left, Math.min(0, window.innerWidth - 8 - r.right));
   const dy = Math.max(8 - r.top, Math.min(0, window.innerHeight - 8 - r.bottom));
   el.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
@@ -24,6 +30,13 @@ function keepInside(el: HTMLElement | null) {
  * above the page, so a menu on the page would be hidden under it).
  */
 export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void; inside?: Element | null }) {
+  const menu = useRef<HTMLDivElement>(null);
+  // Only when it opens: done on every redraw (many a second while a video plays), it blinked and the highlight kept
+  // jumping back to the first item.
+  useLayoutEffect(() => {
+    keepInside(menu.current);
+    menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [x, y]);
   return createPortal(
     <>
       <div
@@ -35,10 +48,7 @@ export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number
         }}
       />
       <div
-        ref={(el) => {
-          keepInside(el);
-          el?.querySelector<HTMLButtonElement>("button")?.focus();
-        }}
+        ref={menu}
         className="ctx-menu"
         role="menu"
         aria-label={label}

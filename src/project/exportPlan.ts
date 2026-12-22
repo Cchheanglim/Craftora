@@ -391,6 +391,16 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   };
 }
 
+/**
+ * `spec` cut down to what shows at `time`, for a snapshot of it (project.rs `snapshot`), and the moment to draw: a
+ * thousandth of a second in, as the filters' times are thousandths and a clip that starts right there has to have started.
+ */
+export function specAt(spec: RenderSpec, time: number): { spec: RenderSpec; at: number } {
+  const end = (c: RenderClip) => c.start + clipLength({ ...c, curve: c.curve.length ? c.curve : undefined });
+  const at = Math.max(0, Math.min(time, Math.max(0, ...spec.clips.map(end)) - 0.002)) + 0.001;
+  return { spec: { ...spec, clips: spec.clips.filter((c) => c.role !== "audio" && c.start <= at && at < end(c)) }, at };
+}
+
 /** A stretch of a file on this PC that `measure_video` encodes, and how many seconds of the video it stands for. */
 export interface SizeSample {
   src: string;
