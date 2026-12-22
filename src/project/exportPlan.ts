@@ -119,6 +119,15 @@ export function stillSize(settings: ExportSettings, image: { width: number; heig
   return { width: Math.round(image.width * k), height: Math.round(image.height * k), capped: k < asked };
 }
 
+/** The folder beside an export's file that its website videos arrive in, one by one, when there are several. */
+export const videosFolder = (fileName: string) => `${fileName.replace(/\.[^.]+$/, "")} videos`;
+
+/** `items` in the order they first play. */
+export function inPlayOrder(items: MediaItem[], clips: Clip[]): MediaItem[] {
+  const first = new Map(items.map((m) => [m.id, Math.min(...clips.filter((c) => c.mediaId === m.id).map((c) => c.start))]));
+  return [...items].sort((a, b) => first.get(a.id)! - first.get(b.id)!);
+}
+
 export function planExport(project: Project, settings: ExportSettings): ExportPlan {
   // An image: every layer at once, nothing moving (the Image editor has no time).
   const still = project.image;
@@ -307,16 +316,19 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   // A picture per 1080p of pixels: BMP and TIFF keep 3 bytes a pixel unsqueezed.
   const sizeMb = still ? pixels * (({ png: 3, bmp: 6.2, tiff: 6.2, gif: 1 } as Record<string, number>)[container] ?? 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
 
+  const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const counts = {
     clips: project.clips.filter((c) => c.mediaId).length,
     texts: project.clips.filter((c) => !c.mediaId && !isBlock(c)).length,
+    captions: project.clips.filter((c) => captionTracks.has(c.trackId)).length,
   };
   const summary = [
     formatClock(duration),
     container.toUpperCase(),
     gif ? `${gif.width} px wide, ${gif.fps} fps, no sound` : isVideo || still ? `${frame.width}×${frame.height}` : "Audio only",
     `${counts.clips} clip${counts.clips === 1 ? "" : "s"}`,
-    counts.texts ? `${counts.texts} text` : "",
+    counts.texts > counts.captions ? `${counts.texts - counts.captions} text` : "",
+    counts.captions ? `${counts.captions} caption line${counts.captions === 1 ? "" : "s"}` : "",
   ]
     .filter(Boolean)
     .join(" · ");

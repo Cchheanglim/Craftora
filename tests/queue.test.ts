@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { folded, reducer, resumable, shownAs } from "../src/state/useQueue";
+import { factsOf, progressText, statusText } from "../src/state/jobWords";
 import type { Job, RenderSpec } from "../src/types";
 
 const job = (id: string, extra: Partial<Job>): Job => ({
@@ -107,4 +108,31 @@ test("the same link added twice shares one download: both render its file", () =
   const [exported] = reducer([job("export", { render: twice, after: ["dl-a", "dl-b"] }), dl], { type: "downloaded", id: "dl-a", mediaId: "a", path: "D:\Downloads\a.mp4" });
   expect(exported.render!.media.map((m) => m.local)).toEqual([true, true, false]);
   expect(exported.after).toEqual(["dl-b"]);
+});
+
+test("a row says how much is done, how fast, how long is left and what's next", () => {
+  const download = job("d", { status: "downloading", phase: "downloading", progress: 38, downloadedBytes: 3.5e9, totalBytes: 9.2e9, speedBps: 12.4e6, etaSeconds: 460 });
+  expect([statusText(download), progressText(download), ...factsOf(download)]).toEqual(["Downloading", "38% · 07:40 left", "3.5 GB of 9.2 GB", "12 MB/s"]);
+  expect(factsOf({ ...download, render, after: ["v"] }).at(-1)).toBe("next: making the video");
+  // The site doesn't say how big it is; paused, there's no speed.
+  expect(factsOf({ ...download, totalBytes: undefined, speedBps: 850e3 })).toEqual(["3.5 GB", "850 KB/s"]);
+  expect(factsOf({ ...download, status: "paused", speedBps: undefined })).toEqual(["3.5 GB of 9.2 GB"]);
+  // An export: its pace is known after a few seconds. 10% of a minute's video every 3 s is twice as fast as it plays.
+  const encode = (progress: number) => job("e", { status: "encoding", phase: "encoding", progress, seconds: 60 });
+  expect(factsOf(encode(10), 1000)).toEqual(["00:06 of 01:00 made"]);
+  expect(factsOf(encode(30), 7000)).toEqual(["00:18 of 01:00 made", "2.0× playing speed"]);
+  expect(progressText(encode(30), 7000)).toBe("30% · 00:21 left");
+  expect(factsOf(job("w", {}))).toEqual([]);
+});
+
+test("a download without a connection keeps what it has and says so", () => {
+  const event = { kind: "progress" as const, id: "v", phase: "offline" as const, percent: null };
+  const [cut] = reducer([job("v", { status: "downloading", phase: "downloading", progress: 38, downloadedBytes: 3.5e9, totalBytes: 9.2e9, speedBps: 12e6, etaSeconds: 460 })], { type: "engine", event });
+  expect([statusText(cut), progressText(cut), ...factsOf(cut)]).toEqual(["No connection · goes on by itself", "38%", "3.5 GB of 9.2 GB"]);
+  // An export's videos: only when none of those downloading gets through.
+  const videos = [job("a", { status: "finished" }), cut, job("w", { status: "downloading", phase: "downloading", progress: 10 })];
+  const exported = job("export", { render, after: ["a", "v", "w"], sources: 3 });
+  expect(statusText(shownAs(exported, [exported, ...videos]))).toBe("Downloading 3 videos · 1 ready");
+  const all = [exported, videos[0], cut, { ...videos[2], phase: "offline" as const }];
+  expect([statusText(shownAs(exported, all)), ...factsOf(shownAs(exported, all))]).toEqual(["No connection · goes on by itself", "1 of 3 videos ready", "next: making the video"]);
 });

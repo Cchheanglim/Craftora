@@ -90,8 +90,8 @@ function withLut(picture: HTMLCanvasElement, look: LutLook, amount: number): HTM
 }
 
 /**
- * `source` with `steps` on it, filling `canvas`. `before`: a CSS filter that goes first. The last step is a LUT and every
- * LUT is loaded (`lutsLoaded`). Throws for a video of another site, which the page may show but not read.
+ * `source` with `steps` on it, filling `canvas`. `before`: a CSS filter that goes first. Every LUT in them is loaded
+ * (`lutsLoaded`). Throws for a video of another site, which the page may show but not read.
  */
 export function drawSteps(canvas: HTMLCanvasElement, source: CanvasImageSource, steps: LookStep[], before = "") {
   const ctx = canvas.getContext("2d")!;
@@ -113,5 +113,24 @@ export function drawSteps(canvas: HTMLCanvasElement, source: CanvasImageSource, 
     [before, css] = ["", []];
     picture = withLut(canvas, op, amount);
   }
-  draw(picture, "");
+  draw(picture, [before, stepsFilter(css, width)].filter(Boolean).join(" "));
+}
+
+/**
+ * Motion blur: `picture` mixed into what `canvas` shows, `share` of it (1 = all of it, nothing kept). What stands still
+ * stays sharp, what moves leaves a trail. `seeThrough`: it has clear parts, so what's kept has to fade there too.
+ */
+export function mixIn(canvas: HTMLCanvasElement, picture: CanvasImageSource, share: number, seeThrough: boolean) {
+  const ctx = canvas.getContext("2d")!;
+  const { width, height } = canvas;
+  ctx.globalCompositeOperation = share >= 1 ? "copy" : "source-over";
+  if (share < 1 && seeThrough) {
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.globalAlpha = 1 - share;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "lighter";
+  }
+  ctx.globalAlpha = Math.min(1, share);
+  ctx.drawImage(picture, 0, 0, width, height);
+  ctx.globalAlpha = 1;
 }

@@ -9,6 +9,7 @@
 .ctx-menu {
   position: fixed;
   z-index: 41;
+  width: max-content;
   min-width: 180px;
   display: flex;
   flex-direction: column;
@@ -21,9 +22,16 @@
 
 /* A long list (the videos for a split screen's box) scrolls; one with sub-menus can't, or it would cut them off. */
 .ctx-menu:not(:has(.ctx-menu__sub)) {
-  max-width: 320px;
+  max-width: min(400px, 100vw - 16px);
   max-height: min(420px, 100vh - 16px);
   overflow-y: auto;
+}
+
+/* One line each: a long name (a folder's path) ends in … at the menu's edge. */
+.ctx-menu__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ctx-menu__pic {

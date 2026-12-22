@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,7 +50,8 @@ struct Background {
 
 static STATE: Mutex<Option<Background>> = Mutex::new(None);
 
-/// Downloads running now, window open or not, each with its line in the tray's menu ("Title · 45%").
+/// Downloads and exports running now, window open or not, each with its line in the tray's menu ("Title · 45%").
+#[derive(Default)]
 struct Downloading {
     id: String,
     title: String,
@@ -57,30 +59,47 @@ struct Downloading {
     percent: Option<u32>,
     /// Paused (Pause all, or its own pause): still listed, saying so, until it goes on or is removed.
     paused: bool,
-    /// Its line in the menu, opening Pause / Resume / Cancel download / Show in Downloads.
-    item: Option<Line>,
+    /// Its website can't be reached: it goes on by itself when it can (jobs.rs `download`).
+    offline: bool,
+    /// An export being made, not a download.
+    export: bool,
+    /// Bytes so far and in all, bytes a second, seconds left: None for what isn't known.
+    bytes: Option<f64>,
+    total: Option<f64>,
+    speed: Option<f64>,
+    left: Option<f64>,
+    /// The step it's on, when that started moving and at what percent: its pace gives the time left where the
+    /// downloader or FFmpeg doesn't say.
+    since: Option<(String, Instant, f64)>,
+    /// When its numbers were last shown: they're new many times a second.
+    shown: Option<Instant>,
 }
 
-/// A download's sub-menu, and the two items that turn on and off as it pauses and goes on.
+/// A download's sub-menu, its details, and the two items that turn on and off as it pauses and goes on.
 #[derive(Clone)]
 struct Line {
     menu: Submenu<Wry>,
+    facts: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     resume: MenuItem<Wry>,
 }
 
 static DOWNLOADING: Mutex<Vec<Downloading>> = Mutex::new(Vec::new());
+/// Their lines in the menu, by id. Not in `Downloading`: a test that has menu parts in it can't start (they need the
+/// app's manifest).
+static LINES: Mutex<BTreeMap<String, Line>> = Mutex::new(BTreeMap::new());
 
-/// A download starting or going on after a pause (jobs.rs): it has a line in the tray's menu until it ends.
-pub fn track(app: &AppHandle, id: &str, title: &str) {
+/// A download (jobs.rs) or export (project.rs) starting or going on after a pause: it has a line in the tray's menu
+/// until it ends.
+pub fn track(app: &AppHandle, id: &str, title: &str, export: bool) {
     if change(app, id, |d| d.paused = false) {
         return;
     }
-    DOWNLOADING.lock().unwrap().push(Downloading { id: id.to_string(), title: title.to_string(), percent: None, paused: false, item: None });
+    DOWNLOADING.lock().unwrap().push(Downloading { id: id.to_string(), title: title.to_string(), export, ..Default::default() });
     rebuild_menu(app);
 }
 
-/// A paused download removed from the queue (jobs.rs `discard_download`): its line goes.
+/// A paused download or export removed from the queue (jobs.rs `discard_download`, `cancel_job`): its line goes.
 pub fn untrack(app: &AppHandle, id: &str) {
     let removed = {
         let mut list = DOWNLOADING.lock().unwrap();
@@ -99,34 +118,96 @@ fn change(app: &AppHandle, id: &str, f: impl FnOnce(&mut Downloading)) -> bool {
     let changed = {
         let mut list = DOWNLOADING.lock().unwrap();
         list.iter_mut().find(|d| d.id == id).map(|d| {
-            let before = (d.percent, d.paused);
+            let before = (d.percent, d.paused, d.offline);
             f(d);
-            ((d.percent, d.paused) != before, d.paused != before.1, d.item.clone(), line(d))
+            let changed = (d.percent, d.paused, d.offline) != before || d.shown.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+            if changed {
+                d.shown = Some(Instant::now());
+            }
+            (changed, d.paused != before.1, line(d), facts(d))
         })
     };
-    let Some((changed, pause_changed, item, text)) = changed else { return false };
-    if let Some(item) = item.filter(|_| changed) {
+    let Some((changed, pause_changed, text, facts)) = changed else { return false };
+    let item = LINES.lock().unwrap().get(id).filter(|_| changed).cloned();
+    if let Some(item) = item {
         let _ = item.menu.set_text(text);
+        let _ = item.facts.set_text(facts);
         if pause_changed {
             let paused = DOWNLOADING.lock().unwrap().iter().any(|d| d.id == id && d.paused);
             let _ = item.pause.set_enabled(!paused);
             let _ = item.resume.set_enabled(paused);
         }
     }
-    if pause_changed {
+    if changed {
         update_tray(app);
     }
     true
 }
 
-/// "VisionQuest (2026) Episode 8 · 45%", short enough for a menu.
+/// "3.5 GB", "12 MB", "850 KB", as exportPlan.ts `formatSize`.
+fn size(bytes: f64) -> String {
+    let mb = bytes / 1e6;
+    match mb {
+        _ if mb >= 1000.0 => format!("{:.1} GB", mb / 1000.0),
+        _ if mb >= 10.0 => format!("{mb:.0} MB"),
+        _ if mb >= 1.0 => format!("{mb:.1} MB"),
+        _ => format!("{:.0} KB", (mb * 1000.0).max(1.0)),
+    }
+}
+
+/// "05:12", "1:05:12", as timecode.ts `formatClock`.
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    let (h, m, s) = (s / 3600, s % 3600 / 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+/// "3.5 GB of 9.2 GB · 12 MB/s · 05:12 left": what's known of it, the first line of its sub-menu.
+fn facts(d: &Downloading) -> String {
+    let going = |v: Option<f64>| v.filter(|&v| v > 0.0 && !d.paused);
+    let known = [
+        d.bytes.map(|b| d.total.map_or_else(|| size(b), |t| format!("{} of {}", size(b), size(t)))),
+        going(d.speed).map(|s| format!("{}/s", size(s))),
+        going(d.left).map(|s| format!("{} left", clock(s))),
+    ];
+    let known: Vec<String> = known.into_iter().flatten().collect();
+    match (known.is_empty(), d.paused, d.export) {
+        (false, ..) if !d.offline => known.join(" · "),
+        (_, false, _) if d.offline => known.into_iter().chain(["goes on by itself".into()]).collect::<Vec<_>>().join(" · "),
+        (_, true, _) => "Paused".into(),
+        (_, _, true) => "Making the file".into(),
+        _ => "Starting".into(),
+    }
+}
+
+/// Seconds left at the pace of its step so far (jobWords.ts `encodeLeft`), once it can be told.
+fn pace(since: &mut Option<(String, Instant, f64)>, phase: &str, percent: f64) -> Option<f64> {
+    match since {
+        Some((step, at, from)) if step == phase && percent >= *from => {
+            let (done, seconds) = (percent - *from, at.elapsed().as_secs_f64());
+            (done >= 1.0 && seconds >= 3.0).then(|| seconds / done * (100.0 - percent))
+        }
+        _ => {
+            *since = (percent > 0.0).then(|| (phase.to_string(), Instant::now(), percent));
+            None
+        }
+    }
+}
+
+/// "VisionQuest (2026) Episode 8 · 45% · 12 MB/s", short enough for a menu.
 fn line(d: &Downloading) -> String {
     let title: String = if d.title.chars().count() > 42 { d.title.chars().take(40).collect::<String>() + "…" } else { d.title.clone() };
     match (d.paused, d.percent) {
         (true, Some(p)) => format!("{title} · paused at {p}%"),
         (true, None) => format!("{title} · paused"),
-        (false, Some(p)) => format!("{title} · {p}%"),
-        (false, None) => format!("{title} · starting"),
+        (false, _) if d.offline => format!("{title} · no connection"),
+        (false, Some(p)) if d.export => format!("{title} · exporting {p}%"),
+        (false, p) => {
+            let speed = d.speed.filter(|&s| s > 0.0).map(|s| format!(" · {}/s", size(s))).unwrap_or_default();
+            // Some sites don't say how big the file is: how much there is of it so far, then.
+            let done = p.map(|p| format!("{p}%")).or(d.bytes.map(size)).unwrap_or_else(|| "starting".into());
+            format!("{title} · {done}{speed}")
+        }
     }
 }
 
@@ -135,14 +216,24 @@ fn follow(app: &AppHandle, event: &Value) {
     let Some(id) = event["id"].as_str() else { return };
     match event["kind"].as_str() {
         Some("progress") => {
-            let Some(percent) = event["percent"].as_f64().map(|p| p.clamp(0.0, 100.0) as u32) else { return };
+            let number = |name: &str| event[name].as_f64();
+            let percent = number("percent").map(|p| p.clamp(0.0, 100.0));
+            let offline = event["phase"] == "offline";
             change(app, id, |d| {
-                d.percent = Some(percent);
-                d.paused = false;
+                (d.offline, d.paused) = (offline, false);
+                // What it has so far stays.
+                if offline {
+                    (d.speed, d.left) = (None, None);
+                    return;
+                }
+                d.percent = percent.map(|p| p as u32);
+                (d.bytes, d.total, d.speed) = (number("downloadedBytes"), number("totalBytes"), number("speedBps"));
+                let paced = percent.and_then(|p| pace(&mut d.since, event["phase"].as_str().unwrap_or_default(), p));
+                d.left = number("etaSeconds").or(paced);
             });
         }
         Some("paused") => {
-            change(app, id, |d| d.paused = true);
+            change(app, id, |d| (d.paused, d.offline) = (true, false));
         }
         Some("done" | "failed" | "cancelled") => {
             let removed = {
@@ -176,6 +267,9 @@ pub fn hand_over(app: AppHandle, downloads: Vec<Handed>) {
         b.downloads = downloads;
         b.finished = 0;
     });
+    // Exports don't go on without the window: a paused one is gone with it.
+    DOWNLOADING.lock().unwrap().retain(|d| !d.export);
+    rebuild_menu(&app);
     fill(&app);
 }
 
@@ -326,7 +420,7 @@ fn one(app: &AppHandle, action: &str, id: &str) {
             fill(app);
         }
         ("cancel", "running") => {
-            crate::jobs::cancel_job(app.state(), id.to_string());
+            crate::jobs::cancel_job(app.clone(), app.state(), id.to_string());
         }
         // Paused: what it saved goes, and the window learns it's gone.
         ("cancel", _) => {
@@ -378,24 +472,29 @@ pub fn open_main(app: &AppHandle, page: Option<&str>) {
     crate::open_window(app);
 }
 
-/// The tray's menu: a line per download (pointing at it offers Pause, Resume, Cancel download, Show in Downloads),
-/// then Craftora's own items.
+/// The tray's menu: a line per download or export (pointing at it shows how far and how fast it is, and offers Pause,
+/// Resume, Cancel download, Show in Downloads), then Craftora's own items.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let menu = Menu::new(app)?;
     // Made outside the lock (see `change`), then kept with their downloads.
-    let lines: Vec<(String, String, bool)> = DOWNLOADING.lock().unwrap().iter().map(|d| (d.id.clone(), line(d), d.paused)).collect();
-    for (id, text, paused) in &lines {
+    let lines: Vec<(String, String, String, bool, bool)> =
+        DOWNLOADING.lock().unwrap().iter().map(|d| (d.id.clone(), line(d), facts(d), d.paused, d.export)).collect();
+    let mut made = BTreeMap::new();
+    for (id, text, details, paused, export) in &lines {
+        // Only to be read, so it's off.
+        let facts = MenuItem::with_id(app, format!("facts:{id}"), details, false, None::<&str>)?;
         let pause = MenuItem::with_id(app, format!("pause:{id}"), "Pause", !paused, None::<&str>)?;
         let resume = MenuItem::with_id(app, format!("resume:{id}"), "Resume", *paused, None::<&str>)?;
-        let cancel = MenuItem::with_id(app, format!("cancel:{id}"), "Cancel download", true, None::<&str>)?;
-        let show = MenuItem::with_id(app, format!("download:{id}"), "Show in Downloads", true, None::<&str>)?;
-        let sub = Submenu::with_items(app, text, true, &[&pause, &resume, &cancel, &PredefinedMenuItem::separator(app)?, &show])?;
+        let (cancel, page, show) = if *export { ("Cancel export", "export", "Show in Exports") } else { ("Cancel download", "download", "Show in Downloads") };
+        let cancel = MenuItem::with_id(app, format!("cancel:{id}"), cancel, true, None::<&str>)?;
+        let show = MenuItem::with_id(app, format!("{page}:{id}"), show, true, None::<&str>)?;
+        let line = || PredefinedMenuItem::separator(app);
+        let sub = Submenu::with_items(app, text, true, &[&facts, &line()?, &pause, &resume, &cancel, &line()?, &show])?;
         menu.append(&sub)?;
-        if let Some(d) = DOWNLOADING.lock().unwrap().iter_mut().find(|d| &d.id == id) {
-            d.item = Some(Line { menu: sub, pause, resume });
-        }
+        made.insert(id.clone(), Line { menu: sub, facts, pause, resume });
     }
+    *LINES.lock().unwrap() = made;
     if !lines.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
@@ -440,6 +539,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         }
         "quit" => quit(app),
         id if id.starts_with("download:") => open_main(app, Some("downloads")),
+        id if id.starts_with("export:") => open_main(app, Some("library")),
         // A download's own Pause, Resume or Cancel download ("pause:<id>"…).
         id => {
             if let Some((action, download)) = id.split_once(':').filter(|(a, _)| ["pause", "resume", "cancel"].contains(a)) {
@@ -479,20 +579,79 @@ pub fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
-/// The tray's tooltip says how many downloads run.
+/// The tray's tooltip: how many downloads and exports run, then the only one's details, or the speed of all.
+/// (Windows shows at most 127 letters of it, so no names.)
+fn tip(list: &[Downloading]) -> String {
+    let count = |paused: bool| {
+        let many = |export: bool, what: &str| match list.iter().filter(|d| d.paused == paused && d.export == export).count() {
+            0 => None,
+            1 => Some(format!("1 {what}")),
+            n => Some(format!("{n} {what}s")),
+        };
+        [many(false, "download"), many(true, "export")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    };
+    let head = match (count(false), count(true)) {
+        (r, p) if r.is_empty() && p.is_empty() => return "Craftora".into(),
+        (r, p) if p.is_empty() => format!("Craftora · {r} running"),
+        (r, p) if r.is_empty() => format!("Craftora · {p} paused"),
+        (r, p) => format!("Craftora · {r} running, {p} paused"),
+    };
+    let running: Vec<&Downloading> = list.iter().filter(|d| !d.paused).collect();
+    let more = match running[..] {
+        [] => String::new(),
+        [d] => d.percent.map(|p| format!("{p}% · ")).unwrap_or_default() + &facts(d),
+        _ => Some(running.iter().filter_map(|d| d.speed).sum::<f64>()).filter(|&s| s > 0.0).map(|s| format!("{}/s in all", size(s))).unwrap_or_default(),
+    };
+    if more.is_empty() { head } else { format!("{head}\n{more}") }
+}
+
 fn update_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("craftora") else { return };
-    let (paused, running) = {
-        let list = DOWNLOADING.lock().unwrap();
-        let paused = list.iter().filter(|d| d.paused).count();
-        (paused, list.len() - paused)
-    };
-    let count = |n: usize, what: &str| if n == 1 { format!("1 download {what}") } else { format!("{n} downloads {what}") };
-    let tip = match (running, paused) {
-        (0, 0) => "Craftora".to_string(),
-        (r, 0) => format!("Craftora · {}", count(r, "running")),
-        (0, p) => format!("Craftora · {}", count(p, "paused")),
-        (r, p) => format!("Craftora · {}, {p} paused", count(r, "running")),
-    };
-    let _ = tray.set_tooltip(Some(tip));
+    // Out of the lock first (see `change`).
+    let text = tip(&DOWNLOADING.lock().unwrap());
+    let _ = tray.set_tooltip(Some(text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_says_how_far_and_how_fast() {
+        let title = "Clouds over the bay".to_string();
+        let mut d = Downloading { title, percent: Some(56), bytes: Some(5.2e9), total: Some(9.2e9), speed: Some(12.4e6), left: Some(312.0), ..Default::default() };
+        assert_eq!(line(&d), "Clouds over the bay · 56% · 12 MB/s");
+        assert_eq!(facts(&d), "5.2 GB of 9.2 GB · 12 MB/s · 05:12 left");
+        let one = tip(std::slice::from_ref(&d));
+        assert_eq!(one, "Craftora · 1 download running\n56% · 5.2 GB of 9.2 GB · 12 MB/s · 05:12 left");
+        assert!(one.encode_utf16().count() < 128);
+        // The site doesn't say how big it is.
+        let unsized_ = Downloading { title: "Rain".into(), bytes: Some(850e3), speed: Some(1.25e6), ..Default::default() };
+        assert_eq!((line(&unsized_), facts(&unsized_)), ("Rain · 850 KB · 1.2 MB/s".into(), "850 KB · 1.2 MB/s".into()));
+        let export = Downloading { title: "Rain_edit.mp4".into(), export: true, percent: Some(8), left: Some(3912.0), ..Default::default() };
+        assert_eq!((line(&export), facts(&export)), ("Rain_edit.mp4 · exporting 8%".into(), "1:05:12 left".into()));
+        assert_eq!(facts(&Downloading { export: true, ..Default::default() }), "Making the file");
+        let cut_off = Downloading { title: "Rain".into(), percent: Some(56), bytes: Some(5.2e9), total: Some(9.2e9), offline: true, ..Default::default() };
+        assert_eq!((line(&cut_off), facts(&cut_off)), ("Rain · no connection".into(), "5.2 GB of 9.2 GB · goes on by itself".into()));
+        d.paused = true;
+        assert_eq!((line(&d), facts(&d)), ("Clouds over the bay · paused at 56%".into(), "5.2 GB of 9.2 GB".into()));
+        assert_eq!(tip(&[d, unsized_, export]), "Craftora · 1 download and 1 export running, 1 download paused\n1.2 MB/s in all");
+        assert_eq!(tip(&[]), "Craftora");
+    }
+
+    #[test]
+    fn the_time_left_comes_from_the_pace() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
+        let mut since = None;
+        assert_eq!(pace(&mut since, "encoding", 0.0), None);
+        assert!(since.is_none(), "not moving yet");
+        assert_eq!(pace(&mut since, "encoding", 10.0), None);
+        since = Some(("encoding".into(), ago(20), 10.0));
+        let left = pace(&mut since, "encoding", 30.0).unwrap();
+        assert!((left - 70.0).abs() < 1.0, "{left}");
+        // Another step, or started over: timed afresh.
+        assert_eq!(pace(&mut since, "smoothing", 40.0), None);
+        assert_eq!(pace(&mut since, "smoothing", 5.0), None);
+        assert_eq!(since.unwrap().2, 5.0);
+    }
 }

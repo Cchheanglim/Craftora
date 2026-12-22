@@ -52,7 +52,7 @@ export const folded = (j: Job, jobs: Job[]) =>
 export function shownAs(job: Job, jobs: Job[]): Job {
   const videos = jobs.filter((j) => job.after?.includes(j.id) && j.status !== "finished" && j.status !== "failed");
   if (!videos.length || (job.status !== "waiting" && job.status !== "paused")) return job;
-  const lead = videos.find(isRunning) ?? videos[0];
+  const lead = videos.find((v) => isRunning(v) && v.phase !== "offline") ?? videos.find(isRunning) ?? videos[0];
   // Pause all pauses the export too: it shows paused, with the downloads' progress so far.
   const status = job.status === "paused" ? "paused" : lead.status;
   const total = Math.max(job.sources ?? 1, videos.length);
@@ -137,6 +137,8 @@ export function reducer(jobs: Job[], action: Action): Job[] {
 function applyEngineEvent(jobs: Job[], event: JobEvent): Job[] {
   switch (event.kind) {
     case "progress":
+      // No connection (jobs.rs `download`): it keeps what it has and goes on by itself.
+      if (event.phase === "offline") return update(jobs, event.id, { status: "downloading", phase: "offline", speedBps: undefined, etaSeconds: undefined });
       return update(jobs, event.id, {
         status: event.phase === "downloading" || event.phase === "recording" ? "downloading" : "encoding",
         phase: event.phase,

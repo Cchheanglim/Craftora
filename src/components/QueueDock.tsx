@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Job } from "../types";
 import { folded, resumable, shownAs, type Queue } from "../state/useQueue";
 import { formatSize } from "../project/exportPlan";
-import { formatClock } from "../lib/timecode";
+import { factsOf, progressText, statusText } from "../state/jobWords";
 import { playableFile, revealFile, stopRecording } from "../lib/engine";
 import { PlayFile } from "./PlayFile";
 import { Thumb } from "./Thumb";
@@ -172,6 +172,7 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
   // Sites that don't list a file's size show 0 until yt-dlp reads the real one.
   const sizeSoFar = job.totalBytes ? job.totalBytes / 1_000_000 : job.sizeMb;
   const failed = job.status === "failed";
+  const facts = factsOf(shown);
 
   const copy = async () => {
     try {
@@ -260,11 +261,12 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
               <span className="truncate">{statusText(shown)}</span>
               <span className="mono">{progressText(shown)}</span>
             </span>
+            {facts.length > 0 && <span className="queue__facts">{facts.join(" · ")}</span>}
           </>
         )}
       </div>
 
-      <span className="queue__size mono">{done ? formatSize(job.sizeMb) : sizeSoFar > 0 ? `~${formatSize(sizeSoFar)}` : ""}</span>
+      <span className="queue__size mono" title={done || job.prefetch || job.record ? undefined : "About how big the finished file will be"}>{done ? formatSize(job.sizeMb) : sizeSoFar > 0 ? `~${formatSize(sizeSoFar)}` : ""}</span>
 
       <div className="queue__row-actions">
         {canName && !naming && (
@@ -339,61 +341,4 @@ function MixedNumbers({ text }: { text: string }) {
       )}
     </>
   );
-}
-
-const mb = (bytes: number) => formatSize(bytes / 1_000_000);
-
-function statusText(job: Job): string {
-  switch (job.status) {
-    case "downloading": {
-      // An export's videos, all downloading together (useQueue `shownAs`).
-      if (job.sources && job.sourcesReady !== undefined) {
-        const of = job.downloadedBytes !== undefined && job.totalBytes ? ` · ${mb(job.downloadedBytes)} of ${mb(job.totalBytes)}` : "";
-        const speed = job.speedBps ? ` · ${mb(job.speedBps)}/s` : "";
-        return `Downloading ${job.sources} videos · ${job.sourcesReady} ready${of}${speed}`;
-      }
-      if (job.downloadedBytes !== undefined) {
-        const of = job.totalBytes ? ` of ${mb(job.totalBytes)}` : "";
-        const speed = job.speedBps ? ` · ${mb(job.speedBps)}/s` : "";
-        return `Downloading · ${mb(job.downloadedBytes)}${of}${speed}`;
-      }
-      if (job.record?.live) return "Recording live";
-      // Not known yet, or never (a copy of a link, live.rs, doesn't count bytes).
-      if (job.spec || job.record || job.progress === null) return "Downloading…";
-      return `Downloading · ${formatSize((job.sizeMb * (job.progress ?? 0)) / 100)} of ${formatSize(job.sizeMb)}`;
-    }
-    case "encoding":
-      if (job.phase === "smoothing") return "Making smooth slow-mo";
-      if (job.phase === "steadying") return "Steadying the video";
-      if (job.phase === "sharpening") return "Sharpening with AI";
-      return job.phase === "processing" ? "Finishing with FFmpeg" : job.phase === "cutting" ? "Cutting with FFmpeg" : "Encoding with FFmpeg";
-    case "paused":
-      // An export can't go on from the middle of a cut or an encode.
-      // (Still downloading its video: that part goes on.)
-      return !resumable(job) && !job.after?.length && (job.spec || job.render) ? "Paused · starts again when resumed" : "Paused";
-    default:
-      return job.after?.length ? `Waiting for its ${(job.sources ?? 1) > 1 ? "videos" : "video"} to download` : "Waiting";
-  }
-}
-
-function progressText(job: Job): string {
-  if (job.status === "waiting" || job.progress === null) return "";
-  const left = job.status === "downloading" ? job.etaSeconds : encodeLeft(job);
-  return `${Math.round(job.progress)}%${left ? ` · ${formatClock(left)} left` : ""}`;
-}
-
-/** When each FFmpeg step was first seen running, and at what percent: its pace so far gives the time left. */
-const firstSeen = new Map<string, { at: number; percent: number }>();
-function encodeLeft(job: Job): number | undefined {
-  // Timed from when it starts moving: FFmpeg can sit at 0% for a while as it starts.
-  if (job.status !== "encoding" || !job.progress) return undefined;
-  const key = `${job.id}:${job.phase}`;
-  const seen = firstSeen.get(key);
-  // A paused export starts over, so its percent goes back down: time it afresh.
-  if (!seen || job.progress < seen.percent) {
-    firstSeen.set(key, { at: Date.now(), percent: job.progress });
-    return undefined;
-  }
-  const [done, seconds] = [job.progress - seen.percent, (Date.now() - seen.at) / 1000];
-  return done >= 1 && seconds >= 3 ? (seconds / done) * (100 - job.progress) : undefined;
 }

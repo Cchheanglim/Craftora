@@ -240,10 +240,11 @@ pub(crate) fn tie(_pid: u32) {}
 
 /// The last `ERROR:` line yt-dlp printed, without the prefix, as a user-facing message.
 pub fn last_error(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .rev()
-        .find_map(|l| l.trim().strip_prefix("ERROR:").map(|m| m.trim().to_string()))
+    let mut errors = stderr.lines().rev().filter_map(|l| l.trim().strip_prefix("ERROR:")).map(str::trim);
+    let last = errors.next()?;
+    // "fragment 6 not found, unable to continue": the error before it says why.
+    let why = errors.next().filter(|_| last.ends_with("unable to continue"));
+    Some(why.map_or_else(|| last.to_string(), |why| format!("{why} ({last})")))
 }
 
 /// GitHub releases redirect to `.githubusercontent.com` CDNs; nothing else is followed.
@@ -521,7 +522,14 @@ pub async fn engine_status(app: AppHandle) -> EngineStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed_download_host, expected_sha256, newest_in, version_parts};
+    use super::{allowed_download_host, expected_sha256, last_error, newest_in, version_parts};
+
+    #[test]
+    fn a_missing_piece_says_why() {
+        assert_eq!(last_error("[download] 3%\nERROR: [generic] No video").as_deref(), Some("[generic] No video"));
+        let gone = "ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 6 not found, unable to continue";
+        assert_eq!(last_error(gone).unwrap(), "[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries (fragment 6 not found, unable to continue)");
+    }
 
     #[cfg(windows)]
     #[test]

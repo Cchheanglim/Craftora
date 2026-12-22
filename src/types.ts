@@ -315,6 +315,8 @@ export interface Job {
   status: JobStatus;
   /** 0–100, or null while the total is unknown. */
   progress: number | null;
+  /** Exports: how long the finished file plays. */
+  seconds?: number;
   /** Whether this job re-encodes after downloading (demo simulation only). */
   needsEncode: boolean;
   /** Estimated before the job runs, exact once it has finished. */
@@ -328,7 +330,7 @@ export interface Job {
   /** The Image editor's picture as it was queued, drawn by the page (lib/compose.ts) when the job starts: saved as it is, not rendered. */
   picture?: () => Promise<Blob>;
   /** A whole link downloaded so it can be edited like a file on this PC ("Download first"). */
-  prefetch?: { mediaId: string; url: string; format: string; title: string; audioOnly: boolean; forExport?: boolean };
+  prefetch?: { mediaId: string; url: string; format: string; title: string; audioOnly: boolean; forExport?: boolean; folder?: string; dir?: string };
   /** The downloads (queue job ids) an export from links waits for; it then renders their files. */
   after?: string[];
   /** How many downloads it waited for when queued, and (shown only, `shownAs`) how many of them are done. */
@@ -339,7 +341,7 @@ export interface Job {
   /** A live link being recorded into this media item; Stop keeps the recording. */
   record?: { mediaId: string; live: boolean; url: string; title: string; format?: string };
   /** "processing" while yt-dlp merges or converts after downloading. */
-  phase?: "downloading" | "processing" | "cutting" | "smoothing" | "steadying" | "encoding" | "recording" | "sharpening";
+  phase?: "downloading" | "offline" | "processing" | "cutting" | "smoothing" | "steadying" | "encoding" | "recording" | "sharpening";
   downloadedBytes?: number;
   totalBytes?: number;
   speedBps?: number;

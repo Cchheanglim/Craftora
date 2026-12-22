@@ -30,6 +30,11 @@
 }
 
 .confirm__message {
+  /* A long list scrolls, so the buttons under it are always in view. */
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  /* A long folder breaks onto the next line. */
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-2);

@@ -9,8 +9,12 @@ export type MenuItem =
   | { label: string; icon?: IconName; onClick?: () => void; danger?: boolean; items?: MenuItem[]; shortcut?: string; current?: boolean; picture?: string }
   | "sep";
 
-/** A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). */
-export function keepInside(el: HTMLElement | null) {
+/**
+ * A menu that just opened, moved up and left by as much as it would run out of the window (a ref callback). `at`: where on
+ * screen it should be, for one in a window with see-through glass: that places and cuts it by its own edges, not the
+ * screen's, so it's kept inside `area`, that window.
+ */
+export function keepInside(el: HTMLElement | null, at?: { x: number; y: number }, area?: Element | null) {
   if (!el) return;
   // Measured where it opened (React may call this twice) and without its pop-in, which shrinks it for a moment (it
   // still plays after; once it's over it's left alone, or it would play again).
@@ -19,8 +23,10 @@ export function keepInside(el: HTMLElement | null) {
   if (popping) el.style.animation = "none";
   const r = el.getBoundingClientRect();
   if (popping) el.style.animation = "";
-  const dx = Math.max(8 - r.left, Math.min(0, window.innerWidth - 8 - r.right));
-  const dy = Math.max(8 - r.top, Math.min(0, window.innerHeight - 8 - r.bottom));
+  const { x, y } = at ?? { x: r.left, y: r.top };
+  const edge = area?.getBoundingClientRect() ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const dx = Math.max(edge.left + 8, Math.min(x, edge.right - 8 - r.width)) - r.left;
+  const dy = Math.max(edge.top + 8, Math.min(y, edge.bottom - 8 - r.height)) - r.top;
   el.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
 }
 
@@ -34,9 +40,9 @@ export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number
   // Only when it opens: done on every redraw (many a second while a video plays), it blinked and the highlight kept
   // jumping back to the first item.
   useLayoutEffect(() => {
-    keepInside(menu.current);
-    menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [x, y]);
+    keepInside(menu.current, { x, y }, inside);
+    menu.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }, [x, y, inside]);
   return createPortal(
     <>
       <div
@@ -52,7 +58,8 @@ export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number
         className="ctx-menu"
         role="menu"
         aria-label={label}
-        style={{ left: x, top: y }}
+        // From the corner, then moved (`keepInside`): further out it made the window it's in scroll, and measure wrong.
+        style={{ left: 0, top: 0 }}
         onContextMenu={(e) => e.preventDefault()}
         onKeyDown={(e) => {
           if (e.key === "Escape") onClose();
@@ -121,7 +128,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
         }}
       >
         {item.picture ? <img className="ctx-menu__pic" src={item.picture} alt="" /> : item.icon && <Icon name={item.icon} size={13} />}
-        {item.label}
+        <span className="ctx-menu__label">{item.label}</span>
         {item.shortcut && <kbd className="ctx-menu__key">{item.shortcut}</kbd>}
       </button>
     ),

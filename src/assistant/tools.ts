@@ -209,7 +209,7 @@ export const TOOLS = [
           type: "string",
           enum: ["none", ...PICTURE_EFFECTS.filter((e) => e.category !== "still").map((e) => e.id)],
           description:
-            "Picture effect (none to remove): blur, mirror, zoom-in, zoom-out, punch, shake, zoom-blur, heartbeat, swing, spin-in, slide-in, bounce, lens-distort, bars, vignette, strobe, rgb-split, grain, pixelate, kaleidoscope, glitch, vhs, light-leak, rainbow, old-film, bokeh, neon, bw-flash, blink, soft-glow, duotone (or fade-in, fade-out, flash).",
+            "Picture effect (none to remove): blur, mirror, zoom-in, zoom-out, punch, shake, zoom-blur, heartbeat, swing, spin-in, slide-in, bounce, lens-distort, motion-blur, bars, vignette, strobe, rgb-split, grain, pixelate, kaleidoscope, glitch, tear (broken signal), vhs, light-leak, film-burn, rainbow, old-film, bokeh, neon, bw-flash, blink, soft-glow, duotone (or fade-in, fade-out, flash).",
         },
         fade_in: { ...num, description: "Seconds." },
         fade_out: { ...num, description: "Seconds." },
