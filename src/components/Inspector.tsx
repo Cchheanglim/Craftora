@@ -33,7 +33,7 @@ import { FontPicker } from "./FontPicker";
 import { ColorWheel } from "./ColorWheel";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
-import { ADJUSTMENTS, ADJUST_PRESETS, LOOKS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, adjustSteps, autoAdjust, blockLabel, clarityDefs, keyLine, stepDefs, stepsFilter, type Adjust } from "../project/effects";
+import { ADJUSTMENTS, ADJUST_PRESETS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, adjustSteps, autoAdjust, blockLabel, clarityDefs, keyLine, lookLabel, stepDefs, stepsFilter, type Adjust } from "../project/effects";
 import { keepPresets, savedPresets, type SavedPreset } from "../lib/adjustPresets";
 import { photoTones } from "../lib/tones";
 import { SHAPES, shapeLabel } from "../project/shapes";
@@ -504,7 +504,7 @@ export function Inspector({
           {/* A filter or effect dropped on this video clip: named, with a way to take it off. */}
           {clip.mediaId &&
             ([
-              ["look", "Filter", LOOKS.find((l) => l.id === clip.look)?.label],
+              ["look", "Filter", lookLabel(clip.look)],
               ["effect", "Effect", PICTURE_EFFECTS.find((f) => f.id === clip.effect)?.label],
             ] as const).map(
               ([field, kind, name]) =>

@@ -17,7 +17,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, lookSteps, duotoneMatrix, keyLine, stepDefs, tintMatrix, warmthMatrix } from "../project/effects";
+import { HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, isLut, keyLine, lastLut, stepDefs, stepsFilter, tintMatrix, warmthMatrix, type LookStep, type LutLook } from "../project/effects";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
@@ -25,7 +25,9 @@ import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
 import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
+import { loadLut } from "../lib/lut";
 import { Icon } from "./Icon";
+import { LutPicture } from "./LutPicture";
 import { MaskFrame, type MaskHandle } from "./MaskFrame";
 import { maskParams, maskPicture, type MaskParams } from "../project/maskShapes";
 import { Select } from "./Select";
@@ -682,8 +684,17 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       ? clip
       : (project.clips.filter((c) => clipBases.get(c.id)?.id === clip.id && !isAdjustment(c) && !trackHidden(c)).sort(byLayer).pop() ?? clip);
   // Filter and effect blocks showing now change the pictures (not text), lowest track first.
+  const liveBlocks = project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer);
+  // With a LUT among them, their colours go on each picture (`LutPicture`: CSS can't draw one over all of them at once).
+  // shortcut: before a clip's own effect and blend, where the export has them after; draw the whole stage on one canvas if
+  // that shows.
+  const overSteps = JSON.stringify(liveBlocks.some((c) => isLut(c.look)) ? liveBlocks.flatMap(colourSteps) : []);
+  const over = useMemo<LookStep[]>(() => JSON.parse(overSteps), [overSteps]);
+  const lutLooks = JSON.stringify([...new Set(project.clips.flatMap((c) => (isLut(c.look) ? [c.look] : [])))]);
+  // Every LUT read before its clip's turn, so it starts with it on.
+  useEffect(() => (JSON.parse(lutLooks) as LutLook[]).forEach((look) => void loadLut(look).catch(() => {})), [lutLooks]);
   const blocks = blocksStyle(
-    project.clips.filter((c) => isBlock(c) && active(c) && !trackHidden(c)).sort(byLayer),
+    over.length ? liveBlocks.map(plainColours) : liveBlocks,
     time,
     stageRef.current?.clientWidth ?? frame.width,
     stageRef.current?.clientHeight ?? frame.height,
@@ -1228,8 +1239,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div
             className="preview__pictures"
-            style={viewingMaskClip ? undefined : { filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
+            style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
           >
+          {over.length > 0 && <LutGround steps={over} />}
           {pictures.map((clip) => {
             const media = mediaOf(clip);
             const reversed = reversedUrl(clip);
@@ -1267,6 +1279,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
                 framed={Boolean(frameOn) && isSelected}
                 poster={poster}
+                over={over}
+                soon={cue !== undefined}
                 mask={still ? maskStyle(clip) : undefined}
                 maskFrame={editMask && isSelected && !still && maskParams(clip) ? (W, H) => <MaskFrame mask={maskParams(clip)!} W={W} H={H} onStart={(handle) => beginMaskGesture(clip, handle)} /> : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
@@ -1844,9 +1858,28 @@ function AdjustmentFilters({ clips }: { clips: Clip[] }) {
 function AdjustFilters({ clips }: { clips: Clip[] }) {
   // A filter's own steps too (the Image editor's presets: HDR's shadows and sharpen, Poster's posterize).
   const adjustKey = clips.map((c) => `${c.look ?? ""}:${c.lookAmount ?? 1}:${c.adjust ? JSON.stringify(c.adjust) : ""}`).join("|");
-  const markup = useMemo(() => stepDefs(clips.flatMap((c) => [...lookSteps(c.look, c.lookAmount), ...adjustSteps(c.adjust)])), [adjustKey]);
+  const markup = useMemo(() => stepDefs(clips.flatMap(colourSteps)), [adjustKey]);
   if (!markup) return null;
   return <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
+}
+
+/** A clip or block without its colour steps, for when they're drawn elsewhere (`LutPicture`). */
+const plainColours = (c: Clip): Clip => ({ ...c, look: undefined, adjust: undefined });
+
+/** The black behind the pictures under a LUT block, as the block changes it too. */
+function LutGround({ steps }: { steps: LookStep[] }) {
+  const last = lastLut(steps);
+  const drawn = useMemo(() => steps.slice(0, last + 1), [steps, last]);
+  const [shown, setShown] = useState(false);
+  const black = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => black.current!.getContext("2d")!.fillRect(0, 0, 1, 1), []);
+  const fill: CSSProperties = { inset: 0, width: "100%", height: "100%" };
+  return (
+    <div style={{ position: "absolute", inset: 0, filter: stepsFilter(shown ? steps.slice(last + 1) : steps) }} aria-hidden="true">
+      <canvas ref={black} width={1} height={1} className="preview__video" style={fill} />
+      <LutPicture steps={drawn} width={1} time={0} className="preview__video" style={fill} onDrawn={setShown} />
+    </div>
+  );
 }
 
 /** A transition's `reveal` string as CSS: a gradient is a mask, anything else is a clip-path. */
@@ -2024,6 +2057,10 @@ interface PictureLayerProps {
   /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   poster?: string;
+  /** The colour steps of the blocks over it, when one is a LUT. */
+  over: LookStep[];
+  /** Its turn is coming: its first frame is made ready. */
+  soon: boolean;
   /** The Image editor: its layer mask over the box's pixels (lib/mask.ts `maskStyle`), not over the selection frame. */
   mask?: CSSProperties;
   /** Video → Mask open on this clip: the mask's frame and handles over the box, given its layout size. */
@@ -2048,7 +2085,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, over, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // The video's own shape, known once it has loaded.
   const [videoAspect, setVideoAspect] = useState(16 / 9);
   const [ready, setReady] = useState(false);
@@ -2085,7 +2122,15 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const fitWidth = clip.fill ? (wider ? aspect / stageAspect : 1) : wider ? 1 : aspect / stageAspect;
   const boxWidth = stageWidth * fitWidth * clip.size;
   // A filter or effect on this clip itself changes only its box, timed to the clip's span.
-  const own = clip.look || clip.effect || adjustSteps(clip.adjust).length ? blocksStyle([clip], time, boxWidth, boxWidth / aspect) : undefined;
+  // With a LUT, the colour steps up to it are drawn on a canvas over the picture (`LutPicture`) and the rest stay CSS.
+  const steps = useMemo(() => [...colourSteps(clip), ...over], [clip.look, clip.lookAmount, clip.adjust, over]);
+  const lutAt = lastLut(steps);
+  const drawnSteps = useMemo(() => steps.slice(0, lutAt + 1), [steps, lutAt]);
+  const withLut = lutAt >= 0 && (visible || soon);
+  const [lutShown, setLutShown] = useState(false);
+  if (!withLut && lutShown) setLutShown(false);
+  const look = lutAt >= 0 ? plainColours(clip) : clip;
+  const own = look.look || look.effect || adjustSteps(look.adjust).length ? blocksStyle([look], time, boxWidth, boxWidth / aspect) : undefined;
   // A removed colour goes first, from the picture as it comes (the export keys before the colour steps too).
   const key = clip.chroma && keyLine(clip.chroma) ? `url(#key-${clip.id})` : undefined;
   // The Image editor's effect stack after the rest, sized to the crop window on screen (layerFx.ts; compose.ts the same).
@@ -2095,8 +2140,9 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
   const drawn = Boolean(drawnFrom) && fxRuns(clip.fx).some((r) => isDrawn(r[0].kind));
   const [drawnIn, setDrawnIn] = useState(false);
   if (!drawn && drawnIn) setDrawnIn(false);
-  const extra = [key, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
-  const fx = key || stack ? { mirror: false, bars: 0, layers: [], ...own, filter: extra } : own;
+  const colours = lutAt >= 0 ? stepsFilter(lutShown ? steps.slice(lutAt + 1) : steps, boxWidth) : undefined;
+  const extra = [!lutShown && key, colours, own?.filter, stack && `url(#${stack.id})`].filter(Boolean).join(" ");
+  const fx = key || colours || stack ? { mirror: false, bars: 0, layers: [], ...own, filter: extra } : own;
   // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
   // still resize it.
   const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001;
@@ -2198,7 +2244,18 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
               }}
             />
           )}
-          {children(onShape, video, onReady, onLoadedMetadata)}
+          {children(onShape, lutShown ? { ...video, visibility: "hidden" } : video, onReady, onLoadedMetadata)}
+          {withLut && (
+            <LutPicture
+              steps={drawnSteps}
+              before={key}
+              width={boxWidth / keptW}
+              time={time}
+              className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}
+              style={lutShown ? video : { ...video, visibility: "hidden" }}
+              onDrawn={setLutShown}
+            />
+          )}
         </div>
         {drawn && <DrawnPicture clip={clip} path={drawnFrom!} width={boxWidth} height={boxWidth / aspect} onDrawn={setDrawnIn} />}
         {faceMarks && (

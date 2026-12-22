@@ -13,12 +13,18 @@ import type { CSSProperties } from "react";
 
 /**
  * One colour step of a filter: a CSS filter function and its amount (degrees for hue-rotate). The
- * preview applies the steps in order; the export draws the same maths (project.rs `look_filter`).
+ * preview applies the steps in order; the export draws the same maths (project.rs `look_filter`). A LUT is a step too.
  */
 export type LookStep = readonly [
-  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | "tint" | ToneOp | "posterize" | "sharpen" | "vibrance" | "clarity",
+  "grayscale" | "sepia" | "saturate" | "hue-rotate" | "brightness" | "contrast" | "invert" | "warmth" | "tint" | ToneOp | "posterize" | "sharpen" | "vibrance" | "clarity" | LutLook,
   number,
 ];
+
+/** A LUT as a filter, `lut:<id>:<name>`: src-tauri lut.rs keeps its table, lib/lut.ts draws it in the preview. */
+export type LutLook = `lut:${string}`;
+export const isLut = (look?: string): look is LutLook => Boolean(look?.startsWith("lut:"));
+/** Where the last LUT is among colour steps; -1 for none. */
+export const lastLut = (steps: LookStep[]) => steps.reduce((at, [op], i) => (isLut(op) ? i : at), -1);
 
 export const LOOKS = [
   { id: "bw", label: "Black & white", steps: [["grayscale", 1]] },
@@ -57,7 +63,9 @@ export const LOOKS = [
   { id: "bw-hdr", label: "B&W HDR", preset: true, steps: [["grayscale", 1], ["shadows", 0.6], ["highlights", -0.5], ["contrast", 1.2], ["sharpen", 0.5]] },
   { id: "silver", label: "Silver", preset: true, steps: [["grayscale", 1], ["brightness", 1.1], ["contrast", 0.9], ["sharpen", 0.2]] },
 ] as const satisfies readonly { id: string; label: string; preset?: boolean; steps: readonly LookStep[] }[];
-export type LookId = (typeof LOOKS)[number]["id"];
+export type LookId = (typeof LOOKS)[number]["id"] | LutLook;
+/** A filter's name; undefined for none. */
+export const lookLabel = (id?: string): string | undefined => (isLut(id) ? id.split(":").slice(2).join(":") : LOOKS.find((l) => l.id === id)?.label);
 
 /** The Image editor's Effects tab: one-click looks in three tabs (Fx also has the still picture effects). */
 export const PRESET_TABS = [
@@ -89,6 +97,7 @@ const ease = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
 /** A filter's steps, scaled by `amount` (0 = no change, 1 = full), for the export; none for no filter. */
 export function lookSteps(id?: string, amount = 1): LookStep[] {
   const k = clamp(amount, 0, 1);
+  if (isLut(id)) return [[id, round4(k)]];
   return (LOOKS.find((l) => l.id === id)?.steps ?? []).map(([op, a]) => [
     op,
     round4(op === "saturate" || op === "brightness" || op === "contrast" ? 1 + (a - 1) * k : a * k),
@@ -201,6 +210,9 @@ export function adjustSteps(adjust?: Adjust): LookStep[] {
   return steps;
 }
 
+/** A clip's own colour steps in the order they're drawn: its filter, then its adjustments. */
+export const colourSteps = (c: Pick<Clip, "look" | "lookAmount" | "adjust">): LookStep[] => [...lookSteps(c.look, c.lookAmount), ...adjustSteps(c.adjust)];
+
 /** A photo's tones, for Auto: its darkest and brightest (the 0.5% and 99.5% points), average brightness and colour, 0–1. */
 export interface Tones {
   dark: number;
@@ -310,7 +322,7 @@ const isSvgStep = (op: LookStep[0]): op is (typeof SVG_STEPS)[number] => (SVG_ST
 /**
  * Colour steps as CSS, for the preview; undefined for none. Warmth, the tone curves and Sharpen point at the SVG
  * filter the preview draws for their value (Preview.tsx `WARMTH_FILTERS`, `AdjustFilters`); Clarity at one sized to the
- * layer, `width` px wide (`clarityDefs`).
+ * layer, `width` px wide (`clarityDefs`). LUTs are left out: CSS can't draw them (lib/lut.ts does).
  */
 export function stepsFilter(steps: LookStep[], width = 0): string | undefined {
   const css = ([op, a]: LookStep) =>
@@ -319,7 +331,7 @@ export function stepsFilter(steps: LookStep[], width = 0): string | undefined {
       : isSvgStep(op)
         ? `url(#${op}-${Math.round(a * 100)})`
         : `${op}(${op === "hue-rotate" ? `${a}deg` : a})`;
-  return steps.length ? steps.map(css).join(" ") : undefined;
+  return steps.filter(([op]) => !isLut(op)).map(css).join(" ") || undefined;
 }
 
 /**
@@ -522,7 +534,7 @@ const JOIN_REACH = 0.5;
 
 /** A filter or effect block's name on the timeline and in Edit. */
 export function blockLabel(c: Clip): string {
-  return LOOKS.find((l) => l.id === c.look)?.label ?? PICTURE_EFFECTS.find((e) => e.id === c.effect)?.label ?? (c.adjust ? "Adjust layer" : "Effect");
+  return lookLabel(c.look) ?? PICTURE_EFFECTS.find((e) => e.id === c.effect)?.label ?? (c.adjust ? "Adjust layer" : "Effect");
 }
 
 /**
@@ -662,7 +674,7 @@ export function blocksStyle(
   let mirror = false;
   let bars = 0;
   for (const b of blocks) {
-    const look = stepsFilter([...lookSteps(b.look, b.lookAmount), ...adjustSteps(b.adjust)], width);
+    const look = stepsFilter(colourSteps(b), width);
     if (look) filters.push(look);
     const u = Math.max(0, time - b.start);
     const d = Math.max(0.001, clipEnd(b) - b.start);

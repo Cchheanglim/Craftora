@@ -7,7 +7,7 @@ import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
 import { animSpans } from "../project/textMotion";
 import { HALF_FRAME, MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipMarks, clipPeaks, clipToMark, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
-import { LOOKS, PICTURE_EFFECTS, blockLabel, type FxItem } from "../project/effects";
+import { PICTURE_EFFECTS, blockLabel, lookLabel, type FxItem } from "../project/effects";
 import { packedTrack, slotOn } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
@@ -965,7 +965,7 @@ export function TimelineEditor({
                               clip itself stays free to click; each opens its settings. */}
                           {clip.mediaId &&
                             ([
-                              ["filters", "blend", LOOKS.find((l) => l.id === clip.look)?.label],
+                              ["filters", "blend", lookLabel(clip.look)],
                               ["effects", "sparkle", PICTURE_EFFECTS.find((f) => f.id === clip.effect)?.label],
                             ] as const).map(
                               ([tab, icon, name]) =>

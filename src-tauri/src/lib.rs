@@ -14,6 +14,7 @@ mod frames;
 mod jobs;
 mod live;
 mod local;
+mod lut;
 mod media_cache;
 mod media;
 mod notify;
@@ -307,6 +308,10 @@ pub fn run() {
             local::detect_silences,
             beats::find_beats,
             frames::small_frames,
+            lut::add_lut,
+            lut::list_luts,
+            lut::lut_table,
+            lut::remove_lut,
             jobs::start_job,
             project::start_render,
             project::measure_video,

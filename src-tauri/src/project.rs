@@ -224,7 +224,7 @@ struct ClipSpec {
     /// Slowed down with in-between frames made by motion interpolation (Smooth slow-mo).
     #[serde(default)]
     smooth: bool,
-    /// Filter blocks: the colour steps, in order (effects.ts `LookStep`): CSS filter names and amounts.
+    /// Filter blocks: the colour steps, in order (effects.ts `LookStep`): CSS filter names, or a LUT (lut.rs), and amounts.
     #[serde(default)]
     look: Vec<(String, f64)>,
     /// Remove a colour, before the colour steps: effects.ts `keyLine` ([r, g, b, edge, width]).
@@ -1694,6 +1694,9 @@ fn jpg_q(quality: Option<u32>) -> u32 {
 
 /// `background`: the colour under every layer instead of the spec's (a see-through PNG draws on black and on white).
 async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Path, background: Option<&str>) -> Result<(), String> {
+    for (op, amount) in spec.clips.iter().flat_map(|c| &c.look) {
+        crate::lut::write_for_export(app, op, *amount, work)?;
+    }
     // 1. Every media file used, as a local path (links: just the part the clips use).
     let mut sources: HashMap<&str, Source> = HashMap::new();
     for (n, media) in spec.media.iter().enumerate() {
@@ -2906,6 +2909,8 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
         Some(format!(",lutrgb=r={channel}:g={channel}:b={channel}"))
     };
     match op {
+        // A LUT's table is written with this strength in it before FFmpeg starts (`write_for_export`).
+        _ if op.starts_with("lut:") && within(0.0, 1.0) => crate::lut::named(op).map(|(id, _)| format!(",lut3d=file={}:interp=tetrahedral", crate::lut::work_file(id, amount))),
         "grayscale" if within(0.0, 1.0) => {
             let k = 1.0 - amount;
             Some(mixer([
@@ -3922,6 +3927,9 @@ mod tests {
         // Only the catalog's names and amounts reach FFmpeg.
         assert!(look_filter("saturate", 2.5).is_none());
         assert!(look_filter("blur", 1.0).is_none());
+        assert_eq!(look_filter("lut:0123456789abcdef:Made up: 1", 0.35).unwrap(), ",lut3d=file=lut-0123456789abcdef-350.cube:interp=tetrahedral");
+        assert!(look_filter("lut:0123456789abcdef:x", 1.5).is_none());
+        assert!(look_filter("lut:x';drawtext:x", 1.0).is_none());
         assert!(look_filter("brightness", f64::NAN).is_none());
         assert!(look_filter("grayscale';drawtext", 1.0).is_none());
     }
