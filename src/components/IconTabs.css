@@ -21,6 +21,12 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* "Split screen" and "Transitions" side by side need all the width there is. */
+.icon-tabs[data-count="9"] {
+  gap: 4px 2px;
+  padding: 8px 4px;
+}
+
 /* All in one row once each tab has room for its label: six or seven tabs (left panel) or eight (right panel). */
 @container (min-width: 490px) {
   .icon-tabs[data-count="7"] {

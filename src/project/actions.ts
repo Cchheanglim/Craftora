@@ -889,7 +889,8 @@ function edit(p: Project, action: EditAction): Project {
       if (patch.opacity !== undefined) patch.opacity = clamp(patch.opacity, 0, 1);
       if (patch.fillOpacity !== undefined) patch.fillOpacity = clamp(patch.fillOpacity, 0, 1);
       if (patch.outline !== undefined) patch.outline = Math.max(0, patch.outline);
-      if (patch.aspect !== undefined) patch.aspect = clamp(patch.aspect, 0.05, 5);
+      // Three columns on a tall 9:16 frame are boxes 5.3 times as high as wide (project.rs checks the same).
+      if (patch.aspect !== undefined) patch.aspect = clamp(patch.aspect, 0.05, 8);
       if (patch.curve) {
         // A speed curve runs from the clip's start (0) to its end (1), each point after the one before, 0.1–10×.
         const sorted = [...patch.curve].sort((a, b) => a[0] - b[0]).slice(0, 16);

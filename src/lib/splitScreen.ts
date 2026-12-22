@@ -63,7 +63,10 @@ export function laySplit(p: Project, id: string, W: number, H: number, shapes: R
     const placed = { crop, fill: false, angle: undefined, aspect: box.height / box.width };
     const { x: _x, y: _y, size: _size, angle: _angle, ...others } = clip.keys ?? {};
     const keys = Object.keys(others).length ? others : undefined;
-    next = applyEdit(next, { type: "updateClip", clipId: clip.id, patch: { ...placed, ...placeAt({ ...clip, ...placed }, picture, W, H, box), keys, cell: { ...cell, fits: known ? fitsOf(clip, W, H) : undefined } } });
+    const place = placeAt({ ...clip, ...placed }, picture, W, H, box);
+    // Without the last digits: the export refuses a size a hair over 1, and draws a place a hair under it a pixel off.
+    const [size, x, y] = [place.size!, place.x!, place.y!].map((v) => Math.round(v * 1e6) / 1e6);
+    next = applyEdit(next, { type: "updateClip", clipId: clip.id, patch: { ...placed, size, x, y, keys, cell: { ...cell, fits: known ? fitsOf(clip, W, H) : undefined } } });
   }
   return next;
 }

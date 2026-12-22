@@ -123,3 +123,19 @@ test("a video whose shape isn't known yet is placed as 16:9 for now, and done ag
   expect(clipOf(laySplit(first, "s", W, H, {}), "b")).toBe(clipOf(first, "b"));
   expect(kept(clipOf(lay(first), "b"))).toBeCloseTo(boxOf(lay(first), "b").width / H, 3);
 });
+
+test("every box of every layout is one the export takes, whatever the frame, the video and the zoom", () => {
+  for (const { id, count } of SPLIT_LAYOUTS)
+    for (const [w, h] of [[1920, 1080], [1280, 720], [1080, 1920], [1080, 1080], [1440, 1080]])
+      for (const shape of [16 / 9, 9 / 16, 1, 2.39])
+        for (const [gap, zoom] of [[0, 1], [0.03, 3]])
+          for (let box = 0; box < count; box++) {
+            const one = applyEdit(withLayout(base(), 3, id, "s"), { type: "updateClip", clipId: "a", patch: { cell: { id: "s", layout: id, box, gap, zoom } } });
+            const c = clipOf(laySplit(one, "s", w, h, { wide: shape }), "a");
+            // project.rs `render` refuses anything outside these.
+            expect(c.size).toBeGreaterThanOrEqual(0.01);
+            expect(c.size).toBeLessThanOrEqual(1);
+            expect(Math.max(c.crop.left + c.crop.right, c.crop.top + c.crop.bottom)).toBeLessThanOrEqual(0.95);
+            expect((shape * (1 - c.crop.left - c.crop.right)) / (1 - c.crop.top - c.crop.bottom) / (1 / c.aspect!)).toBeCloseTo(1, 2);
+          }
+});

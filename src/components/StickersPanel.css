@@ -84,8 +84,9 @@
   margin: 0;
 }
 
-.stickers__sliders .paint-opts__slider {
+.stickers__sliders .paint-opts__slider:nth-child(n) {
   grid-template-columns: 52px minmax(0, 1fr) 40px;
+  margin: 0;
 }
 
 :is(.portrait, .stickers__sliders) .paint-opts__range {

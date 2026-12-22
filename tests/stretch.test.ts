@@ -102,7 +102,7 @@ test("side stretch drag commits as one undo step and clamps aspect in updateClip
 
   const undone = reducer(state, { type: "undo" });
   expect(undone.project.clips[0].aspect).toBeUndefined();
-  expect(applyEdit(p, { type: "updateClip", clipId: "c1", patch: { aspect: 20 } }).clips[0].aspect).toBe(5);
+  expect(applyEdit(p, { type: "updateClip", clipId: "c1", patch: { aspect: 20 } }).clips[0].aspect).toBe(8);
   expect(applyEdit(p, { type: "updateClip", clipId: "c1", patch: { aspect: 0.001 } }).clips[0].aspect).toBe(0.05);
 });
 

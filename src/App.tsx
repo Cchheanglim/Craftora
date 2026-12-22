@@ -2465,6 +2465,8 @@ export default function App() {
     try {
       const item = importSource(await openLocal(path), false);
       if (!item.hasVideo) return setError("That file has no picture. Pick a video or a photo for the box.");
+      // `changeSplit` works from the project as last drawn: before that has the new file, it would save over it.
+      for (let i = 0; i < 100 && !projectRef.current.media.some((m) => m.id === item.id); i++) await new Promise((next) => window.setTimeout(next, 20));
       fillBox(box, item.id);
     } catch (err) {
       setError(errorText(err));
