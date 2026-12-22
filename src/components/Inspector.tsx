@@ -1258,11 +1258,13 @@ export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, 
       <div className="insp__styles">
         {TEXT_STYLES.filter((s) => glow || !s.patch.glow).map(({ label, patch }) => (
           <button key={label} type="button" className="insp__style" aria-pressed={same(patch)} onClick={() => onChange(glow ? { glow: undefined, glowColor: undefined, ...patch } : patch)}>
+            <span className="insp__style-stage">
             <span
               className={`insp__style-sample${patch.edge ? ` is-${patch.edge}` : ""}`}
               style={{ color: patch.color, ...(patch.edgeColor && { "--edge-color": patch.edgeColor }), ...(patch.edgeSize && { "--edge-k": patch.edgeSize }), ...(patch.glow && { filter: `drop-shadow(0 0 ${patch.glow}em ${patch.glowColor})` }) } as CSSProperties}
             >
               Aa
+            </span>
             </span>
             <span>{label}</span>
           </button>
@@ -1347,6 +1349,7 @@ function MyTextStyles({ clip, onChange }: { clip: Clip; onChange: (patch: ClipPa
           return (
             <span key={s.id} className="insp__mystyle">
               <button type="button" className="insp__style" aria-pressed={same(s)} onClick={() => onChange(lookOf(s.look))}>
+                <span className="insp__style-stage">
                 <span
                   className={`insp__style-sample${s.look.edge ? ` is-${s.look.edge}` : ""}`}
                   style={
@@ -1360,6 +1363,7 @@ function MyTextStyles({ clip, onChange }: { clip: Clip; onChange: (patch: ClipPa
                   }
                 >
                   Aa
+                </span>
                 </span>
                 <span className="truncate">{s.name}</span>
               </button>

@@ -6,9 +6,9 @@ import { createPortal } from "react-dom";
 import { FPS } from "../project/exportPlan";
 import { shapeLabel } from "../project/shapes";
 import { animSpans } from "../project/textMotion";
-import { HALF_FRAME, MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipMarks, clipPeaks, clipToMark, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
+import { withGroups, HALF_FRAME, MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpeed, clipEnd, clipLength, clipMarks, clipPeaks, clipToMark, duckKeys, isBlock, mainTrack, meets, showsPicture, mediaTimeAt, trackLabel, trackSilent, transitionLength, type Clip, type MediaItem, type Project, type Track, type TrackSize } from "../project/model";
 import { PICTURE_EFFECTS, blockLabel, lookLabel, type FxItem } from "../project/effects";
-import { packedTrack, slotOn } from "../project/actions";
+import { applyEdit, packedTrack, slotOn, type EditAction } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
@@ -70,7 +70,12 @@ interface TimelineEditorProps {
   playback: Playback;
   duration: number;
   selectedId: string | null;
+  /** Only this clip (and its group). */
   onSelect: (id: string | null) => void;
+  /** All the picked clips when there are several (App `picks`: a group counts), else empty. */
+  picks: string[];
+  /** Picks several at once; `main`: the one whose settings show. */
+  onPick: (ids: string[], main?: string) => void;
   onSplit: () => void;
   onDuplicate: () => void;
   onCutSilences: () => void;
@@ -115,14 +120,17 @@ interface TimelineEditorProps {
 }
 
 /** What a clip's right-click menu can do (App `clipCommand` does it). */
-export type ClipCommand = "copy" | "cut" | "paste" | "delete" | "freeze" | "reverse" | "mirror" | "rotate" | "crop" | "export" | "replace" | "reveal" | "split" | "duplicate" | "deleteGap" | "mute" | "copyEffects" | "pasteEffects" | `speed-${number}`;
+export type ClipCommand = "copy" | "cut" | "paste" | "delete" | "freeze" | "reverse" | "mirror" | "rotate" | "crop" | "export" | "replace" | "reveal" | "split" | "duplicate" | "deleteGap" | "mute" | "group" | "ungroup" | "copyEffects" | "pasteEffects" | `speed-${number}`;
 
 type DragMode = "move" | "start" | "end";
 
 /** What the pointer is doing between press and release. */
 type Gesture =
   | { kind: "scrub" }
-  | { kind: "clip"; clipId: string; mode: DragMode; originX: number; originStart: number; originEdge: number; moved: boolean; onWave: boolean }
+  /** A box drawn from empty track space (`x`, `y` in the timeline's own pixels); `keep`: what was picked before it (Ctrl). */
+  | { kind: "box"; x: number; y: number; originX: number; originY: number; moved: boolean; keep: string[] }
+  /** `ids`: every clip that moves with it, when there are several. */
+  | { kind: "clip"; clipId: string; ids: string[]; mode: DragMode; originX: number; originStart: number; originEdge: number; moved: boolean; onWave: boolean }
   | { kind: "transition"; clipId: string; originX: number; origin: number };
 
 /** The track buttons' widths: full, and compact (only ⋯ and Cover), dragged between by the line beside them. */
@@ -134,11 +142,16 @@ const HEADS_COMPACT_KEY = "craftora.trackHeadsCompact";
 /** Where a clip being moved is drawn; the project only changes on release. */
 interface Ghost {
   clipId: string;
+  /** Every clip that moves with it, when there are several. */
+  ids: string[];
   start: number;
   trackId: string;
   /** Over the empty space above the top track or below the bottom one: let go, and it gets a new track there. */
   newTrack?: "top" | "bottom";
 }
+
+/** The edit that puts what's being dragged where it's shown. */
+const moveOf = ({ clipId, ids, start, trackId }: Ghost): EditAction => (ids.length ? { type: "moveClips", clipIds: ids, clipId, start, trackId } : { type: "moveClip", clipId, start, trackId });
 
 /** Track height and waveform size choices (the header's … menu). */
 const SIZES: { size: TrackSize; label: string }[] = [
@@ -161,6 +174,8 @@ export function TimelineEditor({
   duration,
   selectedId,
   onSelect,
+  picks,
+  onPick,
   onSplit,
   onDuplicate,
   onCutSilences,
@@ -203,6 +218,8 @@ export function TimelineEditor({
   const gestureRef = useRef<Gesture | null>(null);
   const [ghost, setGhostState] = useState<Ghost | null>(null);
   const ghostRef = useRef<Ghost | null>(null);
+  /** The box being drawn over the clips (in the timeline's own pixels). */
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const setGhost = (g: Ghost | null) => {
     ghostRef.current = g;
     setGhostState(g);
@@ -473,7 +490,7 @@ export function TimelineEditor({
 
   /** Snaps to the playhead and to other clips' edges when within a few pixels, or else to a marker or beat. */
   // `playhead`: also the playhead itself (not when it's the playhead being dragged: it would stick to itself).
-  const snap = (t: number, ignore: string, playhead = true) => {
+  const snap = (t: number, ignore: string[] = [], playhead = true) => {
     // Settings > Video editor: snapping off places everything freely.
     if (!preference("timelineSnap")) return t;
     const nearest = (targets: number[]) => {
@@ -488,7 +505,7 @@ export function TimelineEditor({
       }
       return best;
     };
-    const others = project.clips.filter((c) => c.id !== ignore);
+    const others = project.clips.filter((c) => !ignore.includes(c.id));
     const edge = nearest([...(playhead ? [0, playback.time] : [0]), ...others.flatMap((c) => [c.start, clipEnd(c)])]);
     // Edges first: zoomed out, a beat is always closer than the edge being joined.
     return edge !== t ? edge : nearest([...(project.marks ?? []), ...others.flatMap(clipMarks)]);
@@ -523,7 +540,27 @@ export function TimelineEditor({
     if (g.kind === "scrub") {
       scrollAtEdge(e.clientX);
       // The playhead snaps to cuts and clip edges, so it lands exactly on a join.
-      playback.seek(snap(timeAt(e.clientX), "", false));
+      playback.seek(snap(timeAt(e.clientX), [], false));
+      return;
+    }
+    if (g.kind === "box") {
+      if (!g.moved && Math.hypot(e.clientX - g.originX, e.clientY - g.originY) < DRAG_THRESHOLD) return;
+      g.moved = true;
+      scrollAtEdge(e.clientX);
+      const r = contentRef.current!.getBoundingClientRect();
+      const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+      const drawn = { left: Math.max(0, Math.min(g.x, x)), top: Math.max(0, Math.min(g.y, y)), width: 0, height: 0 };
+      drawn.width = Math.max(g.x, x) - drawn.left;
+      drawn.height = Math.max(g.y, y) - drawn.top;
+      setBox(drawn);
+      const rows = new Set([...laneRefs.current].filter(([, el]) => {
+        const lane = el.getBoundingClientRect();
+        return lane.top - r.top < drawn.top + drawn.height && lane.bottom - r.top > drawn.top;
+      }).map(([id]) => id));
+      const inside = project.clips.filter((c) => rows.has(c.trackId) && c.start * pps < drawn.left + drawn.width && clipEnd(c) * pps > drawn.left).map((c) => c.id);
+      const ids = withGroups(project, [...g.keep, ...inside]);
+      const now = picks.length ? picks : selectedId ? [selectedId] : [];
+      if (ids.length !== now.length || ids.some((id) => !now.includes(id))) onPick(ids, selectedId && ids.includes(selectedId) ? selectedId : undefined);
       return;
     }
     if (g.kind === "transition") {
@@ -554,9 +591,13 @@ export function TimelineEditor({
     if (!clip) return;
     if (g.mode === "move") {
       let start = g.originStart + dt;
-      // Snap either edge of the clip.
-      const snappedStart = snap(start, clip.id);
-      const snappedEnd = snap(start + clipLength(clip), clip.id) - clipLength(clip);
+      // Snap either edge of the clip; of several, where the first one starts and the last one ends.
+      const along = project.clips.filter((c) => g.ids.includes(c.id));
+      const first = along.length ? Math.min(...along.map((c) => c.start)) - clip.start : 0;
+      const last = along.length ? Math.max(...along.map(clipEnd)) - clip.start : clipLength(clip);
+      const still = along.length ? g.ids : [clip.id];
+      const snappedStart = snap(start + first, still) - first;
+      const snappedEnd = snap(start + last, still) - last;
       // An edge that found nothing comes back unmoved (0 away): the other edge's snap still wins.
       const startSnaps = snappedStart !== start;
       const endSnaps = snappedEnd !== start;
@@ -566,10 +607,12 @@ export function TimelineEditor({
       const lane = project.tracks.find((t) => t.id === laneAt(e.clientY));
       const newTrack = lane ? undefined : edgeAt(e.clientY);
       const trackId = lane && !lane.locked ? lane.id : newTrack ? clip.trackId : (ghostRef.current?.trackId ?? clip.trackId);
-      setGhost({ clipId: clip.id, start: Math.max(0, start), trackId, newTrack });
+      // Several get a new track only when they're all from one.
+      const oneTrack = along.every((c) => c.trackId === clip.trackId);
+      setGhost({ clipId: clip.id, ids: g.ids, start: Math.max(-first, start), trackId, newTrack: oneTrack ? newTrack : undefined });
     } else {
       scrollAtEdge(e.clientX);
-      api.editLive({ type: "trimClip", clipId: clip.id, edge: g.mode, time: snap(getTimeAt(e.clientX, g), clip.id) });
+      api.editLive({ type: "trimClip", clipId: clip.id, edge: g.mode, time: snap(getTimeAt(e.clientX, g), [clip.id]) });
     }
   };
 
@@ -584,6 +627,14 @@ export function TimelineEditor({
       api.editLive({ type: "settle" });
       return;
     }
+    if (g.kind === "box") {
+      setBox(null);
+      // Not drawn: a click on empty space, which moves the playhead there.
+      if (!g.moved) playback.seek(snap(timeAt(e.clientX), [], false));
+      return;
+    }
+    // A click on one of several picked clips: only that one from now on.
+    if (g.kind === "clip" && !g.moved && g.mode === "move" && picks.includes(g.clipId)) onSelect(g.clipId);
     if (g.kind === "clip" && !g.moved && g.onWave) onOpenSound?.(g.clipId);
     if (g.kind !== "clip" || !g.moved) return;
     const final = ghostRef.current;
@@ -593,7 +644,7 @@ export function TimelineEditor({
     const lane = laneAt(e.clientY);
     const time = contentRef.current ? timeAt(e.clientX) : -1;
     const into =
-      g.mode === "move" && block && isBlock(block) && (block.look || block.effect) && lane
+      g.mode === "move" && !g.ids.length && block && isBlock(block) && (block.look || block.effect) && lane
         ? project.clips.find((c) => c.trackId === lane && c.mediaId && showsPicture(project, c) && time >= c.start && time < clipEnd(c))
         : undefined;
     if (block && into) {
@@ -611,12 +662,12 @@ export function TimelineEditor({
       const trackId = `track-${crypto.randomUUID().slice(0, 8)}`;
       api.checkpoint();
       api.editLive({ type: "addTrack", trackId, below: final.newTrack === "bottom" });
-      api.editLive({ type: "moveClip", clipId: final.clipId, start: final.start, trackId });
+      api.editLive(moveOf({ ...final, trackId }));
       api.editLive({ type: "settle" });
       return;
     }
     if (g.mode === "move" && final) {
-      api.edit({ type: "moveClip", clipId: final.clipId, start: final.start, trackId: final.trackId });
+      api.edit(moveOf(final));
     }
     api.editLive({ type: "settle" });
   };
@@ -658,10 +709,20 @@ export function TimelineEditor({
     if (e.button !== 0 || project.tracks.find((t) => t.id === clip.trackId)?.locked) return;
     e.stopPropagation();
     e.preventDefault();
-    onSelect(clip.id);
+    if (mode === "move" && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      // Ctrl or Shift: this clip (with its group) in or out of what's picked.
+      const now = picks.length ? picks : selectedId ? [selectedId] : [];
+      const own = withGroups(project, [clip.id]);
+      const next = now.includes(clip.id) ? now.filter((id) => !own.includes(id)) : [...now, ...own];
+      return onPick(next, next.includes(clip.id) ? clip.id : undefined);
+    }
+    // One of several picked: they all stay picked, to be moved together (a click without a move picks it alone).
+    const several = mode === "move" ? (picks.includes(clip.id) ? picks : withGroups(project, [clip.id])) : [];
+    if (!picks.includes(clip.id) || mode !== "move") onSelect(clip.id);
     startGesture({
       kind: "clip",
       clipId: clip.id,
+      ids: several.length > 1 ? several : [],
       mode,
       originX: e.clientX,
       originStart: clip.start,
@@ -688,9 +749,21 @@ export function TimelineEditor({
     e.stopPropagation();
     e.preventDefault();
     playback.pause();
-    playback.seek(snap(timeAt(e.clientX), "", false));
+    playback.seek(snap(timeAt(e.clientX), [], false));
     setScrubbing(true);
     startGesture({ kind: "scrub" });
+  };
+
+  /** Press on empty track space: a click moves the playhead there, a drag draws a box that picks the clips it touches. */
+  const beginBox = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const adding = e.ctrlKey || e.metaKey || e.shiftKey;
+    const keep = adding ? (picks.length ? picks : selectedId ? [selectedId] : []) : [];
+    if (!adding) onSelect(null);
+    playback.pause();
+    const r = contentRef.current!.getBoundingClientRect();
+    startGesture({ kind: "box", x: e.clientX - r.left, y: e.clientY - r.top, originX: e.clientX, originY: e.clientY, moved: false, keep });
   };
 
   const onMediaDrop = (track: Track) => (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -699,7 +772,7 @@ export function TimelineEditor({
     if (mediaId) api.edit({ type: "addClip", clipId: crypto.randomUUID(), mediaId, trackId: track.id, at: timeAt(e.clientX) });
     // A transition dropped a few pixels from a cut goes on that cut, however far out the timeline is zoomed (further
     // into a clip it cuts the clip there).
-    else if (fxDrag.current) onDropFx(fxDrag.current, track.id, fxDrag.current.kind === "transition" ? snap(timeAt(e.clientX), "", false) : timeAt(e.clientX));
+    else if (fxDrag.current) onDropFx(fxDrag.current, track.id, fxDrag.current.kind === "transition" ? snap(timeAt(e.clientX), [], false) : timeAt(e.clientX));
   };
 
   const step = RULER_STEPS.find((s) => s * pps >= 70) ?? 3600;
@@ -708,7 +781,7 @@ export function TimelineEditor({
 
   const selected = project.clips.find((c) => c.id === selectedId);
   const selectedMedia = selected?.mediaId ? project.media.find((m) => m.id === selected.mediaId) : undefined;
-  const canSplit = selected && playback.time > selected.start && playback.time < clipEnd(selected);
+  const canSplit = (picks.length ? project.clips.filter((c) => picks.includes(c.id)) : selected ? [selected] : []).some((c) => playback.time > c.start && playback.time < clipEnd(c));
   const canCutSilences = Boolean(selected && selectedMedia?.hasAudio && !selectedMedia.source.image);
 
   // The Beats menu: a marker goes on the picked clip under the playhead, or on the timeline (`clipToMark`). "Here" is
@@ -791,7 +864,15 @@ export function TimelineEditor({
   // Headed for a new track: the clip stays put (dimmed) and the dashed "New track" outline shows where it goes.
   if (ghost && !ghost.newTrack) {
     const dragged = project.clips.find((c) => c.id === ghost.clipId);
-    if (dragged) {
+    if (dragged && ghost.ids.length) {
+      // Several: the ones in hand follow the pointer, the rest show where they'd end up.
+      const after = applyEdit(project, moveOf(ghost));
+      const row = (id: string) => project.tracks.findIndex((t) => t.id === id);
+      const lead = after.clips.find((c) => c.id === dragged.id)!;
+      const rows = row(lead.trackId) - row(dragged.trackId);
+      for (const c of after.clips) placed.set(c.id, { start: c.start, trackId: c.trackId });
+      for (const c of project.clips) if (ghost.ids.includes(c.id)) placed.set(c.id, { start: Math.max(0, c.start + ghost.start - dragged.start), trackId: project.tracks[row(c.trackId) + rows].id });
+    } else if (dragged) {
       for (const trackId of new Set([ghost.trackId, dragged.trackId])) {
         if (!isMagnetic(trackId)) continue;
         const gapAt = trackId === ghost.trackId ? slotOn(project, trackId, dragged.id, ghost.start) : Infinity;
@@ -812,8 +893,8 @@ export function TimelineEditor({
 
   // The clips only change with these, not with the playhead: while it plays they aren't drawn again every frame (536
   // clips took a quarter of each frame). Presses go through `live`, so they see the latest props and time.
-  const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time });
-  live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, onOpenFx, onOpenSound, timeAt, time: playback.time };
+  const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt, time: playback.time });
+  live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt, time: playback.time };
   // Lower while someone talks: each lowered clip's dips, drawn in its sound wave.
   const ducks = useMemo(() => new Map(project.clips.filter((c) => c.duck).map((c) => [c.id, duckKeys(project, c)])), [project]);
   const lanes = useMemo(
@@ -837,8 +918,8 @@ export function TimelineEditor({
                   const media = project.media.find((m) => m.id === clip.mediaId);
                   const label = isBlock(clip) ? blockLabel(clip) : clip.shape ? shapeLabel(clip.shape) : (clip.text ?? media?.name ?? "Clip");
                   // With its transition selected, only the transition shows as selected (App keeps the clip as selectedId).
-                  const isSelected = clip.id === selectedId && selectedTransition !== clip.id;
-                  const isGhost = clip.id === ghost?.clipId;
+                  const isSelected = (clip.id === selectedId && selectedTransition !== clip.id) || picks.includes(clip.id);
+                  const isGhost = clip.id === ghost?.clipId || Boolean(ghost?.ids.includes(clip.id));
                   const { start } = where(clip);
                   const length = clipLength(clip);
                   // Videos and pictures show their frames along the clip.
@@ -870,7 +951,7 @@ export function TimelineEditor({
                       onPointerDown={(e) => (aiMode ? live.current.beginPick(clip) : live.current.beginDrag(clip, "move"))(e)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        live.current.onSelect(clip.id);
+                        if (!live.current.picks.includes(clip.id)) live.current.onSelect(clip.id);
                         // Inside it, not on its very edge, where Split has nothing to cut: there, where it was clicked.
                         const { time } = live.current;
                         const onClip = time > clip.start + MIN_CLIP && time < clipEnd(clip) - MIN_CLIP;
@@ -1034,7 +1115,7 @@ export function TimelineEditor({
             </div>
           )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project, before, ghost, pps, selectedId, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording],
+    [project, before, ghost, pps, selectedId, picks, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording],
   );
 
   return (
@@ -1366,10 +1447,7 @@ export function TimelineEditor({
             ref={contentRef}
             className="tl__content"
             style={{ width: contentWidth }}
-            onPointerDown={(e) => {
-              onSelect(null);
-              beginScrub(e);
-            }}
+            onPointerDown={beginBox}
             onPointerUp={(e) => {
               if (fxDrag.current && !(e.target as Element).closest(".tl__lane")) onDropFx(fxDrag.current, null, timeAt(e.clientX));
             }}
@@ -1389,9 +1467,15 @@ export function TimelineEditor({
             {ghost?.newTrack &&
               (() => {
                 const dragged = project.clips.find((c) => c.id === ghost.clipId);
+                const all = project.clips.filter((c) => c === dragged || ghost.ids.includes(c.id));
+                const first = Math.min(...all.map((c) => c.start));
                 return (
                   dragged && (
-                    <div className={`tl__new-track is-${ghost.newTrack}`} style={{ left: ghost.start * pps, width: Math.max(4, clipLength(dragged) * pps) }} aria-hidden="true">
+                    <div
+                      className={`tl__new-track is-${ghost.newTrack}`}
+                      style={{ left: (ghost.start + first - dragged.start) * pps, width: Math.max(4, (Math.max(...all.map(clipEnd)) - first) * pps) }}
+                      aria-hidden="true"
+                    >
                       New track
                     </div>
                   )
@@ -1469,6 +1553,8 @@ export function TimelineEditor({
                   locked={Boolean(track?.locked)}
                   canPaste={canPaste}
                   sound={Boolean(media?.hasAudio)}
+                  several={picks.includes(clip.id) ? picks.length : 0}
+                  grouped={project.clips.some((c) => c.group && picks.includes(c.id))}
                   canPasteEffects={canPasteEffects}
                   onPick={(command) => {
                     setClipMenu(null);
@@ -1479,6 +1565,7 @@ export function TimelineEditor({
               );
             })()}
 
+            {box && <div className="tl__box" style={box} aria-hidden="true" />}
             <div className="tl__playhead" style={{ left: playback.time * pps }} aria-hidden="true" />
             {project.clips.length === 0 && (
               <p className="tl__empty">Drag media here from the left, or press + on a file to add it.</p>
@@ -1633,6 +1720,8 @@ function ClipMenu({
   locked,
   canPaste,
   sound,
+  several,
+  grouped,
   canPasteEffects,
   onPick,
   onClose,
@@ -1651,6 +1740,10 @@ function ClipMenu({
   canPaste: boolean;
   /** Media with sound: Mute applies. */
   sound: boolean;
+  /** How many clips are picked with it (0: it alone): the menu then only has what goes for all of them. */
+  several: number;
+  /** Some of them are a group: Ungroup applies. */
+  grouped: boolean;
   /** Copy effects was used: Paste effects applies. */
   canPasteEffects: boolean;
   onPick: (command: ClipCommand) => void;
@@ -1713,6 +1806,7 @@ function ClipMenu({
           }
         }}
       >
+        {several > 0 && <p className="tl__menu-label">{several} clips picked</p>}
         {item("copy", "Copy", "copy", true, "Ctrl C")}
         {item("cut", "Cut", "scissors", !locked, "Ctrl X")}
         {item("paste", "Paste", "clipboard", canPaste, "Ctrl V")}
@@ -1721,6 +1815,15 @@ function ClipMenu({
         <hr />
         {item("split", "Split", "scissors", !locked, "S")}
         {item("duplicate", "Duplicate", "plus", !locked, "Ctrl D")}
+        {several > 0 && (
+          <>
+            <hr />
+            {item("group", "Group", "folder", true, "Ctrl G")}
+            {grouped && item("ungroup", "Ungroup", "folder", true, "Ctrl Shift G")}
+          </>
+        )}
+        {!several && (
+        <>
         <hr />
         <div className="tl__submenu" onMouseEnter={() => hold("edit", true)} onMouseLeave={() => hold("edit", false)}>
           <button
@@ -1796,6 +1899,8 @@ function ClipMenu({
         {item("export", "Export this clip", "upload", media)}
         {item("replace", "Replace clip…", "image", media && !locked)}
         {item("reveal", "Open file location", "folder", local)}
+        </>
+        )}
       </div>
     </>,
     document.body,

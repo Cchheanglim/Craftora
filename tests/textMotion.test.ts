@@ -8,7 +8,7 @@ const increasing = (points?: [number, number][]) => (points ?? []).every((p, i, 
 
 test("no animation draws the text as it is", () => {
   expect(textMotion(text(undefined), "Hi")).toBeUndefined();
-  expect(motionAt(undefined, 1, "Hi")).toEqual({ alpha: 1, scale: 1, dy: 0, text: "Hi" });
+  expect(motionAt(undefined, 1, "Hi")).toEqual({ alpha: 1, scale: 1, dx: 0, dy: 0, turn: 0, text: "Hi" });
 });
 
 test("points hold outside and join with straight lines", () => {

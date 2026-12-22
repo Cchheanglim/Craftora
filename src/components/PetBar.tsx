@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inDesktopApp } from "../lib/engine";
 import { lessMotion, preference, setPreference } from "../lib/preferences";
-import { GIFTS, HEADS, PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, clicked, keepPets, newPet, petPicture, petsOut, poseOf, type GiftKind, type Pet, type PetKind, type Pose } from "../lib/pets";
+import { GIFTS, PETS, PET_H, PET_KINDS, PET_W, STEPS_A_SECOND, clicked, keepPets, newPet, petPicture, petsOut, poseOf, type GiftKind, type Pet, type PetKind, type Pose } from "../lib/pets";
 import { MOST_GIFTS, newGift, stepBar, type Gift } from "../lib/petPlay";
 import { SEASON_CHOICES, drawAir, drawSeason, keepSeason, pickedSeason, seasonShown } from "../lib/seasons";
 import "./PetBar.css";
@@ -32,8 +32,24 @@ function drawn(key: string, rows: string[], colours: Record<string, string>): HT
   return canvas;
 }
 const picture = (kind: PetKind, colour: string, pose: Pose) => drawn(`${kind} ${colour} ${pose}`, petPicture(kind, pose), PETS[kind].colours[colour]);
-const face = (kind: PetKind, colour: string) => drawn(`${kind} ${colour} face`, HEADS[kind], PETS[kind].colours[colour]);
 const giftPicture = (kind: GiftKind) => drawn(kind, GIFTS[kind].art, GIFTS[kind].colours);
+
+/** The Craftora cat's head, as on the app's own icon (docs/logo.svg), for the button. */
+function CatFace() {
+  return (
+    <svg className="pets__cat" viewBox="146 306 628 598" aria-hidden="true">
+      <path
+        className="pets__cat-fur"
+        d="M196 600 214 350Q220 316 248 334L378 442Q460 420 542 442L672 334Q700 316 706 350L724 566Q760 620 760 690C760 810 640 890 460 890S160 810 160 690Q160 620 196 566Z"
+      />
+      <path d="M232 548 244 386 352 478ZM688 548 676 386 568 478Z" fill="#ff8fa1" />
+      <ellipse cx="340" cy="650" rx="62" ry="72" fill="#ffc93c" />
+      <ellipse cx="340" cy="654" rx="20" ry="50" fill="#0b0b0d" />
+      <path d="M516 668Q576 600 636 668" fill="none" stroke="#ffc93c" strokeWidth="38" strokeLinecap="round" />
+      <path d="M426 742H494L460 782Z" fill="#ff8fa1" />
+    </svg>
+  );
+}
 
 /** Puts a picture on a canvas of its own size, `size` screen pixels each. */
 function show(canvas: HTMLCanvasElement, art: HTMLCanvasElement, size = pixelSize()) {
@@ -312,7 +328,6 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     gifts.current = [...gifts.current, newGift(kind, Math.round(Math.max(0, most) * Math.random()), 15)].slice(-MOST_GIFTS);
   };
   const out = PET_KINDS.filter((kind) => choice[kind].out);
-  const buttonPet = out[0] ?? "cat";
 
   return (
     <>
@@ -330,7 +345,7 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
       </div>
       <div ref={boxRef} className="pets__pick">
         <button type="button" className="btn btn--icon" aria-label="Pets" title="Pick your pets" aria-expanded={open} aria-controls="pets-panel" onClick={() => setOpen((o) => !o)}>
-          <Drawn art={face(buttonPet, choice[buttonPet].colour)} />
+          <CatFace />
         </button>
         {open && (
           <section id="pets-panel" className="pets__panel" aria-label="Your pets">

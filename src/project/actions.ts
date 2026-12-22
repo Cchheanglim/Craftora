@@ -25,6 +25,8 @@ import {
   captionLines,
   unmarked,
   transitionLength,
+  meets,
+  previousOnTrack,
   CAPTIONS,
   speakerColour,
   spokenText,
@@ -167,6 +169,14 @@ export type EditAction =
   | { type: "renameProject"; name: string }
   /** A copied clip, pasted at `at` on its own track (or a free one there). */
   | { type: "pasteClip"; clip: Clip; newClipId: string; at: number }
+  /** Copied clips, as far apart as they were, the first at `at`. `newClipIds`: one for each. */
+  | { type: "pasteClips"; clips: Clip[]; newClipIds: string[]; at: number }
+  /** Several clips at once: `clipId` goes to `start` on `trackId`, the others along with it. */
+  | { type: "moveClips"; clipIds: string[]; clipId: string; start: number; trackId?: string }
+  /** Every one of these that plays at `at`, cut there. `newClipIds`: one for each. */
+  | { type: "splitClips"; clipIds: string[]; newClipIds: string[]; at: number }
+  /** Picked and moved as one from now on (`group` absent: each on its own again). */
+  | { type: "groupClips"; clipIds: string[]; group?: string }
   /** Another file in a clip's place, from that file's start, as long as the clip was (or the file is). */
   | { type: "replaceClipMedia"; clipId: string; mediaId: string }
   /** A filter (`look`) or effect block on track `trackId` (or another one free at `at`). */
@@ -323,16 +333,17 @@ function withTrack(p: Project, below = false, id = `track-${crypto.randomUUID().
 const soundOnly = (p: Project, c: Clip) => Boolean(c.mediaId) && !showsPicture(p, c);
 
 /**
- * A track without the magnet where `probe` fits without overlapping: `preferred` if it's free
+ * A track without the magnet where `probe` (or every one of them) fits without overlapping: `preferred` if it's free
  * there, else the nearest one above the main track (below it for sound), else a new one.
  */
-function freeTrack(p: Project, probe: Clip, preferred?: string, sound = soundOnly(p, probe)): { project: Project; trackId: string } {
+function freeTrack(p: Project, probe: Clip | Clip[], preferred?: string, sound = [probe].flat().every((c) => soundOnly(p, c))): { project: Project; trackId: string } {
+  const probes = [probe].flat();
   const main = mainTrack(p);
   const at = main ? p.tracks.indexOf(main) : p.tracks.length;
   const side = sound ? p.tracks.slice(at + 1) : p.tracks.slice(0, at).reverse();
   const candidates = [...p.tracks.filter((t) => t.id === preferred), ...side].filter((t) => !t.magnetic && !t.locked);
   for (const track of candidates) {
-    const busy = p.clips.some((c) => c.trackId === track.id && overlaps({ ...probe, trackId: track.id }, c));
+    const busy = p.clips.some((c) => c.trackId === track.id && probes.some((x) => overlaps(x, c)));
     if (!busy) return { project: p, trackId: track.id };
   }
   return withTrack(p, sound);
@@ -356,6 +367,89 @@ function place(p: Project, track: Track | undefined, clip: Clip, at: number | un
   const probe = { ...clip, start: floorMs(Math.max(0, at ?? end)) };
   const placed = freeTrack(p, probe, track?.id);
   return { ...placed.project, clips: [...placed.project.clips, { ...probe, trackId: placed.trackId }] };
+}
+
+/** Puts `clips` (in time order) side by side on a magnetic track, where one dropped at `at` goes. */
+function insertAll(p: Project, trackId: string, clips: Clip[], at: number): Project {
+  const slot = slotOn(p, trackId, "", at);
+  return clips.reduce((next, clip, i) => insertAt(next, trackId, clip, slot + i), p);
+}
+
+const byStart = (a: Clip, b: Clip) => a.start - b.start;
+
+/** `moveClips`: they stay as far apart as they were, on other tracks too; only a magnetic track puts its own side by side. */
+function moveClips(p: Project, clipIds: string[], lead: Clip, start: number, trackId: string): Project {
+  const ids = new Set(clipIds);
+  const moving = p.clips.filter((c) => ids.has(c.id)).sort(byStart);
+  const rest = p.clips.filter((c) => !ids.has(c.id));
+  const row = (id: string) => p.tracks.findIndex((t) => t.id === id);
+  // As many tracks up or down as the one in hand; past the last track or onto a locked one, they all keep theirs.
+  let rows = row(trackId) - row(lead.trackId);
+  const to = (c: Clip): Track | undefined => p.tracks[row(c.trackId) + rows];
+  if (moving.some((c) => !to(c) || to(c)!.locked)) rows = 0;
+  // A transition stays while the clip before it comes along (or it's still in the same magnetic row).
+  const moved = (c: Clip): Clip => ({ ...c, trackId: to(c)!.id, transition: ids.has(previousOnTrack(p, c)?.id ?? "") || (to(c)!.magnetic && !rows) ? c.transition : undefined });
+
+  let by = start - lead.start;
+  let next: Project = { ...p, clips: rest };
+  for (const track of p.tracks.filter((t) => t.magnetic)) {
+    const own = moving.filter((c) => to(c) === track).map(moved);
+    if (own.length) next = insertAll(next, track.id, own, own[0].start + by);
+  }
+  // The one in hand landed in a magnetic row: the others move by as much as it really did.
+  const landed = next.clips.find((c) => c.id === lead.id);
+  if (landed) by = landed.start - lead.start;
+
+  const free = moving.filter((c) => !to(c)!.magnetic).map(moved);
+  if (free.length) by = Math.max(by, -free[0].start);
+  const firsts = free.filter((c, i) => free.findIndex((x) => x.trackId === c.trackId) === i);
+  // A clip that's still playing where they'd start: they all wait for its end.
+  const wait = () => Math.max(0, ...firsts.flatMap((c) => rest.filter((o) => o.trackId === c.trackId && o.start < c.start + by - 1e-6).map((o) => clipEnd(o) - c.start - by)));
+  for (let s = wait(); s > 1e-6; s = wait()) by += s;
+  const placed = free.map((c) => ({ ...c, start: round(c.start + by) }));
+  // Clips they land on go behind them, in their order.
+  const pushed = new Map<string, number>();
+  for (const { trackId: on } of firsts) {
+    const own = placed.filter((c) => c.trackId === on);
+    let end = Math.max(...own.map(clipEnd));
+    for (const o of rest.filter((c) => c.trackId === on && own.some((x) => overlaps(x, c))).sort(byStart)) {
+      pushed.set(o.id, round(end));
+      end += clipLength(o);
+    }
+  }
+  return settle({ ...next, clips: [...next.clips.map((c) => (pushed.has(c.id) ? { ...c, start: pushed.get(c.id)! } : c)), ...placed] });
+}
+
+/** `pasteClips`: each on its own track if they all fit there, else on a free one. */
+function pasteClips(p: Project, clips: Clip[], newIds: string[], at: number): Project {
+  const copies = clips
+    .map((c, i): Clip => {
+      const before = clips.filter((x) => x.trackId === c.trackId && x.start < c.start).sort(byStart).pop();
+      // The copies of a group are a group of their own.
+      const group = c.group && `group-${newIds[clips.findIndex((x) => x.group === c.group)]}`;
+      return { ...c, id: newIds[i], group, transition: meets(before, c) ? c.transition : undefined };
+    })
+    .filter((c) => !c.mediaId || p.media.some((m) => m.id === c.mediaId))
+    .sort(byStart);
+  if (!copies.length) return p;
+  let by = at - copies[0].start;
+  let next = p;
+  const packed = p.tracks.filter((t) => t.magnetic && !t.locked);
+  const inRow = (c: Clip) => Boolean(c.mediaId) && packed.some((t) => t.id === c.trackId);
+  for (const track of packed) {
+    const own = copies.filter((c) => c.trackId === track.id && inRow(c));
+    if (!own.length) continue;
+    next = insertAll(next, track.id, own, own[0].start + by);
+    by = next.clips.find((c) => c.id === own[0].id)!.start - own[0].start;
+  }
+  const free = copies.filter((c) => !inRow(c));
+  by = Math.max(by, -Math.min(...free.map((c) => c.start), Infinity));
+  for (const from of new Set(free.map((c) => c.trackId))) {
+    const own = free.filter((c) => c.trackId === from).map((c) => ({ ...c, start: floorMs(c.start + by) }));
+    const spot = freeTrack(next, own, from);
+    next = { ...spot.project, clips: [...spot.project.clips, ...own.map((c) => ({ ...c, trackId: spot.trackId }))] };
+  }
+  return next;
 }
 
 /** After a clip changed length or moved: no overlaps on free tracks, magnetic tracks packed. */
@@ -581,10 +675,33 @@ function edit(p: Project, action: EditAction): Project {
     case "pasteClip": {
       // Its media must still be in this project.
       if (action.clip.mediaId && !p.media.some((m) => m.id === action.clip.mediaId)) return p;
-      const copy: Clip = { ...action.clip, id: action.newClipId, transition: undefined };
+      const copy: Clip = { ...action.clip, id: action.newClipId, transition: undefined, group: undefined };
       const own = p.tracks.find((t) => t.id === action.clip.trackId && !t.locked);
       return place(p, own, copy, action.at);
     }
+
+    case "pasteClips":
+      return pasteClips(p, action.clips, action.newClipIds, action.at);
+
+    case "moveClips": {
+      const lead = p.clips.find((c) => c.id === action.clipId);
+      const track = p.tracks.find((t) => t.id === action.trackId)?.id ?? lead?.trackId;
+      return lead && track && action.clipIds.includes(lead.id) ? moveClips(p, action.clipIds, lead, action.start, track) : p;
+    }
+
+    case "splitClips": {
+      const cut = action.clipIds.reduce((q, clipId, i) => applyEdit(q, { type: "splitClip", clipId, newClipId: action.newClipIds[i], at: action.at }), p);
+      // What's after the cut in a group is a group of its own, so the two sides can be moved apart.
+      const after = new Map<string, string>();
+      for (const [i, id] of action.clipIds.entries()) {
+        const group = p.clips.find((c) => c.id === id)?.group;
+        if (group && !after.has(group) && cut.clips.some((c) => c.id === action.newClipIds[i])) after.set(group, `group-${action.newClipIds[i]}`);
+      }
+      return { ...cut, clips: cut.clips.map((c) => (c.group && after.has(c.group) && c.start >= action.at - HALF_FRAME ? { ...c, group: after.get(c.group) } : c)) };
+    }
+
+    case "groupClips":
+      return { ...p, clips: p.clips.map((c) => (action.clipIds.includes(c.id) ? { ...c, group: action.group } : c)) };
 
     case "replaceClipMedia": {
       const clip = p.clips.find((c) => c.id === action.clipId);

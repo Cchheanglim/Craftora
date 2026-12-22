@@ -1,5 +1,5 @@
 /**
- * Text animations as numbers: the preview (Preview.tsx) and the export (project.rs `Motion`) draw the same points, joined
+ * Animations as numbers (a text's here, a video's or picture's in clipMotion.ts): the preview (Preview.tsx) and the export (project.rs `Motion`) draw the same points, joined
  * by straight lines, so both show the same thing at every moment.
  */
 import { clipLength, type Clip, type TextIn, type TextLoop, type TextOut } from "./model";
@@ -29,13 +29,20 @@ export interface TextMotion {
   alpha?: Points;
   /** Size × this, about the text's middle. */
   scale?: Points;
+  /** Moved right by this share of the frame's width (left when negative). */
+  dx?: Points;
   /** Moved down by this share of the frame's height (up when negative). */
   dy?: Points;
-  /** One cycle over `period` seconds, repeated from the clip's start: `scale` multiplies, `dy` adds. */
-  loop?: { period: number; scale?: Points; dy?: Points };
+  /** Turned clockwise by this many degrees about its middle, on top of its own angle. */
+  turn?: Points;
+  /** One cycle over `period` seconds, repeated from the clip's start: `scale` and `alpha` multiply, the others add. */
+  loop?: { period: number; alpha?: Points; scale?: Points; dx?: Points; dy?: Points; turn?: Points };
   /** Typewriter: the text shown until each `until`; the whole text after the last. */
   typing?: { text: string; until: number }[];
 }
+
+/** Whether it turns: a text that does is drawn as a picture for the export (engine.ts `posed`), as FFmpeg's text can't. */
+export const turns = (motion: TextMotion | undefined) => Boolean(motion?.turn || motion?.loop?.turn);
 
 const SAMPLES = 12;
 /** Typewriter steps at most: a long text shows a few letters a step instead of one export layer per letter. */
@@ -48,11 +55,11 @@ const easeOut = (p: number) => 1 - (1 - p) ** 3;
 const overshoot = (p: number) => 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2;
 
 /** `f` of 0–1 as points over `from`..`from + length`. */
-const curve = (from: number, length: number, f: (p: number) => number): Points =>
+export const curve = (from: number, length: number, f: (p: number) => number): Points =>
   Array.from({ length: SAMPLES + 1 }, (_, i): [number, number] => [round4(from + (length * i) / SAMPLES), round4(f(i / SAMPLES))]);
 
 /** In's points then out's, each time later than the one before (project.rs checks that). */
-function join(...parts: (Points | undefined)[]): Points | undefined {
+export function join(...parts: (Points | undefined)[]): Points | undefined {
   const points = parts.flatMap((p) => p ?? []).filter((p, i, all) => i === 0 || p[0] > all[i - 1][0]);
   return points.length ? points : undefined;
 }
@@ -134,13 +141,16 @@ export function pointsAt(points: Points | undefined, u: number, rest: number): n
   return v0 + ((v1 - v0) * (u - t0)) / (t1 - t0);
 }
 
-/** How a text clip looks `u` seconds after its start: opacity, size ×, move down (share of the frame) and its text. */
+/** How a clip looks `u` seconds after its start: opacity, size ×, moves (shares of the frame), turn (degrees) and, for a text, its words. */
 export function motionAt(motion: TextMotion | undefined, u: number, shown: string) {
-  const cycle = motion?.loop && ((u % motion.loop.period) + motion.loop.period) % motion.loop.period;
+  const loop = motion?.loop;
+  const cycle = loop ? ((u % loop.period) + loop.period) % loop.period : 0;
   return {
-    alpha: pointsAt(motion?.alpha, u, 1),
-    scale: pointsAt(motion?.scale, u, 1) * (cycle === undefined ? 1 : pointsAt(motion?.loop?.scale, cycle, 1)),
-    dy: pointsAt(motion?.dy, u, 0) + (cycle === undefined ? 0 : pointsAt(motion?.loop?.dy, cycle, 0)),
+    alpha: pointsAt(motion?.alpha, u, 1) * pointsAt(loop?.alpha, cycle, 1),
+    scale: pointsAt(motion?.scale, u, 1) * pointsAt(loop?.scale, cycle, 1),
+    dx: pointsAt(motion?.dx, u, 0) + pointsAt(loop?.dx, cycle, 0),
+    dy: pointsAt(motion?.dy, u, 0) + pointsAt(loop?.dy, cycle, 0),
+    turn: pointsAt(motion?.turn, u, 0) + pointsAt(loop?.turn, cycle, 0),
     text: motion?.typing?.find((s) => u < s.until)?.text ?? shown,
   };
 }

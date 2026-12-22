@@ -14,7 +14,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine::FFMPEG;
-use crate::jobs::{deliver, downloads_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, spawn_job, work_root, Jobs};
+use crate::jobs::{deliver_late, downloads_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, spawn_job, work_root, Jobs};
 
 const PLAYLIST: &str = "index.m3u8";
 
@@ -164,7 +164,7 @@ async fn finish(app: &AppHandle, id: &str, folder: &Path, dir: &Path, stem: &str
         .to_vec();
     let kept = || format!("The recording is kept in {}.", folder.display());
     run_ffmpeg(app, id, args, seconds, "processing", Some(folder)).await.map_err(|e| format!("Couldn't finish the recording: {e} {}", kept()))?;
-    let saved = deliver(&folder.join("whole.mp4"), dir, stem, "mp4").map_err(|e| format!("{e} {}", kept()))?;
+    let saved = deliver_late(app, &folder.join("whole.mp4"), dir, stem, "mp4").map_err(|e| format!("{e} {}", kept()))?;
     let _ = std::fs::remove_dir_all(folder);
     Ok(saved)
 }

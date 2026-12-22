@@ -544,6 +544,15 @@
   z-index: 1;
 }
 
+/* Drawn from empty track space: picks the clips it touches. */
+.tl__box {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid var(--text);
+  background: rgb(128 134 148 / 0.22);
+  pointer-events: none;
+}
+
 /* Being moved: drawn above the rest, slightly see-through so the gap below shows. */
 .tl__clip.is-dragging {
   opacity: 0.85;

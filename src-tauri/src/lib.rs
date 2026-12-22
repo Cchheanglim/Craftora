@@ -8,6 +8,7 @@ mod diag;
 mod drop;
 mod encoders;
 mod engine;
+mod folders;
 mod cutout;
 mod fonts;
 mod frames;
@@ -333,6 +334,9 @@ pub fn run() {
             store::save_history,
             store::get_output_dir,
             store::set_output_dir,
+            store::check_folders,
+            store::get_backup_dir,
+            store::set_backup_dir,
             store::make_save_subfolder,
             store::get_downloads_dir,
             store::set_downloads_dir,

@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::encoders::{self, Encoder, Quality};
 use crate::engine::FFMPEG;
 use crate::jobs::{
-    deliver, download, export_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
+    deliver_late, download, export_dir, is_web_link, keep_work, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
     spawn_job, work_dir, Container, Download, DownloadTarget, Jobs, Output,
 };
 use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_PQ, HDR_TO_SDR, SDR_TO_PQ};
@@ -474,16 +474,22 @@ impl KeyPoints {
 /// Room round a posed clip's layer, see-through, so turning or shrinking it never smears its edge pixels outwards.
 const POSE_MARGIN: u32 = 4;
 
-/// A text's animation (textMotion.ts `TextMotion`): [seconds from the clip's start, value] points joined by straight lines.
+/// A clip's animation (textMotion.ts `TextMotion`): [seconds from the clip's start, value] points joined by straight lines.
 #[derive(Deserialize, Default, Clone)]
 struct Motion {
     #[serde(default)]
     alpha: Vec<(f64, f64)>,
     #[serde(default)]
     scale: Vec<(f64, f64)>,
+    /// Moved right by this share of the frame's width.
+    #[serde(default)]
+    dx: Vec<(f64, f64)>,
     /// Moved down by this share of the frame's height.
     #[serde(default)]
     dy: Vec<(f64, f64)>,
+    /// Turned by this many degrees, on top of the clip's own angle.
+    #[serde(default)]
+    turn: Vec<(f64, f64)>,
     #[serde(default, rename = "loop")]
     cycle: Option<Cycle>,
     #[serde(default)]
@@ -495,9 +501,15 @@ struct Motion {
 struct Cycle {
     period: f64,
     #[serde(default)]
+    alpha: Vec<(f64, f64)>,
+    #[serde(default)]
     scale: Vec<(f64, f64)>,
     #[serde(default)]
+    dx: Vec<(f64, f64)>,
+    #[serde(default)]
     dy: Vec<(f64, f64)>,
+    #[serde(default)]
+    turn: Vec<(f64, f64)>,
 }
 
 /// Typewriter: `text` shows until `until` seconds after the clip's start.
@@ -515,10 +527,11 @@ impl Motion {
                 && p.iter().all(|&(t, v)| (0.0..=span + 0.01).contains(&t) && (lo..=hi).contains(&v))
                 && p.windows(2).all(|w| w[1].0 - w[0].0 > 0.00005)
         };
-        points(&self.alpha, length, 0.0, 1.0)
-            && points(&self.scale, length, 0.0, 2.0)
-            && points(&self.dy, length, -1.0, 1.0)
-            && self.cycle.as_ref().is_none_or(|c| (0.1..=10.0).contains(&c.period) && points(&c.scale, c.period, 0.0, 2.0) && points(&c.dy, c.period, -1.0, 1.0))
+        let all = |alpha: &[(f64, f64)], scale: &[(f64, f64)], dx: &[(f64, f64)], dy: &[(f64, f64)], turn: &[(f64, f64)], span: f64| {
+            points(alpha, span, 0.0, 1.0) && points(scale, span, 0.0, 3.0) && points(dx, span, -2.0, 2.0) && points(dy, span, -2.0, 2.0) && points(turn, span, -1080.0, 1080.0)
+        };
+        all(&self.alpha, &self.scale, &self.dx, &self.dy, &self.turn, length)
+            && self.cycle.as_ref().is_none_or(|c| (0.1..=10.0).contains(&c.period) && all(&c.alpha, &c.scale, &c.dx, &c.dy, &c.turn, c.period))
             && self.typing.len() <= 64
             && self.typing.iter().all(|s| (0.0..=length + 0.01).contains(&s.until) && s.text.len() <= text.len() + 1)
             && self.typing.windows(2).all(|w| w[1].until > w[0].until)
@@ -861,9 +874,10 @@ impl ClipSpec {
         )
     }
 
-    /// Moved, sized, turned or faded by keyframes, or turned by a free angle: drawn by `pose`, not placed as it is.
+    /// Moved, sized, turned or faded by keyframes or an animation (a text's own, `draw_text` does), or turned by a free
+    /// angle: drawn by `pose`, not placed as it is.
     fn posed(&self) -> bool {
-        self.angle.abs() > 0.01 || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
+        self.angle.abs() > 0.01 || (self.role != Role::Text && self.motion.is_some()) || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
     }
 
     /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels;
@@ -926,10 +940,14 @@ impl ClipSpec {
             let grow = animated(&motion.scale, |c| &c.scale, u);
             if grow.is_empty() { zoom(u) } else { format!("max(0.001,{}*{})", zoom(u), grow.join("*")) }
         };
-        let turn = |u: &str| format!("(({})*PI/180)", at(&keys.angle, u, self.angle));
+        let turn = |u: &str| {
+            let own: String = animated(&motion.turn, |c| &c.turn, u).iter().map(|t| format!("+{t}")).collect();
+            format!("(({}{own})*PI/180)", at(&keys.angle, u, self.angle))
+        };
         // At least the frame (the layer is cropped to it); as wide and tall as its diagonal when it turns, so a corner
         // of the box, turned and moved off the middle, is never cut by the canvas's edge.
-        let turns = self.angle.abs() > 0.01 || !keys.angle.is_empty();
+        let looped = motion.cycle.as_ref();
+        let turns = self.angle.abs() > 0.01 || !keys.angle.is_empty() || !motion.turn.is_empty() || looped.is_some_and(|c| !c.turn.is_empty());
         let reach = if turns { (bw.hypot(bh).ceil() as u32).div_ceil(2) * 2 } else { 0 };
         let (cw, ch) = (w.max(reach) + 2 * POSE_MARGIN, h.max(reach) + 2 * POSE_MARGIN);
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
@@ -960,11 +978,11 @@ impl ClipSpec {
                 (format!("{room}{turned}"), resized)
             }
         };
-        if !keys.opacity.is_empty() || !motion.alpha.is_empty() {
+        if !keys.opacity.is_empty() || !motion.alpha.is_empty() || looped.is_some_and(|c| !c.alpha.is_empty()) {
             let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
             let value = |n: u64| {
                 let u = n as f64 / f64::from(fps);
-                (points_at(&keys.opacity, u) * points_at(&motion.alpha, u)).clamp(0.0, 1.0)
+                (points_at(&keys.opacity, u) * points_at(&motion.alpha, u) * looped.map_or(1.0, |c| points_at(&c.alpha, u % c.period))).clamp(0.0, 1.0)
             };
             let mut commands = String::new();
             let mut last = -1.0;
@@ -983,21 +1001,22 @@ impl ClipSpec {
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
         let (kx, ky) = (at(&keys.x, &u, self.x), at(&keys.y, &u, self.y));
-        let down = animated(&motion.dy, |c| &c.dy, &u);
-        let down = if down.is_empty() { String::new() } else { format!("+({})*H", down.join("+")) };
+        let moved = |points: Vec<String>, side: char| if points.is_empty() { String::new() } else { format!("+({})*{side}", points.join("+")) };
+        let right = moved(animated(&motion.dx, |c| &c.dx, &u), 'W');
+        let down = moved(animated(&motion.dy, |c| &c.dy, &u), 'H');
         // The box placed: the whole text's, or a typewriter step's while it shows.
         let typing = motion.typing.iter().map(|s| s.until).zip(&self.steps).collect::<Vec<_>>();
         let (bw, bh) = (step_tree(&typing, bw, |s| s.reference.0, &u), step_tree(&typing, bh, |s| s.reference.1, &u));
         if !canvas {
             return Ok(match self.reference {
                 // Drawn centred on a frame-sized picture: that picture moved so the box's middle is where the preview's is.
-                Some(_) => (filters, format!("({kx})*(W-{bw})+({bw})/2-w/2"), format!("({ky})*(H-{bh})+({bh})/2-h/2{down}")),
-                None => (filters, format!("({kx})*(W-w)"), format!("({ky})*(H-h){down}")),
+                Some(_) => (filters, format!("({kx})*(W-{bw})+({bw})/2-w/2{right}"), format!("({ky})*(H-{bh})+({bh})/2-h/2{down}")),
+                None => (filters, format!("({kx})*(W-w){right}"), format!("({ky})*(H-h){down}")),
             });
         }
         // The canvas's middle on the box's: `w` and `h` are its size now (a deep one changes size as it's sized).
         let z = zoom(&u);
-        let x = format!("({kx})*(W-({bw})*{z})+({bw})*{z}/2-w/2");
+        let x = format!("({kx})*(W-({bw})*{z})+({bw})*{z}/2-w/2{right}");
         let y = format!("({ky})*(H-({bh})*{z})+({bh})*{z}/2-h/2{down}");
         Ok((filters, x, y))
     }
@@ -1684,7 +1703,11 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
         render_in(app, spec, &work, &temp, None).await
     };
     let result = match step {
-        Ok(()) => deliver(&temp, &dir, &safe_stem(&spec.file_name), ext),
+        Ok(()) => match deliver_late(app, &temp, &dir, &safe_stem(&spec.file_name), ext) {
+            // Hours of work, maybe: it stays, and the message says where.
+            Err(e) => return Err(format!("{e} The finished file is kept in {}.", keep_work(&work).display())),
+            saved => saved,
+        },
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_dir_all(&work);
@@ -2674,26 +2697,25 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     let still = Motion::default();
     let motion = clip.motion.as_ref().unwrap_or(&still);
     let u = format!("(t-{})", secs(clip.start));
-    let (cycle_scale, cycle_dy) = motion.cycle.as_ref().map_or((None, None), |c| {
-        let u = format!("mod(t-{},{:.4})", secs(clip.start), c.period);
-        (lerp(&c.scale, &u), lerp(&c.dy, &u))
-    });
-    let scale = [lerp(&motion.scale, &u), cycle_scale].into_iter().flatten().collect::<Vec<_>>();
-    let dy = [lerp(&motion.dy, &u), cycle_dy].into_iter().flatten().collect::<Vec<_>>();
+    let looped = |points: fn(&Cycle) -> &[(f64, f64)]| motion.cycle.as_ref().and_then(|c| lerp(points(c), &format!("mod(t-{},{:.4})", secs(clip.start), c.period)));
+    let scale = [lerp(&motion.scale, &u), looped(|c| &c.scale)].into_iter().flatten().collect::<Vec<_>>();
+    let dx = [lerp(&motion.dx, &u), looped(|c| &c.dx)].into_iter().flatten().collect::<Vec<_>>();
+    let dy = [lerp(&motion.dy, &u), looped(|c| &c.dy)].into_iter().flatten().collect::<Vec<_>>();
     let opacity = (clip.opacity < 1.0).then(|| format!("{:.3}", clip.opacity));
-    let alpha = [clip.text_alpha(), lerp(&motion.alpha, &u), opacity].into_iter().flatten().collect::<Vec<_>>();
+    let alpha = [clip.text_alpha(), lerp(&motion.alpha, &u), looped(|c| &c.alpha), opacity].into_iter().flatten().collect::<Vec<_>>();
     let alpha = if alpha.is_empty() { String::new() } else { format!(":alpha='{}'", alpha.join("*")) };
     let (x, y) = (clip.x, clip.y);
     // shortcut: line_spacing is whole pixels and doesn't grow with the size animation, so a growing or
     // shrinking multi-line text (pop) sits a little tighter or looser while it moves; draw each line on its
     // own if that shows.
     let place = |paint: &str, edge: &str| {
-        if scale.is_empty() && dy.is_empty() {
+        if scale.is_empty() && dx.is_empty() && dy.is_empty() {
             format!("fontsize={size}:fontcolor={paint}:{edge}{lines}:x='(w-text_w)*{x}':y='(h-text_h)*{y}'")
         } else {
             let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
+            let dx = if dx.is_empty() { String::new() } else { format!("+({})*w", dx.join("+")) };
             let dy = if dy.is_empty() { "0".into() } else { dy.join("+") };
-            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
+            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
         }
     };
     // Typewriter: each typed part for its time, then the whole text.
@@ -3445,6 +3467,27 @@ mod tests {
         let (filters, x, _) = clip(r#""keys":{"x":[[0,0],[2,1]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false).unwrap();
         assert_eq!(filters, "");
         assert!(x.starts_with("(if(lt((t-0.000),2.0000),0.0000+(1.0000)*clip(((t-0.000)-0.0000)/2.0000,0,1),1.0000))*(W-w)"), "{x}");
+    }
+
+    #[test]
+    fn an_animated_video_moves_turns_and_fades_with_its_loop() {
+        let clip = |motion: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":1,"in":0,"out":3,"x":0.5,"y":0.5,"motion":{{{motion}}}}}"#)).unwrap() };
+        let work = std::env::temp_dir().join("craftora-motion-test");
+        std::fs::create_dir_all(&work).unwrap();
+        let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false).unwrap();
+        // Slid in from the right: placed only, no canvas.
+        let slid = clip(r#""dx":[[0,1],[0.5,0]]"#);
+        assert!(slid.posed() && slid.motion.as_ref().unwrap().valid(3.0, ""));
+        let (filters, x, _) = pose(1, &slid);
+        assert!(filters.is_empty() && x.contains("(W-w)+(") && x.ends_with(")*W"), "{filters} {x}");
+        // Turned as it comes in and while it plays: both on a canvas its corners can't leave.
+        let (filters, _, _) = pose(2, &clip(r#""turn":[[0,-90],[0.5,0]],"loop":{"period":1,"turn":[[0,0],[1,360]]}"#));
+        assert!(filters.contains("pad=1928:1088") && filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
+        // Fades over and over: the third round as the first.
+        pose(3, &clip(r#""loop":{"period":1,"alpha":[[0,1],[0.5,0.4],[1,1]]}"#));
+        let cmd = std::fs::read_to_string(work.join("alpha3.cmd")).unwrap();
+        assert!(cmd.contains("0.5000 colorchannelmixer@a3 aa 0.400;") && cmd.contains("2.5000 colorchannelmixer@a3 aa 0.400;"), "{cmd}");
+        assert!(!clip(r#""turn":[[0,5000]]"#).motion.unwrap().valid(3.0, "") && !clip(r#""loop":{"period":1,"dx":[[0,9]]}"#).motion.unwrap().valid(3.0, ""));
     }
 
     #[test]

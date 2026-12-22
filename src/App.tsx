@@ -70,11 +70,13 @@ import {
   setWindowFullscreen,
   measureVideo as measureVideoSamples,
   type Measured,
+  checkFolders,
 } from "./lib/engine";
 import {
   DEFAULT_OUTPUT_DIR,
   deleteProject,
   getDownloadsDir,
+  getBackupDir,
   getOutputDir,
   listProjects,
   packProject,
@@ -88,6 +90,7 @@ import {
   saveHistory,
   saveProject,
   setDownloadsDir,
+  setBackupDir,
   setOutputDir,
   recentFolders,
   keepRecentFolder,
@@ -101,6 +104,7 @@ import {
 import { captureFrame, captureThumbnail, coverFrame } from "./lib/thumbnail";
 import { watchClip } from "./lib/watch";
 import { MAX_RUNNING, folded, isRunning, resumable, useQueue } from "./state/useQueue";
+import { folderText } from "./state/jobWords";
 import { storeEdition, useUpdates } from "./lib/updates";
 import { formatClock } from "./lib/timecode";
 import { saidSources, type SaidHit, type SaidSource } from "./lib/saidSearch";
@@ -115,6 +119,7 @@ import { cutModeApplies, formatSize, frameOf, inPlayOrder, planExport, sizeSampl
 import { editsOf, type CopiedEdits } from "./lib/batch";
 import { ManyPictures } from "./components/ManyPictures";
 import {
+  withGroups,
   NO_CROP,
   mainTrack,
   showsPicture,
@@ -671,6 +676,7 @@ export default function App() {
     saveFetchHistory(next);
   };
   const [outputDir, setOutputDirState] = useState(DEFAULT_OUTPUT_DIR);
+  const [backupDir, setBackupDirState] = useState(DEFAULT_OUTPUT_DIR);
   const [downloadsDir, setDownloadsDirState] = useState(`${DEFAULT_OUTPUT_DIR}\\Downloads`);
   /** Media whose preview copy is being made. */
   const [preparing, setPreparing] = useState<Set<string>>(() => new Set());
@@ -792,6 +798,14 @@ export default function App() {
   );
   // The Image editor is the editor's layout for an image project (Layers instead of the timeline, nothing timed).
   const imageMode = inEditor && Boolean(project.image);
+  /** Every picked layer or clip when there are several, else empty. On the timeline a group is picked as one. */
+  const picks = useMemo(() => {
+    if (imageMode) return layerPicks;
+    const all = withGroups(project, layerPicks.length ? layerPicks : selectedId ? [selectedId] : []);
+    return all.length > 1 ? all : [];
+  }, [imageMode, layerPicks, selectedId, project]);
+  /** The picked clips are exactly one group. */
+  const oneGroup = picks.length > 0 && new Set(project.clips.filter((c) => picks.includes(c.id)).map((c) => c.group ?? c.id)).size === 1;
   useEffect(() => {
     if (maskEdit && (maskEdit !== selectedId || !project.clips.find((c) => c.id === maskEdit)?.mask)) setMaskEdit(null);
   }, [selectedId, maskEdit, project.clips]);
@@ -871,6 +885,7 @@ export default function App() {
     void loadHistory().then(setHistory);
     void getOutputDir().then(setOutputDirState).catch(() => {});
     void getDownloadsDir().then(setDownloadsDirState).catch(() => {});
+    void getBackupDir().then(setBackupDirState).catch(() => {});
   }, []);
 
   // No "Saved info" list under Craftora's own fields: WebView2's autofill switch (lib.rs) doesn't
@@ -2146,6 +2161,49 @@ export default function App() {
     setExportFolder(null);
   };
 
+  /** The message about a save folder that's gone, while it's up: it has a button to pick another one. */
+  const [folderGone, setFolderGone] = useState<{ text: string; dir: string } | null>(null);
+  // The save folders are looked after while something is being saved, and each time Craftora comes to the front: one
+  // renamed or deleted hours before a download ends is said now, not then.
+  const jobsNow = useRef(queue.jobs);
+  jobsNow.current = queue.jobs;
+  const savingIn = queue.jobs
+    .filter((j) => j.status === "waiting" || j.status === "paused" || isRunning(j))
+    .map((j) => j.render?.dir ?? j.spec?.dir ?? j.prefetch?.dir ?? "")
+    .join("\n");
+  const saving = queue.jobs.some((j) => j.status === "waiting" || isRunning(j));
+  useEffect(() => {
+    if (!inDesktopApp) return;
+    const look = async () => {
+      const news = await checkFolders([...new Set(savingIn.split("\n").filter(Boolean))]);
+      // Asked each time: a drive that's back means the save folder is in use again, which is no news.
+      setOutputDirState(await getOutputDir());
+      setDownloadsDirState(await getDownloadsDir());
+      const backup = await getBackupDir();
+      setBackupDirState(backup);
+      if (!news.length) return;
+      for (const { kind, was, now } of news) {
+        if (kind !== "moved" || !now) continue;
+        setExportFolder((f) => (f === was ? now : f));
+        // Exports saved there open from their new place.
+        for (const j of jobsNow.current) if (j.outputPath?.startsWith(`${was}\\`)) queue.edit(j.id, { outputPath: now + j.outputPath.slice(was.length) });
+      }
+      const last = news[news.length - 1];
+      const text = folderText(last, backup);
+      setError(text);
+      setFolderGone(last.kind === "moved" ? null : { text, dir: last.was });
+      if (!document.hasFocus() && preference("notifyWindows")) void invoke("notify", { title: "One of your folders changed", line: text, detail: "Click to open Craftora.", page: "library" }).catch(() => {});
+    };
+    const run = () => void look().catch(() => {});
+    run();
+    window.addEventListener("focus", run);
+    const timer = saving ? window.setInterval(run, 5000) : undefined;
+    return () => {
+      window.removeEventListener("focus", run);
+      window.clearInterval(timer);
+    };
+  }, [savingIn, saving, queue.edit]);
+
   const chooseOutputDir = async () => {
     const picked = await pickFolder("Choose where exports are saved");
     if (!picked) return;
@@ -2153,6 +2211,16 @@ export default function App() {
       setOutputDirState(await setOutputDir(picked));
       // Downloads sit inside the export folder unless they have their own.
       setDownloadsDirState(await getDownloadsDir());
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const chooseBackupDir = async () => {
+    const picked = await pickFolder("Choose your backup folder");
+    if (!picked) return;
+    try {
+      setBackupDirState(await setBackupDir(picked));
     } catch (err) {
       setError(errorText(err));
     }
@@ -2271,6 +2339,8 @@ export default function App() {
     return undefined;
   };
   const split = () => {
+    const several = project.clips.filter((c) => picks.includes(c.id) && playback.time > c.start && playback.time < clipEnd(c));
+    if (several.length) return api.edit({ type: "splitClips", clipIds: several.map((c) => c.id), newClipIds: several.map(() => crypto.randomUUID()), at: playback.time });
     const clip = splitTarget();
     if (clip) api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: playback.time });
   };
@@ -2346,6 +2416,11 @@ export default function App() {
   };
   const duplicate = (clipId = selectedId) => {
     if (!clipId) return;
+    // Several clips on the timeline: the copies follow the last of them, as far apart as they are.
+    if (!imageMode && picks.includes(clipId)) {
+      const clips = project.clips.filter((c) => picks.includes(c.id));
+      return pasteAll(clips, Math.max(...clips.map(clipEnd)));
+    }
     const newClipId = crypto.randomUUID();
     api.edit({ type: "duplicateClip", clipId, newClipId });
     setSelectedId(newClipId);
@@ -2595,8 +2670,8 @@ export default function App() {
   };
   const remove = () => {
     if (!selectedId) return;
-    // Several layers picked (Layers panel): all of them, one undo step.
-    if (layerPicks.length) api.commit(layerPicks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
+    // Several layers or clips picked: all of them, one undo step.
+    if (picks.length) api.commit(picks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
     else api.edit({ type: "deleteClip", clipId: selectedId });
     setSelectedId(null);
   };
@@ -3218,19 +3293,35 @@ export default function App() {
   const addToQueue = () => queueExport(planExport(toExport, effective), project, exportFolder ?? undefined);
 
   // A clip's right-click menu (and Ctrl+C, Ctrl+X, Ctrl+V).
-  const clipboard = useRef<Clip | null>(null);
+  const clipboard = useRef<Clip[]>([]);
   const [canPaste, setCanPaste] = useState(false);
+  /** The clips a command on `clip` is for: every picked one when it's among several on the timeline. */
+  const withPicks = (clip: Clip) => (!imageMode && picks.includes(clip.id) ? project.clips.filter((c) => picks.includes(c.id)) : [clip]);
   const copyClip = (clip: Clip) => {
-    clipboard.current = clip;
+    clipboard.current = withPicks(clip);
     setCanPaste(true);
   };
   /** Copy effects / Paste effects (clip right-click menu): a clip's filter, effect and Adjust. */
   const copiedEffects = useRef<ClipPatch | null>(null);
   const [canPasteEffects, setCanPasteEffects] = useState(false);
-  /** The copied clip at the playhead, on its own track if it's free there. */
+  /** Copies of several clips, the first at `at`, picked. One undo step. */
+  const pasteAll = (clips: Clip[], at: number) => {
+    const newClipIds = clips.map(() => crypto.randomUUID());
+    api.edit({ type: "pasteClips", clips, newClipIds, at });
+    pickLayers(newClipIds);
+  };
+  /** Ctrl+G on the timeline: the picked clips as one from now on; `on` false: each on its own again. */
+  const groupPicks = (on: boolean) => {
+    if (!picks.length) return;
+    api.edit({ type: "groupClips", clipIds: picks, group: on ? `group-${crypto.randomUUID().slice(0, 8)}` : undefined });
+    // They stay picked, whichever way they were picked before.
+    pickLayers(picks, selectedId ?? undefined);
+  };
+  /** The copied clips at the playhead, on their own tracks where those are free there. */
   const pasteClip = () => {
-    const clip = clipboard.current;
+    const clip = clipboard.current[0];
     if (!clip) return;
+    if (clipboard.current.length > 1) return pasteAll(clipboard.current, playback.time);
     const newClipId = crypto.randomUUID();
     api.edit({ type: "pasteClip", clip, newClipId, at: playback.time });
     setSelectedId(newClipId);
@@ -3639,23 +3730,24 @@ export default function App() {
     const media = project.media.find((m) => m.id === clip.mediaId);
     const patch = (p: Partial<Clip>) => api.edit({ type: "updateClip", clipId: clip.id, patch: p });
     if (command.startsWith("speed-")) return api.edit({ type: "setSpeed", clipId: clip.id, speed: Number(command.slice(6)) });
+    const erase = (closeGap?: boolean) => {
+      const ids = withPicks(clip).map((c) => c.id);
+      if (ids.length === 1) api.edit({ type: "deleteClip", clipId: clip.id, closeGap });
+      else api.commit(ids.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId, closeGap }), project), false);
+      setSelectedId(null);
+    };
     const actions: Record<Exclude<ClipCommand, `speed-${number}`>, () => void> = {
       copy: () => copyClip(clip),
       cut: () => {
         copyClip(clip);
-        api.edit({ type: "deleteClip", clipId: clip.id });
-        setSelectedId(null);
+        erase();
       },
       paste: pasteClip,
-      delete: () => {
-        api.edit({ type: "deleteClip", clipId: clip.id });
-        setSelectedId(null);
-      },
-      deleteGap: () => {
-        api.edit({ type: "deleteClip", clipId: clip.id, closeGap: true });
-        setSelectedId(null);
-      },
-      split: () => api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: time }),
+      delete: () => erase(),
+      deleteGap: () => erase(true),
+      group: () => groupPicks(true),
+      ungroup: () => groupPicks(false),
+      split: () => withPicks(clip).length > 1 ? split() : api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: time }),
       duplicate: () => duplicate(clip.id),
       mute: () => patch(clip.volume > 0 ? { volume: 0, unmutedVolume: clip.volume } : { volume: clip.unmutedVolume ?? 1, unmutedVolume: undefined }),
       copyEffects: () => {
@@ -3709,6 +3801,11 @@ export default function App() {
     if (isTyping(e.target)) return;
     // Image editor selections, with photo editors' keys.
     if (imageMode && selectionKeys(e)) return e.preventDefault();
+    if (!imageMode && pressed(e, "pickAll")) {
+      const all = withGroups(project, project.clips.map((c) => c.id));
+      return (e.preventDefault(), pickLayers(all, selectedId && all.includes(selectedId) ? selectedId : undefined));
+    }
+    if (!imageMode && (pressed(e, "groupClips") || pressed(e, "ungroupClips"))) return (e.preventDefault(), groupPicks(pressed(e, "groupClips")));
     if (!imageMode && pressed(e, "duplicateClip")) return (e.preventDefault(), duplicate());
     // Image editor, as in photo editors: Ctrl+J copies the layer (onto its own layer), Ctrl+] / Ctrl+[ move it up / down.
     if (imageMode && pressed(e, "duplicateLayer")) return (e.preventDefault(), duplicate());
@@ -3745,7 +3842,7 @@ export default function App() {
     }
     if (pressed(e, imageMode ? "copyLayer" : "copyClip") && selected) return (e.preventDefault(), copyClip(selected));
     if (pressed(e, imageMode ? "cutLayer" : "cutClip") && selected) return (e.preventDefault(), clipCommand("cut", selected, playback.time));
-    if (pressed(e, imageMode ? "pasteLayer" : "pasteClip") && clipboard.current) return (e.preventDefault(), pasteClip());
+    if (pressed(e, imageMode ? "pasteLayer" : "pasteClip") && clipboard.current.length) return (e.preventDefault(), pasteClip());
     // Image editor: a new empty layer, as in photo editors.
     if (imageMode && pressed(e, "newLayer") && inDesktopApp) return (e.preventDefault(), addPaintLayer());
     // Already used where it was pressed: arrows in a menu, or on a panel edge being resized.
@@ -4258,7 +4355,7 @@ export default function App() {
       selection={imageMode ? selection : null}
       duration={duration}
       selectedId={selectedId}
-      picks={layerPicks}
+      picks={picks}
       onSelect={setSelectedId}
       onSnapshot={takeSnapshot}
       onDropShape={(item, x, y) => {
@@ -4716,6 +4813,17 @@ export default function App() {
           />
         )}
       </div>
+      {!imageMode && picks.length > 0 && (
+        <div className="app__picks" role="status">
+          <div>
+            <strong>{picks.length} clips picked</strong>
+            {selected && <span className="truncate">Settings below: {selected.text ?? project.media.find((m) => m.id === selected.mediaId)?.name ?? "the block"}</span>}
+          </div>
+          <button type="button" className="btn" onClick={() => groupPicks(!oneGroup)}>
+            {oneGroup ? "Ungroup" : "Group"}
+          </button>
+        </div>
+      )}
       {imageMode && (rightTab === "filters" || rightTab === "effects") && picturePicked && selected ? (
         // Image editor: the tiles go into the picked layer; the one it has is marked.
         <aside className="export" aria-label={rightTab === "filters" ? "Filters" : "Effects"}>
@@ -4967,7 +5075,15 @@ export default function App() {
   );
 
   // Opens the video's own page: log in or play it there, then "Fetch this video" (top bar and Home).
-  const fetchErrorAction = pageAction
+  const fetchErrorAction = folderGone && error === folderGone.text
+    ? {
+        label: "Choose folder",
+        onClick: () => {
+          const choose = folderGone.dir === backupDir ? chooseBackupDir : folderGone.dir === downloadsDir ? chooseDownloadsDir : chooseOutputDir;
+          void choose().then(() => setError((now) => (now === folderGone.text ? null : now)));
+        },
+      }
+    : pageAction
     ? { label: pageAction.label, onClick: () => void openSignIn(pageAction.link).catch((err) => setError(errorText(err))) }
     : undefined;
 
@@ -5197,6 +5313,8 @@ export default function App() {
             onChooseOutputDir={inDesktopApp ? () => void chooseOutputDir() : undefined}
             downloadsDir={downloadsDir}
             onChooseDownloadsDir={inDesktopApp ? () => void chooseDownloadsDir() : undefined}
+            backupDir={backupDir}
+            onChooseBackupDir={inDesktopApp ? () => void chooseBackupDir() : undefined}
             theme={theme}
             onTheme={chooseTheme}
             maxRunning={maxRunning}
@@ -5320,8 +5438,14 @@ export default function App() {
               playback={playback}
               duration={duration}
               selectedId={selectedId}
+              picks={picks}
+              onPick={(ids, main) => {
+                setSelectedTransition(null);
+                pickLayers(ids, main);
+              }}
               onSelect={(id) => {
                 setSelectedTransition(null);
+                setLayerPicks([]);
                 setSelectedId(id);
                 // Like a transition: a filter or effect block opens its settings panel in its own tab (Edit is only for clips).
                 const clip = project.clips.find((c) => c.id === id);

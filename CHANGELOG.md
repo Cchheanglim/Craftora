@@ -4,6 +4,16 @@
 
 **New**
 
+- **Finished videos never get lost**: rename or move your save folder while Craftora works and it follows. If the folder
+  is deleted it's made again, and if it can't be used at all (an unplugged drive) the file goes in your backup folder,
+  which you pick in Settings > Files. Craftora says so as soon as it happens. Before, a download that took hours was
+  thrown away when it couldn't be saved.
+- **Downloads count to 100% once**: many websites keep picture and sound in two files, and the count started again for
+  the second one. Both now count together, and 100% means the video is saved.
+- **Pick several clips**: drag a box over the timeline, Ctrl+click clips, or press Ctrl+A. Then move, copy, delete,
+  duplicate or split them together, or make them a group (Ctrl+G) that stays together. Texts and pictures picked
+  together also move together in the player.
+- **Text styles you can read**: the style tiles show their letters on grey, so white ones don't disappear in Light.
 - **See an export's website videos arrive**: exporting a project made of several links makes a folder beside the finished
   file ("Trip_edit videos") where each video appears as soon as it's downloaded, numbered as they play. Then they're
   joined into one. The folder stays, and the project plays from it.
@@ -24,7 +34,7 @@
 - **Pixel pets in the top bar**: a cat, dog, fox, bunny and duck live along the top of every page but the Image editor.
   They walk, run, nap, stretch, look around, dance and eat their own snack, and each has its own trick: the cat plays with
   yarn, the dog digs, the fox pounces, the bunny spins and the duck quacks. Click one to see them, one after another, or
-  pick it up and carry it. The button with a pet's face picks who's out and their colour, and has things to drag to them:
+  pick it up and carry it. The button with Craftora's cat picks who's out and their colour, and has things to drag to them:
   five foods (each pet comes running for its favourite), a ball they chase and a cushion to nap on. It also sets the season
   behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings > Appearance turns
   them on or off, or lets them sleep while you use another program; the pets' own panel has a Turn pets off button too.
