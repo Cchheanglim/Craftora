@@ -87,10 +87,10 @@ export async function watchClip(path: string, clip: Clip, stage: number, onPerce
       };
       samples.push({ t, who, moved: old?.length === now.length ? middleOf(totals(change), view) : null });
       before = now;
-      onPercent(Math.min(99, Math.round(((t - clip.in) / (clip.out - clip.in)) * 100)));
       // Looking holds the page up for a moment: let it draw and take clicks in between.
       await new Promise((r) => setTimeout(r));
       if (!going()) return undefined;
+      onPercent(Math.min(99, Math.max(0, Math.round(((t - clip.in) / (clip.out - clip.in)) * 100))));
     }
   }
   if (!shape) throw new Error("Couldn't read this video's pictures.");
