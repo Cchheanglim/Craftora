@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, clarityDefs, dropEdits, keyLine, keyedAlpha, lookFilter, lookSteps, stepDefs, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
+import { ENHANCE, adjustSteps, autoAdjust, blockLabel, blocksStyle, clarityDefs, colourSteps, dropEdits, keyLine, keyedAlpha, lastLut, lookFilter, lookLabel, lookSteps, stepDefs, stepsFilter, toneCurve, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -430,4 +430,14 @@ test("vibrance and clarity: steps, their filters, clarity's blur sized to the la
   const vib = stepDefs(adjustSteps({ vibrance: 40 }));
   expect(vib).toContain('id="vibrance-40"');
   expect(vib).toContain('type="saturate" values="1.4"');
+});
+
+test("a LUT is a filter: named by itself, a step for the export, left out of the page's CSS", () => {
+  const look = "lut:0123456789abcdef:Made up: warm" as const;
+  expect([lookLabel(look), lookLabel("bw"), lookLabel(undefined)]).toEqual(["Made up: warm", "Black & white", undefined]);
+  const steps = colourSteps({ look, lookAmount: 0.4, adjust: { contrast: 20 } });
+  expect(steps).toEqual([[look, 0.4], ["contrast", 1.1]]);
+  expect(stepsFilter(steps)).toBe("contrast(1.1)");
+  expect(stepsFilter(lookSteps(look))).toBeUndefined();
+  expect([lastLut(steps), lastLut([["sepia", 1]])]).toEqual([0, -1]);
 });

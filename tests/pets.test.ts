@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { DOINGS, PETS, PET_H, PET_KINDS, PET_W, POSES, clicked, crowded, newPet, petPicture, poseOf, readPets, stepPet, type Pet } from "../src/lib/pets";
+import { DOINGS, GIFTS, PETS, PET_H, PET_KINDS, PET_W, POSES, clicked, crowded, newPet, petPicture, poseOf, readPets, stepPet, type Pet } from "../src/lib/pets";
+import { newGift, stepBar, type Gift } from "../src/lib/petPlay";
 import { SEASONS, SEASON_CHOICES, drawAir, drawSeason, readSeason, seasonOf, seasonShown } from "../src/lib/seasons";
 
 test("every pet's pictures are whole, in colours it has", () => {
@@ -82,4 +83,41 @@ test("each season comes in its months, and its scenery stays on the bar", () => 
   expect(SEASON_CHOICES.map(([id]) => readSeason(id))).toEqual(SEASON_CHOICES.map(([id]) => id));
   expect([readSeason(null), readSeason("monsoon")]).toEqual(["date", "date"]);
   expect([seasonShown("none"), seasonShown("summer"), seasonShown("date", new Date(2026, 11, 22))]).toEqual([null, "summer", "winter"]);
+});
+
+test("what the pets are given: eaten, played with, slept on, and never off the bar", () => {
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const at = (kind: Pet["kind"], x: number): Pet => ({ ...newPet(kind, 200, random), x, doing: "sit", left: 500 });
+  const play = (pets: Pet[], gifts: Gift[], width: number, until: (now: { pets: Pet[]; gifts: Gift[] }) => boolean) => {
+    let now = { pets, gifts };
+    for (let i = 0; i < 1000; i++) {
+      if (until(now)) return now;
+      now = stepBar(now.pets, now.gifts, width, random);
+      for (const { x } of now.pets) expect([x >= 0, x <= Math.max(0, width - PET_W)]).toEqual([true, true]);
+      for (const g of now.gifts) expect([g.x >= 0, g.x + GIFTS[g.kind].art[0].length <= Math.max(width, GIFTS[g.kind].art[0].length)]).toEqual([true, true]);
+    }
+    throw new Error("never happened");
+  };
+  // The bone lands next to the cat, but it's the dog's: it comes, eats exactly where it lies, and dances about it.
+  for (const x of [0, 60, 193]) {
+    const { pets, gifts } = play([at("cat", 62), at("dog", 150)], [newGift("bone", x, 9)], 200, (now) => now.pets.some((p) => p.food));
+    const dog = pets[1];
+    expect([gifts.length, pets[0].food, dog.food, dog.doing]).toEqual([0, undefined, "bone", "eat"]);
+    const [bone] = poseOf({ ...dog, heart: 0 }).things!;
+    expect(dog.x + 1 + (dog.way > 0 ? bone.x : PET_W - bone.x - bone.art[0].length)).toBe(x);
+    expect(play(pets, [], 200, (now) => !now.pets[1].food).pets[1]).toMatchObject({ doing: "dance", heart: 27 });
+  }
+  // Nobody's favourite here: the nearest has it.
+  expect(play([at("cat", 10), at("dog", 150)], [newGift("carrot", 40)], 200, (now) => now.pets.some((p) => p.food)).pets[0].food).toBe("carrot");
+  // In the hand they only follow it; a ball is pushed about, then left alone; a cushion goes when its pet gets up.
+  const held = { ...newGift("fish", 100), held: true };
+  expect(play([at("cat", 0), at("duck", 170)], [held], 200, (now) => now.pets.every((p) => p.doing === "sit" && Math.abs(p.x - 95) < 30)).gifts).toEqual([held]);
+  play([at("cat", 0), at("bunny", 170)], [newGift("ball", 90, 12)], 200, (now) => !now.gifts.length);
+  const asleep = play([at("fox", 0)], [newGift("cushion", 120)], 200, (now) => Boolean(now.pets[0].bed));
+  expect([asleep.gifts[0].by, poseOf(asleep.pets[0]).lift]).toEqual(["fox", 2]);
+  expect(play(asleep.pets, asleep.gifts, 200, (now) => !now.gifts.length).pets[0].bed).toBeUndefined();
+  // Let go of in the air it falls; on a bar too small for a pet nothing breaks.
+  expect(play([{ ...at("duck", 50), up: 14 }], [], 200, (now) => !now.pets[0].up).pets[0]).toMatchObject({ x: 50, doing: "look", heart: 9 });
+  play(PET_KINDS.map((kind) => at(kind, 0)), [newGift("bread", 0), newGift("ball", 0), newGift("cushion", 0)], 10, (now) => !now.gifts.length);
 });

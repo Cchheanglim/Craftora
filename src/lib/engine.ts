@@ -393,6 +393,11 @@ export async function pickGifFiles(): Promise<string[]> {
   return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
 }
 
+export async function pickLuts(): Promise<string[]> {
+  const picked = await open({ multiple: true, directory: false, title: "Add LUTs", filters: [{ name: "LUTs", extensions: ["cube"] }] });
+  return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+}
+
 export async function pickSoundFiles(): Promise<string[]> {
   const picked = await open({ multiple: true, directory: false, title: "Import sounds", filters: [{ name: "Sounds", extensions: SOUND_EXTENSIONS }] });
   return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
@@ -772,6 +777,16 @@ export const onSpeechProgress = (handler: (progress: SpeechProgress) => void): P
 export const detectSilences = (path: string, start: number, end: number) => invoke<[number, number][]>("detect_silences", { path, start, end });
 /** The beats of a file's sound between `start` and `end` (its own seconds), and which of the first four starts a bar. */
 export const findBeats = (path: string, start: number, end: number) => invoke<{ times: number[]; first: number }>("find_beats", { path, start, end });
+/** A LUT added to Filters > LUTs (lut.rs). */
+export interface Lut {
+  id: string;
+  name: string;
+}
+export const listLuts = () => invoke<Lut[]>("list_luts");
+export const addLut = (path: string) => invoke<Lut>("add_lut", { path });
+export const removeLut = (id: string) => invoke<void>("remove_lut", { id });
+/** Its table as 32-bit numbers: the steps a side, then red, green and blue for each, red changing fastest. */
+export const lutTable = (id: string) => invoke<ArrayBuffer>("lut_table", { id });
 /** Small pictures of a video, 4 a second, and its cuts (frames.rs says how they're packed): at most 30 s a call. */
 export const smallFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("small_frames", { path, start, end });
 export const saveSnapshot = (bytes: number[], title: string) => invoke<string>("save_snapshot", { bytes, title });

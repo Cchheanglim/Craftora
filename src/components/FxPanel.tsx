@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
+import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, isLut, lookFilter, lookSteps, stepDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
 import { drawnFx } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
+import { LutTiles, useLuts } from "./LutTiles";
 import { Slider } from "./Inspector";
 import { PanelHead } from "./SoundPanel";
 import { Select } from "./Select";
@@ -137,8 +138,10 @@ export function FxPanel({
   /** Each tool tab's own tabs (Simple, Fx, B&W…): the tiles of the one picked, or of all of them while searching. */
   const [subs, setSubs] = useState<Record<FxTab, string>>({ filters: "simple", effects: "camera", transitions: "fade", shapes: "basic" });
   const sub = subs[tab];
-  const subTabs: readonly { id: string; label: string }[] = { filters: FILTER_TABS, effects: EFFECT_TABS, transitions: TRANSITION_TABS, shapes: SHAPE_TABS }[tab];
+  const subTabs: readonly { id: string; label: string }[] = { filters: still || !inDesktopApp ? FILTER_TABS : [...FILTER_TABS, { id: "lut", label: "LUTs" }], effects: EFFECT_TABS, transitions: TRANSITION_TABS, shapes: SHAPE_TABS }[tab];
   const showing = (inSub: boolean, label: string, id: string) => (query ? matches(label, id) : inSub);
+  const { luts, error: lutError, add: addLuts, remove: forgetLut } = useLuts(tab === "filters" && !still && inDesktopApp);
+  const shownLuts = luts.filter((l) => showing(sub === "lut", l.name, l.name));
   const showAdjust = !still && showing(sub === "simple", "Adjust layer", "layer");
   // Filters: the Image editor's presets are in its Effects tab instead.
   const looks = (query ? FILTER_TABS.flatMap((t) => t.looks) : (FILTER_TABS.find((t) => t.id === sub)?.looks ?? []))
@@ -218,13 +221,13 @@ export function FxPanel({
     };
   }, [tab, playing, time, project]);
 
-  const tile = (item: FxItem, label: string, look?: string, shape?: (typeof SHAPES)[number]) => (
+  const tile = (item: FxItem, label: string, look?: string, shape?: (typeof SHAPES)[number], picture?: string) => (
     <button
       key={`${item.kind}-${item.id}`}
       type="button"
       aria-pressed={still && block ? (item.kind === "filter" && block.look === item.id) || (item.kind === "effect" && block.effect === item.id) : undefined}
       className={`fx-tile is-${item.kind === "filter" || item.kind === "adjust" ? "filter" : item.kind === "shape" ? "shape" : item.kind === "fade" ? `fade-${item.id}` : item.id}`}
-      title={still ? undefined : "Drag onto the timeline, or click to add at the playhead"}
+      title={still || isLut(item.id) ? undefined : "Drag onto the timeline, or click to add at the playhead"}
       onPointerDown={(e: ReactPointerEvent) => {
         if (e.button === 0) beginFxDrag(item, e);
       }}
@@ -248,7 +251,7 @@ export function FxPanel({
             <img
               // Filters and effects show the picture under the playhead (the picked photo in the Image editor); Craftora's
               // cat until that frame is ready, when nothing is there, and on transitions (two clips).
-              src={(item.kind !== "transition" && item.kind !== "fade" && frame) || "/craftora.svg"}
+              src={picture ?? ((item.kind !== "transition" && item.kind !== "fade" && frame) || "/craftora.svg")}
               className={item.kind !== "transition" && item.kind !== "fade" && frame ? "is-frame" : undefined}
               alt=""
               draggable={false}
@@ -405,6 +408,9 @@ export function FxPanel({
                   onChange={(v) => onBlockChange?.({ adjust: { ...selectedBlock.adjust, [id]: v } }, true)}
                 />
               ))}
+            {isLut(selectedBlock.look) && selectedBlock.mediaId && !project?.media.find((m) => m.id === selectedBlock.mediaId)?.source.local && (
+              <p className="fx-panel__hint">If this link plays without its LUT here, download it first (⬇ under In this project). The export has it either way.</p>
+            )}
             <button
               type="button"
               className="btn btn--ghost fx-detail__remove"
@@ -468,16 +474,32 @@ export function FxPanel({
           {/* The presets' tone, sharpen and posterize steps, for their tiles. */}
           {!still && <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: presetDefs }} />}
           {subBar}
-          {!still && <p className="fx-panel__hint">Drag a filter onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that colours every picture under it (not text). Click it on the timeline for its settings.</p>}
-          {searchBox}
-          {showAdjust || looks.length ? (
+          {sub === "lut" && !query ? (
+            <>
+              <p className="fx-panel__hint">A LUT is a colour look in a .cube file, from a camera maker, a film pack or another editor. Add yours, then use it like any filter.</p>
+              <button type="button" className="btn btn--secondary" onClick={() => void addLuts()}>
+                <Icon name="plus" size={14} />
+                Add LUT files
+              </button>
+              {lutError && (
+                <p className="fx-panel__hint" role="alert">
+                  {lutError}
+                </p>
+              )}
+            </>
+          ) : (
+            !still && <p className="fx-panel__hint">Drag a filter onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that colours every picture under it (not text). Click it on the timeline for its settings.</p>
+          )}
+          {(sub !== "lut" || query || luts.length > 0) && searchBox}
+          {showAdjust || looks.length || shownLuts.length ? (
             <div className="fx__grid">
               {/* Its own Adjust sliders (its settings panel) for every picture under it; the tile hints at a change. */}
               {showAdjust && tile({ kind: "adjust", id: "layer" }, "Adjust layer", "brightness(1.1) contrast(1.1) saturate(1.3)")}
               {looks.map((look) => tile({ kind: "filter", id: look.id }, look.label, lookFilter(look.id)))}
+              <LutTiles luts={shownLuts} frame={frame} onRemove={(lut) => void forgetLut(lut)} tile={(id, name, picture) => tile({ kind: "filter", id }, name, undefined, undefined, picture)} />
             </div>
           ) : (
-            <p className="fx-panel__hint">No filters match</p>
+            (sub !== "lut" || query) && <p className="fx-panel__hint">No filters match</p>
           )}
         </>
       )}

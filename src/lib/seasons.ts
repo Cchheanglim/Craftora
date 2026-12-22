@@ -1,7 +1,7 @@
 import { store, stored } from "./stored";
 
 /**
- * The seasons behind the pets on Home's bar (PetBar.tsx), in the pets' pixels: hills, trees and a strip of ground that
+ * The seasons behind the pets on the top bar (PetBar.tsx), in the pets' pixels: hills, trees and a strip of ground that
  * run out before the buttons, and what drifts through the air. Hills are see-through, so they suit Dark, Light and glass.
  */
 export type Season = "spring" | "summer" | "autumn" | "winter";
@@ -77,11 +77,12 @@ const chance = (n: number) => {
 const put = (dot: Dot, art: Art, colours: Record<string, string>, x: number, y: number) =>
   art.forEach((row, j) => [...row].forEach((c, i) => c !== "." && dot(x + i, y + j, colours[c])));
 
-/** What stands still: hills, trees and ground on a bar `width` × `height` pixels. */
-export function drawSeason(season: Season, width: number, height: number, dot: Dot) {
+/** What stands still: hills, trees and ground on a bar `width` × `height` pixels; `between` buttons it runs out at both ends. */
+export function drawSeason(season: Season, width: number, height: number, dot: Dot, between = false) {
   const look = LOOKS[season];
-  // Everything gets lower towards the right end, so nothing is cut off at the buttons.
-  const end = (x: number) => Math.min(1, (width - x) / 46);
+  // Everything gets lower towards the right end (and the left one, between buttons), so nothing is cut off there.
+  const room = (x: number) => Math.min(width - x, between ? x : width);
+  const end = (x: number) => Math.min(1, room(x) / 46);
   if (season === "summer") put(dot, SUN, { Y: "#ffd447" }, 26, 1);
   if (season === "summer" || season === "spring") for (let x = 90, i = 0; x < width - 40; x += 130 + Math.round(90 * chance(i++))) put(dot, CLOUD, { C: "#c9d8e855" }, x, 1 + Math.round(3 * chance(i + 40)));
   look.hills.forEach((colour, near) => {
@@ -91,7 +92,7 @@ export function drawSeason(season: Season, width: number, height: number, dot: D
       for (let y = top; y < height - 2; y++) dot(x, y, colour);
     }
   });
-  for (let x = 6, i = 0; x < width - 34; i++) {
+  for (let x = between ? 24 : 6, i = 0; x < width - 34; i++) {
     if (chance(i) < 0.62) {
       const [art, [L, M, D]] = look.trees[Math.floor(chance(i + 100) * look.trees.length)];
       put(dot, art, { L, M, D, T: TRUNK }, x, height - 2 - art.length);
@@ -105,7 +106,7 @@ export function drawSeason(season: Season, width: number, height: number, dot: D
   }
   for (let x = 0; x < width; x++) {
     // It thins out pixel by pixel at the end.
-    if (chance(x + 900) > (width - x) / 36) continue;
+    if (chance(x + 900) > room(x) / 36) continue;
     dot(x, height - 2, look.ground[0]);
     dot(x, height - 1, look.ground[1]);
     // Blades, or the snow's bumps.

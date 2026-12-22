@@ -1,11 +1,15 @@
-/* The pets' strip along the top of Home: from the window's left edge to the paw button, standing on the bar's line. */
+/* The pets' strip along the top bar, up to their button and standing on the bar's line: after the link box, or (Home) from
+   the window's left edge. */
 .pets {
   position: relative;
   align-self: stretch;
   flex: 1;
   min-width: 0;
-  margin-left: calc(-1 * var(--space-4));
   overflow: hidden;
+}
+
+.pets.is-whole {
+  margin-left: calc(-1 * var(--space-4));
 }
 
 .pets canvas {
@@ -13,6 +17,20 @@
   left: 0;
   bottom: 0;
   image-rendering: pixelated;
+}
+
+/* A pet or a treat in the hand: under the pointer, over everything. */
+.pets__carried {
+  position: fixed;
+  z-index: 200;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+body.is-carrying,
+body.is-carrying * {
+  cursor: grabbing !important;
+  user-select: none;
 }
 
 .pets__pick {
@@ -51,11 +69,13 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
 }
 
 .pets__pet {
+  width: 100%;
   display: grid;
   justify-items: center;
   gap: 4px;
@@ -83,6 +103,26 @@
 
 .pets__seasons {
   margin-top: 8px;
+}
+
+.pets__gifts {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pets__gifts .pets__pet {
+  padding: 8px 4px 6px;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Low and tall ones stand on one line. */
+.pets__gifts span {
+  display: grid;
+  place-items: center;
+  height: 28px;
 }
 
 .pets__colours {

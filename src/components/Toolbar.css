@@ -40,9 +40,10 @@
   gap: var(--space-2);
 }
 
+/* Three parts of the room to the pets' one (PetBar.css), up to its widest. */
 .toolbar__form {
   position: relative;
-  flex: 1;
+  flex: 3;
   min-width: 0;
   max-width: 760px;
   display: flex;

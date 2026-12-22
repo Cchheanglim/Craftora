@@ -149,6 +149,47 @@
   object-fit: contain;
 }
 
+/* A LUT's tile (LutTiles.tsx): file names are long, so they get two lines; its × shows with the +, in the other corner. */
+.fx-lut {
+  position: relative;
+  display: grid;
+}
+
+.fx-lut .fx-tile__name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fx-lut__remove {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.fx-lut:hover .fx-lut__remove,
+.fx-lut:focus-within .fx-lut__remove {
+  opacity: 1;
+}
+
+.fx-lut__remove:hover {
+  background: rgb(0 0 0 / 0.85);
+}
+
 .fx-tile__stage img.is-frame {
   width: 100%;
   height: 100%;

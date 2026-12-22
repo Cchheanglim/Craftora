@@ -1,12 +1,13 @@
 import { store, stored } from "./stored";
 
 /**
- * The pixel pets that walk along the top of Home (PetBar.tsx): their pictures, how they move, and which ones are out.
+ * The pixel pets that walk along the top bar (PetBar.tsx): their pictures, how they move, and which ones are out. What
+ * they do with what they're given is in petPlay.ts.
  * Drawn here as letters, all facing right: F fur, S its shade, W light fur, D dark tips, E eye, N nose, P pink,
  * C collar, G bell, B beak and feet, Z a closed eye.
  */
 export type PetKind = "cat" | "dog" | "fox" | "bunny" | "duck";
-export const POSES = ["walk0", "walk1", "walk2", "walk3", "run0", "run1", "jump", "sit", "blink", "wag", "paw", "sleep", "bow", "eat0", "eat1", "dig0", "dig1", "crouch", "flap0", "flap1"] as const;
+export const POSES = ["walk0", "walk1", "walk2", "walk3", "run0", "run1", "jump", "sit", "blink", "wag", "paw", "sleep", "breathe", "bow", "eat0", "eat1", "dig0", "dig1", "crouch", "flap0", "flap1"] as const;
 export type Pose = (typeof POSES)[number];
 type Palette = Record<string, string>;
 
@@ -57,7 +58,7 @@ export const PETS: Record<PetKind, { name: string; colours: Record<string, Palet
 };
 export const PET_KINDS = Object.keys(PETS) as PetKind[];
 
-const HEADS: Record<PetKind, string[]> = {
+export const HEADS: Record<PetKind, string[]> = {
   cat: [
     ".F......F.",
     ".FF....FF.",
@@ -160,14 +161,14 @@ const STANCES: Partial<Record<Pose, Stance>> = {
 /** One picture of a pet, `PET_H` rows of `PET_W` letters. */
 export function petPicture(kind: PetKind, pose: Pose): string[] {
   const grid: Grid = Array.from({ length: PET_H }, () => Array(PET_W).fill("."));
-  const asleep = pose === "sleep";
+  const asleep = pose === "sleep" || pose === "breathe";
   const art = kind === "bunny" && (asleep || pose === "jump" || pose === "run0") ? EARS_BACK : HEADS[kind];
   // Closed eyes: a short line where each eye's lower half was.
   const eyes = art.map((row) => row.includes("E")).lastIndexOf(true);
   const shut = (row: string, y: number) => (y === eyes ? row.replace(/FE/g, "ZZ") : row.replace(/E/g, "F"));
   const head = asleep || pose === "blink" || pose === "bow" ? art.map(shut) : art;
   if (kind === "duck") drawDuck(grid, pose, head);
-  else if (asleep) drawCurled(grid, kind, head);
+  else if (asleep) drawCurled(grid, kind, head, pose === "breathe");
   else if (pose === "sit" || pose === "blink" || pose === "wag" || pose === "paw") drawSitting(grid, kind, pose, head);
   else if (pose === "bow") drawBow(grid, kind, head);
   else drawStanding(grid, kind, STANCES[pose] ?? {}, head, pose);
@@ -193,8 +194,9 @@ function drawStanding(grid: Grid, kind: FourLegged, { up = 0, head: [hx, hy] = [
   if (hasCollar(kind) && hy <= 2) put(grid, ["CCCGCC"], 13 + hx, 12 - up + hy);
 }
 
-/** Curled up: a round back, the head down on the paws. */
-function drawCurled(grid: Grid, kind: FourLegged, head: string[]) {
+/** Curled up: a round back, a pixel higher as it breathes in, the head down on the paws. */
+function drawCurled(grid: Grid, kind: FourLegged, head: string[], breathing: boolean) {
+  if (breathing) put(grid, [".....FFFFF...."], 3, 10);
   put(grid, [".....FFFFF....", "...FFFFFFFFF..", "..FFFFFFFFFFF.", ".FFFFFFFFFFFF.", ".FFFFFFFFFFFFF", "FFFFFFFFFFFFFF", "SSFFFFFFFFFFFF", ".SSSSSSSSSSSS."], 3, 11);
   if (kind === "fox") put(grid, ["..FFFFFFWW", ".FFFFFFWWW"], 3, 17);
   else if (kind === "bunny") put(grid, TAILS.bunny, 2, 13);
@@ -227,7 +229,7 @@ function drawBow(grid: Grid, kind: FourLegged, head: string[]) {
 }
 
 function drawDuck(grid: Grid, pose: Pose, head: string[]) {
-  const asleep = pose === "sleep";
+  const asleep = pose === "sleep" || pose === "breathe";
   const flap = pose === "flap0" || pose === "flap1" || pose === "jump";
   const step = pose === "run0" ? 1 : pose === "run1" ? 3 : pose.startsWith("walk") ? Number(pose[4]) : -1;
   const y = (asleep ? 11 : 9) - (step % 2 === 1 ? 1 : 0);
@@ -244,7 +246,7 @@ function drawDuck(grid: Grid, pose: Pose, head: string[]) {
   if (pose === "flap0" || pose === "jump") put(grid, ["SS....", "SSSS..", ".SSSSS", "..SSSS", "...SSS"], 4, y - 3);
   if (pose === "flap1") put(grid, ["..SSSS", ".SSSSS", "SSSS..", "SS...."], 4, y + 3);
   const down = pose === "eat0" ? 6 : pose === "eat1" ? 4 : 0;
-  put(grid, head, 10 + (down ? 3 : 0), y - (asleep ? 3 : 5) + down);
+  put(grid, head, 10 + (down ? 3 : 0), y - (asleep ? (pose === "breathe" ? 4 : 3) : 5) + down);
 }
 
 // --- How they move ---
@@ -266,6 +268,13 @@ export interface Pet {
   /** How often it was clicked, and steps left of the heart that shows for it. */
   clicks: number;
   heart: number;
+  /** Pixels above the ground: let go of in the air, it falls. */
+  up?: number;
+  /** Carried by the pointer (PetBar draws it there). */
+  held?: boolean;
+  /** The food it was given (its favourite when absent), and whether it sleeps on a cushion. */
+  food?: GiftKind;
+  bed?: boolean;
 }
 
 /** Steps a second: each moves a walking pet one pixel, but for every so many-th (its own pace, so two don't walk glued together). */
@@ -296,9 +305,9 @@ function nextDoing({ kind, doing }: Pet, random: () => number): Doing {
   return random() < 0.3 ? "run" : "walk";
 }
 
-function begin(pet: Pet, doing: Doing, random: () => number): Pet {
+export function begin(pet: Pet, doing: Doing, random: () => number): Pet {
   const pounce = doing === "trick" && pet.kind === "fox";
-  return { ...pet, doing, left: pounce ? POUNCE.crouch + POUNCE.leap.length + POUNCE.land : between(...TAKES[doing], random), done: 0 };
+  return { ...pet, doing, left: pounce ? POUNCE.crouch + POUNCE.leap.length + POUNCE.land : between(...TAKES[doing], random), done: 0, food: undefined, bed: undefined };
 }
 
 /** The next step of a pet on a bar `width` pixels long. */
@@ -306,6 +315,8 @@ export function stepPet(pet: Pet, width: number, random = Math.random, noRoom = 
   const most = Math.max(0, width - PET_W);
   if (pet.left <= 0) {
     if (moving(pet.doing) && noRoom) return { ...pet, left: 12 };
+    // Given its favourite: happy about it.
+    if (pet.food && GIFTS[pet.food].likes === pet.kind) return { ...begin(pet, "dance", random), heart: 27 };
     const next = begin(pet, nextDoing(pet, random), random);
     return moving(next.doing) && random() < 0.4 ? { ...next, way: -pet.way as 1 | -1 } : next;
   }
@@ -333,13 +344,18 @@ export interface Thing {
   y: number;
   upright?: boolean;
 }
-const FOOD: Record<PetKind, Pick<Thing, "art" | "colours">> = {
-  cat: { art: ["B...BB.", "BB.BBEB", ".BBBBBB", "BB.BBB.", "B......"], colours: { B: "#6fb2e8", E: "#17171b" } },
-  dog: { art: ["WW...WW", "WWWWWWW", "WWWWWWW", "WW...WW"], colours: { W: "#f1eadc" } },
-  fox: { art: ["..G..", ".RRR.", "RRRRR", "RRRRR", ".RRR."], colours: { G: "#5fa84c", R: "#d8344c" } },
-  bunny: { art: ["......G", "....OGG", "..OOOO.", "OOOOO..", "OO....."], colours: { O: "#f2832a", G: "#5fa84c" } },
-  duck: { art: [".BBBB.", "BWWWWB", "BWWWWB", ".BBBB."], colours: { B: "#c98a4a", W: "#f3dcb4" } },
+export type GiftKind = "fish" | "bone" | "strawberry" | "carrot" | "bread" | "ball" | "cushion";
+/** What they can be given: `likes` = whose favourite food it is. */
+export const GIFTS: Record<GiftKind, Pick<Thing, "art" | "colours"> & { name: string; likes?: PetKind }> = {
+  fish: { name: "Fish", likes: "cat", art: ["B...BBB..", "BB.BBBEB.", ".BBBBBBBB", "BB.BBBBB.", "B...BBB.."], colours: { B: "#6fb2e8", E: "#17171b" } },
+  bone: { name: "Bone", likes: "dog", art: ["WW...WW", "WWWWWWW", "WWWWWWW", "WW...WW"], colours: { W: "#f1eadc" } },
+  strawberry: { name: "Strawberry", likes: "fox", art: ["..G..", ".RRR.", "RRRRR", "RRRRR", ".RRR."], colours: { G: "#5fa84c", R: "#d8344c" } },
+  carrot: { name: "Carrot", likes: "bunny", art: ["......G", "....OGG", "..OOOO.", "OOOOO..", "OO....."], colours: { O: "#f2832a", G: "#5fa84c" } },
+  bread: { name: "Bread", likes: "duck", art: [".BBBB.", "BWWWWB", "BWWWWB", ".BBBB."], colours: { B: "#c98a4a", W: "#f3dcb4" } },
+  ball: { name: "Ball", art: ["..RRR..", ".RRRWW.", "RRRWWWW", "BRRWWYY", "BBBWYYY", ".BBYYY.", "..BYY.."], colours: { R: "#e8485c", W: "#f6f3ee", B: "#3a8fd6", Y: "#ffcb2e" } },
+  cushion: { name: "Cushion", art: ["..PPPPPPPPPPPPPPPPPP..", ".PLLLLLLLLLLLLLLLLLLP.", "PLLLLLLLLLLLLLLLLLLLLP", ".PPPPPPPPPPPPPPPPPPPP."], colours: { P: "#7a5cc0", L: "#a98be8" } },
 };
+const FAVOURITE = Object.fromEntries(Object.entries(GIFTS).flatMap(([gift, { likes }]) => (likes ? [[likes, gift]] : []))) as Record<PetKind, GiftKind>;
 const HEART: Pick<Thing, "art" | "colours"> = { art: [".H.H.", "HHHHH", "HHHHH", ".HHH.", "..H.."], colours: { H: "#ff4d6a" } };
 const ZED: Pick<Thing, "art" | "colours"> = { art: ["ZZZZ", "..Z.", ".Z..", "ZZZZ"], colours: { Z: "#9aa0ad" } };
 const NOTES = ["#ffd447", "#7cc8ff", "#ff8fb3"].map((N) => ({ art: [".NNN", ".N.N", ".N.N", "NN.N", "N.NN"], colours: { N } }));
@@ -360,7 +376,8 @@ interface Shown {
   things?: Thing[];
 }
 
-function doingOf({ kind, doing, done, left }: Pet): Shown {
+function doingOf({ kind, doing, done, left, up, food, bed }: Pet): Shown {
+  if (up) return { pose: kind === "duck" ? (done % 2 ? "flap1" : "flap0") : "jump", lift: up };
   const step = done % 4;
   const beat = Math.floor(done / 2);
   const ground = (thing: Pick<Thing, "art" | "colours">, x: number): Thing => ({ ...thing, x, y: PET_H - thing.art.length });
@@ -368,7 +385,7 @@ function doingOf({ kind, doing, done, left }: Pet): Shown {
     case "jump":
       return { pose: "jump", lift: JUMP[Math.min(done, JUMP.length - 1)] };
     case "sleep":
-      return { pose: "sleep", lift: 0, things: [{ ...ZED, x: PET_W - 4, y: 4 - (Math.floor(done / 9) % 3), upright: true }] };
+      return { pose: Math.floor(done / 9) % 2 ? "breathe" : "sleep", lift: bed ? 2 : 0, things: [{ ...ZED, x: PET_W - 4, y: 4 - (Math.floor(done / 9) % 3), upright: true }] };
     case "sit":
       return { pose: done % 24 > 21 ? "blink" : beat % 9 > 5 && beat % 2 ? "wag" : "sit", lift: 0 };
     case "look":
@@ -377,7 +394,7 @@ function doingOf({ kind, doing, done, left }: Pet): Shown {
       return { pose: "bow", lift: 0 };
     case "eat":
       // Bite by bite; the last ones leave nothing.
-      return { pose: beat % 2 ? "eat1" : "eat0", lift: 0, things: left > 6 ? [ground(FOOD[kind], PET_W - (kind === "duck" ? 1 : 2))] : [] };
+      return { pose: beat % 2 ? "eat1" : "eat0", lift: 0, things: left > 6 ? [ground(GIFTS[food ?? FAVOURITE[kind]], PET_W - (kind === "duck" ? 1 : 2))] : [] };
     case "dance":
       return {
         pose: beat % 2 ? "walk1" : "walk0",

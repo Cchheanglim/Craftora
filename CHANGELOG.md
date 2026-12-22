@@ -4,11 +4,17 @@
 
 **New**
 
-- **Pixel pets on Home**: a cat, dog, fox, bunny and duck live along the top of Home. They walk, run, nap, stretch, look
-  around, dance and eat their own snack, and each has its own trick: the cat plays with yarn, the dog digs, the fox
-  pounces, the bunny spins and the duck quacks. Click one to see them, one after another. The paw button picks who's out and their colour,
-  and the season behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings >
-  Appearance can hide them, or let them sleep while you use another program.
+- **LUTs in the video editor**: Filters > LUTs takes your own .cube files (colour looks from camera makers, film packs or
+  other editors) and shows each one on your video. Use them like any filter: click or drag one onto a clip, set its
+  Strength, or put it on its own track over several clips. The saved video matches the preview, and a packed project
+  brings its LUTs along.
+- **Pixel pets in the top bar**: a cat, dog, fox, bunny and duck live along the top of every page but the Image editor.
+  They walk, run, nap, stretch, look around, dance and eat their own snack, and each has its own trick: the cat plays with
+  yarn, the dog digs, the fox pounces, the bunny spins and the duck quacks. Click one to see them, one after another, or
+  pick it up and carry it. The button with a pet's face picks who's out and their colour, and has things to drag to them:
+  five foods (each pet comes running for its favourite), a ball they chase and a cushion to nap on. It also sets the season
+  behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings > Appearance can hide
+  them, or let them sleep while you use another program.
 - **Adjustment layers in the Image editor**: Layer > New adjustment layer (or the half-circle button at the top of the
   Layers panel) adds Brightness/Contrast, Levels, Curves, Hue/Saturation, Colour balance, Black & white, Invert,
   Posterize, Threshold or Gradient map as a layer of its own. It changes the colours of every layer under it and

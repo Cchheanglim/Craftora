@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 /// Larger than any real project; stops a runaway write from filling the disk.
 const MAX_FILE_BYTES: usize = 20_000_000;
 
-fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| format!("Couldn't find the app data folder: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     Ok(dir)

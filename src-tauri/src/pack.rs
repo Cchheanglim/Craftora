@@ -2,9 +2,10 @@
 //! there (owner 2026-12-18; Image editor pictures and videos alike). A pack is a zip with its files stored as they are
 //! (photos and videos are already compressed): `project.json`, the saved project with each packed file's path replaced by
 //! `craftora-pack:` and its place in the pack, and `files/<n>/<file name>`. Opening one puts its files in the save
-//! folder's `Unpacked projects\<project name>` and saves the project with their new paths; links stay links.
+//! folder's `Unpacked projects\<project name>` and saves the project with their new paths; links stay links. The LUTs its
+//! filters use (lut.rs) go along as `luts/<id>.cube` and join the other PC's own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -53,11 +54,18 @@ fn local_sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Val
         .filter(|s| s.get("local").and_then(Value::as_bool) == Some(true))
 }
 
+/// The LUTs the project's filters use: each one's id and name, once.
+fn luts(saved: &Value) -> BTreeMap<String, String> {
+    let clips = saved.pointer("/project/clips").and_then(Value::as_array).into_iter().flatten();
+    clips.filter_map(|c| crate::lut::named(c.get("look")?.as_str()?)).map(|(id, name)| (id.to_string(), name.to_string())).collect()
+}
+
 /// Packs the saved project `id` into `dest`.
 #[tauri::command]
 pub async fn pack_project(app: AppHandle, id: String, dest: String) -> Result<Packed, String> {
     let project = crate::store::project_path(&app, &id)?;
-    tauri::async_runtime::spawn_blocking(move || pack(&project, Path::new(&dest))).await.map_err(|e| e.to_string())?
+    let lut_dir = crate::lut::dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || pack(&project, Path::new(&dest), &lut_dir)).await.map_err(|e| e.to_string())?
 }
 
 /// Opens the pack at `path` as a new saved project `id`.
@@ -65,10 +73,11 @@ pub async fn pack_project(app: AppHandle, id: String, dest: String) -> Result<Pa
 pub async fn unpack_project(app: AppHandle, path: String, id: String) -> Result<Unpacked, String> {
     let target = crate::store::project_path(&app, &id)?;
     let root = crate::jobs::output_dir(&app)?.join("Unpacked projects");
-    tauri::async_runtime::spawn_blocking(move || unpack(Path::new(&path), &root, &target, &id)).await.map_err(|e| e.to_string())?
+    let lut_dir = crate::lut::dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || unpack(Path::new(&path), &root, &target, &id, &lut_dir)).await.map_err(|e| e.to_string())?
 }
 
-fn pack(project: &Path, dest: &Path) -> Result<Packed, String> {
+fn pack(project: &Path, dest: &Path, lut_dir: &Path) -> Result<Packed, String> {
     let text = std::fs::read_to_string(project).map_err(|_| "It isn't saved yet: add something to it first.".to_string())?;
     let mut saved: Value = serde_json::from_str(&text).map_err(|_| "Its file is damaged, so it can't be packed.".to_string())?;
     // Each file once, however many media items use it.
@@ -94,6 +103,13 @@ fn pack(project: &Path, dest: &Path) -> Result<Packed, String> {
             source.remove("thumbnail");
         }
     }
+    let mut lut_files: Vec<(PathBuf, String)> = Vec::new();
+    for id in luts(&saved).into_keys() {
+        match crate::lut::file(lut_dir, &id) {
+            Some(file) => lut_files.push((file, format!("luts/{id}.cube"))),
+            None => missing += 1,
+        }
+    }
     let part = dest.with_extension("craftora-part");
     let written = (|| -> Result<(), String> {
         let fail = |e: &dyn std::fmt::Display| format!("Couldn't write the pack: {e}");
@@ -101,7 +117,7 @@ fn pack(project: &Path, dest: &Path) -> Result<Packed, String> {
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(PROJECT, stored).map_err(|e| fail(&e))?;
         zip.write_all(saved.to_string().as_bytes()).map_err(|e| fail(&e))?;
-        for (file, at) in &files {
+        for (file, at) in files.iter().chain(&lut_files) {
             let mut from = File::open(file).map_err(|e| format!("Couldn't read {}: {e}", file.display()))?;
             let big = from.metadata().map_err(|e| fail(&e))?.len() >= u64::from(u32::MAX);
             zip.start_file(at.as_str(), stored.large_file(big)).map_err(|e| fail(&e))?;
@@ -118,7 +134,7 @@ fn pack(project: &Path, dest: &Path) -> Result<Packed, String> {
     Ok(Packed { files: files.len(), missing, bytes })
 }
 
-fn unpack(pack: &Path, root: &Path, target: &Path, id: &str) -> Result<Unpacked, String> {
+fn unpack(pack: &Path, root: &Path, target: &Path, id: &str, lut_dir: &Path) -> Result<Unpacked, String> {
     let mut zip = ZipArchive::new(File::open(pack).map_err(|e| format!("Couldn't open the file: {e}"))?).map_err(|_| NOT_A_PACK.to_string())?;
     let mut saved: Value = {
         let entry = zip.by_name(PROJECT).map_err(|_| NOT_A_PACK.to_string())?;
@@ -164,6 +180,15 @@ fn unpack(pack: &Path, root: &Path, target: &Path, id: &str) -> Result<Unpacked,
             return Err(e);
         }
     };
+    for (id, name) in luts(&saved) {
+        // One the pack doesn't hold, or a damaged one: the export says which LUT is missing.
+        let mut text = String::new();
+        if let Ok(entry) = zip.by_name(&format!("luts/{id}.cube"))
+            && entry.take(MAX_PROJECT).read_to_string(&mut text).is_ok()
+        {
+            let _ = crate::lut::add(lut_dir, &text, &name);
+        }
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
     saved["id"] = Value::String(id.to_string());
     saved["savedAt"] = now.into();
@@ -223,13 +248,17 @@ mod tests {
         let cut = d.join("cut.png");
         std::fs::write(&cut, b"made-up cut-out").unwrap();
         let p = |s: &Path| s.to_string_lossy().replace('\\', "\\\\");
+        let (here, there) = (crate::lut::test_dir("pack-from"), crate::lut::test_dir("pack-to"));
+        let added = crate::lut::add(&here, "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n", "Made up").unwrap();
+        let lut = serde_json::to_value(&added).unwrap()["id"].as_str().unwrap().to_string();
         let saved = format!(
             r#"{{"id":"old","name":"Trip: day 1","savedAt":1,"version":1,"project":{{"media":[
                 {{"id":"a","source":{{"url":"{cut}","local":true,"previewUrl":"http://asset.localhost/x","thumbnail":"http://asset.localhost/x"}},"original":{{"url":"{photo}","local":true}}}},
                 {{"id":"b","source":{{"url":"{photo}","local":true,"thumbnail":"data:image/jpeg;base64,AA"}}}},
                 {{"id":"c","source":{{"url":"https://example.com/v","local":false}}}},
                 {{"id":"d","source":{{"url":"{gone}","local":true}}}}
-            ],"clips":[]}}}}"#,
+            ],"clips":[{{"look":"lut:{lut}:Made up"}},{{"look":"lut:{lut}:Made up"}},{{"look":"lut:0123456789abcdef:Gone"}},{{"look":"bw"}}]}}}}"#,
+            lut = lut,
             cut = p(&cut),
             photo = p(&photo),
             gone = p(&d.join("gone.mp4")),
@@ -237,14 +266,15 @@ mod tests {
         let project = d.join("old.json");
         std::fs::write(&project, saved).unwrap();
         let pack_file = d.join("Trip.craftora");
-        let packed = pack(&project, &pack_file).unwrap();
-        // The photo once, though two items use it; the gone file counted, not packed.
-        assert_eq!((packed.files, packed.missing), (2, 1));
+        let packed = pack(&project, &pack_file, &here).unwrap();
+        // The photo once, though two items use it; the gone file and the gone LUT counted, not packed.
+        assert_eq!((packed.files, packed.missing), (2, 2));
         assert!(!d.join("Trip.craftora-part").exists());
 
         let root = d.join("Unpacked projects");
         let target = d.join("new.json");
-        let opened = unpack(&pack_file, &root, &target, "new").unwrap();
+        let opened = unpack(&pack_file, &root, &target, "new", &there).unwrap();
+        assert_eq!(std::fs::read(crate::lut::file(&there, &lut).unwrap()).unwrap(), std::fs::read(crate::lut::file(&here, &lut).unwrap()).unwrap());
         assert_eq!((opened.name.as_str(), opened.files), ("Trip: day 1", 2));
         assert_eq!(Path::new(&opened.folder), root.join("Trip_ day 1"));
         let back: Value = serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
@@ -261,7 +291,7 @@ mod tests {
         assert_eq!(back["project"]["media"][1]["source"]["thumbnail"], "data:image/jpeg;base64,AA");
 
         // Opened twice: a second folder, never mixed with the first.
-        let again = unpack(&pack_file, &root, &d.join("new2.json"), "new2").unwrap();
+        let again = unpack(&pack_file, &root, &d.join("new2.json"), "new2", &there).unwrap();
         assert_eq!(Path::new(&again.folder), root.join("Trip_ day 1 (2)"));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -283,9 +313,9 @@ mod tests {
         let project = d.join("old.json");
         std::fs::write(&project, format!(r#"{{"name":"Big","project":{{"media":[{{"source":{{"url":"{}","local":true}}}}]}}}}"#, video.to_string_lossy().replace('\\', "\\\\"))).unwrap();
         let pack_file = d.join("Big.craftora");
-        assert_eq!(pack(&project, &pack_file).unwrap().files, 1);
+        assert_eq!(pack(&project, &pack_file, &d).unwrap().files, 1);
         std::fs::remove_file(&video).unwrap();
-        let opened = unpack(&pack_file, &d.join("out"), &d.join("new.json"), "new").unwrap();
+        let opened = unpack(&pack_file, &d.join("out"), &d.join("new.json"), "new", &d).unwrap();
         let back = Path::new(&opened.folder).join("made-up big.mp4");
         let mut f = File::open(&back).unwrap();
         assert_eq!(f.metadata().unwrap().len(), size);
@@ -309,11 +339,11 @@ mod tests {
         zip.write_all(b"nope").unwrap();
         zip.finish().unwrap();
         let root = d.join("out");
-        assert!(unpack(&pack_file, &root, &d.join("p.json"), "p").is_err());
+        assert!(unpack(&pack_file, &root, &d.join("p.json"), "p", &d).is_err());
         assert!(!d.join("evil.txt").exists() && !root.join("x").exists() && !d.join("p.json").exists());
         // Not a pack at all.
         std::fs::write(d.join("not.craftora"), b"hello").unwrap();
-        assert_eq!(unpack(&d.join("not.craftora"), &root, &d.join("q.json"), "q").err().as_deref(), Some(NOT_A_PACK));
+        assert_eq!(unpack(&d.join("not.craftora"), &root, &d.join("q.json"), "q", &d).err().as_deref(), Some(NOT_A_PACK));
         assert_eq!(safe_name("CON.txt"), "_CON.txt");
         assert_eq!(safe_name("a/b:c?.png"), "a_b_c_.png");
         assert_eq!(safe_name(" . "), "file");

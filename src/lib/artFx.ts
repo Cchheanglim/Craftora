@@ -11,7 +11,7 @@ const programs = new Map<string, WebGLProgram>();
 /** The canvases made while `artPicture` draws a look (emptied when it's done). */
 let scratch: HTMLCanvasElement[] | undefined;
 
-function context(): WebGL2RenderingContext {
+export function context(): WebGL2RenderingContext {
   if (gl && !gl.isContextLost()) return gl;
   programs.clear();
   gl = document.createElement("canvas").getContext("webgl2", { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
@@ -660,7 +660,7 @@ void main() {
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
-function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
+export function program(g: WebGL2RenderingContext, fragment: string): WebGLProgram {
   const kept = programs.get(fragment);
   if (kept) return kept;
   const made = g.createProgram()!;

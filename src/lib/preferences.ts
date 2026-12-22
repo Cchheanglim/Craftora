@@ -40,7 +40,7 @@ const DEFAULTS: Record<Preference, boolean> = {
   lessMotion: false,
   // Timeline clips, trims and the playhead jump to cuts, clip edges and the playhead when near (TimelineEditor `snap`).
   timelineSnap: true,
-  // The pixel pets along the top of Home (PetBar.tsx), and whether they go on while another program is in front.
+  // The pixel pets along the top bar (PetBar.tsx), and whether they go on while another program is in front.
   homePets: true,
   petsInBackground: true,
 };

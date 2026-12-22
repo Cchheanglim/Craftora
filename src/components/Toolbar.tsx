@@ -15,7 +15,7 @@ interface ToolbarProps {
   url: string;
   onUrlChange: (url: string) => void;
   onFetch: (url: string) => void;
-  /** Home has its own big link box: the pets walk where the top bar's is on other pages. */
+  /** Home has its own big link box: the pets have the whole bar there, not only what's left beside this one. */
   hideLink?: boolean;
   fetching: boolean;
   /** What the running fetch is doing, shown under the link box. */
@@ -233,9 +233,9 @@ export function Toolbar({
             </p>
           )}
         </div>
-      ) : hideLink ? (
-        preference("homePets") ? <PetBar /> : <div className="toolbar__form" />
       ) : (
+      <>
+      {!hideLink && (
       <form className="toolbar__form" onSubmit={submit} role="search" aria-label="Fetch media">
         <div className="toolbar__url">
           <label htmlFor="media-url" className="sr-only">
@@ -318,6 +318,9 @@ export function Toolbar({
           )
         )}
       </form>
+      )}
+      {preference("homePets") ? <PetBar whole={hideLink} /> : hideLink && <div className="toolbar__form" />}
+      </>
       )}
 
       <div className="toolbar__end">
