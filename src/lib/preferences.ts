@@ -2,7 +2,7 @@ import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap" | "homePets" | "petsInBackground";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes (off unless turned on: owner 2026-12-18).
@@ -40,6 +40,9 @@ const DEFAULTS: Record<Preference, boolean> = {
   lessMotion: false,
   // Timeline clips, trims and the playhead jump to cuts, clip edges and the playhead when near (TimelineEditor `snap`).
   timelineSnap: true,
+  // The pixel pets along the top of Home (PetBar.tsx), and whether they go on while another program is in front.
+  homePets: true,
+  petsInBackground: true,
 };
 
 export function preference(name: Preference): boolean {

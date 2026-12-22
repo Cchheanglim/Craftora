@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefOb
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { checkSite, errorText } from "../lib/engine";
 import { siteVerdict, type Verdict } from "./Home";
+import { preference } from "../lib/preferences";
 import { Icon } from "./Icon";
 import { PetBar } from "./PetBar";
 import "./Toolbar.css";
@@ -233,7 +234,7 @@ export function Toolbar({
           )}
         </div>
       ) : hideLink ? (
-        <PetBar />
+        preference("homePets") ? <PetBar /> : <div className="toolbar__form" />
       ) : (
       <form className="toolbar__form" onSubmit={submit} role="search" aria-label="Fetch media">
         <div className="toolbar__url">
