@@ -1877,7 +1877,7 @@ function LutGround({ steps }: { steps: LookStep[] }) {
   return (
     <div style={{ position: "absolute", inset: 0, filter: stepsFilter(shown ? steps.slice(last + 1) : steps) }} aria-hidden="true">
       <canvas ref={black} width={1} height={1} className="preview__video" style={fill} />
-      <LutPicture steps={drawn} width={1} time={0} className="preview__video" style={fill} onDrawn={setShown} />
+      <LutPicture steps={drawn} width={1} className="preview__video" style={fill} onDrawn={setShown} />
     </div>
   );
 }
@@ -2250,7 +2250,6 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, w
               steps={drawnSteps}
               before={key}
               width={boxWidth / keptW}
-              time={time}
               className={clip.mirror ? "preview__video is-mirrored" : "preview__video"}
               style={lutShown ? video : { ...video, visibility: "hidden" }}
               onDrawn={setLutShown}
@@ -2516,6 +2515,7 @@ function GifLayer({
     if (!canvas || !ctx || !frame) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(frame, 0, 0);
+    canvas.dispatchEvent(new Event("drawn")); // for LutPicture
   }, [gif, time]);
 
   if (!gif) return null;

@@ -11,7 +11,7 @@ const sizeOf = (el: Shown) =>
  * The video, photo or GIF beside it, drawn with `steps` (its colour steps up to its last LUT, lib/lut.ts) in the same
  * place. `onDrawn`: whether it shows that; until then, or when the page can't read the picture, the plain one does.
  */
-export function LutPicture({ steps, before, width, time, className, style, onDrawn }: { steps: LookStep[]; before?: string; width: number; time: number; className: string; style: CSSProperties; onDrawn: (shown: boolean) => void }) {
+export function LutPicture({ steps, before, width, className, style, onDrawn }: { steps: LookStep[]; before?: string; width: number; className: string; style: CSSProperties; onDrawn: (shown: boolean) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [source, setSource] = useState<Shown | null>(null);
   const [, setLoaded] = useState(0);
@@ -39,12 +39,14 @@ export function LutPicture({ steps, before, width, time, className, style, onDra
       onDrawn(false);
     }
   };
-  // A GIF's canvas changes with the time; a video says when it has a new frame, a photo when it's in.
-  useLayoutEffect(() => paint.current(), [key, width, source, ready, source instanceof HTMLCanvasElement ? time : 0]);
+  // After that a video says when it has a new frame, a photo when it's in, a GIF's canvas when it has drawn (GifLayer).
+  useLayoutEffect(() => paint.current(), [key, width, source, ready]);
   useEffect(() => {
-    if (!source || source instanceof HTMLCanvasElement) return;
+    if (!source) return;
     const now = () => paint.current();
-    source.addEventListener(source instanceof HTMLVideoElement ? "loadeddata" : "load", now);
+    // A jump's frame is announced before the video can be read again: "seeked" draws it.
+    const events = source instanceof HTMLVideoElement ? ["loadeddata", "seeked"] : ["load", "drawn"];
+    for (const e of events) source.addEventListener(e, now);
     let stop = () => {};
     if (source instanceof HTMLVideoElement) {
       let next = 0;
@@ -57,8 +59,7 @@ export function LutPicture({ steps, before, width, time, className, style, onDra
     }
     return () => {
       stop();
-      source.removeEventListener("loadeddata", now);
-      source.removeEventListener("load", now);
+      for (const e of events) source.removeEventListener(e, now);
     };
   }, [source]);
 

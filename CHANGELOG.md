@@ -4,6 +4,10 @@
 
 **New**
 
+- **LUTs in the video editor**: Filters > LUTs takes your own .cube files (colour looks from camera makers, film packs or
+  other editors) and shows each one on your video. Use them like any filter: click or drag one onto a clip, set its
+  Strength, or put it on its own track over several clips. The saved video matches the preview, and a packed project
+  brings its LUTs along.
 - **Pixel pets on Home**: a cat, dog, fox, bunny and duck live along the top of Home. They walk, run, nap, stretch, look
   around, dance and eat their own snack, and each has its own trick: the cat plays with yarn, the dog digs, the fox
   pounces, the bunny spins and the duck quacks. Click one to see them, one after another. The paw button picks who's out and their colour,
