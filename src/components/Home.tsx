@@ -511,7 +511,7 @@ export function Home({
                       play={job.kind !== "audio" && job.outputPath ? () => playableFile(job.outputPath!) : undefined}
                     />
                     <span className="home__export-info">
-                      <span className={job.outputPath ? "home__export-name has-actions truncate" : "home__export-name truncate"}>{name}</span>
+                      <span className="home__export-name truncate">{name}</span>
                       <span className="home__export-meta">
                         <span className={`home__export-kind is-${kind.tone}`}>{kind.label}</span>
                         <span className="truncate">{job.summary}</span>

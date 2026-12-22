@@ -201,10 +201,12 @@ mod tests {
 
     #[test]
     fn finds_the_beats_and_the_bars() {
-        for (bpm, start, bar) in [(120.0, 0.7, 0), (93.0, 0.25, 2), (140.0, 1.4, 1), (174.0, 0.0, 0)] {
+        // The very fast one is counted at half its pace, as people count it: every other beat.
+        for (bpm, start, bar, every) in [(120.0, 0.7, 0, 1.0), (93.0, 0.25, 2, 1.0), (140.0, 1.4, 1, 1.0), (174.0, 0.0, 0, 2.0)] {
             let found = beats_in(&song(bpm, start, 24.0, bar));
             let step = 60.0 / bpm;
-            assert!(found.times.len() as f64 >= (24.0 - start) / step - 3.0, "{bpm}: {} beats", found.times.len());
+            let expected = (24.0 - start) / step / every;
+            assert!((found.times.len() as f64 - expected).abs() <= 3.0, "{bpm}: {} beats", found.times.len());
             for t in &found.times {
                 let beat = ((t - start) / step).round();
                 assert!((t - start - beat * step).abs() < 0.03, "{bpm}: a beat at {t}");
