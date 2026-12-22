@@ -225,6 +225,14 @@
   saves the project with every photo, video and sound it uses in one .craftora file. On the other PC, File > Open a
   packed project… puts its files in your save folder (Unpacked projects, in a folder named after the project) and opens
   it, ready to edit. Videos from links stay links. A file that's no longer on this PC is left out, and Craftora says so.
+- **Beat markers**: pick a clip with sound, then Beats in the timeline's toolbar, to mark every beat, every 2nd or every
+  4th (from where a bar starts). Yellow dots show them on the clip, and clips, cuts and the playhead snap to them. M adds
+  a marker of your own at the playhead: on the picked video or sound, or on the timeline's ruler with nothing picked. M
+  on a marker or beat takes it off. Markers on a clip stay with its sound when you move, split, speed up or reverse it.
+- **Blend modes for clips**: Video → Edit → Blend mixes a video or picture with what's under it: Darken, Multiply,
+  Screen, Add, Overlay, Soft light, Difference and more. The export mixes them as the preview shows.
+- **More room for the timeline**: the player and the timeline now share the Editor's height half and half until you drag
+  the line between them.
 - **A cleaner player bar**: small plain controls, Play alone in the middle (the arrow keys still step a frame), the
   time in Craftora red (the playhead's colour) with a sound meter beside it that fills sideways while it plays, and a Ratio list (16:9, 9:16, 1:1, 4:3) to
   change the frame's shape right there. The sound wave strip under the video is gone, so the video gets more room.
@@ -329,6 +337,13 @@
 
 **Fixed**
 
+- **Exported colours match the preview**: photos, text, shapes and smaller videos came out with slightly shifted colours
+  in most players (pure red a little orange), and so did effects and filters on videos that don't say how their colours
+  are stored. Exports are now made in HD colour from the start and say so.
+- **The timeline's zoom buttons stay in view** in a smaller window: the tools' names step aside sooner, leaving their
+  icons. The buttons used to be pushed off the edge.
+- **Home lines up**: the buttons on a recent export sit in the middle of its card, and Your projects is level with its
+  tabs.
 - **The player bar stays one tidy row** when a side panel is dragged wide: the total time steps aside first, then the
   sound meter, then the clock (the timeline shows where you are). It used to break into two rows.
 - **Mono sound is as loud in the export as in the preview**: a video or song with one sound channel came out 3 dB

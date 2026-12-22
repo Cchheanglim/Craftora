@@ -58,6 +58,19 @@ export async function findFaces(picture: HTMLCanvasElement | HTMLImageElement): 
   return found.sort((a, b) => size(b) - size(a));
 }
 
+/** How sure it is that each pixel of `picture` is a person (0-1, row by row), for one too far away for `findFaces`. */
+export async function findPerson(picture: HTMLCanvasElement): Promise<Float32Array> {
+  const result = (await partsFinder()).segment(picture);
+  try {
+    // The first mask is the background's.
+    const background = result.confidenceMasks?.[0];
+    if (!background) throw new Error("The person finder gave no answer.");
+    return background.getAsFloat32Array().map((v) => 1 - v);
+  } finally {
+    result.close();
+  }
+}
+
 let parter: Promise<import("@mediapipe/tasks-vision").ImageSegmenter> | undefined;
 function partsFinder() {
   parter ??= (async () => {
