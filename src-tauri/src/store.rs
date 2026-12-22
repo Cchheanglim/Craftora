@@ -505,27 +505,26 @@ pub fn deleted_files(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|p| !Path::new(p).exists() && Path::new(p).parent().is_some_and(Path::is_dir)).collect()
 }
 
-/// Saves a PNG snapshot of the preview into the export folder and opens it for the editor.
+/// Saves a PNG the page made (Freeze's frame) into the export folder and opens it for the editor.
 #[tauri::command]
-pub fn save_snapshot(
-    app: AppHandle,
-    opened: tauri::State<'_, crate::local::OpenedFiles>,
-    bytes: Vec<u8>,
-    title: String,
-) -> Result<String, String> {
+pub fn save_snapshot(app: AppHandle, bytes: Vec<u8>, title: String) -> Result<String, String> {
     if bytes.len() < 8 || bytes.len() > MAX_FILE_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Couldn't save the snapshot.".into());
     }
-    let dir = crate::jobs::output_dir(&app)?;
-    let tmp = dir.join(format!(".craftora-snap-{}.png", std::process::id()));
+    let tmp = crate::jobs::output_dir(&app)?.join(format!(".craftora-snap-{}.png", std::process::id()));
     std::fs::write(&tmp, &bytes).map_err(|e| format!("Couldn't save the snapshot: {e}"))?;
-    let stem = format!("{}_snapshot", crate::jobs::safe_stem(&title));
-    let saved = crate::jobs::deliver(&tmp, &dir, &stem, "png").inspect_err(|_| {
+    keep_snapshot(&app, &tmp, &title).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
-    })?;
+    })
+}
+
+/// Moves a finished snapshot into the export folder and opens it for the editor; its path.
+pub(crate) fn keep_snapshot(app: &AppHandle, png: &Path, title: &str) -> Result<String, String> {
+    let dir = crate::jobs::output_dir(app)?;
+    let saved = crate::jobs::deliver(png, &dir, &format!("{}_snapshot", crate::jobs::safe_stem(title)), "png")?;
     let normalized = crate::local::normalize(&saved)?;
-    crate::local::allow_preview(&app, &normalized)?;
-    opened.allow(normalized.clone());
+    crate::local::allow_preview(app, &normalized)?;
+    app.state::<crate::local::OpenedFiles>().allow(normalized.clone());
     Ok(normalized.to_string_lossy().into_owned())
 }
 

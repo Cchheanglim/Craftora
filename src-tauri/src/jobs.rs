@@ -139,7 +139,7 @@ struct Running {
 
 impl Jobs {
     /// Starts tracking a job; false when a job with this id is already running.
-    fn register(&self, id: &str) -> bool {
+    pub(crate) fn register(&self, id: &str) -> bool {
         let mut jobs = self.0.lock().unwrap();
         if jobs.contains_key(id) {
             return false;
@@ -227,7 +227,7 @@ impl Jobs {
     }
 
     /// Forgets the job; returns whether it had been cancelled, and whether paused.
-    fn finish(&self, id: &str) -> (bool, bool) {
+    pub(crate) fn finish(&self, id: &str) -> (bool, bool) {
         self.0.lock().unwrap().remove(id).map_or((false, false), |j| (j.cancelled, j.paused))
     }
 }
