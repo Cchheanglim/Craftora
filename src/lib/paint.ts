@@ -6,11 +6,13 @@ import { straightenZoom } from "../project/crop";
  * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush and Healing brush (J / Shift+J), Clone
  * stamp (S), Blur, Sharpen and Smudge (R), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
  */
-export type PaintTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify" | "bucket" | "gradient" | "eyedropper";
-export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "skin", "whiten", "brighten", "tint", "liquify", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
-export type StrokeTool = "brush" | "eraser" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify";
+export type PaintTool = "brush" | "eraser" | "remove" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify" | "bucket" | "gradient" | "eyedropper";
+export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "remove", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "skin", "whiten", "brighten", "tint", "liquify", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];
+export type StrokeTool = "brush" | "eraser" | "remove" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify";
 /** Painted in strokes with a round tip. */
 export const strokes = (tool: PaintTool): tool is StrokeTool => tool !== "bucket" && tool !== "gradient" && tool !== "eyedropper";
+/** Make up what they paint over from what's round it (Spot healing, and the Remove brush for big things). */
+export const mends = (tool: PaintTool): tool is "heal" | "remove" => tool === "heal" || tool === "remove";
 /** Copies from a spot Alt-clicked first (Clone stamp, Healing brush). */
 export const copies = (tool: PaintTool): tool is "healbrush" | "clone" => tool === "healbrush" || tool === "clone";
 /** Change the pixels under each dab from what's there (Blur, Sharpen, Smudge), so each dab sees the ones before it. */
@@ -239,6 +241,8 @@ export function mirrorsOf(symmetry: SymmetrySettings, W: number, H: number): Mir
 export interface PaintSettings {
   brush: TipBrush;
   eraser: TipBrush;
+  /** Remove brush: the same, for big things (lib/erase.ts). */
+  remove: HealSettings;
   /** Spot healing: its size and hardness (the edge it blends over); it always heals fully. */
   heal: HealSettings;
   /** Healing brush: the copy's light and colour are matched to where it's painted (always fully). */
@@ -264,6 +268,7 @@ export interface PaintSettings {
 export const PAINT_START: PaintSettings = {
   brush: { size: 30, hardness: 0.8, opacity: 1, flow: 1, preset: "hard", tip: ROUND },
   eraser: { size: 50, hardness: 0.8, opacity: 1, flow: 1, preset: "hard", tip: ROUND },
+  remove: { size: 80, hardness: 0.8, opacity: 1, flow: 1, allLayers: false },
   heal: { size: 40, hardness: 0.6, opacity: 1, flow: 1, allLayers: false },
   healbrush: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },
   clone: { size: 60, hardness: 0.6, opacity: 1, flow: 1, allLayers: false, aligned: true },

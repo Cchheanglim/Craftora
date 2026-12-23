@@ -9,6 +9,7 @@ mod drop;
 mod encoders;
 mod engine;
 mod enhance;
+mod erase;
 mod folders;
 mod cutout;
 mod fonts;
@@ -377,6 +378,10 @@ pub fn run() {
             cutout::save_cutout,
             cutout::cutout_source,
             cutout::cutout_run,
+            erase::eraser_ready,
+            erase::get_eraser,
+            erase::delete_eraser,
+            erase::erase_fill,
             upscale::upscale_picture,
             speech::cancel_captions,
             speech::speech_models,

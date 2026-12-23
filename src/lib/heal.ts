@@ -473,32 +473,58 @@ export function blendIn(dest: Uint8ClampedArray, patch: Uint8ClampedArray, mask:
 }
 
 /**
- * The Remove brush's fill at full size. The AI eraser only thinks in small pictures: `small` is `rgba` (`w` × `h`) shrunk to
- * `sw` × `sh`, `filled` the same with its answer in the missing pixels (`hole`, small too). Blown up that's soft, so each
- * missing pixel also gets the fine detail shrinking took away, from where the small picture looks most alike. The other
- * pixels are left as they are.
+ * The Remove brush's fill at full size (lib/erase.ts). The AI eraser only thinks in small pictures: `small` is `rgba`
+ * (`w` × `h`) shrunk to `side` × `side`, `filled` the same with its answer in the missing pixels (`hole`, small too). Blown
+ * up that's soft, so each missing pixel also gets the fine detail shrinking took away, from where the small picture looks
+ * most alike. The other pixels are left as they are.
  */
-export function withDetail(rgba: Uint8ClampedArray, w: number, h: number, small: Uint8ClampedArray, filled: Uint8ClampedArray, sw: number, sh: number, hole: Uint8Array): Uint8ClampedArray {
-  const { nx, ny } = complete({ w: sw, h: sh, px: Float32Array.from(filled), hole }, 1, random(1));
-  const [kx, ky] = [w / sw, h / sh];
+export function withDetail(rgba: Uint8ClampedArray, w: number, h: number, small: Uint8ClampedArray, filled: Uint8ClampedArray, side: number, hole: Uint8Array): Uint8ClampedArray {
+  const { nx, ny } = complete({ w: side, h: side, px: Float32Array.from(filled), hole }, 1, random(1));
+  const [kx, ky, last] = [w / side, h / side, side - 1];
+  const keep = (v: number, most: number) => (v < 0 ? 0 : v > most ? most : v);
   /** Channel `c` of a small picture, read between its pixels at (x, y) of the big one. */
   const read = (from: Uint8ClampedArray, x: number, y: number, c: number) => {
-    const [fx, fy] = [Math.min(sw - 1, Math.max(0, (x + 0.5) / kx - 0.5)), Math.min(sh - 1, Math.max(0, (y + 0.5) / ky - 0.5))];
-    const [x0, y0] = [Math.floor(fx), Math.floor(fy)];
-    const [right, down] = [x0 + 1 < sw ? 4 : 0, y0 + 1 < sh ? sw * 4 : 0];
-    const [i, ax, ay] = [(y0 * sw + x0) * 4 + c, fx - x0, fy - y0];
-    return (from[i] * (1 - ax) + from[i + right] * ax) * (1 - ay) + (from[i + down] * (1 - ax) + from[i + down + right] * ax) * ay;
+    const fx = keep((x + 0.5) / kx - 0.5, last);
+    const fy = keep((y + 0.5) / ky - 0.5, last);
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const right = x0 < last ? 4 : 0;
+    const down = y0 < last ? side * 4 : 0;
+    const i = (y0 * side + x0) * 4 + c;
+    const top = from[i] + (from[i + right] - from[i]) * (fx - x0);
+    return top + (from[i + down] + (from[i + down + right] - from[i + down]) * (fx - x0) - top) * (fy - y0);
   };
   const out = new Uint8ClampedArray(rgba);
+  const froms = [0, 0, 0, 0];
+  const shares = [0, 0, 0, 0];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const [px, py] = [Math.min(sw - 1, Math.floor(x / kx)), Math.min(sh - 1, Math.floor(y / ky))];
-      const t = py * sw + px;
-      if (!hole[t]) continue;
-      const [sx, sy] = [Math.min(w - 1, Math.max(0, x + Math.round((nx[t] - px) * kx))), Math.min(h - 1, Math.max(0, y + Math.round((ny[t] - py) * ky)))];
-      const [q, s] = [(y * w + x) * 4, (sy * w + sx) * 4];
-      for (let c = 0; c < 3; c++) out[q + c] = read(filled, x, y, c) + rgba[s + c] - read(small, sx, sy, c);
-      out[q + 3] = read(filled, x, y, 3);
+      if (!hole[keep(Math.floor(y / ky), last) * side + keep(Math.floor(x / kx), last)]) continue;
+      // Its four nearest small pixels each borrow from their own place; blended, so no hard step shows between them, the
+      // nearest counting most (an even average of different grain is hardly grain).
+      const fx = (x + 0.5) / kx - 0.5;
+      const fy = (y + 0.5) / ky - 0.5;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      for (let k = 0; k < 4; k++) {
+        const px = keep(x0 + (k & 1), last);
+        const py = keep(y0 + (k >> 1), last);
+        const t = py * side + px;
+        // A known pixel away from the hole has no match: its own place does.
+        const matched = nx[t] || ny[t];
+        const sx = matched ? keep(x + Math.round((nx[t] - px) * kx), w - 1) : x;
+        const sy = matched ? keep(y + Math.round((ny[t] - py) * ky), h - 1) : y;
+        froms[k] = sy * w + sx;
+        shares[k] = ((k & 1 ? fx - x0 : x0 + 1 - fx) * (k >> 1 ? fy - y0 : y0 + 1 - fy)) ** 3;
+      }
+      const whole = shares[0] + shares[1] + shares[2] + shares[3];
+      const q = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        let detail = 0;
+        for (let k = 0; k < 4; k++) if (shares[k]) detail += shares[k] * (rgba[froms[k] * 4 + c] - read(small, froms[k] % w, Math.floor(froms[k] / w), c));
+        out[q + c] = read(filled, x, y, c) + detail / whole;
+      }
+      out[q + 3] = 255;
     }
   }
   return out;
@@ -507,8 +533,19 @@ export function withDetail(rgba: Uint8ClampedArray, w: number, h: number, small:
 let worker: Worker | undefined;
 let asked = 0;
 
-/** `heal` in a worker, so the window keeps answering while a big spot is filled. */
-export function healLater(rgba: Uint8ClampedArray, w: number, h: number, hole: Uint8Array): Promise<Uint8ClampedArray> {
+/** What the worker is asked: a spot healed, or (with `small`) the Remove brush's answer brought to full size. */
+export interface HealJob {
+  rgba: Uint8ClampedArray;
+  w: number;
+  h: number;
+  hole: Uint8Array;
+  small?: Uint8ClampedArray;
+  filled?: Uint8ClampedArray;
+  side?: number;
+}
+
+/** `heal` or `withDetail` in a worker, so the window keeps answering while a big spot is filled. */
+export function healLater(job: HealJob): Promise<Uint8ClampedArray> {
   worker ??= new Worker(new URL("./heal.worker.ts", import.meta.url), { type: "module" });
   const id = ++asked;
   const w_ = worker;
@@ -520,6 +557,6 @@ export function healLater(rgba: Uint8ClampedArray, w: number, h: number, hole: U
       else reject(new Error(e.data.error ?? "The spot couldn't be healed."));
     };
     w_.addEventListener("message", answer);
-    w_.postMessage({ id, rgba, w, h, hole }, [rgba.buffer, hole.buffer]);
+    w_.postMessage({ id, ...job }, [job.rgba.buffer, job.hole.buffer]);
   });
 }

@@ -169,7 +169,8 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, withRoom, type PaintColours, type PaintSettings, type PaintTool, type Room } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, mends, retouches, strokes, withRoom, type PaintColours, type PaintSettings, type PaintTool, type Room } from "./lib/paint";
+import { ERASER_ID, ERASER_MB, eraserReady, getEraser } from "./lib/erase";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -316,6 +317,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "eraser", label: "Eraser", icon: "eraser", hint: "Rub out parts of the picked layer", group: "paint", key: "E", disabled: !inDesktopApp },
   { id: "heal", label: "Spot healing brush", icon: "heal", hint: "Paint over a spot or speck to remove it", group: "paint", key: "J", disabled: !inDesktopApp, stack: "heal" },
   { id: "healbrush", label: "Healing brush", icon: "heal", hint: "Alt-click a clean spot, then paint: it copies that texture in this spot's colours", group: "paint", key: "Shift+J", disabled: !inDesktopApp, stack: "heal" },
+  { id: "remove", label: "Remove brush", icon: "remove", hint: "Paint over something big, or draw round it, and it's gone", group: "paint", disabled: !inDesktopApp, stack: "heal" },
   { id: "clone", label: "Clone stamp", icon: "stamp", hint: "Alt-click where to copy from, then paint a copy of it", group: "paint", key: "S", disabled: !inDesktopApp },
   { id: "blur", label: "Blur", icon: "drop", hint: "Paint to soften", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
   { id: "sharpen", label: "Sharpen", icon: "sharpen", hint: "Paint to bring out detail", group: "paint", key: "R", disabled: !inDesktopApp, stack: "retouch" },
@@ -1325,6 +1327,30 @@ export default function App() {
   const handedRef = useRef(handed);
   handedRef.current = handed;
   const { ask: askClose, dialog: closeDialog } = useConfirm();
+  /** The Remove brush's AI eraser: on this PC or not, or how much of it is downloaded (%). */
+  const [eraser, setEraser] = useState<boolean | number>(false);
+  useEffect(() => {
+    if (imageTool === "remove" && inDesktopApp) void eraserReady().then((there) => setEraser((now) => (typeof now === "number" ? now : there)), () => {});
+  }, [imageTool]);
+  /** Asks to download it, then does. */
+  const askForEraser = async () => {
+    if (typeof eraser === "number") return;
+    const ok = await askClose({
+      title: "Get the AI eraser?",
+      message: `The Remove brush uses it to make up what's behind the thing you remove. It's a ${ERASER_MB} MB download, just once, and it works on this PC: your photos stay here.`,
+      confirmLabel: "Download",
+      note: "You can delete it again in Settings, Privacy.",
+    });
+    if (!ok) return;
+    setEraser(0);
+    try {
+      await getEraser();
+      setEraser(true);
+    } catch (err) {
+      setEraser(false);
+      if (errorText(err) !== "Cancelled") setError(`Couldn't get the AI eraser: ${errorText(err)}`);
+    }
+  };
   /** Closes the window: downloads going on carry on from the tray, else Craftora quits (lib.rs). False when the user stayed. */
   const closeWindow = useCallback(async () => {
     const count = runningRef.current;
@@ -1457,6 +1483,7 @@ export default function App() {
   useEffect(() => {
     if (!inDesktopApp) return;
     const unlisten = onSpeechProgress(({ id, stage, percent }) => {
+      if (id === ERASER_ID) return setEraser((now) => (typeof now === "number" ? percent : now));
       // One count from 0 to 100% for the whole job, never back: getting the sound, a song's music taken out ("voice"),
       // listening, and Turbo's and Base's second, quick listen ("sounds"). Only a model's first download has a count of
       // its own.
@@ -2756,7 +2783,7 @@ export default function App() {
     const { path, source } = await saveLayerSource(png);
     const { width, height } = projectRef.current.image ?? NO_IMAGE;
     const clip = room && projectRef.current.clips.find((c) => c.id === clipId);
-    api.edit({ type: "paint", clipId, place: clip && withRoom(clip, room, width, height), source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
+    api.edit({ type: "paint", clipId, place: clip && withRoom(clip, room, width, height), source, newMediaId: crypto.randomUUID(), by: tool && (mends(tool) || copies(tool) || retouches(tool)) ? tool : undefined });
     return path;
   };
   /** A layer's photo's width / height (the picture's for text and shapes). */
@@ -4301,6 +4328,8 @@ export default function App() {
         clipId: editingMask ? selected!.id : paintsOn(selected),
         mask: editingMask,
         selection,
+        canRemove: eraser === true,
+        onGetEraser: () => void askForEraser(),
         onNewLayer: newPaintLayer,
         onPainted: paintLayer,
         onMaskLive: (clipId, url) => setLiveMask(url ? { clipId, url } : (cur) => (cur?.clipId === clipId ? null : cur)),
@@ -4541,6 +4570,7 @@ export default function App() {
         { id: "addtext", label: "Add text", keys: "T", icon: "text", group: "Add", run: () => (addText(), pickTab("text")) },
         { id: "addshape", label: "Add a shape", keys: "U", icon: "star", group: "Add", run: () => setImageTool("shapes") },
         { id: "addphoto", label: "Add a photo", icon: "image", group: "Add", run: () => setImageTool("media") },
+        { id: "remove", label: "Remove something from a photo", detail: "a person, a sign: paint over it", icon: "remove", group: "Picture", disabled: !inDesktopApp, run: () => setImageTool("remove") },
         { id: "newlayer", label: "New empty layer", detail: "to paint on", keys: "Ctrl Shift N", icon: "plus", group: "Add", disabled: !inDesktopApp, run: addPaintLayer },
         { id: "mergevisible", label: "Merge visible layers", keys: "Ctrl Shift E", icon: "copy", group: "Picture", disabled: visibleLayers.length < 2 || !inDesktopApp, run: () => runMerge(visibleLayers.map((l) => l.clip.id), "Merged", "Merge visible") },
         // Every layer into one on the background colour; hidden layers go (they aren't in the picture).
@@ -4771,7 +4801,7 @@ export default function App() {
       </span>
       <span className="image-ws__opt-sep" />
       {paintTool ? (
-        <PaintOptions tool={paintTool} settings={paintSettings} onChange={setPaintSettings} />
+        <PaintOptions tool={paintTool} settings={paintSettings} onChange={setPaintSettings} eraser={eraser} onGetEraser={() => void askForEraser()} onStopEraser={() => void cancelCaptions(ERASER_ID)} />
       ) : selectTool ? (
         <SelectOptions
           tool={selectTool}
