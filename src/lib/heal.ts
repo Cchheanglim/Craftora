@@ -472,6 +472,38 @@ export function blendIn(dest: Uint8ClampedArray, patch: Uint8ClampedArray, mask:
   return out;
 }
 
+/**
+ * The Remove brush's fill at full size. The AI eraser only thinks in small pictures: `small` is `rgba` (`w` × `h`) shrunk to
+ * `sw` × `sh`, `filled` the same with its answer in the missing pixels (`hole`, small too). Blown up that's soft, so each
+ * missing pixel also gets the fine detail shrinking took away, from where the small picture looks most alike. The other
+ * pixels are left as they are.
+ */
+export function withDetail(rgba: Uint8ClampedArray, w: number, h: number, small: Uint8ClampedArray, filled: Uint8ClampedArray, sw: number, sh: number, hole: Uint8Array): Uint8ClampedArray {
+  const { nx, ny } = complete({ w: sw, h: sh, px: Float32Array.from(filled), hole }, 1, random(1));
+  const [kx, ky] = [w / sw, h / sh];
+  /** Channel `c` of a small picture, read between its pixels at (x, y) of the big one. */
+  const read = (from: Uint8ClampedArray, x: number, y: number, c: number) => {
+    const [fx, fy] = [Math.min(sw - 1, Math.max(0, (x + 0.5) / kx - 0.5)), Math.min(sh - 1, Math.max(0, (y + 0.5) / ky - 0.5))];
+    const [x0, y0] = [Math.floor(fx), Math.floor(fy)];
+    const [right, down] = [x0 + 1 < sw ? 4 : 0, y0 + 1 < sh ? sw * 4 : 0];
+    const [i, ax, ay] = [(y0 * sw + x0) * 4 + c, fx - x0, fy - y0];
+    return (from[i] * (1 - ax) + from[i + right] * ax) * (1 - ay) + (from[i + down] * (1 - ax) + from[i + down + right] * ax) * ay;
+  };
+  const out = new Uint8ClampedArray(rgba);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [px, py] = [Math.min(sw - 1, Math.floor(x / kx)), Math.min(sh - 1, Math.floor(y / ky))];
+      const t = py * sw + px;
+      if (!hole[t]) continue;
+      const [sx, sy] = [Math.min(w - 1, Math.max(0, x + Math.round((nx[t] - px) * kx))), Math.min(h - 1, Math.max(0, y + Math.round((ny[t] - py) * ky)))];
+      const [q, s] = [(y * w + x) * 4, (sy * w + sx) * 4];
+      for (let c = 0; c < 3; c++) out[q + c] = read(filled, x, y, c) + rgba[s + c] - read(small, sx, sy, c);
+      out[q + 3] = read(filled, x, y, 3);
+    }
+  }
+  return out;
+}
+
 let worker: Worker | undefined;
 let asked = 0;
 

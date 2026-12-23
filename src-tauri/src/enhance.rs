@@ -27,7 +27,7 @@ use crate::engine::FFMPEG;
 use crate::local::{allow_preview, base64_encode, film_of, normalize, Film, OpenedFiles};
 
 /// The most pixels of a picture given to the network at once: about 0.3 s on a small card, so the rest of the PC still
-/// gets its turns. Less when the card runs out of memory, 0 once only the processor is left.
+/// gets its turns. Less when the card runs out of memory, 0 (until `unload`) once only the processor is left.
 const PIECE: usize = 1_100_000;
 static ROOM: AtomicUsize = AtomicUsize::new(PIECE);
 /// Pixels two pieces share; the seam is in their middle (the network is unsure near a piece's edge).
@@ -158,8 +158,10 @@ fn redraw(app: &AppHandle, rgb: &[u8], (w, h): (usize, usize), factor: usize, st
     }
 }
 
-/// Lets go of the network and its graphics memory.
+/// Lets go of the network and its graphics memory. The next one tries the graphics card again: it may only have been
+/// busy (a game), and the processor is some 40 times slower.
 fn unload() {
+    let _ = ROOM.compare_exchange(0, PIECE, Ordering::Relaxed, Ordering::Relaxed);
     if let Ok(mut loaded) = LOADED.lock() {
         *loaded = None;
     }
@@ -620,6 +622,7 @@ pub async fn enhance_try(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
             after = redraw(&app, &rgb, (w, h), factor, 1.0, |_| true)?;
             seconds = seconds.min(go.elapsed().as_secs_f64());
         }
+        let gpu = ROOM.load(Ordering::Relaxed) > 0;
         unload();
         Ok(Trial {
             before: jpeg(&rgb, w, h)?,
@@ -627,7 +630,7 @@ pub async fn enhance_try(app: AppHandle, opened: State<'_, OpenedFiles>, path: S
             width: w * factor,
             height: h * factor,
             seconds: if film.is_some() { seconds } else { 0.0 },
-            gpu: ROOM.load(Ordering::Relaxed) > 0,
+            gpu,
             fps: film.map_or(0.0, |f| f.fps),
         })
     })

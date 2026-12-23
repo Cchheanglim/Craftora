@@ -28,12 +28,12 @@
   --accent-fill-hover: #c01733;
   --accent-wash: rgb(216 30 58 / 0.1);
   /* Dark's teal, amber and blue made deeper for white (each 5:1 or more on it). */
-  --kind-video: #0b7a83;
-  --kind-video-wash: rgb(11 122 131 / 0.1);
-  --kind-picture: #a15c00;
-  --kind-picture-wash: rgb(214 140 30 / 0.14);
-  --kind-link: #2f5fd0;
-  --kind-link-wash: rgb(47 95 208 / 0.1);
+  --kind-video: #c2410c;
+  --kind-video-wash: rgb(234 88 12 / 0.12);
+  --kind-picture: #6d3fd1;
+  --kind-picture-wash: rgb(109 63 209 / 0.1);
+  --kind-link: #187a3b;
+  --kind-link-wash: rgb(24 122 59 / 0.1);
   --clip-video: rgb(40 150 160 / 0.24);
   --clip-video-line: rgb(30 130 140 / 0.6);
   --clip-audio: rgb(52 160 104 / 0.2);

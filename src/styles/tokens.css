@@ -60,12 +60,12 @@
 
   /* What a thing is (Home tags and start buttons): each kind in its own colour (Lively's, now the one dark look); red
      stays the action. Light has its own (themes.css). */
-  --kind-video: #4fd1d9;
-  --kind-video-wash: rgb(47 179 187 / 0.18);
-  --kind-picture: #f5b75a;
-  --kind-picture-wash: rgb(242 169 59 / 0.18);
-  --kind-link: #7aa9ff;
-  --kind-link-wash: rgb(76 141 255 / 0.18);
+  --kind-video: #ff8a65;
+  --kind-video-wash: rgb(255 122 82 / 0.18);
+  --kind-picture: #b79cff;
+  --kind-picture-wash: rgb(150 112 255 / 0.2);
+  --kind-link: #5fd68b;
+  --kind-link-wash: rgb(62 190 112 / 0.18);
 
   /* State */
   --ok: #30d158;
