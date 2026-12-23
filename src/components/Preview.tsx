@@ -2087,7 +2087,12 @@ const WARMTH_FILTERS = (
           <feFlood x={r} y={r} width={1} height={1} />
           <feComposite x={0} y={0} width={b} height={b} />
           <feTile result="t" />
-          <feComposite in="SourceGraphic" in2="t" operator="in" />
+          {/* The square's average as the export gives it, not the one pixel in its middle; solid again by the picture's edge. */}
+          <feGaussianBlur in="SourceGraphic" stdDeviation={r / 2} />
+          <feComponentTransfer result="average">
+            <feFuncA type="linear" slope={1.05} />
+          </feComponentTransfer>
+          <feComposite in="average" in2="t" operator="in" />
           <feMorphology operator="dilate" radius={r} />
         </filter>
       );

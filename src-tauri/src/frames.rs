@@ -43,14 +43,17 @@ pub async fn small_frames(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
 }
 
 /// Every picture of the part `start` to `end` of an opened video in grey, to follow something in (lib/follow.ts): width
-/// and height (u32 each, little-endian), then the pictures, one byte a pixel. Picture `n` is the one showing
-/// `n / GREY_RATE` seconds after `start`.
+/// and height (u32 each, little-endian), then the pictures, one byte a pixel. Picture `n` is the one on screen
+/// `n / GREY_RATE` seconds after `start`: a seek gives only frames that begin after it, so it reads from a little before.
 #[tauri::command]
 pub async fn grey_frames(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, start: f64, end: f64) -> Result<Response, String> {
+    let start = start.max(0.0);
+    let (lead, length) = (start.min(0.2), (end - start).clamp(0.0, MAX_GREY_SECONDS));
+    let pictures = (length * f64::from(GREY_RATE)).round().max(1.0);
     let filter = format!(
-        "scale=w='2*trunc(240*min(1,iw*sar/ih))':h='2*trunc(240*min(1,ih/(iw*sar)))':flags=area,setsar=1,format=gray,fps={GREY_RATE}:start_time=0:round=up"
+        "setpts=PTS-{lead:.4}/TB,fps={GREY_RATE}:start_time=0:round=up,trim=end_frame={pictures},scale=w='2*trunc(240*min(1,iw*sar/ih))':h='2*trunc(240*min(1,ih/(iw*sar)))':flags=area,setsar=1,format=gray"
     );
-    let output = read(&app, &opened, &path, start.max(0.0), (end - start.max(0.0)).min(MAX_GREY_SECONDS), &filter).await?;
+    let output = read(&app, &opened, &path, start - lead, lead + length + 0.2, &filter).await?;
     let (width, height, pixels) = unpack(&output.stdout, 1).unwrap_or((0, 0, Vec::new()));
     Ok(Response::new([&width.to_le_bytes(), &height.to_le_bytes(), pixels.as_slice()].concat()))
 }

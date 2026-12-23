@@ -5,6 +5,7 @@
   z-index: 100000;
   cursor: crosshair;
   touch-action: none;
+  outline: none;
 }
 
 .follow__box {
@@ -14,11 +15,12 @@
   cursor: move;
 }
 
-.follow__box:focus-visible {
+.follow:focus-visible .follow__box {
   outline: 2px solid var(--accent);
 }
 
-.follow__box.is-busy {
+.follow.is-busy,
+.follow.is-busy .follow__box {
   border-style: dashed;
   cursor: default;
 }

@@ -45,10 +45,9 @@ export async function followThing(path: string, from: number, to: number, at: nu
         }
         const pictures = new Uint8Array(bytes, 8);
         const count = Math.floor(pictures.length / (width * height));
-        const boxes = await ask({ width, height, pictures: pictures.slice(), backwards, box: i === 0 ? share(box, width, height) : undefined });
+        const boxes = await ask({ width, height, pictures: pictures.slice(), backwards, box: i === 0 && !backwards ? share(box, width, height) : undefined, again: i === 0 && backwards });
         if (!going()) return undefined;
-        // The start was already seen going forwards.
-        boxes.forEach((b, n) => (backwards && i === 0 && n === 0) || seen.push({ t: start + (backwards ? count - 1 - n : n) / RATE, box: b && share(b, 1 / width, 1 / height) }));
+        boxes.forEach((b, n) => seen.push({ t: start + (backwards ? count - 1 - n : n) / RATE, box: b && share(b, 1 / width, 1 / height) }));
         done += end - start;
         onSeen(Math.min(0.99, done / Math.max(0.1, to - from)));
       }

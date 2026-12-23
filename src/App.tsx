@@ -2584,7 +2584,7 @@ export default function App() {
         }
       }
       if (!going()) return;
-      if (!found) return fail(cover ? "Put the box on the video's picture." : "There's no video under the box. Put the playhead where both show, then put the box on the video.");
+      if (!found) return fail(cover ? "Drag the box round something in the video's picture." : "There's no video under the box. Put the playhead where both show, then drag the box round something in the video.");
       const { source, media, picture, inPicture } = found;
       if (!inDesktopApp || !media.source.local) return fail(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can follow things in it." : "Following things needs the desktop app.");
       const copy = copyOf(source);

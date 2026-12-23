@@ -136,7 +136,7 @@ function wayOf(clip: Clip, seen: Spotted[], place: (box: Box, u: number) => Box)
 const keysOf = (points: number[][], value: number): Key[] => points.map((p) => ({ t: Math.round(p[0] * 1000) / 1000, v: round(p[value]), ease: "linear" }));
 
 /**
- * The project with a blurred spot on the thing: a copy of `clipId` on a new track right above it, silent, with `effect`,
+ * The project with a blurred spot on the thing: a copy of `clipId` on a track of its own right above it, silent, with `effect`,
  * showing only inside a mask that moves with it. Null when it was never seen.
  */
 export function withCover(p: Project, clipId: string, seen: Spotted[], picture: number, effect: "blur" | "pixelate", ids: { clip: string; track: string }): Project | null {
@@ -181,6 +181,11 @@ export function withCover(p: Project, clipId: string, seen: Spotted[], picture: 
     maskInvert: undefined,
     keys: { ...clip.keys, volume: undefined, maskX: keysOf(places, 1), maskY: keysOf(places, 2), maskW: keysOf(sizes, 1), maskH: keysOf(sizes, 2), maskAngle: undefined, maskSoft: undefined },
   };
+  // Beside the blurs of other clips when there's room: the track above then.
+  const above = p.tracks[at - 1];
+  if (above?.name === "Blur" && !above.hidden && !p.clips.some((c) => c.trackId === above.id && c.start < clipEnd(clip) && clipEnd(c) > clip.start)) {
+    return { ...p, clips: [...p.clips, { ...copy, trackId: above.id }] };
+  }
   const tracks = [...p.tracks];
   tracks.splice(at, 0, { id: ids.track, name: "Blur" });
   return { ...p, tracks, clips: [...p.clips, copy] };

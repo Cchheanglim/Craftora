@@ -67,6 +67,10 @@ test("a cover is a silent copy above the clip whose mask stays on the thing, hid
   // Shares of the shorter side: 0.1 of 16:9's width, with room round it.
   expect(cover.maskW!).toBeCloseTo(0.1 * (16 / 9) * 1.35, 2);
   expect(cover.keys!.maskX!.length).toBeLessThan(40);
+  // Another clip's goes beside it; one more on the same clip gets its own track.
+  const two = withCover({ ...q, clips: [...q.clips, clip({ id: "w", start: 6 })] }, "w", seen, 16 / 9, "blur", { clip: "d", track: "m" })!;
+  expect([two.tracks.length, two.clips.at(-1)!.trackId]).toEqual([3, "n"]);
+  expect(withCover(q, "v", seen, 16 / 9, "blur", { clip: "d", track: "m" })!.tracks.map((t) => t.id)).toEqual(["top", "n", "m", "t"]);
   expect(withCover(p, "v", [{ t: 2, box: null }], 16 / 9, "blur", { clip: "c", track: "n" })).toBeNull();
 });
 

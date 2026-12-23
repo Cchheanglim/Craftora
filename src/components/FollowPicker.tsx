@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { Box } from "../project/follow";
 import "./FollowPicker.css";
 
@@ -22,22 +22,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 /** The smallest box, in pixels on screen: less has too little in it to follow. */
 const LEAST = 14;
 
-/** Over the preview: a box to put on the thing to follow. Drag it, pull its corner, or draw a new one beside it. */
+/** Over the preview: a box to draw round the thing to follow; then drag it, pull its corner, or draw another one. */
 export function FollowPicker({ cover, percent, onStart, onCancel }: FollowPickerProps) {
   const area = useRef<HTMLDivElement>(null);
-  const handle = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Box | null>(null);
   const [effect, setEffect] = useState<FollowHow["effect"]>("blur");
   const [grow, setGrow] = useState(false);
   const busy = percent !== undefined;
 
-  useLayoutEffect(() => {
-    const r = area.current!.getBoundingClientRect();
-    const side = Math.min(r.width, r.height) * 0.28;
-    setBox({ x: 0.5, y: 0.5, w: side / r.width, h: side / r.height });
-  }, []);
-  const ready = Boolean(box);
-  useEffect(() => handle.current?.focus(), [ready]);
+  useEffect(() => area.current?.focus(), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", onKey);
@@ -46,17 +39,17 @@ export function FollowPicker({ cover, percent, onStart, onCancel }: FollowPicker
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (e.button !== 0 || busy || !box) return;
+    if (e.button !== 0 || busy) return;
     const r = area.current!.getBoundingClientRect();
     const at = (ev: { clientX: number; clientY: number }) => [clamp((ev.clientX - r.left) / r.width, 0, 1), clamp((ev.clientY - r.top) / r.height, 0, 1)];
     const [x0, y0] = at(e);
-    const part = (e.target as HTMLElement).dataset.part;
+    const part = box ? (e.target as HTMLElement).dataset.part : undefined;
     // Pulled by its corner, the opposite one stays; a new box starts where it was pressed.
-    const [ax, ay] = part === "size" ? [box.x - box.w / 2, box.y - box.h / 2] : [x0, y0];
+    const [ax, ay] = box && part === "size" ? [box.x - box.w / 2, box.y - box.h / 2] : [x0, y0];
     const [least, leastDown] = [LEAST / r.width, LEAST / r.height];
     const move = (ev: PointerEvent) => {
       const [x, y] = at(ev);
-      if (part === "move") return setBox({ ...box, x: clamp(box.x + x - x0, 0, 1), y: clamp(box.y + y - y0, 0, 1) });
+      if (box && part === "move") return setBox({ ...box, x: clamp(box.x + x - x0, 0, 1), y: clamp(box.y + y - y0, 0, 1) });
       if (!part && (Math.abs(x - ax) < least || Math.abs(y - ay) < leastDown)) return;
       const [w, h] = part ? [Math.max(least, x - ax), Math.max(leastDown, y - ay)] : [Math.abs(x - ax), Math.abs(y - ay)];
       setBox({ x: part ? ax + w / 2 : (x + ax) / 2, y: part ? ay + h / 2 : (y + ay) / 2, w, h });
@@ -73,13 +66,14 @@ export function FollowPicker({ cover, percent, onStart, onCancel }: FollowPicker
 
   const start = () => box && !busy && onStart(box, { effect, grow });
   const onKey = (e: ReactKeyboardEvent) => {
-    if (e.key === "Escape" || e.key === "Tab") return;
+    if (e.key === "Escape" || e.key === "Tab" || e.target !== e.currentTarget) return;
     // The arrows move the playhead elsewhere, and Delete the clip.
     e.stopPropagation();
     const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
     if (e.key === "Enter") start();
-    if (busy || !box || (!dx && !dy)) return;
+    if (busy || (!dx && !dy)) return;
     e.preventDefault();
+    if (!box) return setBox({ x: 0.5, y: 0.5, w: 0.15, h: 0.25 });
     setBox(
       e.shiftKey
         ? { ...box, w: clamp(box.w + dx * 0.01, 0.02, 1), h: clamp(box.h + dy * 0.01, 0.02, 1) }
@@ -88,17 +82,22 @@ export function FollowPicker({ cover, percent, onStart, onCancel }: FollowPicker
   };
 
   return (
-    <div className="follow" ref={area} onPointerDown={begin} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-      {!busy && <span className="preview__picker-hint">{cover ? "Put the box on what to cover" : "Put the box on what to follow"} · Esc to cancel</span>}
+    <div
+      className={busy ? "follow is-busy" : "follow"}
+      ref={area}
+      role="group"
+      aria-label={`Drag a box round what to ${cover ? "cover" : "follow"}, or press an arrow key for one: the arrow keys move it, with Shift they change its size`}
+      tabIndex={0}
+      onKeyDown={onKey}
+      onPointerDown={begin}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {!busy && <span className="preview__picker-hint">{cover ? "Drag a box round what to cover" : "Drag a box round what to follow"} · Esc to cancel</span>}
       {box && (
         <div
-          ref={handle}
-          className={busy ? "follow__box is-busy" : "follow__box"}
+          className="follow__box"
           data-part="move"
-          role="group"
-          aria-label="The box: arrow keys move it, with Shift they change its size"
-          tabIndex={0}
-          onKeyDown={onKey}
           style={{ left: `${(box.x - box.w / 2) * 100}%`, top: `${(box.y - box.h / 2) * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` }}
         >
           {!busy && <span className="follow__corner" data-part="size" />}
@@ -125,7 +124,7 @@ export function FollowPicker({ cover, percent, onStart, onCancel }: FollowPicker
           {busy ? "Stop" : "Cancel"}
         </button>
         {!busy && (
-          <button type="button" className="btn btn--primary" onClick={start}>
+          <button type="button" className="btn btn--primary" disabled={!box} onClick={start}>
             {cover ? "Cover" : "Follow"}
           </button>
         )}
