@@ -2539,7 +2539,9 @@ export default function App() {
   const askFollow = (clip: Clip) => {
     followRun.current++;
     playback.pause();
-    if (playback.time < clip.start || playback.time >= clipEnd(clip)) playback.seek(clip.start);
+    // Just inside one of the saved video's frames: the box is put on the very picture the following starts from.
+    const time = playback.time < clip.start || playback.time >= clipEnd(clip) ? clip.start : playback.time;
+    playback.seek(Math.max(clip.start, Math.floor(time * 30 + 0.01) / 30) + 0.004);
     setError(null);
     setFollowing({ clipId: clip.id });
   };
@@ -2593,13 +2595,15 @@ export default function App() {
       const [first, last] = [Math.max(source.start, clip.start), Math.min(clipEnd(source), clipEnd(clip))];
       const [a, b] = [mediaTimeAt(source, first), mediaTimeAt(source, last)].sort((m, n) => m - n);
       const from = copy?.from ?? 0;
+      // The saved video asks where it is as each frame starts, not a little into it as here.
+      const late = mediaTimeAt(source, at) - mediaTimeAt(source, Math.max(first, Math.floor(at * 30) / 30));
       // Before the follower starts: what the text or picture measures now, on the frame.
       const el = document.querySelector<HTMLElement>(`.preview__stage [data-clip="${CSS.escape(clip.id)}"]`);
       const stage = el?.closest<HTMLElement>(".preview__stage");
       const size = isShape(clip) ? shapeBox(clip, W, H) : el && stage && { width: (el.offsetWidth * W) / stage.offsetWidth, height: (el.offsetHeight * H) / stage.offsetHeight };
       const seen = (
         await followThing(copy?.path ?? media.source.url, a - from, b - from, Math.min(b, Math.max(a, mediaTimeAt(source, at))) - from, inPicture, (share) => going() && setFollowing({ clipId: clip.id, percent: Math.round(share * 100) }), going)
-      )?.map((s) => ({ ...s, t: s.t + from }));
+      )?.map((s) => ({ ...s, t: s.t + from - late }));
       if (!seen || !going()) return;
       // Changed meanwhile (moved, restyled): it's the clip as it is now.
       const now = projectRef.current;

@@ -5008,4 +5008,22 @@ mod tests {
         let capped = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 1080, 24, 640);
         assert!(capped.contains(&"fps=24,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle".to_string()));
     }
+
+    // TEMP-TEXTFIX: to be removed.
+    #[test]
+    #[ignore = "temporary"]
+    fn zz_textfix() {
+        let dir = std::path::PathBuf::from(std::env::var("TEXTFIX").unwrap());
+        for line in std::fs::read_to_string(dir.join(std::env::var("TEXTFIX_LIST").unwrap())).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let clip: ClipSpec = serde_json::from_value(v["clip"].clone()).unwrap();
+            let (name, w, h, t) = (v["name"].as_str().unwrap(), v["w"].as_u64().unwrap() as u32, v["h"].as_u64().unwrap() as u32, v["t"].as_f64().unwrap_or(0.5));
+            let mut graph = vec![format!("color=0x8090a0:s={w}x{h}:r=30:d=2,format=gbrp[base]")];
+            let last = super::draw_text(&mut graph, 0, &clip, "base", &dir, (w, h, 30), "", false, 0.0).unwrap();
+            println!("{name}: {}", graph.last().unwrap());
+            std::fs::write(dir.join("graph.txt"), graph.join(";")).unwrap();
+            let out = std::process::Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/check/run/ffmpeg.exe")).args(["-y", "-v", "error", "-/filter_complex", "graph.txt", "-map", &format!("[{last}]"), "-ss", &t.to_string(), "-frames:v", "1", "-update", "1", &format!("{}{name}.png", std::env::var("TEXTFIX_OUT").unwrap())]).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
 }

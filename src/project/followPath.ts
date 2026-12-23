@@ -17,8 +17,12 @@ export interface Spotted {
   box: Box | null;
 }
 
-/** How long a tremble of the found place is evened out over, in seconds: its place, and its size (which jumps more). */
+/**
+ * How long a tremble of the found place is evened out over, in seconds: a text's, where it would show, a cover's, which
+ * had better stay on a thing that shakes, and the size's (which jumps more).
+ */
 const CALM = 0.045;
+const CALM_COVER = 0.015;
 const CALM_SIZE = 0.2;
 /** Room round the thing under a blur, so its edges don't show; an oval cuts the corners, so it needs more. */
 const ROOM = { circle: 1.35, rect: 1.2 };
@@ -119,7 +123,7 @@ function carriedOut(seen: Spotted[]): Spotted[] {
 }
 
 /** Where it was seen, in order, as [seconds into the clip, x, y, w, h]; `place` puts a box where the caller wants it. */
-function wayOf(clip: Clip, seen: Spotted[], place: (box: Box, u: number) => Box): number[][] {
+function wayOf(clip: Clip, seen: Spotted[], calm: number, place: (box: Box, u: number) => Box): number[][] {
   const way = seen
     .flatMap(({ t, box }) => {
       if (!box || t < clip.in - 0.02 || t > clip.out + 0.02) return [];
@@ -130,7 +134,7 @@ function wayOf(clip: Clip, seen: Spotted[], place: (box: Box, u: number) => Box)
     .sort((a, b) => a[0] - b[0])
     // Slowed or sped up, two pictures can fall on the same moment.
     .filter((p, i, all) => i === 0 || p[0] - all[i - 1][0] > 0.001);
-  return evened(way, [CALM, CALM, CALM_SIZE, CALM_SIZE]);
+  return evened(way, [calm, calm, CALM_SIZE, CALM_SIZE]);
 }
 
 const keysOf = (points: number[][], value: number): Key[] => points.map((p) => ({ t: Math.round(p[0] * 1000) / 1000, v: round(p[value]), ease: "linear" }));
@@ -146,7 +150,7 @@ export function withCover(p: Project, clipId: string, seen: Spotted[], picture: 
   // Any frame does: the mask is measured in shares of the clip's own box.
   const area = layerBox(clip, picture, 1600, 900);
   const short = Math.min(area.width, area.height);
-  const way = wayOf(clip, carriedOut(seen), (box) => {
+  const way = wayOf(clip, carriedOut(seen), CALM_COVER, (box) => {
     const b = boxInBox(clip, box);
     return { ...b, w: (b.w * area.width) / short, h: (b.h * area.height) / short };
   });
@@ -196,7 +200,7 @@ export function withCover(p: Project, clipId: string, seen: Spotted[], picture: 
  * the clip's own width and height on the `W` × `H` frame then; `grow`: it gets bigger and smaller with the thing.
  */
 export function stayBy(clip: Clip, source: Clip, seen: Spotted[], picture: number, W: number, H: number, at: number, size: { width: number; height: number }, grow: boolean): Partial<Clip> | null {
-  const way = wayOf(source, seen, (box, u) => {
+  const way = wayOf(source, seen, CALM, (box, u) => {
     const now = keyedClip(source, u);
     const area = layerBox(now, picture, W, H);
     const b = boxInBox(now, box);
