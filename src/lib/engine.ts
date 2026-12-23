@@ -827,7 +827,9 @@ export const addLut = (path: string) => invoke<Lut>("add_lut", { path });
 export const removeLut = (id: string) => invoke<void>("remove_lut", { id });
 /** Its table as 32-bit numbers: the steps a side, then red, green and blue for each, red changing fastest. */
 export const lutTable = (id: string) => invoke<ArrayBuffer>("lut_table", { id });
-/** Small pictures of a video, 4 a second, and its cuts (frames.rs says how they're packed): at most 30 s a call. */
+/** Every picture of a part of an opened video, small and grey (frames.rs says how they're packed): at most 10 s a call. */
+export const greyFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("grey_frames", { path, start, end });
+/** Small pictures of a video, 4 a second, and its cuts: at most 30 s a call. */
 export const smallFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("small_frames", { path, start, end });
 export const saveSnapshot = (bytes: number[], title: string) => invoke<string>("save_snapshot", { bytes, title });
 /** Saves a voice-over take (the recorder's WebM, sent as raw bytes) as an .m4a in the export folder; its path. */

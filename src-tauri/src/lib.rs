@@ -316,6 +316,7 @@ pub fn run() {
             local::detect_silences,
             beats::find_beats,
             frames::small_frames,
+            frames::grey_frames,
             lut::add_lut,
             lut::list_luts,
             lut::lut_table,

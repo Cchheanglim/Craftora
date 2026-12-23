@@ -95,6 +95,8 @@ interface InspectorProps {
   /** Auto reframe (a video): starts it, or stops it while `reframing` says how far it is, in percent. */
   onReframe?: () => void;
   reframing?: number;
+  /** Follow a moving thing: puts the box for it on the preview (a video gets a blur over the thing, anything else stays by it). */
+  onFollow?: () => void;
   onSplitChapters?: () => void;
   onDelete: () => void;
   /** A moved or renamed file: let the user find it. */
@@ -145,6 +147,7 @@ export function Inspector({
   cuttingSilences,
   onReframe,
   reframing,
+  onFollow,
   onSplitChapters,
   onDelete,
   onRelink,
@@ -880,6 +883,18 @@ export function Inspector({
               </button>
               <p className="insp__hint" role="status">
                 {reframing === undefined ? "Fills the frame and keeps the person in it as they move." : `Looking for who to follow… ${reframing}%`}
+              </p>
+            </>
+          )}
+
+          {onFollow && !still && (
+            <>
+              <button type="button" className="btn btn--secondary" onClick={onFollow}>
+                <Icon name="motion" size={13} />
+                {isPicture && !isImage ? "Cover a moving thing" : "Follow a moving thing"}
+              </button>
+              <p className="insp__hint">
+                {isPicture && !isImage ? "Blurs a face, a number plate or anything else, and stays on it as it moves." : "Stays by a face, a car or anything else in the video as it moves."}
               </p>
             </>
           )}

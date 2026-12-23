@@ -651,17 +651,23 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
 }
 
 /// A clip's mask (maskShapes.ts `maskAlpha`) as a geq expression of pixel X, Y in a W × H box at T seconds into the
-/// clip: 0–255. Registers: 0 the box's shorter side, 4 and 5 the pixel along the mask's own across and down (shorter
-/// sides), 6 and 7 its half width and height, 8 the distance from its edge, 1–3 scratch.
+/// clip: 0–255. Registers: 0 and 8 the mask's middle in pixels, 4 and 5 the pixel along the mask's own across and down
+/// (in the box's shorter sides), 6 and 7 its half width and height, 9 how much shows, 1–3 scratch. What changes only with
+/// time (0, 6, 7, 8) is worked out at each row's first pixel and kept: for every pixel it took four times as long.
 fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
     let at = |points: &[(f64, f64)], rest: f64| lerp(points, "T").unwrap_or_else(|| format!("{rest:.6}"));
     let (x, y, w, h) = (at(&keys.mask_x, m.x), at(&keys.mask_y, m.y), at(&keys.mask_w, m.w), at(&keys.mask_h, m.h));
-    let (angle, soft) = (at(&keys.mask_angle, m.angle), at(&keys.mask_soft, m.soft));
-    let setup = format!(
-        "st(0,min(W,H));st(1,({angle})*PI/180);st(2,X+0.5-({x})*W);st(3,Y+0.5-({y})*H);\
-         st(4,(ld(2)*cos(ld(1))+ld(3)*sin(ld(1)))/ld(0));st(5,(-ld(2)*sin(ld(1))+ld(3)*cos(ld(1)))/ld(0));\
-         st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2)"
-    );
+    let soft = at(&keys.mask_soft, m.soft);
+    let row = format!("if(eq(X,0),st(0,({x})*W-0.5);st(8,({y})*H-0.5);st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2))");
+    let turned = if keys.mask_angle.is_empty() {
+        let (sin, cos) = m.angle.to_radians().sin_cos();
+        format!("st(2,X-ld(0));st(3,Y-ld(8));st(4,(ld(2)*({cos:.9})+ld(3)*({sin:.9}))/min(W,H));st(5,(ld(3)*({cos:.9})-ld(2)*({sin:.9}))/min(W,H))")
+    } else {
+        format!(
+            "st(1,({})*PI/180);st(2,X-ld(0));st(3,Y-ld(8));st(4,(ld(2)*cos(ld(1))+ld(3)*sin(ld(1)))/min(W,H));st(5,(ld(3)*cos(ld(1))-ld(2)*sin(ld(1)))/min(W,H))",
+            at(&keys.mask_angle, m.angle)
+        )
+    };
     // The same sums as maskShapes.ts `maskDistance`, kind by kind.
     let (k1x, k1y) = (0.809_016_994_375, -0.587_785_252_292);
     let (bax, bay) = (0.5 * -k1y, 0.5 * k1x - 1.0);
@@ -689,7 +695,7 @@ fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
     // Eased over the soft edge (at least a pixel); inverted, the other way round.
     let shown = "ld(9)*ld(9)*(3-2*ld(9))";
     let shown = if m.invert { format!("(1-{shown})") } else { shown.to_string() };
-    format!("{setup};st(8,{distance});st(9,clip(0.5-ld(8)/max({soft},1/ld(0)),0,1));255*{shown}")
+    format!("{row};{turned};st(9,clip(0.5-({distance})/max({soft},1/min(W,H)),0,1));255*{shown}")
 }
 
 /// A typewriter step's box side at `u` seconds as an FFmpeg expression: the first step whose `until` is still ahead,
@@ -719,11 +725,16 @@ fn points_at(points: &[(f64, f64)], u: f64) -> f64 {
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
 /// values held outside them (textMotion.ts `pointsAt`). None without points.
 fn lerp(points: &[(f64, f64)], u: &str) -> Option<String> {
-    let &(_, last) = points.last()?;
-    Some(points.windows(2).rev().fold(format!("{last:.4}"), |rest, w| {
-        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
-        format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*clip(({u}-{t0:.4})/{:.4},0,1),{rest})", v1 - v0, t1 - t0)
-    }))
+    // Halves of halves: FFmpeg gives up on ifs some 96 deep, which nine smooth keyframes one inside the other are.
+    Some(match points {
+        [] => return None,
+        [(_, v)] => format!("{v:.4}"),
+        [(t0, v0), (t1, v1)] => format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*clip(({u}-{t0:.4})/{:.4},0,1),{v1:.4})", v1 - v0, t1 - t0),
+        _ => {
+            let mid = points.len() / 2;
+            format!("if(lt({u},{:.4}),{},{})", points[mid].0, lerp(&points[..=mid], u)?, lerp(&points[mid..], u)?)
+        }
+    })
 }
 
 /// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, as a filter's `enable`: "0" when never.
@@ -1677,7 +1688,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || !(0.0..=1.0).contains(&clip.x)
             || !(0.0..=1.0).contains(&clip.y)
             || ![0, 90, 180, 270].contains(&clip.rotate)
-            || !(0.0..=2.0).contains(&clip.effect_strength)
+            || !(0.0..=if matches!(clip.effect.as_str(), "blur" | "pixelate") { 8.0 } else { 2.0 }).contains(&clip.effect_strength)
             || !(0.5..=3.0).contains(&clip.effect_speed)
             || clip.look.len() > MAX_LOOK_STEPS
             || !clip.look.iter().all(|(op, amount)| look_filter(op, *amount).is_some())
@@ -3378,7 +3389,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         // Grain on the brightness only, new every frame; the preview tiles a noise texture (a look-alike, not the same dots).
         "grain" => format!("noise=c0s={}:c0f=t+u", (14.0 * s).round() as i64),
         "pixelate" => {
-            let r = (PIXEL_SHARE * f64::from(w) * s).round().clamp(1.0, 24.0) as i64;
+            let r = (PIXEL_SHARE * f64::from(w) * s).round().clamp(1.0, 160.0) as i64;
             let b = 2 * r + 1;
             format!("pixelize=w={b}:h={b}")
         }
@@ -3712,8 +3723,12 @@ mod tests {
         assert_eq!(lerp(&[(0.0, 0.5)], "u").unwrap(), "0.5000");
         assert_eq!(
             lerp(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)], "u").unwrap(),
-            "if(lt(u,0.5000),0.0000+(1.0000)*clip((u-0.0000)/0.5000,0,1),if(lt(u,1.0000),1.0000+(-1.0000)*clip((u-0.5000)/0.5000,0,1),0.0000))"
+            "if(lt(u,0.5000),if(lt(u,0.5000),0.0000+(1.0000)*clip((u-0.0000)/0.5000,0,1),1.0000),if(lt(u,1.0000),1.0000+(-1.0000)*clip((u-0.5000)/0.5000,0,1),0.0000))"
         );
+        // A thousand points stay far from the 96 brackets deep FFmpeg gives up at.
+        let many: Vec<(f64, f64)> = (0..1000).map(|i| (f64::from(i) * 0.1, f64::from(i % 7))).collect();
+        let deepest = lerp(&many, "u").unwrap().chars().scan(0, |deep, c| { *deep += i32::from(c == '(') - i32::from(c == ')'); Some(*deep) }).max();
+        assert!(deepest.unwrap() < 16, "{deepest:?}");
         let motion = |json: &str| serde_json::from_str::<Motion>(json).unwrap();
         assert!(motion(r#"{"alpha":[[0,0],[0.5,1]],"loop":{"period":1,"dy":[[0,0],[1,-0.04]]},"typing":[{"text":"H","until":0.5}]}"#).valid(3.0, "Hi"));
         // Out of order, past the clip, too big, a typed text longer than the text.
@@ -3853,11 +3868,11 @@ mod tests {
         assert_eq!(clip("\"x\":0.5").masking(3), "");
         // Still: worked out on the first frame only, at full size; blend repeats it.
         let still = clip(mask).masking(3);
-        assert!(still.starts_with(",split=2[q3a][q3b];[q3b]alphaextract,split=2[q3c][q3d];[q3d]trim=end_frame=1,format=gray,geq=lum='st(0,min(W,H))"), "{still}");
+        assert!(still.starts_with(",split=2[q3a][q3b];[q3b]alphaextract,split=2[q3c][q3d];[q3d]trim=end_frame=1,format=gray,geq=lum='if(eq(X,0),st(0,(0.500000)*W-0.5)"), "{still}");
         assert!(still.ends_with("[q3g];[q3c][q3g]blend=all_mode=multiply:repeatlast=1[q3h];[q3a][q3h]alphamerge"), "{still}");
         // Keyframed: every frame at half size, stretched back to the layer's.
         let moving = clip(&format!(r#"{mask},"keys":{{"maskX":[[0,0.2],[2,0.8]]}}"#)).masking(3);
-        assert!(moving.contains("split=3[q3c][q3d][q3e]") && moving.contains("geq=lum='st(0,min(W,H));st(1,(0.000000)*PI/180);st(2,X+0.5-(if(lt(T,2.0000)") && moving.contains("[q3f][q3e]scale=w=rw:h=rh[q3g]"), "{moving}");
+        assert!(moving.contains("split=3[q3c][q3d][q3e]") && moving.contains("geq=lum='if(eq(X,0),st(0,(if(lt(T,2.0000)") && moving.contains("[q3f][q3e]scale=w=rw:h=rh[q3g]"), "{moving}");
     }
 
     #[test]
@@ -3943,16 +3958,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("craftora-mask-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for s in samples {
-            let expr = mask_expr(&s.mask, &KeyPoints::default());
-            let args: Vec<String> = ["-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:d=0.04,format=gray", "-vf", &format!("geq=lum='{expr}'"), "-frames:v", "1", "-f", "rawvideo", "mask.gray"]
-                .iter()
-                .map(|a| a.to_string())
-                .collect();
-            run_bundled("ffmpeg", &args, &dir);
-            let pixels = std::fs::read(dir.join("mask.gray")).unwrap();
-            let got: Vec<f64> = s.px.iter().map(|&(x, y)| f64::from(pixels[y * 160 + x])).collect();
-            eprintln!("{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
-            assert!(got.iter().zip(&s.values).all(|(a, b)| (a - b).abs() <= 2.0), "{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+            // Still, and keyframed so that it's just there after a second.
+            let there = |v: f64| vec![(0.0, v - 0.3), (0.5, v + 0.2), (2.0, v - 0.4)];
+            let m = &s.mask;
+            let keys = KeyPoints { mask_x: there(m.x), mask_y: there(m.y), mask_w: there(m.w), mask_h: there(m.h), mask_angle: there(m.angle), mask_soft: there(m.soft), ..Default::default() };
+            for expr in [mask_expr(m, &KeyPoints::default()), mask_expr(m, &keys)] {
+                let args: Vec<String> = ["-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:d=0.04,format=gray", "-vf", &format!("setpts=PTS+1/TB,geq=lum='{expr}'"), "-frames:v", "1", "-f", "rawvideo", "mask.gray"]
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect();
+                run_bundled("ffmpeg", &args, &dir);
+                let pixels = std::fs::read(dir.join("mask.gray")).unwrap();
+                let got: Vec<f64> = s.px.iter().map(|&(x, y)| f64::from(pixels[y * 160 + x])).collect();
+                eprintln!("{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+                assert!(got.iter().zip(&s.values).all(|(a, b)| (a - b).abs() <= 2.0), "{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3,6 +3,7 @@
  * `applyEdit`. The UI dispatches them; the AI assistant dispatches the same ones, and
  * Undo/Redo covers both.
  */
+import { strengthMax } from "./effects";
 import { shiftKeys, splitKeys } from "./keyframes";
 import {
   DEFAULT_IMAGE_LENGTH,
@@ -1012,7 +1013,7 @@ function edit(p: Project, action: EditAction): Project {
         if (patch.y !== undefined) patch.pastY = patch.pastY && clamp(patch.pastY, -5, 5);
       }
       if (patch.lookAmount !== undefined) patch.lookAmount = clamp(patch.lookAmount, 0, 1);
-      if (patch.effectStrength !== undefined) patch.effectStrength = clamp(patch.effectStrength, 0, 100);
+      if (patch.effectStrength !== undefined) patch.effectStrength = clamp(patch.effectStrength, 0, strengthMax("effect" in patch ? patch.effect : p.clips.find((c) => c.id === action.clipId)?.effect));
       if (patch.effectSpeed !== undefined) patch.effectSpeed = clamp(patch.effectSpeed, 0.5, 3);
       if (patch.adjust) patch.adjust = Object.fromEntries(Object.entries(patch.adjust).map(([k, v]) => [k, Math.round(clamp(v ?? 0, -100, 100))]));
       if (patch.opacity !== undefined) patch.opacity = clamp(patch.opacity, 0, 1);

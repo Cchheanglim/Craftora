@@ -4,6 +4,8 @@ import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
+import type { Box } from "../project/follow";
+import { FollowPicker, type FollowHow } from "./FollowPicker";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -18,7 +20,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
+import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { inkOn, layerText, litBox, litBoxWidth, textLayout, textShadowFilter } from "../lib/textPicture";
@@ -108,6 +110,13 @@ interface PreviewProps {
   silent?: boolean;
   /** Remove a colour → Pick: the next click on this clip's picture gives its colour (#rrggbb); Escape or a click beside it cancels. */
   picking?: { clipId: string; onPicked: (color: string) => void; onCancel: (unreadable?: boolean) => void };
+  /** Follow a moving thing: the box to put on it, then how far it is; `copyOf` = the copy a clip plays in place of its file. */
+  follow?: {
+    cover: boolean;
+    percent?: number;
+    onStart: (box: Box, how: FollowHow, copyOf: (c: Clip) => { path: string; from: number } | undefined) => void;
+    onCancel: () => void;
+  };
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
@@ -374,7 +383,7 @@ function textFont(clip: Clip): CSSProperties {
 /** A time worked out by subtracting, without its rounding slip: 2.4 - 2 is 0.39999…, which shows the frame before. */
 const onFrame = (t: number) => Math.round(t * 1e6) / 1e6;
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, follow, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -1226,6 +1235,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           }}
         >
           {picking && <ColourPicker stage={stageRef} picking={picking} />}
+          {follow && <FollowPicker cover={follow.cover} percent={follow.percent} onStart={(box, how) => follow.onStart(box, how, copyOf)} onCancel={follow.onCancel} />}
           {placeText && (
             <div
               className="preview__placer"
@@ -2061,7 +2071,7 @@ const WARMTH_FILTERS = (
         <feComposite in="SourceGraphic" in2="m" operator="in" />
       </filter>
     ))}
-    {Array.from({ length: 24 }, (_, i) => {
+    {Array.from({ length: PIXEL_MAX }, (_, i) => {
       const r = i + 1;
       const b = 2 * r + 1;
       return (

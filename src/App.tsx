@@ -127,6 +127,8 @@ import {
   clipEnd,
   emptyProject,
   mediaTimeAt,
+  timelineTimeAt,
+  isShape,
   MIN_CLIP,
   trackLabel,
   type Clip,
@@ -200,6 +202,10 @@ import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, type FrameStyle } from "./lib/frames";
 import { CollagePanel } from "./components/CollagePanel";
 import { layCollage, layoutsFor } from "./lib/collage";
+import { followThing } from "./lib/follow";
+import type { Box } from "./project/follow";
+import { atEdge, drawnOn, stayBy, withCover } from "./project/followPath";
+import type { FollowHow } from "./components/FollowPicker";
 import { addToBox, fitsOf, laySplit, pictureShape, rebox, showingAt, splitAt, splitBoxes, swapBoxes, takeOut, usedBoxes, withLayout } from "./lib/splitScreen";
 import { SplitPanel } from "./components/SplitPanel";
 import { PORTRAIT_LOOKS, PortraitPanel, portraitFx } from "./components/PortraitPanel";
@@ -211,7 +217,7 @@ import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
 import { composeCanvas, composeImage, composeThumbnail, photo, type ComposeOptions } from "./lib/compose";
 import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, shapeMask, usedMask } from "./lib/mask";
-import { SHAPES } from "./project/shapes";
+import { SHAPES, shapeBox } from "./project/shapes";
 import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
 import { ImageOptions } from "./components/ImageOptions";
@@ -227,7 +233,7 @@ import { ImageWorkspace, ZoomSelect, useImageView, type ImageTool } from "./comp
 import { Home, ago, type LinkSettings } from "./components/Home";
 import { TimelineDivider } from "./components/TimelineDivider";
 import { EdgeResizer, PANEL_WIDTH, SIDE_WIDTH, roomFor } from "./components/EdgeResizer";
-import { EFFECT_SETTINGS, LOOKS, PICTURE_EFFECTS, dropEdits, type FxItem } from "./project/effects";
+import { EFFECT_SETTINGS, LOOKS, PICTURE_EFFECTS, dropEdits, strengthMax, type FxItem } from "./project/effects";
 import { FxPanel, STILL_EFFECTS, type FxTab } from "./components/FxPanel";
 import { GifPanel } from "./components/GifPanel";
 import { SoundFxPanel } from "./components/SoundFxPanel";
@@ -2527,6 +2533,97 @@ export default function App() {
       if (going()) setReframing(undefined);
     }
   };
+  /** Follow a moving thing (lib/follow.ts): the clip it's for, and how far it is, in percent, once the box is put. */
+  const [following, setFollowing] = useState<{ clipId: string; percent?: number } | null>(null);
+  const followRun = useRef(0);
+  const askFollow = (clip: Clip) => {
+    followRun.current++;
+    playback.pause();
+    if (playback.time < clip.start || playback.time >= clipEnd(clip)) playback.seek(clip.start);
+    setError(null);
+    setFollowing({ clipId: clip.id });
+  };
+  const stopFollow = () => {
+    followRun.current++;
+    setFollowing(null);
+  };
+  const isVideo = (p: Project, c: Clip) => p.media.some((m) => m.id === c.mediaId && m.hasVideo && !m.source.image);
+  /** Follows what's in `box` (shares of the frame): a blur over it on the track above, or the clip stays by it. One undo step. */
+  const startFollow = async (box: Box, how: FollowHow, copyOf: (c: Clip) => { path: string; from: number } | undefined) => {
+    const p = projectRef.current;
+    const clip = p.clips.find((c) => c.id === following?.clipId);
+    if (!clip) return stopFollow();
+    playback.pause();
+    const at = playback.time;
+    const { width: W, height: H } = frameOf(effective);
+    const cover = isVideo(p, clip);
+    const put: Box = { x: box.x * W, y: box.y * H, w: box.w * W, h: box.h * H };
+    // What's under the box: the clip itself, or the topmost video there below a text, picture or shape.
+    const order = p.tracks.map((t) => t.id);
+    const candidates = cover
+      ? [clip]
+      : p.clips
+          .filter((c) => c.id !== clip.id && isVideo(p, c) && at >= c.start && at < clipEnd(c) && !p.tracks.find((t) => t.id === c.trackId)?.hidden)
+          .sort((a, b) => order.indexOf(a.trackId) - order.indexOf(b.trackId));
+    const fail = (message: string) => {
+      setFollowing(null);
+      setError(message);
+    };
+    const run = ++followRun.current;
+    const going = () => followRun.current === run;
+    setFollowing({ clipId: clip.id, percent: 0 });
+    try {
+      let found: { source: Clip; media: MediaItem; picture: number; inPicture: Box } | undefined;
+      for (const source of candidates) {
+        const media = p.media.find((m) => m.id === source.mediaId)!;
+        const picture = await pictureShape(media, source.id, 1500);
+        const inPicture = picture && drawnOn(source, picture, W, H, at - source.start, put);
+        if (picture && inPicture) {
+          found = { source, media, picture, inPicture };
+          break;
+        }
+      }
+      if (!going()) return;
+      if (!found) return fail(cover ? "Put the box on the video's picture." : "There's no video under the box. Put the playhead where both show, then put the box on the video.");
+      const { source, media, picture, inPicture } = found;
+      if (!inDesktopApp || !media.source.local) return fail(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can follow things in it." : "Following things needs the desktop app.");
+      const copy = copyOf(source);
+      if (source.steady && !copy) return fail("Stabilize is still working on this video. Try again when it's done.");
+      // Only while both show; the copy that plays may hold just the clip's part of the file.
+      const [first, last] = [Math.max(source.start, clip.start), Math.min(clipEnd(source), clipEnd(clip))];
+      const [a, b] = [mediaTimeAt(source, first), mediaTimeAt(source, last)].sort((m, n) => m - n);
+      const from = copy?.from ?? 0;
+      // Before the follower starts: what the text or picture measures now, on the frame.
+      const el = document.querySelector<HTMLElement>(`.preview__stage [data-clip="${CSS.escape(clip.id)}"]`);
+      const stage = el?.closest<HTMLElement>(".preview__stage");
+      const size = isShape(clip) ? shapeBox(clip, W, H) : el && stage && { width: (el.offsetWidth * W) / stage.offsetWidth, height: (el.offsetHeight * H) / stage.offsetHeight };
+      const seen = (
+        await followThing(copy?.path ?? media.source.url, a - from, b - from, Math.min(b, Math.max(a, mediaTimeAt(source, at))) - from, inPicture, (share) => going() && setFollowing({ clipId: clip.id, percent: Math.round(share * 100) }), going)
+      )?.map((s) => ({ ...s, t: s.t + from }));
+      if (!seen || !going()) return;
+      // Changed meanwhile (moved, restyled): it's the clip as it is now.
+      const now = projectRef.current;
+      const [clipNow, sourceNow] = [clip, source].map((c) => now.clips.find((other) => other.id === c.id));
+      if (!clipNow || !sourceNow) return;
+      const id = crypto.randomUUID();
+      const patch = cover || !size ? null : stayBy(clipNow, sourceNow, seen, picture, W, H, at, size, how.grow);
+      const next = cover ? withCover(now, clip.id, seen, picture, how.effect, { clip: id, track: crypto.randomUUID() }) : patch && applyEdit(now, { type: "updateClip", clipId: clip.id, patch });
+      if (!next) return setError("Couldn't follow it. Put the box closer round it and try again.");
+      api.commit(next, false, cover ? "Cover a moving thing" : "Follow a moving thing");
+      if (cover) setSelectedId(id);
+      const shown = seen.filter((s) => s.box).sort((m, n) => timelineTimeAt(sourceNow, m.t) - timelineTimeAt(sourceNow, n.t));
+      const [start, end] = [shown[0], shown[shown.length - 1]];
+      const lost = [
+        timelineTimeAt(sourceNow, start.t) > first + 0.5 && !(cover && atEdge(start.box!)) && `before ${formatClock(timelineTimeAt(sourceNow, start.t))}`,
+        timelineTimeAt(sourceNow, end.t) < last - 0.5 && !(cover && atEdge(end.box!)) && `after ${formatClock(timelineTimeAt(sourceNow, end.t))}`,
+      ].filter(Boolean);
+      if (lost.length) setError(`Craftora couldn't see it ${lost.join(" or ")}, so ${cover ? "the blur" : "the clip"} waits where it saw it last. Check that part.`);
+    } catch (err) {
+      if (going()) setError(errorText(err));
+    } finally {
+      if (going()) setFollowing(null);
+    }
+  };
   // Split screen (lib/splitScreen.ts): the one under the playhead, and the empty box whose list of videos is open.
   const splitNow = imageMode ? undefined : splitAt(project, playback.time);
   /** Its boxes, as shares of the frame. */
@@ -4363,6 +4460,11 @@ export default function App() {
       }
       silent={voiceSilent}
       painting={painting}
+      follow={
+        following && project.clips.some((c) => c.id === following.clipId)
+          ? { cover: isVideo(project, project.clips.find((c) => c.id === following.clipId)!), percent: following.percent, onStart: (...asked) => void startFollow(...asked), onCancel: stopFollow }
+          : undefined
+      }
       picking={picking ? { clipId: picking.clipId, onPicked: (color) => endPick(color), onCancel: (unreadable) => endPick(undefined, unreadable) } : undefined}
       // Background tab → hold to see the original: that photo drawn as it was before its cut-out; live mask during a mask stroke.
       project={
@@ -4914,7 +5016,7 @@ export default function App() {
                     id="image-effect-strength"
                     label="Strength"
                     min={0}
-                    max={100}
+                    max={strengthMax(selected.effect)}
                     step={1}
                     value={selected.effectStrength ?? 50}
                     format={(v) => String(Math.round(v))}
@@ -5125,6 +5227,7 @@ export default function App() {
               cuttingSilences={cuttingSilences}
               onReframe={!selected.cell && project.media.some((m) => m.id === selected.mediaId && m.hasVideo && !m.source.image) ? () => void autoReframe() : undefined}
               reframing={reframing}
+              onFollow={!selected.mediaId || showsPicture(project, selected) ? () => askFollow(selected) : undefined}
               onSplitChapters={
                 selected.mediaId &&
                 project.media

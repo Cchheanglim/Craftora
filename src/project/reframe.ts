@@ -101,22 +101,32 @@ function shotPath(seen: { t: number; at: number }[], from: number, to: number, v
     }
     return sum / mass;
   });
-  // As few points as keep within a hair of it (Douglas-Peucker).
-  const keep = new Set([0, count - 1]);
-  const parts: [number, number][] = [[0, count - 1]];
+  return fewest(times.map((t, i) => [t, smooth[i]]), [view * 0.03]) as [number, number][];
+}
+
+/**
+ * As few of `points` ([time, value, value…], in order) as keep every value within `near` of its own when joined by
+ * straight lines (Douglas-Peucker).
+ */
+export function fewest(points: number[][], near: number[]): number[][] {
+  const keep = new Set([0, points.length - 1]);
+  const parts: [number, number][] = [[0, points.length - 1]];
   for (let part = parts.pop(); part; part = parts.pop()) {
     const [a, b] = part;
-    let [far, worst] = [0, view * 0.03];
+    let [far, worst] = [0, 1];
     for (let i = a + 1; i < b; i++) {
-      const off = Math.abs(smooth[i] - (smooth[a] + ((smooth[b] - smooth[a]) * (i - a)) / (b - a)));
-      if (off > worst) [far, worst] = [i, off];
+      const along = (points[i][0] - points[a][0]) / (points[b][0] - points[a][0]);
+      for (let v = 0; v < near.length; v++) {
+        const off = Math.abs(points[i][v + 1] - (points[a][v + 1] + (points[b][v + 1] - points[a][v + 1]) * along)) / near[v];
+        if (off > worst) [far, worst] = [i, off];
+      }
     }
     if (far) {
       keep.add(far);
       parts.push([a, far], [far, b]);
     }
   }
-  return [...keep].sort((a, b) => a - b).map((i) => [times[i], smooth[i]]);
+  return [...keep].sort((a, b) => a - b).map((i) => points[i]);
 }
 
 /**

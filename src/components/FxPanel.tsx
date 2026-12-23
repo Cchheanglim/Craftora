@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { inDesktopApp } from "../lib/engine";
 import { captureThumbnail, draw } from "../lib/thumbnail";
 import type { ClipPatch } from "../project/actions";
-import { VIDEO_ADJUSTMENTS, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, isLut, lookFilter, lookSteps, stepDefs, tearDefs, type FxItem, type PresetTab } from "../project/effects";
+import { VIDEO_ADJUSTMENTS, strengthMax, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TABS, adjustMin, LOOKS, PICTURE_EFFECTS, PRESET_TABS, TIME_EFFECTS, blockLabel, isLut, lookFilter, lookSteps, stepDefs, tearDefs, type FxItem, type PresetTab } from "../project/effects";
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
@@ -357,7 +357,7 @@ export function FxPanel({
                 id="fx-effect-strength"
                 label="Strength"
                 min={0}
-                max={100}
+                max={strengthMax(selectedBlock.effect)}
                 step={1}
                 value={selectedBlock.effectStrength ?? 50}
                 format={(v) => String(Math.round(v))}
