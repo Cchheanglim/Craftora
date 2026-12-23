@@ -297,6 +297,8 @@ export interface RenderClip {
   reference?: [number, number];
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */
   motion?: TextMotion;
+  /** Captions with the word being said lit up (`motion.lit`), measured by `startRender` (textPicture.ts `litRuns`). */
+  lit?: import("./lib/textPicture").LitRuns;
   /** Video editor videos and pictures: the mask (maskShapes.ts `MaskParams`); its keyframes are in `keys` (maskX…). */
   shapeMask?: import("./project/maskShapes").MaskParams;
   /** Video editor videos and pictures: how they mix with what's under them (model.ts `VIDEO_BLENDS`); normal when absent. */

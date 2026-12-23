@@ -795,6 +795,7 @@ function edit(p: Project, action: EditAction): Project {
               y: layout.y,
               // When each word starts (whisper's times), for captions shown as they're said.
               wordTimes: !clip.reverse && line.words?.length ? line.words.map((w) => round(timelineTimeAt(clip, Math.max(from, w)) - timelineTimeAt(clip, from))) : undefined,
+              lit: layout.lit,
               anim: sayingAnim(layout.reveal, Math.abs(timelineTimeAt(clip, to) - timelineTimeAt(clip, from))),
             }),
           );

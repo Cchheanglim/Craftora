@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type CaptionLit, type Clip, type Crop, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -21,7 +21,7 @@ import { formatTimecode } from "../lib/timecode";
 import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
-import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
+import { inkOn, layerText, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
@@ -254,6 +254,23 @@ const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
 /** Text's edge (outline or box) as classes; see Preview.css. */
 const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
+
+/** A caption's words, the one being said lit up (textMotion.ts `LitWord`); project.rs `Lit` draws the same. */
+function SaidWords({ text, look, word }: { text: string; look?: CaptionLit; word?: { start: number; end: number; scale: number } }) {
+  if (!word) return text;
+  const color = look?.color ?? LIT_COLOUR;
+  return (
+    <>
+      {text.slice(0, word.start)}
+      <span className={look?.pop ? "preview__lit is-popped" : "preview__lit"} style={{ scale: word.scale }}>
+        <span className={look?.box ? "is-boxed" : undefined} style={look?.box ? { background: color, color: inkOn(color) } : { color }}>
+          {text.slice(word.start, word.end)}
+        </span>
+      </span>
+      {text.slice(word.end)}
+    </>
+  );
+}
 
 /**
  * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
@@ -1565,7 +1582,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             // Its animation at this moment, as the export draws it (textMotion.ts). Picked and paused, it shows as set: a
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
             const lines = layerText(clip, frame.width, frame.height);
-            const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
+            // A caption's lit word hides nothing: it stays lit then, so its look can be picked.
+            const anim = !isSelected || playing ? clip.anim : clip.anim?.in?.kind === "lit" ? { in: { kind: "lit" as const, length: 1 } } : undefined;
+            const pose = motionAt(textMotion({ ...clip, anim }, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
             const bent = still && clip.bend ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
@@ -1590,7 +1609,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   )),
                   caret,
                 ]
-              : pose.text;
+              : <SaidWords text={pose.text} look={clip.lit} word={pose.lit} />;
             const shadows = still ? textShadowFilter(clip, Boolean(bent)) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
             const letters =
@@ -1687,7 +1706,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               {/* Its words as they're said, when the captions show them so (actions.ts `sayingAnim`). */}
               {(() => {
                 const lines = textLines(clip.text ?? "", clip.size, frame, clip.font);
-                return motionAt(textMotion(clip, lines), time - clip.start, lines).text;
+                const said = motionAt(textMotion(clip, lines), time - clip.start, lines);
+                return <SaidWords text={said.text} look={clip.lit} word={said.lit} />;
               })()}
               {selectedId === SHOWN_CAPTIONS && handles(clip)}
             </div>

@@ -159,7 +159,7 @@ import {
 } from "./project/model";
 import { exportFacts } from "./project/exportFacts";
 import { canvasPatch, cropInPlace, layerBox } from "./project/layerBox";
-import { layerText, textLayout } from "./lib/textPicture";
+import { inkOn, layerText, textLayout } from "./lib/textPicture";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
 import { MediaPanel, type Tab as MediaTab } from "./components/MediaPanel";
@@ -346,14 +346,6 @@ const IMAGE_PANEL_TABS = [
   { id: "background", label: "Cut out", icon: "scissors" },
   { id: "assistant", label: "Assistant", icon: "sparkle" },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[];
-/** A colour that shows on `background` (#rrggbb): near-black on a light one, white on a dark one. */
-const inkOn = (background: string) => {
-  // See-through: the checks are light.
-  if (!background) return "#111111";
-  const n = parseInt(background.slice(1, 7), 16);
-  const luma = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
-  return luma > 150 ? "#111111" : "#ffffff";
-};
 /** No image open: the Image editor's view measures nothing. */
 const NO_IMAGE = { width: 0, height: 0 };
 /** Quiet time after the last edit before the project is saved. */

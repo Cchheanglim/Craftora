@@ -296,6 +296,19 @@
   box-shadow: 0 0 0 0.2em var(--edge-color, rgb(0 0 0 / 0.6));
 }
 
+/* A caption's word being said (captions that light up): it may grow about its own middle, and have a box as tall as the
+   font's letters can get and 0.12em wider on each side (project.rs `LIT_PAD`), over the words beside it. */
+.preview__lit.is-popped {
+  display: inline-block;
+}
+
+.preview__lit .is-boxed {
+  margin: 0 -0.12em;
+  padding: 0 0.12em;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
 /* The selected picture, shape or text: an outline with four square corner handles, kept inside
    the box so the frame's edge never clips them. Stacking stays as in the export. */
 .preview__picture.is-selected,

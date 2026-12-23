@@ -326,6 +326,9 @@ struct ClipSpec {
     /// Text animations (textMotion.ts `TextMotion`), drawn as the preview draws them; still text when absent.
     #[serde(default)]
     motion: Option<Motion>,
+    /// Captions with the word being said lit up, drawn instead of `text`.
+    #[serde(default)]
+    lit: Option<Lit>,
     /// Pictures and text (an Image editor layer's opacity), 0–1.
     #[serde(default = "one")]
     opacity: f64,
@@ -549,6 +552,48 @@ struct Cycle {
     dy: Vec<(f64, f64)>,
     #[serde(default)]
     turn: Vec<(f64, f64)>,
+}
+
+/// A caption with the word being said lit up, as the page measured it (textPicture.ts `LitRuns`): lengths in letter
+/// heights, places from the text's middle.
+#[derive(Deserialize, Clone)]
+struct Lit {
+    width: f64,
+    height: f64,
+    /// A line's baseline under its middle, which a word grows about.
+    rise: f64,
+    /// The word's colour; its box's when there's an `ink` for its letters.
+    color: String,
+    ink: Option<String>,
+    /// The word's size ×, by seconds since it lit up.
+    pop: Vec<(f64, f64)>,
+    runs: Vec<LitRun>,
+}
+
+/// Words of one line drawn in one colour: their middle at `x`, their baseline at `y`, for some of the clip's seconds.
+#[derive(Deserialize, Clone)]
+struct LitRun {
+    text: String,
+    x: f64,
+    y: f64,
+    from: f64,
+    until: f64,
+    lit: bool,
+}
+
+impl Lit {
+    /// Numbers and colours that go into the filter graph.
+    fn valid(&self, length: f64, hex: impl Fn(&str) -> bool) -> bool {
+        let near = |v: f64| (-200.0..=200.0).contains(&v);
+        near(self.width) && near(self.height) && near(self.rise)
+            && hex(&self.color)
+            && self.ink.as_deref().is_none_or(&hex)
+            && self.pop.len() <= 64
+            && self.pop.iter().all(|&(t, v)| (0.0..=10.0).contains(&t) && (0.1..=3.0).contains(&v))
+            && self.pop.windows(2).all(|w| w[1].0 - w[0].0 > 0.00005)
+            && self.runs.len() <= 4 * MAX_TEXT
+            && self.runs.iter().all(|r| near(r.x) && near(r.y) && r.from >= 0.0 && r.until > r.from && r.until <= length + 0.01 && r.text.chars().count() <= MAX_TEXT)
+    }
 }
 
 /// Typewriter: `text` shows until `until` seconds after the clip's start.
@@ -1650,6 +1695,9 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
         if bad_steps || clip.motion.as_ref().is_some_and(|m| !m.valid(clip.length(), &clip.text)) {
             return Err("A text on the timeline has an invalid animation.".into());
         }
+        if clip.lit.as_ref().is_some_and(|l| !l.valid(clip.length(), hex)) {
+            return Err("A caption on the timeline has an invalid look.".into());
+        }
         // A library font is downloaded when it's picked (fonts.rs): without its file, the text would come out in another font.
         if clip.role == Role::Text && !["", "arial", "impact", "georgia", "comic"].contains(&clip.font.as_str()) && crate::fonts::installed(&clip.font).is_none() {
             // A PC font (fonts.rs `pc_file`): gone from this PC, or a face FFmpeg can't open on its own.
@@ -2600,7 +2648,8 @@ fn draw<'a>(
                     while let Some(next) = layered.next_if(|(_, c)| c.role == Role::Text && !glows(c) && !glows(clip)) {
                         run.push(next);
                     }
-                    if run.len() >= SHARED_TEXTS {
+                    // A lit caption is many pieces: a filter each would make every frame pass through them all.
+                    if run.len() >= SHARED_TEXTS || (!glows(clip) && run.iter().any(|(_, c)| c.lit.is_some())) {
                         picture = draw_texts(&mut graph, &run, &picture, work, h, hdr)?;
                         continue;
                     }
@@ -2863,16 +2912,26 @@ fn colours_first(source: &Source, hdr: bool) -> String {
     }
 }
 
-/// How drawtext draws a text clip: its font file, the options for its letters and for its glow's mask, and which text
-/// shows from when until when (a typewriter's parts, then the whole text).
+/// How drawtext draws a text clip: its font file, and what shows from when until when (a typewriter's parts, then the
+/// whole text; a lit caption's pieces, lit ones after the others).
 struct Letters {
     /// The letter height, in pixels.
     size: u32,
     font: String,
+    parts: Vec<Part>,
+}
+
+/// Words drawn in one go, `from` until `until`, with drawtext's options for the letters and for their glow's mask.
+struct Part {
+    text: String,
+    from: f64,
+    until: f64,
     style: String,
     glow_style: String,
-    parts: Vec<(String, f64, f64)>,
 }
+
+/// A lit word's box: how far it reaches past the word on each side, in letter heights (Preview.css, textPicture.ts `LIT_PAD`).
+const LIT_PAD: f64 = 0.12;
 
 fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     let paint = |hex: &str| text_paint(hex, hdr);
@@ -2929,18 +2988,56 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
             format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
         }
     };
+    if let Some(lit) = &clip.lit {
+        // The middle of the text's box, where the preview has it, then each piece about it.
+        let px = f64::from(size);
+        let (bw, bh) = (lit.width * px, lit.height * px);
+        let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
+        let moved = |by: &[String], side: char| if by.is_empty() { String::new() } else { format!("+({})*{side}", by.join("+")) };
+        let cx = format!("(w-{bw:.2})*{x}+{:.2}{}", bw / 2.0, moved(&dx, 'w'));
+        let cy = format!("(h-{bh:.2})*{y}+{:.2}{}", bh / 2.0, moved(&dy, 'h'));
+        let mut parts = Vec::new();
+        if clip.edge == "box" {
+            // The whole text's box: drawn round a dot that can't be seen.
+            // shortcut: its size stays while a size animation runs (boxw takes no expression); fine for captions, which have none.
+            let style = format!("fontsize={size}:fontcolor=white@0:{}:boxw={:.0}:boxh={:.0}:x='{cx}-{:.2}':y='{cy}-{:.2}'{alpha}", edge(false), bw, bh, bw / 2.0, bh / 2.0);
+            parts.push(Part { text: ".".into(), from: clip.start, until: clip.end(), style, glow_style: format!("fontcolor=white@0{alpha}") });
+        }
+        let mut runs: Vec<&LitRun> = lit.runs.iter().collect();
+        runs.sort_by_key(|r| r.lit);
+        for r in runs {
+            let from = clip.start + r.from;
+            let grown = if r.lit { lerp(&lit.pop, &format!("(t-{})", secs(from))) } else { None }.unwrap_or_else(|| "1".into());
+            let at = |y: &str| {
+                let sized = if s == "1" && grown == "1" { size.to_string() } else { format!("'max(1,{size}*{s}*{grown})'") };
+                format!("fontsize={sized}:x='{cx}+{s}*({:.2})-text_w/2':y='{cy}+{s}*({:.2}+{:.2}*({grown}-1)){y}'", r.x * px, r.y * px, lit.rise * px)
+            };
+            let plain_edge = if clip.edge == "box" { "box=0".to_string() } else { edge(false) };
+            let color = |hex: &str| paint(hex.trim_start_matches('#'));
+            let style = match (&lit.ink, r.lit) {
+                (Some(ink), true) => format!("fontcolor={}:box=1:boxcolor={}:boxborderw=0|{:.0}:y_align=font:{}", color(ink), color(&lit.color), LIT_PAD * px, at("-font_a")),
+                (None, true) => format!("fontcolor={}:{plain_edge}:y_align=baseline:{}", color(&lit.color), at("")),
+                (_, false) => format!("fontcolor={}:{plain_edge}:y_align=baseline:{}", color(&clip.color), at("")),
+            };
+            let glow_style = format!("fontcolor=white:{}:y_align=baseline:{}{alpha}", edge(true), at(""));
+            parts.push(Part { text: r.text.clone(), from, until: (clip.start + r.until).min(clip.end()), style: format!("{style}{alpha}"), glow_style });
+        }
+        return Letters { size, font, parts };
+    }
     // Typewriter: each typed part for its time, then the whole text.
+    let (style, glow_style) = (format!("{}{alpha}", place(&paint(color), &edge(false))), format!("{}{alpha}", place("white", &edge(true))));
+    let part = |text: &str, from, until| Part { text: text.into(), from, until, style: style.clone(), glow_style: glow_style.clone() };
     let mut from = clip.start;
     let mut parts = Vec::new();
     for typed in &motion.typing {
         let until = clip.start + typed.until;
         if !typed.text.is_empty() {
-            parts.push((typed.text.clone(), from, until));
+            parts.push(part(&typed.text, from, until));
         }
         from = until;
     }
-    parts.push((clip.text.clone(), from, clip.end()));
-    Letters { size, font, style: format!("{}{alpha}", place(&paint(color), &edge(false))), glow_style: format!("{}{alpha}", place("white", &edge(true))), parts }
+    parts.push(part(&clip.text, from, clip.end()));
+    Letters { size, font, parts }
 }
 
 /// drawtext takes a colour, not a filter: an HDR export's colours are worked out here (`pq_colour`).
@@ -2956,7 +3053,7 @@ fn glows(clip: &ClipSpec) -> bool {
 const SHARED_TEXTS: usize = 10;
 
 /// Every drawtext option `letters` may set, back at FFmpeg's own value: a shared step keeps the last text's otherwise.
-const PLAIN_LETTERS: &str = "box=0:boxcolor=white:boxborderw=0:borderw=0:bordercolor=black:shadowcolor=black:shadowx=0:shadowy=0:line_spacing=0:alpha=1";
+const PLAIN_LETTERS: &str = "box=0:boxcolor=white:boxborderw=0:borderw=0:bordercolor=black:shadowcolor=black:shadowx=0:shadowy=0:line_spacing=0:alpha=1:y_align=text:boxw=0:boxh=0";
 
 /// Many text clips over `picture`, as `draw_text` draws them one by one, by a few drawtext steps told at each text's time
 /// what to draw. A step each made every frame pass through all of them: with 1,464 captions an export ran at 1.9× real
@@ -2973,8 +3070,8 @@ fn draw_texts(graph: &mut Vec<String>, texts: &[(usize, &ClipSpec)], picture: &s
     // (when, off before on, what)
     let mut commands: Vec<(i64, bool, String)> = Vec::new();
     for (_, clip) in texts {
-        let Letters { font, style, parts, .. } = letters(clip, h, hdr);
-        for (text, from, until) in parts {
+        let Letters { font, parts, .. } = letters(clip, h, hdr);
+        for Part { text, from, until, style, .. } in parts {
             let (from, until) = (ms(from), ms(until));
             if until <= from {
                 continue;
@@ -3010,23 +3107,21 @@ fn escaped(s: &str) -> String {
 fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str, hdr: bool, skip: f64) -> Result<String, String> {
     let (start, end) = (secs(clip.start), secs(clip.end()));
     let mut picture = picture.to_string();
-    let Letters { size, font, style, glow_style, parts } = letters(clip, h, hdr);
+    let Letters { size, font, parts } = letters(clip, h, hdr);
     // Each goes in a file so no character can break the filter syntax.
     let last = parts.len() - 1;
     let mut shown = Vec::new();
-    for (k, (text, from, until)) in parts.iter().enumerate() {
-        let (file, on) = if k == last {
-            (format!("text{i}.txt"), format!("between(t,{},{end})", secs(*from)))
-        } else {
-            (format!("text{i}-{k}.txt"), format!("gte(t,{})*lt(t,{})", secs(*from), secs(*until)))
-        };
-        std::fs::write(work.join(&file), text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
-        shown.push((file, on));
+    for (k, part) in parts.iter().enumerate() {
+        let from = secs(part.from);
+        let file = if k == last { format!("text{i}.txt") } else { format!("text{i}-{k}.txt") };
+        let on = if part.until == clip.end() { format!("between(t,{from},{end})") } else { format!("gte(t,{from})*lt(t,{})", secs(part.until)) };
+        std::fs::write(work.join(&file), part.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
+        shown.push((file, on, part));
     }
-    let draws = |style: &str| {
+    let draws = |style: fn(&Part) -> &str| {
         shown
             .iter()
-            .map(|(file, on)| format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{style}:enable='{on}'"))
+            .map(|(file, on, part)| format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{}:enable='{on}'", style(part)))
             .collect::<Vec<_>>()
             .join(",")
     };
@@ -3044,13 +3139,13 @@ fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, 
         } else {
             format!("boxblur={}:3", radius.round().max(1.0))
         };
-        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{from}/TB,{},{blur}[gm{i}]", draws(&glow_style)));
+        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{from}/TB,{},{blur}[gm{i}]", draws(|p| &p.glow_style)));
         graph.push(format!("color={}:{sheet},format=rgba,setpts=PTS+{from}/TB[gc{i}]", text_paint(glow_color, hdr)));
         graph.push(format!("[gc{i}][gm{i}]alphamerge[g{i}]"));
         graph.push(format!("[{picture}][g{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[q{i}]"));
         picture = format!("q{i}");
     }
-    graph.push(format!("[{picture}]{}[p{i}]", draws(&style)));
+    graph.push(format!("[{picture}]{}[p{i}]", draws(|p| &p.style)));
     Ok(format!("p{i}"))
 }
 

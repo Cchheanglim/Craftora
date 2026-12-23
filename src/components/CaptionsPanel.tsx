@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CAPTIONS, clipEnd, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type Project, type SpeakerLook } from "../project/model";
+import { CAPTIONS, clipEnd, LIT_COLOUR, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { CaptionLook } from "../types";
 import { ColorField, FontLibrary, Slider, TextStyles } from "./Inspector";
@@ -82,6 +82,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
     api.refreshMedia(mediaId, { captions: { ...media.captions, [list]: values } });
   };
   // On the timeline as text clips (one by one to edit): the video at the playhead's captions, else the first's.
+  const light = (patch: CaptionLit, live?: boolean) => (live ? api.editLive : api.edit)({ type: "layoutCaptions", patch: { lit: { ...layout.lit, ...patch } } });
   const toTimeline = captionTracks.size ? undefined : (withCaptions.find((m) => m.id === said?.mediaId) ?? withCaptions[0]);
 
   return (
@@ -133,13 +134,32 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
             <fieldset className="insp__field">
               <legend>Words</legend>
               <div className="segmented" role="group" aria-label="How the words show">
-                {([[undefined, "Whole line"], ["words", "As they're said"], ["word", "One at a time"]] as const).map(([reveal, label]) => (
+                {([[undefined, "Whole line"], ["words", "As they're said"], ["word", "One at a time"], ["lit", "Light up"]] as const).map(([reveal, label]) => (
                   <button key={label} type="button" aria-pressed={layout.reveal === reveal} onClick={() => api.edit({ type: "layoutCaptions", patch: { reveal } })}>
                     {label}
                   </button>
                 ))}
               </div>
             </fieldset>
+          )}
+          {!oneLine && layout.reveal === "lit" && (
+            <>
+              <fieldset className="insp__field">
+                <legend>The word being said</legend>
+                <div className="segmented" role="group" aria-label="How the word being said lights up">
+                  {([[undefined, "Colour"], [true, "Box"]] as const).map(([box, label]) => (
+                    <button key={label} type="button" aria-pressed={layout.lit?.box === box} onClick={() => light({ box })}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <ColorField label={layout.lit?.box ? "Box colour" : "Word colour"} color={layout.lit?.color ?? LIT_COLOUR} onChange={(color, live) => light({ color }, live)} onCheckpoint={api.checkpoint} />
+              <label className="option">
+                <input type="checkbox" checked={Boolean(layout.lit?.pop)} onChange={(e) => light({ pop: e.target.checked || undefined })} />
+                <span>Grow a little as it's said</span>
+              </label>
+            </>
           )}
           <p className="insp__meta">Drag the captions on the preview to move them.</p>
         </section>
