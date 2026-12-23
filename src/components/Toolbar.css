@@ -94,6 +94,11 @@
   animation: pop-in var(--dur) var(--ease-out) backwards;
 }
 
+/* Under the tool's settings, which the message may be about. */
+.toolbar__form--image .toolbar__error {
+  top: calc(100% + 42px);
+}
+
 .toolbar__error .btn {
   height: 24px;
   margin-left: 4px;

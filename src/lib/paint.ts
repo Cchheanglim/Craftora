@@ -3,8 +3,8 @@ import { layerBox, placeAt } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 
 /**
- * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush and Healing brush (J / Shift+J), Clone
- * stamp (S), Blur, Sharpen and Smudge (R), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
+ * The Image editor's painting tools: Brush (B), Eraser (E), Spot healing brush, Healing brush and Remove brush (J /
+ * Shift+J), Clone stamp (S), Blur, Sharpen and Smudge (R), Paint bucket and Gradient (G / Shift+G), Eyedropper (I).
  */
 export type PaintTool = "brush" | "eraser" | "remove" | "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify" | "bucket" | "gradient" | "eyedropper";
 export const PAINT_TOOLS: readonly string[] = ["brush", "eraser", "remove", "heal", "healbrush", "clone", "blur", "sharpen", "smudge", "skin", "whiten", "brighten", "tint", "liquify", "bucket", "gradient", "eyedropper"] satisfies PaintTool[];

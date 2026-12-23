@@ -73,6 +73,8 @@ pub async fn erase_fill(app: AppHandle, request: Request<'_>) -> Result<Response
         tokio::time::sleep(Duration::from_secs(60)).await;
         if USES.load(Ordering::Relaxed) == mine {
             let_go();
+            // Its answer was sharpened too (erase.ts).
+            crate::upscale::let_go();
         }
     });
     filled.map(Response::new)

@@ -10,7 +10,7 @@
   Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
   made twice as big makes the whole picture twice as big.
 - **Remove brush**: paint over something big in a photo, such as a person, a sign or a boat, or just draw a line round it,
-  and it's gone. An AI eraser on your PC makes up what could be behind it, in the photo's own grain. It's in the Image
+  and it's gone. An AI eraser on your PC makes up what could be behind it, as sharp and grainy as the photo. It's in the Image
   editor, under the healing brushes. The first time, Craftora asks before getting the eraser (208 MB, once).
 - **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
   keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own

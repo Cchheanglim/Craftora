@@ -968,10 +968,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const hole = new Uint8Array(rw * rh);
     for (let i = 0; i < hole.length; i++) hole[i] = covered[i * 4 + 3] > 8 ? 1 : 0;
     if (!hole.some((v) => v)) return onLive(null);
+    now.current.painting.onError("");
     setHealing(true);
     try {
       const all = now.current.painting.settings[tool].allLayers;
       const picture = (all ? await shownIn(s) : s.base).getContext("2d")!.getImageData(x0, y0, rw, rh);
+      if (!hole.some((v, i) => v && picture.data[i * 4 + 3])) throw new Error(all ? "there's nothing here." : "this layer has nothing here. Pick the photo's layer, or turn on Sample all layers.");
       // The strokes before this one are saved first, so a photo that changes from here on was changed by something else.
       await saving.current;
       const photo = () => s.clipId && now.current.project.clips.find((c) => c.id === s.clipId)?.mediaId;

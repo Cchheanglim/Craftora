@@ -1331,7 +1331,8 @@ export default function App() {
   const [eraser, setEraser] = useState<boolean | number>(false);
   useEffect(() => {
     if (imageTool === "remove" && inDesktopApp) void eraserReady().then((there) => setEraser((now) => (typeof now === "number" ? now : there)), () => {});
-  }, [imageTool]);
+    // `view`: Settings can delete it.
+  }, [imageTool, view]);
   /** Asks to download it, then does. */
   const askForEraser = async () => {
     if (typeof eraser === "number") return;

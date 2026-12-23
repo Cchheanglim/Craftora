@@ -30,6 +30,13 @@ struct Cached {
 
 static SESSION: Mutex<Option<Cached>> = Mutex::new(None);
 
+/// Gives its memory back, unless it's at work.
+pub(crate) fn let_go() {
+    if let Ok(mut loaded) = SESSION.try_lock() {
+        *loaded = None;
+    }
+}
+
 #[derive(Deserialize)]
 struct Head {
     /// The queue job it's for (its progress shows there), or "" for the Export window's before/after.
