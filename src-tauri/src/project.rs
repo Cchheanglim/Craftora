@@ -17,7 +17,7 @@ use crate::encoders::{self, Encoder, Quality};
 use crate::engine::FFMPEG;
 use crate::jobs::{
     deliver_late, download, export_dir, is_web_link, keep_work, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
-    spawn_job, work_dir, Container, Download, DownloadTarget, Jobs, Output,
+    spawn_job, work_dir, Container, Download, DownloadTarget, JobEvent, Jobs, Output,
 };
 use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_PQ, HDR_TO_SDR, SDR_TO_PQ};
 
@@ -101,6 +101,10 @@ struct MediaSpec {
     /// Stabilize's level (1–3): the clips using this entry draw from the file's steadied copy (local.rs `steadied`).
     #[serde(default)]
     steady: u8,
+    /// AI enhance: how many times as big (1 or 2) and its level (1–3). The clips draw from the enhanced copy
+    /// (enhance.rs), steadied after that.
+    #[serde(default)]
+    enhance: Option<(u8, u8)>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]
@@ -1865,6 +1869,26 @@ fn jpg_q(quality: Option<u32>) -> u32 {
     2 + (100 - quality.unwrap_or(95).clamp(1, 100)) * 29 / 99
 }
 
+fn enhancing_event(id: &str, percent: f64, left: f64) -> JobEvent {
+    JobEvent::Progress { id: id.to_string(), phase: "enhancing", percent: Some(percent), downloaded_bytes: None, total_bytes: None, speed_bps: None, eta_seconds: (left > 0.0).then_some(left) }
+}
+
+/// AI enhance for a photo in an export: the enhanced picture saved as `out`.
+async fn enhance_still(app: &AppHandle, id: &str, path: &Path, (factor, level): (u8, u8), out: &Path, report: impl Fn(f64, f64) + Send + 'static) -> Result<PathBuf, String> {
+    let (app, id, path, out) = (app.clone(), id.to_string(), path.to_path_buf(), out.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || {
+        let begun = std::time::Instant::now();
+        let png = crate::enhance::enhanced_picture(&app, &path, factor as usize, level, |share| {
+            report(share * 100.0, begun.elapsed().as_secs_f64() / share * (1.0 - share));
+            !app.state::<Jobs>().is_cancelled(&id)
+        })?;
+        std::fs::write(&out, png).map_err(|e| format!("Couldn't save the enhanced photo: {e}"))?;
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("Couldn't enhance the photo: {e}"))?
+}
+
 /// Every media file `spec` uses, as a local path (links: just the part the clips use). `at`: only the ones that show at
 /// that many seconds (a snapshot).
 async fn open_sources<'a>(app: &AppHandle, spec: &'a RenderSpec, work: &Path, at: Option<f64>) -> Result<HashMap<&'a str, Source>, String> {
@@ -1882,19 +1906,43 @@ async fn open_sources<'a>(app: &AppHandle, spec: &'a RenderSpec, work: &Path, at
             from = from.max(used.iter().map(there).fold(f64::INFINITY, f64::min) - 2.0);
             to = to.min(used.iter().map(there).fold(0.0, f64::max) + 2.0);
         }
-        let (path, offset) = if media.local && media.steady > 0 {
-            // Made now if the preview hasn't made it yet (each steadied clip is an entry of its own: exportPlan.ts).
-            let report = |percent| {
-                let _ = app.emit("job-event", progress_event(&spec.id, "steadying", Some(percent)));
-            };
-            let (copy, holds_from, _) = crate::local::steadied(app, Some(&spec.id), Path::new(&media.src), media.steady, (from, to), report).await?;
-            (copy, holds_from)
-        } else if media.local {
+        let (mut path, mut offset) = if media.local {
             (PathBuf::from(&media.src), 0.0)
         } else {
             let request = Download { url: &media.src, format: &media.format, section: Some((from, to)), precise: true, target: DownloadTarget::Any };
             (download(app, &spec.id, &request, work, &format!("media-{n}")).await?, from)
         };
+        if let Some(size) = media.enhance {
+            let report = {
+                let (app, id) = (app.clone(), spec.id.clone());
+                move |percent: f64, left: f64| {
+                    let _ = app.emit("job-event", enhancing_event(&id, percent, left));
+                }
+            };
+            // A download's copy goes with it.
+            let dir = (!media.local).then_some(work);
+            if media.image {
+                if media.animated.is_none() {
+                    path = enhance_still(app, &spec.id, &path, size, &work.join(format!("enhanced-{n}.png")), report).await?;
+                }
+            } else if at.is_some() {
+                // A snapshot shows what the preview does: the file itself until its copy is made.
+                if let Some((copy, holds_from, _)) = crate::enhance::made(app, &path, size.0, size.1, (from - offset, to - offset)).await? {
+                    (path, offset) = (copy, offset + holds_from);
+                }
+            } else {
+                let (copy, holds_from, _) = crate::enhance::enhanced(app, Some(&spec.id), dir, &path, size, (from - offset, to - offset), report).await?;
+                (path, offset) = (copy, offset + holds_from);
+            }
+        }
+        if media.local && media.steady > 0 {
+            // Made now if the preview hasn't made it yet (each steadied clip is an entry of its own: exportPlan.ts).
+            let report = |percent| {
+                let _ = app.emit("job-event", progress_event(&spec.id, "steadying", Some(percent)));
+            };
+            let (copy, holds_from, _) = crate::local::steadied(app, Some(&spec.id), &path, media.steady, (from - offset, to - offset), report).await?;
+            (path, offset) = (copy, offset + holds_from);
+        }
         let info = probe(app, &path).await?;
         sources.insert(media.id.as_str(), Source { path, offset, info, image: media.image, animated: media.animated });
     }

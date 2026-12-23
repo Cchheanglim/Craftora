@@ -42,6 +42,7 @@ import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { ClipAnimations } from "./ClipAnimations";
 import { LayerPlace } from "./LayerPlace";
 import { VOICES, useVoiceTracks } from "../lib/voiceFx";
+import { ENHANCE_LEVELS, enhanceWanted, makeEnhanced, steadyWanted, stopEnhanced, useEnhancedCopies } from "../lib/enhance";
 import { useSteadyCopies } from "../lib/steady";
 import { SpeedCurve } from "./SpeedCurve";
 import { LOOK_KEYS, keepStyles, lookOf, savedStyles, type SavedStyle } from "../lib/textStyles";
@@ -73,6 +74,8 @@ interface InspectorProps {
   clip: Clip;
   track: Track;
   media?: MediaItem;
+  /** Opens AI enhance's window for this video or photo. */
+  onEnhance?: () => void;
   /** A link: downloads it (Stabilize needs the file on this PC), and whether that's under way. */
   onDownload?: () => void;
   downloading?: boolean;
@@ -162,6 +165,7 @@ export function Inspector({
   canSplit,
   onDownload,
   downloading,
+  onEnhance,
 }: InspectorProps) {
   // Speed: Curve picked for a clip that has no curve yet (its ready-made ones show; one is picked to use it).
   const [curveTab, setCurveTab] = useState(false);
@@ -182,7 +186,10 @@ export function Inspector({
       : [],
   ).get(clip.id);
   // Says how far the steadied copy has got, or why it couldn't be made (lib/steady.ts).
-  const steadyCopy = useSteadyCopies(isPicture && !isImage && media?.source.local && clip.steady ? [{ id: clip.id, path: media.source.url, level: clip.steady, start: clip.in, end: clip.out }] : []).get(clip.id);
+  const wanted = enhanceWanted(clip, media);
+  const enhancedCopy = useEnhancedCopies(wanted ? [wanted] : []).get(clip.id);
+  const steadied = steadyWanted(clip, media, enhancedCopy);
+  const steadyCopy = useSteadyCopies(steadied ? [steadied] : []).get(clip.id);
   const streams = media && !media.source.local ? media.source.streams.filter((s) => s.kind === (isPicture ? "video" : "audio")) : [];
   const length = clipLength(clip);
   const maxSoundFade = Math.floor(length * 10) / 10;
@@ -228,6 +235,69 @@ export function Inspector({
       </label>
       {/* The Image editor's dense panel says it on hover instead. */}
       {!still && <p className="insp__hint">{ENHANCE_HINT}</p>}
+      {onEnhance && !media?.source.animated && (
+        <fieldset className="insp__group">
+          <legend>
+            AI enhance
+            {clip.enhanced && (
+              <button type="button" className="insp__reset" onClick={() => (wanted && stopEnhanced(wanted), onChange({ enhanced: undefined }))}>
+                Turn off
+              </button>
+            )}
+          </legend>
+          {!media?.source.local ? (
+            <div className="insp__hint">
+              {downloading ? "Downloading it: AI enhance works once it's on this PC." : "Only a file on this PC can be enhanced."}
+              {onDownload && !downloading && (
+                <button type="button" className="btn btn--secondary" onClick={onDownload}>
+                  <Icon name="download" size={13} />
+                  Download it
+                </button>
+              )}
+            </div>
+          ) : wanted ? (
+            <>
+              <p className={enhancedCopy?.state === "failed" ? "insp__warn" : "insp__hint"} role="status">
+                {enhancedCopy?.state === "ready"
+                  ? `Enhanced: ${ENHANCE_LEVELS[wanted.level - 1].toLowerCase()}, ${wanted.size === 2 ? "twice as big" : "same size"}.`
+                  : enhancedCopy?.state === "making"
+                    ? `Enhancing…${enhancedCopy.percent === undefined ? "" : ` ${Math.floor(enhancedCopy.percent)}%`}${enhancedCopy.left ? ` · ${formatClock(enhancedCopy.left)} left` : ""}`
+                    : enhancedCopy?.state === "waiting"
+                      ? "Waiting for another clip to finish."
+                      : enhancedCopy?.state === "failed"
+                        ? `Couldn't enhance it: ${enhancedCopy.error}`
+                        : enhancedCopy?.state === "missing"
+                          ? "Not all of this clip is enhanced yet. What's done is kept, and an export does the rest."
+                          : " "}
+              </p>
+              {enhancedCopy?.state === "making" && <progress className="insp__progress" max={100} value={enhancedCopy.percent ?? 0} aria-label="Enhancing" />}
+              {enhancedCopy?.state === "making" || enhancedCopy?.state === "waiting" ? (
+                <button type="button" className="btn btn--secondary" onClick={() => stopEnhanced(wanted)}>
+                  <Icon name="stop" size={13} /> Stop
+                </button>
+              ) : (
+                <>
+                  {(enhancedCopy?.state === "missing" || enhancedCopy?.state === "failed") && (
+                    <button type="button" className="btn btn--primary" onClick={() => makeEnhanced(wanted)}>
+                      <Icon name="wand" size={13} /> {enhancedCopy.state === "failed" ? "Try again" : "Enhance the rest"}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn--secondary" onClick={onEnhance}>
+                    Change it
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn--secondary" onClick={onEnhance} title={still ? AI_ENHANCE_HINT : undefined}>
+                <Icon name="wand" size={13} /> AI enhance
+              </button>
+              {!still && <p className="insp__hint">{AI_ENHANCE_HINT}</p>}
+            </>
+          )}
+        </fieldset>
+      )}
     </>
   );
   const ownTab = {
@@ -1042,6 +1112,7 @@ export const TEXT_ALIGNS = [
   { align: "right", label: "Right" },
 ] as const;
 
+const AI_ENHANCE_HINT = "Redraws the picture sharper: clears blur, grain and blocky spots, and can make it twice as big. You see it on one picture first.";
 const ENHANCE_HINT = "Clearer, brighter and more vivid in one click: dark parts lifted, bright parts held back, a little more colour and sharpness.";
 /** The Image editor's Adjust sliders by kind. */
 const ADJUST_GROUPS: [string, (typeof ADJUSTMENTS)[number]["id"][]][] = [

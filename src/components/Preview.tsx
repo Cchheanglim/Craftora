@@ -37,6 +37,7 @@ import { Select } from "./Select";
 import { SyncedMedia } from "./SyncedMedia";
 import { useVoiceTracks } from "../lib/voiceFx";
 import { reversedCopyTime, useReversedCopies } from "../lib/reversePreview";
+import { enhanceWanted, steadyWanted, useEnhancedCopies } from "../lib/enhance";
 import { useSteadyCopies } from "../lib/steady";
 import { adjustmentFilter } from "../project/adjustments";
 import { LiveCanvas, PaintSurface, type LivePaint, type Painting } from "./PaintSurface";
@@ -348,6 +349,9 @@ function textFont(clip: Clip): CSSProperties {
   return font ? { ...edge, fontFamily: font.family, fontWeight: font.weight } : edge;
 }
 
+/** A time worked out by subtracting, without its rounding slip: 2.4 - 2 is 0.39999…, which shows the frame before. */
+const onFrame = (t: number) => Math.round(t * 1e6) / 1e6;
+
 export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
@@ -633,26 +637,23 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   // A mask with Density or Feather is made a moment after it changes (lib/mask.ts `usedMask`): drawn again then.
   const [, maskMade] = useReducer((n: number) => n + 1, 0);
   useEffect(() => onMaskMade(maskMade), []);
-  // Stabilize: a video file on this PC plays its steadied copy once made (lib/steady.ts), the one the export uses.
-  const steadyCopies = useSteadyCopies(
-    project.clips.flatMap((c) => {
-      const m = mediaOf(c);
-      return c.steady && m?.source.local && m.hasVideo && !m.source.image ? [{ id: c.id, path: m.source.url, level: c.steady, start: c.in, end: c.out }] : [];
-    }),
-  );
-  const steadyUrl = (c: Clip) => {
-    const url = steadyCopies.get(c.id)?.url;
-    return url && !failed.has(url) ? url : undefined;
+  // AI enhance and Stabilize: a video file on this PC plays its enhanced copy once made (lib/enhance.ts), and a steadied
+  // copy of that or of the file (lib/steady.ts): the ones the export uses.
+  const enhancedCopies = useEnhancedCopies(project.clips.flatMap((c) => enhanceWanted(c, mediaOf(c)) ?? []));
+  const steadyCopies = useSteadyCopies(project.clips.flatMap((c) => steadyWanted(c, mediaOf(c), enhancedCopies.get(c.id)) ?? []));
+  /** The copy a clip plays in place of its file, and where in the file it starts (it holds just the part around the clip). */
+  const copyOf = (c: Clip) => {
+    const [enhanced, steady] = [enhancedCopies.get(c.id), steadyCopies.get(c.id)];
+    const playable = (copy?: { url?: string }) => Boolean(copy?.url && !failed.has(copy.url));
+    const from = enhanced?.from ?? 0;
+    if (playable(steady)) return { url: steady!.url!, path: steady!.path!, from: from + (steady!.from ?? 0) };
+    return playable(enhanced) ? { url: enhanced!.url!, path: enhanced!.path!, from } : undefined;
   };
-  /** Where the steadied copy starts in the file (it holds just the part around the clip). */
-  const steadyFrom = (c: Clip) => steadyCopies.get(c.id)?.from ?? 0;
   // Reverse: a file on this PC plays a copy FFmpeg made backwards (lib/reversePreview.ts); until then, it steps back.
   const reversedCopies = useReversedCopies(
     project.clips.flatMap((c) => {
       const source = mediaOf(c)?.source;
-      const steady = steadyCopies.get(c.id);
-      const path = steady?.path ?? source?.url ?? "";
-      const from = steady?.path ? steadyFrom(c) : 0;
+      const { path, from } = copyOf(c) ?? { path: source?.url ?? "", from: 0 };
       return c.reverse && source?.local && !source.image && !source.live ? [{ id: c.id, path, start: c.in - from, end: c.out - from, voice: c.voice, pitch: c.pitch, denoise: c.denoise }] : [];
     }),
   );
@@ -1320,14 +1321,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const clip = live?.place && live.clipId === own.id ? { ...own, ...live.place } : own;
             const media = mediaOf(clip);
             const reversed = reversedUrl(clip);
-            // The picture plays from: its reversed copy, its steadied copy (sound still its own), or the file.
-            const pictureUrl = reversed ?? steadyUrl(clip) ?? media?.source.previewUrl;
+            // The picture plays from: its reversed copy, its steadied or enhanced copy (sound still its own), or the file.
+            const copy = copyOf(clip);
+            const pictureUrl = reversed ?? copy?.url ?? media?.source.previewUrl;
             const canPlay = Boolean(reversed || (media?.source.previewUrl && !failed.has(media.source.previewUrl)));
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
             const t = playTime(clip);
-            // The steadied copy's time (it starts partway into the file); its own sound plays with it.
-            const shift = !reversed && steadyUrl(clip) ? steadyFrom(clip) : 0;
+            // The copy's time (it starts partway into the file); its own sound plays with it.
+            const shift = !reversed && copy ? copy.from : 0;
             const cue = playCue(clip);
             const voiced = voicedUrl(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
@@ -1416,7 +1418,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                       <SyncedMedia
                         kind="video"
                         src={pictureUrl!}
-                        time={t === null ? null : t - shift}
+                        time={t === null ? null : onFrame(t - shift)}
                         cue={cue === undefined ? undefined : cue - shift}
                         playing={running}
                         volume={clip.volume * mix(clip).sound * level}

@@ -315,6 +315,21 @@ export function ExportPanel({
           </fieldset>
         )}
 
+        {!still && settings.output === "video" && hasPicture && (
+          <fieldset>
+            <legend className="section-label">AI enhance</legend>
+            <label className="option">
+              <input type="checkbox" checked={Boolean(settings.enhance)} onChange={(e) => onChange({ enhance: e.target.checked ? { size: 1, level: 2 } : undefined })} />
+              <span>Enhance every video and photo</span>
+            </label>
+            <p className="export__trade">
+              {settings.enhance
+                ? "Clears blur, grain and blocky spots while exporting. It can take many times longer than the video itself; the queue shows the time left."
+                : "Clears blur, grain and blocky spots while exporting. To see it first, use AI enhance on a clip."}
+            </p>
+          </fieldset>
+        )}
+
         {plan.kind === "render" && plan.canHdr && (
           <fieldset>
             <legend className="section-label">Colours</legend>

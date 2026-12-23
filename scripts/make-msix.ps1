@@ -81,6 +81,8 @@ foreach ($item in "craftora.exe", "ffmpeg", "yt-dlp", "deno", "whisper", "crafto
   # engine (pages yt-dlp can't read) are folders the app runs from next to itself.
   Copy-Item $source $layout -Recurse
 }
+# AI enhance's models are in the repo, not among the downloaded engines.
+Copy-Item (Join-Path $tauri "enhance") $layout -Recurse
 Copy-Item (Join-Path $release "licenses\*") (Join-Path $layout "licenses")
 foreach ($logo in "StoreLogo", "Square44x44Logo", "Square71x71Logo", "Square150x150Logo") {
   Copy-Item (Join-Path $tauri "icons\$logo.png") (Join-Path $layout "Assets")

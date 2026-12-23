@@ -323,6 +323,9 @@ export interface Clip {
   duck?: number;
   /** Stabilize (a video file on this PC): 1 light, 2 medium, 3 strong (lib/steady.ts, local.rs `steadied`); off when absent. */
   steady?: number;
+  /** AI enhance (a video file on this PC): as big as it is or twice, and 1 light, 2 medium, 3 strong; it plays an enhanced
+   * copy once made (lib/enhance.ts, enhance.rs). Not Adjust's Enhance, which only changes colours. */
+  enhanced?: { size: 1 | 2; level: 1 | 2 | 3 };
   /**
    * Speed curve: [share of the clip's part of the file (0–1, in the order it plays), speed] points with straight lines
    * between, first at 0 and last at 1 (`SPEED_CURVES`, `curveSeconds`); `speed` doesn't count while it's set.

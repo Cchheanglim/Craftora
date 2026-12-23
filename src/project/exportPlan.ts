@@ -84,6 +84,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
     !clip.pitch &&
     !clip.denoise &&
     !clip.steady &&
+    !clip.enhanced &&
     !isCropped(clip.crop) &&
     // A filter, effect, Adjust (Enhance too) or removed colour inside it has to be drawn.
     !clip.look &&
@@ -108,7 +109,7 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
 export function cutModeApplies(project: Project, settings: ExportSettings): boolean {
   const single = singleUntouched(project);
   // A GIF is always made from a render.
-  if (!single || project.image || (settings.output === "video" && settings.videoContainer === "gif")) return false;
+  if (!single || project.image || (settings.output === "video" && (settings.videoContainer === "gif" || settings.enhance))) return false;
   return single.media.source.local ? settings.output === "video" : true;
 }
 
@@ -204,11 +205,20 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   // An Adjust layer with every slider at 0 changes nothing (and the export refuses a block with nothing to draw).
   const idle = (c: Clip) => isBlock(c) && !c.look && !c.effect && adjustSteps(c.adjust).length === 0;
-  // Stabilize: the clip draws from a steadied copy of its part of the file, a media entry of its own (project.rs
+  // Stabilize and AI enhance: the clip draws from a copy of its part of the file, a media entry of its own (project.rs
   // makes or reuses it; clips far apart in a long file get copies of their own parts).
-  const steadyOf = (c: Clip) => {
+  const copies = new Map<string, { of: string; steady?: number; enhance?: [number, number] }>();
+  const copyOf = (c: Clip) => {
     const m = project.media.find((x) => x.id === c.mediaId);
-    return c.steady && m?.source.local && m.hasVideo && !m.source.image ? `${m.id}~steady${c.steady}~${c.in}-${c.out}` : undefined;
+    if (!m?.hasVideo || !isVideo || hidden.has(c.trackId)) return undefined;
+    const file = m.source.local && !m.source.image;
+    const steady = file ? c.steady : undefined;
+    // An animated GIF loops in whatever draws it: left as it is.
+    const choice = (file ? c.enhanced : undefined) ?? (m.source.animated ? undefined : settings.enhance);
+    if (!steady && !choice) return undefined;
+    const id = `${m.id}${choice ? `~enhanced${choice.size}${choice.level}` : ""}${steady ? `~steady${steady}` : ""}${m.source.image ? "" : `~${c.in}-${c.out}`}`;
+    copies.set(id, { of: m.id, steady, enhance: choice && [choice.size, choice.level] });
+    return id;
   };
   const clips: RenderClip[] = project.clips.filter((c) => (!hidden.has(c.trackId) || c.mediaId) && !idle(c)).map((c) => {
     const trackIndex = project.tracks.findIndex((t) => t.id === c.trackId);
@@ -233,7 +243,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       angle: still ? undefined : (c.mediaId ? c.angle : c.shape && !keys ? undefined : c.rotate) || undefined,
       // Lower tracks first; on a track, later clips over earlier ones (for transitions).
       layer: (project.tracks.length - trackIndex) * 10_000 + Math.max(0, i),
-      mediaId: steadyOf(c) ?? c.mediaId,
+      mediaId: copyOf(c) ?? c.mediaId,
       start: c.start,
       in: c.in,
       out: c.out,
@@ -304,11 +314,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       format: m.source.local ? "" : pictureNeeded ? m.videoFormat : m.audioFormat,
     };
   });
-  const steadied = [...new Set(project.clips.map(steadyOf).filter((id) => id !== undefined))].map((id) => {
-    const [mediaId, level] = id.split("~steady");
-    return { ...plain.find((m) => m.id === mediaId)!, id, steady: parseInt(level) };
-  });
-  const media = [...plain, ...steadied];
+  const media = [...plain, ...[...copies].map(([id, { of, ...how }]) => ({ ...plain.find((m) => m.id === of)!, id, ...how }))];
 
   const title = used[0]?.name ?? "Project";
   // A blank picture is an image of its own, not an edit of something.
@@ -343,7 +349,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     .filter((m) => !m.local)
     .map((m) => `yt-dlp -f "${m.format}" --download-sections "*…" --force-keyframes-at-cuts "${m.src}"`);
   const graph = [
-    steadied.length > 0 && "vidstabtransform",
+    [...copies.values()].some((c) => c.steady) && "vidstabtransform",
     project.clips.some((c) => c.mirror) && "hflip",
     project.clips.some(isBlock) && "filters and effects",
     project.clips.some((c) => c.reverse) && "reverse",
