@@ -8,6 +8,7 @@ mod diag;
 mod drop;
 mod encoders;
 mod engine;
+mod enhance;
 mod folders;
 mod cutout;
 mod fonts;
@@ -305,6 +306,11 @@ pub fn run() {
             local::voice_track,
             local::reverse_preview,
             local::steady_video,
+            enhance::enhance_try,
+            enhance::enhanced_copy,
+            enhance::enhance_video,
+            enhance::enhance_photo,
+            enhance::enhance_stop,
             local::link_peaks,
             local::detect_silences,
             beats::find_beats,

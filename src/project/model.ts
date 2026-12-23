@@ -323,6 +323,9 @@ export interface Clip {
   duck?: number;
   /** Stabilize (a video file on this PC): 1 light, 2 medium, 3 strong (lib/steady.ts, local.rs `steadied`); off when absent. */
   steady?: number;
+  /** AI enhance (a video file on this PC): as big as it is or twice, and 1 light, 2 medium, 3 strong; it plays an enhanced
+   * copy once made (lib/enhance.ts, enhance.rs). Not Adjust's Enhance, which only changes colours. */
+  enhanced?: { size: 1 | 2; level: 1 | 2 | 3 };
   /**
    * Speed curve: [share of the clip's part of the file (0–1, in the order it plays), speed] points with straight lines
    * between, first at 0 and last at 1 (`SPEED_CURVES`, `curveSeconds`); `speed` doesn't count while it's set.
@@ -352,6 +355,10 @@ export interface Clip {
   /** Fractions of the free space, like `POSITIONS`. */
   x: number;
   y: number;
+  /** Image editor: how much further a layer goes, as shares of the picture's width and height: past its edges, or as big
+   *  as it, where there's no free space for `x` and `y` to be a share of (layerBox.ts `spotAt` sets all four). */
+  pastX?: number;
+  pastY?: number;
   text?: string;
   /** Text or shape colour, #rrggbb. */
   color?: string;

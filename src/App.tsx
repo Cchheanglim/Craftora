@@ -169,7 +169,7 @@ import { AdjustmentPanel } from "./components/AdjustmentPanel";
 import { ADJUSTMENT_KINDS, adjustmentLabel, type AdjustmentKind } from "./project/adjustments";
 import { CommandBox, type Command } from "./components/CommandBox";
 import { removeBackground, savePicture } from "./lib/cutout";
-import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, type PaintColours, type PaintSettings, type PaintTool } from "./lib/paint";
+import { BRUSH_MAX, BRUSH_MIN, COLOURS_START, PAINT_START, PAINT_TOOLS, likeStart, RETOUCH_TOOLS, copies, invert, multiply, photoToImage, retouches, strokes, withRoom, type PaintColours, type PaintSettings, type PaintTool, type Room } from "./lib/paint";
 import {
   SELECT_START,
   SELECT_TOOLS,
@@ -231,6 +231,8 @@ import { FxPanel, STILL_EFFECTS, type FxTab } from "./components/FxPanel";
 import { GifPanel } from "./components/GifPanel";
 import { SoundFxPanel } from "./components/SoundFxPanel";
 import { CropDialog } from "./components/CropDialog";
+import { EnhanceDialog, type EnhanceTarget } from "./components/EnhanceDialog";
+import { enhanceWanted, makeEnhanced } from "./lib/enhance";
 import { IconTabs } from "./components/IconTabs";
 import { loadFont } from "./lib/fonts";
 import { Icon, type IconName } from "./components/Icon";
@@ -2740,19 +2742,21 @@ export default function App() {
   };
   const runMerge = (ids: string[], name: string, step: string, flatten = false) => void mergeLayers(ids, name, step, flatten).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
   /** Saves a layer PNG to disk, opens it as a local source, and pre-decodes it before swapping. */
-  const saveLayerSource = async (png: Blob) => {
-    const path = await savePicture(png);
+  const saveLayerSource = async (png: Blob) => openLayerSource(await savePicture(png));
+  const openLayerSource = async (path: string) => {
     const source = await openLocal(path);
     // Loaded before the swap, so the layer never shows its old pixels in between.
     const img = new Image();
     img.src = source.previewUrl;
     await img.decode().catch(() => {});
-    return { path, source };
+    return { path, source, width: img.naturalWidth, height: img.naturalHeight };
   };
-  /** A painted layer's pixels become its photo (one undo step); the new file's path. */
-  const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool) => {
+  /** A painted layer's pixels become its photo, with `room` added round it if painted past its edges (one undo step); the new file's path. */
+  const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool, room?: Room) => {
     const { path, source } = await saveLayerSource(png);
-    api.edit({ type: "paint", clipId, source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
+    const { width, height } = projectRef.current.image ?? NO_IMAGE;
+    const clip = room && projectRef.current.clips.find((c) => c.id === clipId);
+    api.edit({ type: "paint", clipId, place: clip && withRoom(clip, room, width, height), source, newMediaId: crypto.randomUUID(), by: tool && (tool === "heal" || copies(tool) || retouches(tool)) ? tool : undefined });
     return path;
   };
   /** A layer's photo's width / height (the picture's for text and shapes). */
@@ -3350,6 +3354,8 @@ export default function App() {
     const name = `${(media?.name ?? "clip").replace(/\.[a-z0-9]{2,4}$/i, "")}_clip`;
     queueExport(planExport(single, { ...effective, name }), single);
   };
+  /** AI enhance's window, open for this clip. */
+  const [enhancing, setEnhancing] = useState<(EnhanceTarget & { clipId: string }) | null>(null);
   /** The crop window (CropDialog) for a clip: its picture at `time` (the playhead when it's on the clip), upright. */
   const [cropping, setCropping] = useState<{ clipId: string; frame?: string; failed?: boolean; aspect: number; pixels?: { width: number; height: number } } | null>(null);
   // Image > Image size / Canvas size: which window is open.
@@ -3435,13 +3441,14 @@ export default function App() {
   };
   const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
-  /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
-  const resizeImage = (width: number, height: number) => {
+  /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. `live`:
+   *  in the undo step just made. */
+  const resizeImage = (width: number, height: number, live = false) => {
     const image = projectRef.current.image;
     if (!image || (width === image.width && height === image.height)) return;
     const [kx, ky] = [width / image.width, height / image.height];
     const guides = image.guides && { x: image.guides.x.map((v) => v * kx), y: image.guides.y.map((v) => v * ky) };
-    api.edit({ type: "setImage", patch: { width, height, ...(guides && { guides }) }, name: "Image size" });
+    (live ? api.editLive : api.edit)({ type: "setImage", patch: { width, height, ...(guides && { guides }) }, name: "Image size" });
   };
   /** Canvas size: room added or cut round the layers from `anchor`, each layer keeping its pixel size and place. */
   const resizeCanvas = async (width: number, height: number, anchor: Anchor, background: string) => {
@@ -4127,6 +4134,15 @@ export default function App() {
     />
   );
 
+  /** Opens AI enhance's window for a video or photo on this PC: a video is tried on its frame at the playhead. */
+  const openEnhance = (clip: Clip) => {
+    const source = project.media.find((m) => m.id === clip.mediaId)?.source;
+    if (!source?.local || !inDesktopApp) return;
+    const at = Math.min(clip.out, Math.max(clip.in, mediaTimeAt(clip, Math.min(clipEnd(clip), Math.max(clip.start, playback.time)))));
+    playback.pause();
+    setEnhancing({ clipId: clip.id, path: source.url, choice: clip.enhanced, video: source.image ? undefined : { at, start: clip.in, end: clip.out } });
+  };
+
   /** Remove background for a clip's photo (a picture on this PC), or nothing for anything else. */
   const cutOutOf = (clip: Clip | null) => {
     const media = project.media.find((m) => m.id === clip?.mediaId);
@@ -4466,6 +4482,7 @@ export default function App() {
     { id: "mirror", label: "Mirror", icon: "flip", group: picked, run: () => updatePhotoClip(clip, (c) => ({ mirror: !c.mirror })) },
     { id: "adjust", label: "Adjust colours", detail: "brightness, contrast, warmth…", icon: "sliders", group: picked, run: () => pickTab("adjust") },
     { id: "enhance", label: clip.adjust?.enhance ? "Turn Enhance off" : "Enhance", detail: "clearer and brighter in one click", icon: "wand", group: picked, run: () => api.edit({ type: "updateClip", clipId: clip.id, patch: { adjust: { ...clip.adjust, enhance: clip.adjust?.enhance ? 0 : 1 } } }) },
+    { id: "aienhance", label: "AI enhance", detail: "clears blur, grain and blocky spots", icon: "wand", group: picked, disabled: !inDesktopApp || !project.media.find((m) => m.id === clip.mediaId)?.source.local, run: () => openEnhance(clip) },
     ...LOOKS.map((look): Command => ({ id: `look-${look.id}`, label: `${look.label} filter`, icon: "blend", group: picked, run: () => (applyFx({ kind: "filter", id: look.id }, clip.trackId, clip.start), pickTab("filters")) })),
     ...PICTURE_EFFECTS.filter((e) => STILL_EFFECTS.includes(e.id)).map((effect): Command => ({ id: `effect-${effect.id}`, label: `${effect.label} effect`, icon: "sparkle", group: picked, run: () => (applyFx({ kind: "effect", id: effect.id }, clip.trackId, clip.start), pickTab("effects")) })),
     ...(clip.look ? [{ id: "nolook", label: "Remove the filter", icon: "blend", group: picked, run: () => api.edit({ type: "updateClip", clipId: clip.id, patch: { look: undefined, lookAmount: undefined } }) } satisfies Command] : []),
@@ -4677,6 +4694,7 @@ export default function App() {
           items: [
             // Ticks show what the picked layer has on.
             { ...menuItem("enhance", "Enhance"), checked: Boolean(selected?.adjust?.enhance) },
+            menuItem("aienhance", "AI enhance…"),
             menuItem("adjust", "Adjust colours…"),
             menuItem("cut", "Remove background"),
             "sep",
@@ -5032,6 +5050,7 @@ export default function App() {
                     }
               }
               onPickColour={() => startPick(selected)}
+              onEnhance={inDesktopApp ? () => openEnhance(selected) : undefined}
               onAddText={addText}
               textFont={newTextFont}
               onTextFont={setNewTextFont}
@@ -5612,6 +5631,27 @@ export default function App() {
             else void resizeCanvas(width, height, anchor, background).catch((err) => setError(`Couldn't change the canvas size: ${errorText(err)}`));
           }}
           onCancel={() => setSizing(null)}
+        />
+      )}
+      {enhancing && (
+        <EnhanceDialog
+          target={enhancing}
+          onClose={() => setEnhancing(null)}
+          onVideo={(enhanced) => {
+            setEnhancing(null);
+            api.edit({ type: "updateClip", clipId: enhancing.clipId, patch: { enhanced } });
+            const clip = projectRef.current.clips.find((c) => c.id === enhancing.clipId);
+            const wanted = clip && enhanceWanted({ ...clip, enhanced }, project.media.find((m) => m.id === clip.mediaId));
+            if (wanted) makeEnhanced(wanted);
+          }}
+          onPhoto={async (path) => {
+            const { source, width, height } = await openLayerSource(path);
+            api.edit({ type: "paint", clipId: enhancing.clipId, source, newMediaId: crypto.randomUUID(), by: "enhance" });
+            // Image editor, twice as big: a photo that is the picture, pixel for pixel, makes the picture that big too.
+            const image = projectRef.current.image;
+            if (image && width === image.width * 2 && height === image.height * 2 && Math.max(width, height) <= MAX_IMAGE_SIDE) resizeImage(width, height, true);
+            setEnhancing(null);
+          }}
         />
       )}
       {croppingClip && (

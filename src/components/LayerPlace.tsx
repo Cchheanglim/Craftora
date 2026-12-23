@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { layerBox, placeAt, share, type PixelBox } from "../project/layerBox";
+import { layerBox, placeAt, spotAt, type PixelBox } from "../project/layerBox";
 import { layerText, textLayout } from "../lib/textPicture";
 import type { ClipPatch } from "../project/actions";
 import { isText, keepsShape, type Clip, type MediaItem } from "../project/model";
@@ -44,7 +44,8 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
     // A text box's W is the box's width (its lines wrap to it), its left edge staying put.
     if (text && clip.wrap && side === "width") {
       const width = Math.max(8, value);
-      return onChange({ wrap: width / image.width, x: share(box.left, image.width - width, clip.x) });
+      const { x, pastX } = spotAt(clip, { ...box, width }, image.width, image.height);
+      return onChange({ wrap: width / image.width, x, pastX });
     }
     if (text) {
       // A text keeps its shape too: W or H scale its letters (as far as the Size slider goes), its corner stays put.
@@ -52,7 +53,7 @@ export function LayerPlace({ clip, media, image, onChange }: { clip: Clip; media
       const sized = textBox({ ...clip, size });
       const left = side === "left" ? value : box.left;
       const top = side === "top" ? value : box.top;
-      return onChange({ size, x: share(left, image.width - sized.width, clip.x), y: share(top, image.height - sized.height, clip.y) });
+      return onChange({ size, ...spotAt(clip, { ...sized, left, top }, image.width, image.height) });
     }
     const next = { ...box, [side]: value };
     // Linked (the W/H link), the other side follows to keep the shape.

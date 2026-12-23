@@ -6,6 +6,8 @@
 .app.app--image,
 :root[data-theme] .app.app--image {
   color-scheme: dark;
+  /* Said again here: what it inherits is the page's own text colour, dark in Light. */
+  color: var(--text);
   --bg-input: #1f1f1f;
   --bg-canvas: #262626;
   --bg-rail: #2b2b2b;
@@ -20,6 +22,18 @@
   --text: #e6e6e6;
   --text-2: #bdbdbd;
   --text-3: #a0a0a0;
+  /* tokens.css's own: Light's are made for a white page. */
+  --accent: #fa2d48;
+  --accent-wash: rgb(250 45 72 / 0.12);
+  --kind-video: #4fd1d9;
+  --kind-video-wash: rgb(47 179 187 / 0.18);
+  --kind-picture: #f5b75a;
+  --kind-picture-wash: rgb(242 169 59 / 0.18);
+  --kind-link: #7aa9ff;
+  --kind-link-wash: rgb(76 141 255 / 0.18);
+  --ok: #30d158;
+  --warn: #ffb340;
+  --danger: #ff6961;
   /* The dark glass's panes: the light glass's white ones would sit under this view's light text. */
   --glass-edge: rgb(255 255 255 / 0.1);
   --glass-hi: rgb(255 255 255 / 0.14);

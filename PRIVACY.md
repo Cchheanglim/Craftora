@@ -20,7 +20,7 @@ These are the only times Craftora goes online:
   link, using the VirusTotal key you added in Settings → Links (kept in Windows Credential
   Manager; adding it sends it to VirusTotal once to see that it works). VirusTotal's
   [terms and privacy policy](https://www.virustotal.com/gui/terms-of-service) apply.
-- **A proxy, if you set one.** In Settings → Privacy you can enter an HTTP proxy. Fetching,
+- **A proxy, if you set one.** In Settings → Network you can enter an HTTP proxy. Fetching,
   downloads, previews, pictures, captions, the speech model, "Is this link safe?" and the AI
   assistant then connect through it, so websites see the proxy's address instead of yours; Craftora's
   own window (signing in, some previews and pictures) uses it after a restart. If the proxy stops

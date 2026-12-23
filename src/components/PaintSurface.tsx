@@ -5,10 +5,11 @@ import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { blendIn, healLater } from "../lib/heal";
 import { colourDab, liquifyDab, pixelDab, smoothDab } from "../lib/portrait";
-import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, retouches, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings } from "../lib/paint";
+import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
+import { layerBox } from "../project/layerBox";
 import type { Clip, Project } from "../project/model";
 
 /** What the Image editor paints with and where (Preview's `painting`); App keeps the settings and saves the results. */
@@ -24,8 +25,9 @@ export interface Painting {
   selection?: Selection | null;
   /** Adds an empty layer the picture's size and picks it; its clip id. */
   onNewLayer: () => Promise<string>;
-  /** Layer `clipId` now looks like `png` (by `tool`): saves it and swaps the layer's photo (one undo step); the file's path. */
-  onPainted: (clipId: string, png: Blob, tool: PaintTool) => Promise<string>;
+  /** Layer `clipId` now looks like `png` (by `tool`), its photo grown by `room` if painted past its edges: saves it and swaps
+   *  the layer's photo (one undo step); the file's path. */
+  onPainted: (clipId: string, png: Blob, tool: PaintTool, room?: Room) => Promise<string>;
   /** Live mask PNG data URL during a stroke (null when finished), so the layer's CSS mask updates under the brush. */
   onMaskLive?: (clipId: string, dataUrl: string | null) => void;
   /** Layer `clipId`'s mask finished: sets `Clip.mask` to the new PNG data URL (one undo step, no file on disk). */
@@ -45,6 +47,8 @@ export interface LivePaint {
   clipId: string | null;
   canvas: HTMLCanvasElement;
   settled: boolean;
+  /** Where the canvas goes when it's bigger than the layer (room to paint past its edges). */
+  place?: Partial<Clip>;
 }
 
 type Pt = [number, number];
@@ -71,6 +75,10 @@ interface Session {
   made?: Promise<string>;
   /** Picture pixel → layer pixel. */
   toLayer: Affine;
+  /** The layer has room round it to paint past its edges: how much, the layer as it was before, and where the canvas goes. */
+  room?: Room;
+  at?: Clip;
+  place?: Partial<Clip>;
   base: HTMLCanvasElement;
   live: HTMLCanvasElement;
   // The brush: its dabs so far, its tip (one dab), its width (layer px), where it last was and the pen's pressure there.
@@ -149,6 +157,22 @@ function canvasOf(width: number, height: number) {
   canvas.height = Math.max(1, Math.round(height));
   // On the graphics card (strokes redraw often); the bucket reads its layer back once.
   return [canvas, canvas.getContext("2d")!] as const;
+}
+
+/** The box round what's painted on a canvas (its pixels); nothing for an empty one. */
+function paintedBox(canvas: HTMLCanvasElement): [number, number, number, number] | undefined {
+  const { width: w, height: h } = canvas;
+  const pixels = canvas.getContext("2d")!.getImageData(0, 0, w, h).data;
+  let [x0, y0, x1, y1] = [w, h, 0, 0];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (pixels[(y * w + x) * 4 + 3]) {
+        if (x < x0) x0 = x;
+        if (x >= x1) x1 = x + 1;
+        if (y < y0) y0 = y;
+        y1 = y + 1;
+      }
+  return x1 ? [x0, y0, x1, y1] : undefined;
 }
 
 /** Smudge's dabs per tip width (closer than the brush's, so its smear is smooth). */
@@ -231,7 +255,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   now.current = { painting, project };
   // Every stroke leaves a PNG in AppData/cutouts (undo needs the old ones); the app sweeps unused ones at start (jobs.rs).
   // Each layer's latest pixels while saved and after (`url` = its file once saved), so the next stroke builds on them.
-  const latest = useRef(new Map<string, { canvas: HTMLCanvasElement; url: string | null }>());
+  // `at`: the layer once that lands, when painting past its edges made it bigger.
+  const latest = useRef(new Map<string, { canvas: HTMLCanvasElement; url: string | null; at?: Clip }>());
   // Each layer's latest mask canvas (`url` = its data URL once set), so consecutive strokes build on it without re-decoding.
   const latestMask = useRef(new Map<string, { canvas: HTMLCanvasElement; url: string | null }>());
   // The picked photo's pixels, read ahead so the first stroke starts at once.
@@ -363,11 +388,46 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     const known = latest.current.get(clip.id);
     const base = known && (known.url === null || known.url === media.source.url) ? known.canvas : await pixelsOf(media.source.url);
-    const toLayer = invert(photoToImage(clip, base, W, H, clip.effect === "mirror"));
-    return { clipId: clip.id, toLayer, base, live: copyOf(base), width: 0, carry: 0 };
+    const at = (known?.url === null && known.at) || clip;
+    const toLayer = invert(photoToImage(at, base, W, H, clip.effect === "mirror"));
+    // Paint that lands past the layer's edges makes the layer bigger, as in other photo editors. Not for tools that only change
+    // what's there, nor a layer whose crop, mask, effects, original photo or collage cell go by its own edges.
+    const { left, top, right, bottom } = clip.crop;
+    const lays = p.tool === "brush" || p.tool === "bucket" || p.tool === "gradient" || p.settings[p.tool as "heal"].allLayers;
+    const edged = left || top || right || bottom || clip.straighten || clip.mask || clip.effect || clip.fx?.length || media.original || proj.collage?.cells.includes(clip.id);
+    const room = lays && !edged ? roomFor(at, base, W, H) : null;
+    if (!room) return { clipId: clip.id, at: at === clip ? undefined : at, toLayer, base, live: copyOf(base), width: 0, carry: 0 };
+    const [roomy, ctx] = canvasOf(room.x1 - room.x0, room.y1 - room.y0);
+    ctx.drawImage(base, -room.x0, -room.y0);
+    return { clipId: clip.id, room, at, place: placeOf(at, room), toLayer: multiply([1, 0, 0, 1, -room.x0, -room.y0], toLayer), base: roomy, live: copyOf(roomy), width: 0, carry: 0 };
+  };
+  /** Where a canvas with `room` round layer `at` shows. Its shape is said outright: the photo shown there is still the old one. */
+  const placeOf = (at: Clip, room: Room) => {
+    const box = layerBox(at, room.width / room.height, W, H);
+    return withRoom({ ...at, aspect: box.height / box.width }, room, W, H);
+  };
+  /** Keeps only as much of a session's room as was painted on: the layer's box grows with the paint, not to the whole picture. */
+  const trim = (s: Session) => {
+    const { room, at } = s;
+    if (!room || !at) return;
+    const ink = s.covered ?? paintedBox(s.live) ?? [Infinity, Infinity, -Infinity, -Infinity];
+    const cut: Room = {
+      ...room,
+      x0: Math.min(0, Math.max(room.x0, Math.floor(ink[0]) + room.x0)),
+      y0: Math.min(0, Math.max(room.y0, Math.floor(ink[1]) + room.y0)),
+      x1: Math.max(room.width, Math.min(room.x1, Math.ceil(ink[2]) + room.x0)),
+      y1: Math.max(room.height, Math.min(room.y1, Math.ceil(ink[3]) + room.y0)),
+    };
+    const [canvas, ctx] = canvasOf(cut.x1 - cut.x0, cut.y1 - cut.y0);
+    ctx.drawImage(s.live, room.x0 - cut.x0, room.y0 - cut.y0);
+    s.live = canvas;
+    const grew = canvas.width > room.width || canvas.height > room.height;
+    s.room = grew ? cut : undefined;
+    s.place = grew ? placeOf(at, cut) : undefined;
+    if (grew) s.at = { ...at, ...withRoom(at, cut, W, H) };
   };
 
-  const show = (s: Session, settled = false) => onLive({ clipId: s.clipId, canvas: s.live, settled });
+  const show = (s: Session, settled = false) => onLive({ clipId: s.clipId, canvas: s.live, settled, place: s.place });
 
   /** The session's result becomes the layer's photo or mask (after the saves before it). */
   const save = (s: Session) => {
@@ -406,11 +466,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       fresh.current.canvas = s.live;
       s.made = fresh.current.made;
     }
+    trim(s);
     // Made into a file now, while the saves before it finish.
     const png = pngOf(s.live);
     png.catch(() => {});
     saving.current = saving.current.then(async () => {
-      const entry = { canvas: s.live, url: null as string | null };
+      const entry = { canvas: s.live, url: null as string | null, at: s.at };
       let clipId: string | undefined;
       try {
         clipId = s.clipId ?? (await s.made!);
@@ -419,8 +480,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         known.set(clipId, entry);
         // Only the last few layers' pixels are kept; the others are read from their files again.
         for (const old of known.keys()) if (known.size > 4) known.delete(old);
-        entry.url = await now.current.painting.onPainted(clipId, await png, now.current.painting.tool);
-        onLive({ clipId, canvas: s.live, settled: true });
+        entry.url = await now.current.painting.onPainted(clipId, await png, now.current.painting.tool, s.room);
+        onLive({ clipId, canvas: s.live, settled: true, place: s.place });
       } catch (err) {
         if (clipId && latest.current.get(clipId) === entry) latest.current.delete(clipId);
         onLive(null);

@@ -4,12 +4,21 @@
 
 **New**
 
+- **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
+  blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
+  long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
+  Export has a switch that does it to every video and photo. The Image editor has it too. It all runs on your PC.
 - **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
   keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own
   picture, a click plays it once in the player, and you set how long it takes. The saved video matches the preview.
 - **Fill the black bars**: when a video doesn't fill the frame, Video > Background > Behind the video puts something
   there: a blurred copy of the video itself, a colour or a picture of yours. Use on all videos does the rest in one click.
 - **More text styles and animations**: 24 styles, and 30 animations: 12 to come in, 9 to go out and 9 that keep moving.
+- **Move any layer in the Image editor**: a photo or painting as big as the picture can be dragged, nudged with the arrow
+  keys and placed by numbers like any other layer. Before, it stood still. The Size slider no longer throws a layer that
+  hangs over the edge far away.
+- **Paint past a layer's edge**: the brush, paint bucket and gradient carry on where a moved photo or painting ends, and
+  the layer grows by just that much. Before, the paint stopped at the edge.
 - **Finished videos never get lost**: rename or move your save folder while Craftora works and it follows. If the folder
   is deleted it's made again, and if it can't be used at all (an unplugged drive) the file goes in your backup folder,
   which you pick in Settings > Files. Craftora says so as soon as it happens. Before, a download that took hours was

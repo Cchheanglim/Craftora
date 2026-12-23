@@ -146,7 +146,7 @@ fn genuine(bytes: u64, sha256: &str) -> bool {
 }
 
 /// Saves PNG bytes in `app_data_dir()/cutouts` named by content hash and returns its path.
-fn save_png_bytes(app: &AppHandle, png: &[u8]) -> Result<String, String> {
+pub(crate) fn save_png_bytes(app: &AppHandle, png: &[u8]) -> Result<String, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("cutouts");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a folder for cut-outs: {e}"))?;
     // Named by its content: the same cut-out twice is one file.
@@ -292,8 +292,9 @@ fn extract_mask(outputs: &ort::session::SessionOutputs<'_>) -> Result<Vec<u8>, S
     Ok(logits_to_mask(&pred[..MODEL_PLANE]))
 }
 
-fn run_cutout_blocking(app: &AppHandle, src_path: &std::path::Path, model: &std::path::Path) -> Result<String, String> {
-    let mut decoder = ImageReader::open(src_path)
+/// A picture file as it's meant to be seen: turned the way its camera noted.
+pub(crate) fn read_picture(path: &std::path::Path) -> Result<DynamicImage, String> {
+    let mut decoder = ImageReader::open(path)
         .map_err(|e| format!("Couldn't read the picture: {e}"))?
         .with_guessed_format()
         .map_err(|e| format!("Couldn't read the picture: {e}"))?
@@ -302,10 +303,15 @@ fn run_cutout_blocking(app: &AppHandle, src_path: &std::path::Path, model: &std:
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| format!("Couldn't read the picture: {e}"))?;
     img.apply_orientation(orientation);
-    let (orig_w, orig_h) = (img.width(), img.height());
-    if orig_w == 0 || orig_h == 0 {
+    if img.width() == 0 || img.height() == 0 {
         return Err("Couldn't read the picture: it has no pixels.".into());
     }
+    Ok(img)
+}
+
+fn run_cutout_blocking(app: &AppHandle, src_path: &std::path::Path, model: &std::path::Path) -> Result<String, String> {
+    let img = read_picture(src_path)?;
+    let (orig_w, orig_h) = (img.width(), img.height());
 
     // Before any tensor: ort's first call would otherwise load Windows' own older onnxruntime.dll by name.
     ensure_ort_loaded(app)?;

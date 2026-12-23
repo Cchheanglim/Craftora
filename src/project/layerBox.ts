@@ -9,7 +9,8 @@ export interface PixelBox {
   height: number;
 }
 
-type Placed = Pick<Clip, "size" | "x" | "y" | "crop" | "rotate" | "fill" | "shape" | "aspect">;
+type Spot = Pick<Clip, "x" | "y" | "pastX" | "pastY">;
+type Placed = Spot & Pick<Clip, "size" | "crop" | "rotate" | "fill" | "shape" | "aspect">;
 
 /** A picture's shape on screen (width / height) after its crop and quarter turn; `picture` is the file's own. */
 function shownAspect(clip: Placed, picture: number) {
@@ -30,14 +31,30 @@ export function layerBox(clip: Placed, picture: number, W: number, H: number): P
   const aspect = clip.aspect ? 1 / clip.aspect : shownAspect(clip, picture);
   const width = W * fitWidth(clip, aspect, W, H) * clip.size;
   const height = width / aspect;
-  return { left: (W - width) * clip.x, top: (H - height) * clip.y, width, height };
+  return { left: (W - width) * clip.x + (clip.pastX ?? 0) * W, top: (H - height) * clip.y + (clip.pastY ?? 0) * H, width, height };
 }
 
 /** Image editor: the most a photo may grow, as a share of fitting the picture (photo editors let a layer outgrow it). */
 export const MAX_STILL_PICTURE = 10;
 
-// x/y are shares of the free space; with none (exactly as wide as the image) any x draws the same, so keep the old one.
-export const share = (offset: number, free: number, old: number) => (Math.abs(free) < 1e-9 ? old : offset / free);
+/**
+ * The clip fields that put an Image editor layer at `box`: `x` and `y` as far as the free space goes (0 to 1), `pastX` and
+ * `pastY` the rest. With no free space (exactly as big as the image) `x` and `y` stay as they were in `old`.
+ */
+export function spotAt(old: Pick<Clip, "x" | "y">, box: PixelBox, W: number, H: number): Spot {
+  const along = (offset: number, free: number, total: number, was: number): [number, number | undefined] => {
+    const at = clamp(Math.abs(free) < 1e-9 ? was : offset / free, 0, 1);
+    const past = (offset - at * free) / total;
+    return [at, Math.abs(past) < 1e-9 ? undefined : past];
+  };
+  const [x, pastX] = along(box.left, W - box.width, W, old.x);
+  const [y, pastY] = along(box.top, H - box.height, H, old.y);
+  return { x, y, pastX, pastY };
+}
+
+/** The clip fields that move a layer by (`dx`, `dy`) px; `size`: its own width and height there, before any turn. */
+export const movedBy = (clip: Spot, size: { width: number; height: number }, dx: number, dy: number, W: number, H: number): Spot =>
+  spotAt(clip, { left: (W - size.width) * clip.x + (clip.pastX ?? 0) * W + dx, top: (H - size.height) * clip.y + (clip.pastY ?? 0) * H + dy, width: size.width, height: size.height }, W, H);
 
 /**
  * The clip fields that put an Image editor layer at `box` (a photo up to `MAX_STILL_PICTURE`). Pictures keep their
@@ -48,13 +65,13 @@ export function placeAt(clip: Placed, picture: number, W: number, H: number, box
     const size = clamp(box.width / W, 0.02, 2);
     const aspect = clamp(box.height / (size * W), 0.05, 5);
     const [width, height] = [size * W, size * W * aspect];
-    return { size, aspect, x: share(box.left, W - width, clip.x), y: share(box.top, H - height, clip.y) };
+    return { size, aspect, ...spotAt(clip, { ...box, width, height }, W, H) };
   }
   const aspect = clip.aspect ? 1 / clip.aspect : shownAspect(clip, picture);
   const fit = W * fitWidth(clip, aspect, W, H);
   const size = clamp(box.width / fit, 0.01, MAX_STILL_PICTURE);
   const [width, height] = [size * fit, (size * fit) / aspect];
-  return { size, x: share(box.left, W - width, clip.x), y: share(box.top, H - height, clip.y) };
+  return { size, ...spotAt(clip, { ...box, width, height }, W, H) };
 }
 
 /**
@@ -66,7 +83,7 @@ export function placeAt(clip: Placed, picture: number, W: number, H: number, box
 export function canvasPatch(clip: Placed & Pick<Clip, "wrap">, text: boolean, box: PixelBox, picture: number, W: number, H: number, W2: number, H2: number, anchor: readonly [number, number]): Partial<Clip> {
   const moved = { ...box, left: box.left + (W2 - W) * anchor[0], top: box.top + (H2 - H) * anchor[1] };
   if (!text) return placeAt(clip, picture, W2, H2, moved);
-  return { size: (clip.size * H) / H2, ...(clip.wrap && { wrap: (clip.wrap * W) / W2 }), x: share(moved.left, W2 - box.width, clip.x), y: share(moved.top, H2 - box.height, clip.y) };
+  return { size: (clip.size * H) / H2, ...(clip.wrap && { wrap: (clip.wrap * W) / W2 }), ...spotAt(clip, moved, W2, H2) };
 }
 
 /**
@@ -106,9 +123,8 @@ export function stretchSide(
   W: number,
   H: number,
   freeEdges = false,
-): { size: number; aspect: number; x: number; y: number } {
+): Spot & { size: number; aspect: number } {
   const inFrame = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
-  const place = (total: number, used: number, offset: number, old: number) => (freeEdges ? share(offset, total - used, old) : inFrame(total, used, offset));
   const currentAspect = box.height / Math.max(1, box.width);
   const minAspect = Math.min(MIN_ASPECT, currentAspect);
   const maxAspect = Math.max(MAX_ASPECT, currentAspect);
@@ -134,12 +150,8 @@ export function stretchSide(
   const actualH = actualW * aspect;
   const left = side === "w" ? box.left + box.width - actualW : box.left;
   const top = side === "n" ? box.top + box.height - actualH : box.top;
-  return {
-    size,
-    aspect,
-    x: place(W, actualW, left, clip.x),
-    y: place(H, actualH, top, clip.y),
-  };
+  const spot = freeEdges ? spotAt(clip, { left, top, width: actualW, height: actualH }, W, H) : { x: inFrame(W, actualW, left), y: inFrame(H, actualH, top) };
+  return { size, aspect, ...spot };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));

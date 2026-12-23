@@ -57,6 +57,7 @@ struct ProbeStream {
     disposition: Option<Disposition>,
     #[serde(default)]
     side_data_list: Vec<SideData>,
+    sample_aspect_ratio: Option<String>,
     color_transfer: Option<String>,
     color_space: Option<String>,
     pix_fmt: Option<String>,
@@ -719,17 +720,18 @@ const REVERSED: &str = "reversed";
 const STEADY: &str = "steady";
 const PREVIEWS: &str = "previews";
 /// The cache folders of copies made again when needed (cache.rs measures and clears them).
-pub(crate) const COPIES: [&str; 4] = [VOICE_TRACKS, REVERSED, STEADY, PREVIEWS];
+pub(crate) const COPIES: [&str; 5] = [VOICE_TRACKS, REVERSED, STEADY, PREVIEWS, crate::enhance::ENHANCED];
 
-/// Voice, reversed, steadied and preview copies not used for a week (each is made again when needed). Called at
-/// start-up.
+/// Voice, reversed, steadied and preview copies not used for a week (each is made again when needed), and enhanced ones
+/// not used for two months (they can take hours). Called at start-up.
 pub(crate) fn clean_voice_tracks(app: &AppHandle) {
     let Ok(cache) = app.path().app_cache_dir() else { return };
-    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    let day = std::time::Duration::from_secs(24 * 3600);
     for dir in COPIES {
+        let kept = day * if dir == crate::enhance::ENHANCED { 60 } else { 7 };
         let Ok(entries) = std::fs::read_dir(cache.join(dir)) else { continue };
         for entry in entries.flatten() {
-            let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
+            let old = entry.metadata().and_then(|m| m.accessed().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > kept);
             if old {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -946,6 +948,49 @@ pub async fn steady_video(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
     allow_preview(&app, &out)?;
     opened.allow(out.clone());
     Ok(SteadyCopy { path: out.to_string_lossy().into_owned(), from, to })
+}
+
+/// What AI enhance (enhance.rs) needs to know of a video to read its frames.
+pub(crate) struct Film {
+    pub(crate) path: PathBuf,
+    /// As it's shown: turned upright, its pixels square, both sides even (H.264 needs that).
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    /// Frames a second, as FFmpeg takes it and as a number.
+    pub(crate) rate: String,
+    pub(crate) fps: f64,
+    pub(crate) length: f64,
+    /// `ProbeInfo.assumed_hd`.
+    pub(crate) assumed_hd: bool,
+    /// An HDR video's filters into ordinary colours, first in the chain ("" for others).
+    pub(crate) tone: String,
+}
+
+pub(crate) async fn film_of(app: &AppHandle, path: &Path) -> Result<Film, String> {
+    let probe = run_probe(app, path).await?;
+    let video = probe.streams.iter().find(|s| s.is_video()).ok_or("There's no picture to enhance.")?;
+    let (width, height) = (video.width.unwrap_or(0) as f64, video.height.unwrap_or(0) as f64);
+    let square = video.sample_aspect_ratio.as_deref().and_then(|r| r.split_once(':')).and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?)).filter(|r| r.is_finite() && *r > 0.0).unwrap_or(1.0);
+    let turned = video.side_data_list.iter().find_map(|d| d.rotation).is_some_and(|r| (r.abs() % 180.0 - 90.0).abs() < 1.0);
+    let (width, height) = if turned { (height, width * square) } else { (width * square, height) };
+    let even = |side: f64| (side / 2.0).round() as usize * 2;
+    let (width, height) = (even(width), even(height));
+    if width == 0 || height == 0 {
+        return Err("Couldn't read this video's size.".into());
+    }
+    let rate = video.avg_frame_rate.clone().filter(|r| frame_rate(r).is_some_and(|fps| (1.0..=480.0).contains(&fps))).unwrap_or_else(|| "30/1".into());
+    let seconds = |d: &Option<String>| d.as_deref().and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0);
+    let length = seconds(&video.duration).or(seconds(&probe.format.duration)).ok_or("Couldn't read how long this video is.")?;
+    Ok(Film {
+        path: path.to_path_buf(),
+        width,
+        height,
+        fps: frame_rate(&rate).unwrap_or(30.0),
+        rate,
+        length,
+        assumed_hd: video.assumed_hd(),
+        tone: if video.is_hdr() { format!("{HDR_TO_SDR},format=yuv420p,") } else { String::new() },
+    })
 }
 
 /// Seconds turned around at a time: FFmpeg's `reverse` holds every frame it turns around in memory (3 s of 720p at

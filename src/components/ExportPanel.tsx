@@ -154,6 +154,7 @@ export function ExportPanel({
             : settings.quality === "fast"
             ? `Re-made quickly${fastEncoder ? ` with ${fastEncoder}` : ""} (Fast).`
             : "Re-made at the best quality, slower and smaller (Best).";
+    const enhancing = plan.kind === "render" && plan.spec.media.some((m) => m.enhance);
     // The same link twice is one download (App `queueExport`).
     const sites = plan.kind === "render" ? new Set(plan.spec.media.filter((m) => !m.local).map((m) => `${m.src} ${m.format}`)).size : 0;
     const rows: [string, string][] = [
@@ -162,7 +163,7 @@ export function ExportPanel({
       ...(sites > 1 ? [["Website videos", `${sites}. Each one is saved in "${videosFolder(plan.fileName)}" in that folder as soon as it's downloaded, then they're joined into one ${isVideo ? "video" : "sound file"}.`] as [string, string]] : []),
       ...(isVideo ? [["Picture", plan.quality] as [string, string]] : []),
       ...facts(),
-      ["How", how],
+      ["How", enhancing ? `AI enhance comes first, unless a clip already has it. It can take many times longer than the video itself. Then: ${how[0].toLowerCase()}${how.slice(1)}` : how],
     ];
     const ok = await ask({
       title: "Add to queue?",
@@ -311,6 +312,21 @@ export function ExportPanel({
                   ? `Uses ${fastEncoder}: several times quicker. Files are a little larger.`
                   : "Uses a quick setting on the processor: no graphics card that can make videos was found, or Settings > Files says to use the processor."
                 : "Uses the processor at a careful setting: the smallest, cleanest file, but it takes several times longer."}
+            </p>
+          </fieldset>
+        )}
+
+        {!still && settings.output === "video" && hasPicture && (
+          <fieldset>
+            <legend className="section-label">AI enhance</legend>
+            <label className="option">
+              <input type="checkbox" checked={Boolean(settings.enhance)} onChange={(e) => onChange({ enhance: e.target.checked ? { size: 1, level: 2 } : undefined })} />
+              <span>Enhance every video and photo</span>
+            </label>
+            <p className="export__trade">
+              {settings.enhance
+                ? "Clears blur, grain and blocky spots while exporting. It can take many times longer than the video itself; the queue shows the time left."
+                : "Clears blur, grain and blocky spots while exporting. To see it first, use AI enhance on a clip."}
             </p>
           </fieldset>
         )}

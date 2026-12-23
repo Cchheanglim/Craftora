@@ -64,6 +64,7 @@ export type ClipPatch = Partial<
     | "denoise"
     | "duck"
     | "steady"
+    | "enhanced"
     | "curve"
     | "mirror"
     | "reverse"
@@ -95,6 +96,8 @@ export type ClipPatch = Partial<
     | "fill"
     | "x"
     | "y"
+    | "pastX"
+    | "pastY"
     | "text"
     | "color"
     | "font"
@@ -135,7 +138,7 @@ export type ClipPatch = Partial<
 >;
 
 /** The tool a painted step was made with, for its History name (brush, eraser, bucket and gradient: none). */
-export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify";
+export type PaintedBy = "heal" | "healbrush" | "clone" | "blur" | "sharpen" | "smudge" | "skin" | "whiten" | "brighten" | "tint" | "liquify" | "enhance";
 
 export type EditAction =
   | { type: "importMedia"; item: MediaItem }
@@ -145,9 +148,10 @@ export type EditAction =
   | { type: "cutOut"; mediaId: string; source?: MediaItem["source"]; /** Only this layer changes: when others share its photo, it gets a photo entry of its own (`mediaId`). */ own?: { clipId: string; mediaId: string } }
   /**
    * Image editor: layer `clipId`'s photo painted on (brush, eraser, bucket, gradient); the cut-out's `original` stays.
-   * When other layers share its photo, it gets a photo entry of its own, `newMediaId`.
+   * When other layers share its photo, it gets a photo entry of its own, `newMediaId`. `place`: painted past its edges, where
+   * the grown photo goes (lib/paint.ts `withRoom`).
    */
-  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; by?: PaintedBy }
+  | { type: "paint"; clipId: string; source: MediaItem["source"]; newMediaId: string; by?: PaintedBy; place?: Partial<Clip> }
   /** Image editor: layer `clipId`'s mask added or replaced (a greyscale PNG data URL), or deleted (null, which also clears `maskOff`). */
   | { type: "setMask"; clipId: string; mask: string | null }
   | { type: "setCollage"; collage: Collage | undefined }
@@ -605,6 +609,7 @@ function edit(p: Project, action: EditAction): Project {
       const own = action.type === "paint" ? { clipId: action.clipId, mediaId: action.newMediaId } : action.own;
       const photo = p.media.find((m) => m.id === mediaId);
       if (!photo) return p;
+      if (action.type === "paint" && action.place) p = { ...p, clips: p.clips.map((c) => (c.id === action.clipId ? { ...c, ...action.place } : c)) };
       if (own && p.clips.some((c) => (c.mediaId === mediaId && c.id !== own.clipId) || (c.behind?.kind === "picture" && c.behind.mediaId === mediaId))) {
         return {
           ...p,
@@ -1000,6 +1005,11 @@ function edit(p: Project, action: EditAction): Project {
       const [lo, hi] = p.image ? [-5, 6] : [0, 1];
       if (patch.x !== undefined) patch.x = clamp(patch.x, lo, hi);
       if (patch.y !== undefined) patch.y = clamp(patch.y, lo, hi);
+      if (p.image) {
+        // A place set by its share alone (Align, Center in frame) is exactly there.
+        if (patch.x !== undefined) patch.pastX = patch.pastX && clamp(patch.pastX, -5, 5);
+        if (patch.y !== undefined) patch.pastY = patch.pastY && clamp(patch.pastY, -5, 5);
+      }
       if (patch.lookAmount !== undefined) patch.lookAmount = clamp(patch.lookAmount, 0, 1);
       if (patch.effectStrength !== undefined) patch.effectStrength = clamp(patch.effectStrength, 0, 100);
       if (patch.effectSpeed !== undefined) patch.effectSpeed = clamp(patch.effectSpeed, 0.5, 3);

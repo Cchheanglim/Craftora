@@ -89,6 +89,7 @@ export function exportFacts(p: Project, settings: ExportSettings, captionsOn: bo
     some(pictures, (c) => c.chroma, "colour removed"),
     some(pictures, (c) => c.blend && c.blend !== "normal", "blend"),
     some(pictures, (c) => c.steady, "steadied"),
+    some(pictures, (c) => c.enhanced || (settings.enhance && c.mediaId), "AI enhance"),
     some(pictures, (c) => c.smooth, "smooth slow motion"),
     some(pictures, (c) => c.mediaId && (c.fadeIn || c.fadeOut), "fades"),
     some(pictures, (c) => c.anim, "animations"),

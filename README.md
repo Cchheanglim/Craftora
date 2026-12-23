@@ -150,6 +150,8 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
 - **Adjust & Enhance:** Brightness, Contrast, Saturation, Exposure, Highlights, Shadows, Warmth and
   Sharpen sliders, one-click **Enhance**, and **Remove a colour** (green or blue screen with a picker,
   strength and softness).
+- **AI enhance:** clears blur, grain and blocky spots in a video or photo, redraws its detail and can make it twice
+  as big, on your own PC. You see one frame before and after, and how long the whole clip takes, before it starts.
 - **Voice changer:** on any clip with sound, open the **Voice** tab for **Chipmunk**, **Deep**,
   **Monster**, **Robot**, **Alien**, **Cave**, **Radio** or **Megaphone**, plus a **Pitch** slider
   (up or down by 12 steps).
@@ -352,8 +354,8 @@ times and settings, never the media) to that service. The assistant can't watch 
 
 Craftora goes online only when you ask it to: fetching a link, sending a message to the
 assistant, or checking for updates (which you can turn off). Files from your PC are never
-uploaded, and captions made from the sound are made on your PC. **Settings → Privacy** takes an
-HTTP proxy for every connection Craftora makes, and can hide the Hidden lists. Details:
+uploaded, and captions made from the sound are made on your PC. **Settings → Network** takes an
+HTTP proxy for every connection Craftora makes, and **Settings → Privacy** can hide the Hidden lists. Details:
 [PRIVACY.md](PRIVACY.md).
 
 ## For developers

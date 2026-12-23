@@ -1,7 +1,7 @@
 import { textFontFace, textLines, wrapWords, type Clip } from "../project/model";
 import type { RenderClip } from "../types";
 
-type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number };
+type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number; pastX?: number; pastY?: number };
 
 /** A shadow in shares of the letter height, as CSS `drop-shadow` takes it. */
 export interface TextShadow {
@@ -109,7 +109,7 @@ export function layerText(c: Pick<Clip, "text" | "size" | "font" | "spacing" | "
  * its box in pixels, placed in shares of the free space as `left: x%` with `translate: -x%` does (before any turn). `ctx`
  * is left set to the text's font.
  */
-export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap" | "leading">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
+export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font" | "spacing" | "bend" | "wrap" | "leading" | "pastX" | "pastY">, W: number, H: number, ctx = (measuring ??= document.createElement("canvas").getContext("2d")!)) {
   const size = letters(ctx, c, H);
   const lines = c.text.split("\n");
   const widths = lines.map((line) => ctx.measureText(line).width);
@@ -121,7 +121,7 @@ export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font
   // In a box: the box's width (its lines centred in it), so the layer keeps its place while lines come and go.
   const width = bent?.width ?? (c.wrap ? c.wrap * W : Math.max(0, ...widths));
   const height = bent?.height ?? lines.length * lineHeight;
-  return { size, lines, widths, ascent, descent, lineHeight, baseline, pieces: bent?.pieces, left: (W - width) * c.x, top: (H - height) * c.y, width, height };
+  return { size, lines, widths, ascent, descent, lineHeight, baseline, pieces: bent?.pieces, left: (W - width) * c.x + (c.pastX ?? 0) * W, top: (H - height) * c.y + (c.pastY ?? 0) * H, width, height };
 }
 
 /**
