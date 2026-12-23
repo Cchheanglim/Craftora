@@ -74,8 +74,8 @@ export interface LitWord {
 }
 
 /** A lit word's size ×, by seconds since it lit up (`CaptionLit.pop`): small enough to stay off its neighbours. */
-export const LIT_GROWN = 1.08;
-export const LIT_POP: Points = [[0, 1], [0.08, 1.15], [0.2, LIT_GROWN]];
+export const LIT_GROWN = 1.05;
+export const LIT_POP: Points = [[0, 1], [0.08, 1.1], [0.2, LIT_GROWN]];
 
 /** Whether it turns: a text that does is drawn as a picture for the export (engine.ts `posed`), as FFmpeg's text can't. */
 export const turns = (motion: TextMotion | undefined) => Boolean(motion?.turn || motion?.loop?.turn);
@@ -205,13 +205,19 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
 const UNSPACED = /[\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF]/;
 
 /**
- * The words shown and when each is lit: from when it starts until the next one does. `times`: when each starts, as
- * `saidWords` takes them; without fitting ones, by where each sits in the line, as the Transcript marks them (`wordsOf`).
+ * When each word shown (split at spaces) starts, seconds from the clip's start: `times`, or by where each sits in the line,
+ * as the Transcript marks them (`wordsOf`), when they don't fit the words (a speaker's name in front, an edited line).
  */
-function litWords(shown: string, times: number[] | undefined, length: number): LitWord[] {
+function wordStarts(shown: string, times: number[] | undefined, length: number): number[] {
   const spoken = [...shown.matchAll(/\S+/g)];
   let last = 0;
-  const starts = spoken.map((w, k) => (last = clamp(times?.length === spoken.length ? times[k] : (length * w.index) / shown.length, last, length)));
+  return spoken.map((w, k) => (last = clamp(times?.length === spoken.length ? times[k] : (length * w.index) / shown.length, last, length)));
+}
+
+/** The words shown and when each is lit: from when it starts until the next one does. */
+function litWords(shown: string, times: number[] | undefined, length: number): LitWord[] {
+  const spoken = [...shown.matchAll(/\S+/g)];
+  const starts = wordStarts(shown, times, length);
   return spoken.flatMap(([word], k) => {
     const [from, until] = [starts[k], starts[k + 1] ?? length];
     // Signs stay with the word before them; a word found this way takes its share of the time by its letters.
@@ -225,21 +231,20 @@ function litWords(shown: string, times: number[] | undefined, length: number): L
 
 /**
  * Captions as they're said: before each word starts, the words so far ("words") or the one before ("word"); after the
- * last starts, the whole line, or that last word alone till the end. `times`: when each word starts (seconds from the
- * clip's start), evenly spread when they don't fit the words shown (a speaker's name in front, an edited line).
+ * last starts, the whole line, or that last word alone till the end. `times`: as `wordStarts` takes them.
  */
 function saidWords(shown: string, kind: "words" | "word", times: number[] | undefined, length: number): TextMotion["typing"] {
   // Words at the even places, the spaces and line breaks between them at the odd ones.
   const parts = shown.split(/(\s+)/);
   const at = parts.flatMap((p, i) => (i % 2 === 0 && p ? [i] : []));
   if (at.length < 2) return undefined;
-  const starts = times?.length === at.length ? times : at.map((_, k) => (k * length) / at.length);
+  const starts = wordStarts(shown, times, length);
   const breaks = (text: string) => text.split("\n").length - 1;
   const steps = at.map((_, k) => {
     const said = k === 0 ? "" : kind === "word" ? parts[at[k - 1]] : parts.slice(0, at[k - 1] + 1).join("");
     // The words so far sit where they will in the whole line (later lines kept as empty ones), as the typewriter's.
     const text = kind === "word" ? said : said + "\n".repeat(breaks(shown) - breaks(said));
-    return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(clamp(starts[k], 0, length)) };
+    return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(starts[k]) };
   });
   // The export lets the whole text show 0.01 s past the clip at most: past its end, so it never does.
   // Rounded down: up could pass that 0.01 s, and the export would refuse the text.

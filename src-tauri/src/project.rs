@@ -562,15 +562,25 @@ struct Lit {
     height: f64,
     /// A line's baseline under its middle, which a word grows about.
     rise: f64,
-    /// The word's colour; its box's when there's an `ink` for its letters.
+    /// The word's colour, or its box's.
     color: String,
-    ink: Option<String>,
+    #[serde(rename = "box")]
+    boxed: Option<LitBox>,
     /// The word's size ×, by seconds since it lit up.
     pop: Vec<(f64, f64)>,
     runs: Vec<LitRun>,
 }
 
+/// A lit word's box: its letters' colour, and how far it goes over and under the baseline.
+#[derive(Deserialize, Clone)]
+struct LitBox {
+    ink: String,
+    up: f64,
+    down: f64,
+}
+
 /// Words of one line drawn in one colour: their middle at `x`, their baseline at `y`, for some of the clip's seconds.
+/// `wide`: a lit word's box.
 #[derive(Deserialize, Clone)]
 struct LitRun {
     text: String,
@@ -579,6 +589,7 @@ struct LitRun {
     from: f64,
     until: f64,
     lit: bool,
+    wide: f64,
 }
 
 impl Lit {
@@ -587,12 +598,12 @@ impl Lit {
         let near = |v: f64| (-200.0..=200.0).contains(&v);
         near(self.width) && near(self.height) && near(self.rise)
             && hex(&self.color)
-            && self.ink.as_deref().is_none_or(&hex)
+            && self.boxed.as_ref().is_none_or(|b| hex(&b.ink) && near(b.up) && near(b.down))
             && self.pop.len() <= 64
             && self.pop.iter().all(|&(t, v)| (0.0..=10.0).contains(&t) && (0.1..=3.0).contains(&v))
             && self.pop.windows(2).all(|w| w[1].0 - w[0].0 > 0.00005)
             && self.runs.len() <= 4 * MAX_TEXT
-            && self.runs.iter().all(|r| near(r.x) && near(r.y) && r.from >= 0.0 && r.until > r.from && r.until <= length + 0.01 && r.text.chars().count() <= MAX_TEXT)
+            && self.runs.iter().all(|r| near(r.x) && near(r.y) && near(r.wide) && r.from >= 0.0 && r.until > r.from && r.until <= length + 0.01 && r.text.chars().count() <= MAX_TEXT)
     }
 }
 
@@ -2930,9 +2941,6 @@ struct Part {
     glow_style: String,
 }
 
-/// A lit word's box: how far it reaches past the word on each side, in letter heights (Preview.css, textPicture.ts `LIT_PAD`).
-const LIT_PAD: f64 = 0.12;
-
 fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     let paint = |hex: &str| text_paint(hex, hdr);
     let size = ((h as f64) * clip.size).round().max(8.0) as u32;
@@ -2997,30 +3005,36 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
         let cx = format!("(w-{bw:.2})*{x}+{:.2}{}", bw / 2.0, moved(&dx, 'w'));
         let cy = format!("(h-{bh:.2})*{y}+{:.2}{}", bh / 2.0, moved(&dy, 'h'));
         let mut parts = Vec::new();
+        // A box of its own size, its top left `x`, `y` from the text's middle: drawn round a dot that can't be seen.
+        // shortcut: its size stays while a size animation runs (boxw takes no expression); fine for captions, which come with none.
+        let backing = |x: f64, y: f64, wide: f64, tall: f64, color: &str, from: f64, until: f64| Part {
+            text: ".".into(),
+            from,
+            until,
+            style: format!("fontsize={size}:fontcolor=white@0:{color}:boxw={wide:.0}:boxh={tall:.0}:x='{cx}+{s}*({x:.2})':y='{cy}+{s}*({y:.2})'{alpha}"),
+            glow_style: "fontcolor=white@0".into(),
+        };
         if clip.edge == "box" {
-            // The whole text's box: drawn round a dot that can't be seen.
-            // shortcut: its size stays while a size animation runs (boxw takes no expression); fine for captions, which have none.
-            let style = format!("fontsize={size}:fontcolor=white@0:{}:boxw={:.0}:boxh={:.0}:x='{cx}-{:.2}':y='{cy}-{:.2}'{alpha}", edge(false), bw, bh, bw / 2.0, bh / 2.0);
-            parts.push(Part { text: ".".into(), from: clip.start, until: clip.end(), style, glow_style: format!("fontcolor=white@0{alpha}") });
+            parts.push(backing(-bw / 2.0, -bh / 2.0, bw, bh, &edge(false), clip.start, clip.end()));
         }
         let mut runs: Vec<&LitRun> = lit.runs.iter().collect();
         runs.sort_by_key(|r| r.lit);
         for r in runs {
-            let from = clip.start + r.from;
+            let (from, until) = (clip.start + r.from, (clip.start + r.until).min(clip.end()));
             let grown = if r.lit { lerp(&lit.pop, &format!("(t-{})", secs(from))) } else { None }.unwrap_or_else(|| "1".into());
-            let at = |y: &str| {
+            let at = {
                 let sized = if s == "1" && grown == "1" { size.to_string() } else { format!("'max(1,{size}*{s}*{grown})'") };
-                format!("fontsize={sized}:x='{cx}+{s}*({:.2})-text_w/2':y='{cy}+{s}*({:.2}+{:.2}*({grown}-1)){y}'", r.x * px, r.y * px, lit.rise * px)
+                format!("fontsize={sized}:x='{cx}+{s}*({:.2})-text_w/2':y='{cy}+{s}*({:.2}+{:.2}*({grown}-1))':y_align=baseline", r.x * px, r.y * px, lit.rise * px)
             };
-            let plain_edge = if clip.edge == "box" { "box=0".to_string() } else { edge(false) };
             let color = |hex: &str| paint(hex.trim_start_matches('#'));
-            let style = match (&lit.ink, r.lit) {
-                (Some(ink), true) => format!("fontcolor={}:box=1:boxcolor={}:boxborderw=0|{:.0}:y_align=font:{}", color(ink), color(&lit.color), LIT_PAD * px, at("-font_a")),
-                (None, true) => format!("fontcolor={}:{plain_edge}:y_align=baseline:{}", color(&lit.color), at("")),
-                (_, false) => format!("fontcolor={}:{plain_edge}:y_align=baseline:{}", color(&clip.color), at("")),
-            };
-            let glow_style = format!("fontcolor=white:{}:y_align=baseline:{}{alpha}", edge(true), at(""));
-            parts.push(Part { text: r.text.clone(), from, until: (clip.start + r.until).min(clip.end()), style: format!("{style}{alpha}"), glow_style });
+            let boxed = lit.boxed.as_ref().filter(|_| r.lit);
+            if let Some(b) = boxed {
+                parts.push(backing((r.x - r.wide / 2.0) * px, (r.y - b.up) * px, r.wide * px, (b.up + b.down) * px, &format!("box=1:boxcolor={}", color(&lit.color)), from, until));
+            }
+            // The whole text's box is drawn already; on its own box, a word is plain.
+            let edges = if boxed.is_some() || clip.edge == "box" { "box=0".to_string() } else { edge(false) };
+            let letters = color(boxed.map_or(if r.lit { &lit.color } else { &clip.color }, |b| &b.ink));
+            parts.push(Part { text: r.text.clone(), from, until, style: format!("fontcolor={letters}:{edges}:{at}{alpha}"), glow_style: format!("fontcolor=white:{}:{at}{alpha}", edge(true)) });
         }
         return Letters { size, font, parts };
     }
@@ -4494,6 +4508,34 @@ mod tests {
         let at_2: Vec<&str> = commands.lines().filter(|l| l.starts_with("2.000 ")).collect();
         assert!(at_2.len() == 2 && at_2[0].ends_with("s0 enable 0;") && at_2[1].ends_with("s0 enable 1;"), "{at_2:?}");
         assert!(at_2[1].contains(r"text\=Hi\\\:\\\ you\:"), "{}", at_2[1]);
+    }
+
+    #[test]
+    fn a_lit_caption_draws_its_line_in_pieces_and_bad_ones_are_refused() {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#');
+        let clip = |more: &str, lit: &str| -> ClipSpec {
+            serde_json::from_str(&format!(
+                r##"{{"role":"text","layer":1,"start":10,"in":0,"out":2,"color":"#ffffff","size":0.1,"text":"We flew","x":0.5,"y":0.9{more},"lit":{{"width":4,"height":1.15,"rise":0.4,"color":"#ffd60a"{lit},"runs":[
+                {{"text":"We flew","x":0,"y":0.4,"from":0,"until":0.5,"lit":false,"wide":0}},{{"text":"We","x":-1.2,"y":0.4,"from":0.5,"until":1,"lit":true,"wide":1.6}},{{"text":"flew","x":0.8,"y":0.4,"from":0.5,"until":1,"lit":false,"wide":0}}]}}}}"##
+            ))
+            .unwrap()
+        };
+        let coloured = clip("", r#","pop":[]"#);
+        let parts = super::letters(&coloured, 1000, false).parts;
+        // The lit word last, over the others; each about the text's middle, its baseline 0.4 letter heights under it.
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.from, p.until)).collect::<Vec<_>>(), [("We flew", 10.0, 10.5), ("flew", 10.5, 11.0), ("We", 10.5, 11.0)]);
+        assert!(parts[1].style.starts_with("fontcolor=0xffffff:shadowcolor=black@0.6") && parts[2].style.starts_with("fontcolor=0xffd60a:shadowcolor=black@0.6"), "{}", parts[2].style);
+        assert!(parts[2].style.contains("fontsize=100:x='(w-400.00)*0.5+200.00+1*(-120.00)-text_w/2':y='(h-115.00)*0.9+57.50+1*(40.00+40.00*(1-1))':y_align=baseline"), "{}", parts[2].style);
+        // On a box: the box, then the word, plain; growing from when it's said. The whole text's own box is drawn first.
+        let boxed = clip(r#","edge":"box""#, r##","pop":[[0,1],[0.1,1.1]],"box":{"ink":"#111111","up":0.8,"down":0.3}"##);
+        let parts = super::letters(&boxed, 1000, false).parts;
+        assert_eq!(parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), [".", "We flew", "flew", ".", "We"]);
+        assert!(parts[0].style.contains("boxcolor=black@0.6:boxborderw=20:boxw=400:boxh=115") && parts[3].style.contains("boxcolor=0xffd60a:boxw=160:boxh=110"), "{} {}", parts[0].style, parts[3].style);
+        assert!(parts[4].style.starts_with("fontcolor=0x111111:box=0:") && parts[4].style.contains("fontsize='max(1,100*1*if(lt((t-10.500),0.1000)"), "{}", parts[4].style);
+        assert!(boxed.lit.as_ref().unwrap().valid(2.0, hex) && !boxed.lit.as_ref().unwrap().valid(0.9, hex));
+        let mut bad = coloured.lit.unwrap();
+        bad.color = "red:x=1".into();
+        assert!(!bad.valid(2.0, hex));
     }
 
     /// The same frames as a step for each text, to the last bit.

@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type CaptionLit, type Clip, type Crop, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -21,7 +21,7 @@ import { formatTimecode } from "../lib/timecode";
 import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
-import { inkOn, layerText, textLayout, textShadowFilter } from "../lib/textPicture";
+import { inkOn, layerText, litBox, litBoxWidth, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
@@ -256,15 +256,20 @@ const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `
 const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
 
 /** A caption's words, the one being said lit up (textMotion.ts `LitWord`); project.rs `Lit` draws the same. */
-function SaidWords({ text, look, word }: { text: string; look?: CaptionLit; word?: { start: number; end: number; scale: number } }) {
+function SaidWords({ text, clip, word }: { text: string; clip: Clip; word?: { start: number; end: number; scale: number } }) {
+  const { lit, size, font } = clip;
+  const box = useMemo(() => (lit?.box ? litBox({ text, size, font }) : undefined), [lit?.box, text, size, font]);
   if (!word) return text;
-  const color = look?.color ?? LIT_COLOUR;
+  const color = lit?.color ?? LIT_COLOUR;
+  const said = text.slice(word.start, word.end);
   return (
     <>
       {text.slice(0, word.start)}
-      <span className={look?.pop ? "preview__lit is-popped" : "preview__lit"} style={{ scale: word.scale }}>
-        <span className={look?.box ? "is-boxed" : undefined} style={look?.box ? { background: color, color: inkOn(color) } : { color }}>
-          {text.slice(word.start, word.end)}
+      <span className={box ? "preview__lit is-boxed" : "preview__lit"} style={{ color: box ? inkOn(color) : color }}>
+        {/* In shares of the word's own width, and letter heights from its line's middle. */}
+        {box && <span className="preview__lit-box" style={{ background: color, width: `calc(${litBoxWidth(100, 0, lit?.pop)}% + ${litBoxWidth(0, 1)}em)`, height: `${box.up + box.down}em`, top: `calc(50% + ${box.rise - box.up}em)` }} />}
+        <span className="preview__lit-word" style={{ scale: word.scale }}>
+          {said}
         </span>
       </span>
       {text.slice(word.end)}
@@ -1609,7 +1614,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   )),
                   caret,
                 ]
-              : <SaidWords text={pose.text} look={clip.lit} word={pose.lit} />;
+              : <SaidWords text={pose.text} clip={clip} word={pose.lit} />;
             const shadows = still ? textShadowFilter(clip, Boolean(bent)) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
             const letters =
@@ -1707,7 +1712,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               {(() => {
                 const lines = textLines(clip.text ?? "", clip.size, frame, clip.font);
                 const said = motionAt(textMotion(clip, lines), time - clip.start, lines);
-                return <SaidWords text={said.text} look={clip.lit} word={said.lit} />;
+                return <SaidWords text={said.text} clip={clip} word={said.lit} />;
               })()}
               {selectedId === SHOWN_CAPTIONS && handles(clip)}
             </div>

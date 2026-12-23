@@ -96,3 +96,24 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--space-2);
 }
+
+/* Four names, too long for one row: two rows, the picked one's highlight (controls.css) moving down as well as across. */
+.captions-panel__words {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 1fr;
+}
+
+.captions-panel__words::before {
+  bottom: auto;
+  width: calc((100% - 4px) / 2);
+  height: calc((100% - 4px) / 2);
+  transform: translate(calc(var(--across, 0) * 100%), calc(var(--down, 0) * 100%));
+}
+
+.captions-panel__words:has(> button:nth-child(even)[aria-pressed="true"]) {
+  --across: 1;
+}
+
+.captions-panel__words:has(> button:nth-child(n + 3)[aria-pressed="true"]) {
+  --down: 1;
+}

@@ -416,7 +416,7 @@ export interface Clip {
   /** Video editor: the markers put on it by hand, in media seconds (`clipMarks` has both, on the timeline). */
   marks?: number[];
   /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
-   * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
+   * said (`CaptionLayout.reveal`); by where each sits in the line when absent or the words changed. */
   wordTimes?: number[];
   /** Captions: how the word being said lights up (`CaptionLayout.lit`). */
   lit?: CaptionLit;

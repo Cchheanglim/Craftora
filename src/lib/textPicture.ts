@@ -90,8 +90,16 @@ export function bentPieces(lines: string[], measure: (run: string) => number, li
   return { pieces: pieces.map((p) => ({ ...p, x: p.x - left, y: p.y - top })), width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
-/** A lit word's box: how far it reaches past the word on each side, in letter heights (Preview.css, project.rs `LIT_PAD`). */
-const LIT_PAD = 0.12;
+/** A lit word's box, in letter heights: `rise`, `up` and `down` are how far its line's baseline is under the line's
+ * middle, and how far the box goes over and under that baseline; as tall for every word of `text`. */
+export function litBox(c: Pick<TextLook, "text" | "size" | "font">) {
+  const { size, lineHeight, baseline } = textLayout({ ...c, x: 0.5, y: 0.5 }, 1920, 1080);
+  const [up, down] = [...c.text.split("\n"), "Ag"].map((line) => measuring!.measureText(line)).reduce((most, m) => [Math.max(most[0], m.actualBoundingBoxAscent), Math.max(most[1], m.actualBoundingBoxDescent)], [0, 0]);
+  return { rise: (baseline - lineHeight / 2) / size, up: up / size + 0.08, down: down / size + 0.08 };
+}
+
+/** How wide a lit word's box is: the word at its size once grown, and a little more on each side. All in the same unit. */
+export const litBoxWidth = (word: number, size: number, pop?: boolean) => word * (pop ? LIT_GROWN : 1) + 0.16 * size;
 
 /** One canvas for measuring text, reused (`textLayout` without its own). */
 let measuring: CanvasRenderingContext2D | undefined;
@@ -159,11 +167,12 @@ export interface LitRuns {
   /** A line's baseline under its middle: a word grows about that middle, as the preview's does. */
   rise: number;
   color: string;
-  /** On a box: its letters' colour, `color` being the box's. */
-  ink?: string;
+  /** On a box in that `color`: its letters' colour, and how far the box goes over and under the baseline (`litBox`). */
+  box?: { ink: string; up: number; down: number };
   pop: Points;
-  /** Each drawn in one colour, its middle at `x` and its baseline at `y`, `from` until `until` seconds after the clip's start. */
-  runs: { text: string; x: number; y: number; from: number; until: number; lit: boolean }[];
+  /** Each drawn in one colour, its middle at `x` and its baseline at `y`, `from` until `until` seconds after the clip's
+   * start. `wide`: a lit word's box. */
+  runs: { text: string; x: number; y: number; from: number; until: number; lit: boolean; wide: number }[];
 }
 
 /** The fonts the export takes for letters the picked one lacks (project.rs `font_path`), to measure with the same. */
@@ -172,8 +181,10 @@ const exportFont = (c: Pick<TextLook, "text" | "font">): TextLook["font"] => (/[
 /** `lit` (textMotion.ts) as the pieces the export draws over a clip of `length` seconds: a line's own words change only
  * while one of them is lit, so it's whole the rest of the time. FFmpeg draws a text in one colour. */
 export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, length: number, W: number, H: number): LitRuns {
+  const drawn = { ...c, font: exportFont(c), x: 0.5, y: 0.5 };
+  const { rise, up, down } = litBox(drawn);
   const ctx = (measuring ??= document.createElement("canvas").getContext("2d")!);
-  const { size, lines, widths, width, height, lineHeight, baseline } = textLayout({ ...c, font: exportFont(c), x: 0.5, y: 0.5 }, W, H, ctx);
+  const { size, lines, widths, width, height, lineHeight, baseline } = textLayout(drawn, W, H, ctx);
   const measure = (run: string) => ctx.measureText(run).width;
   const color = lit.color ?? LIT_COLOUR;
   const runs: LitRuns["runs"] = [];
@@ -182,7 +193,7 @@ export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, len
     const y = (i * lineHeight + baseline - height / 2) / size;
     const put = (from: number, until: number, word?: [number, number]) => {
       if (until <= from) return;
-      for (const p of litPieces(line, word, measure)) runs.push({ text: p.text, x: (p.x - widths[i] / 2) / size, y, from, until, lit: p.lit });
+      for (const p of litPieces(line, word, measure)) runs.push({ text: p.text, x: (p.x - widths[i] / 2) / size, y, from, until, lit: p.lit, wide: litBoxWidth(p.width, size, lit.pop) / size });
     };
     let at = 0;
     for (const w of lit.words) {
@@ -194,7 +205,7 @@ export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, len
     put(at, length);
     first += line.length + 1;
   });
-  return { width: width / size, height: height / size, rise: (baseline - lineHeight / 2) / size, color, ink: lit.box ? inkOn(color) : undefined, pop: lit.pop ? LIT_POP : [], runs };
+  return { width: width / size, height: height / size, rise, color, box: lit.box ? { ink: inkOn(color), up, down } : undefined, pop: lit.pop ? LIT_POP : [], runs };
 }
 
 /**
@@ -254,6 +265,7 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
   const { word } = c;
   if (word) {
     const color = word.color ?? LIT_COLOUR;
+    const { up, down } = litBox(c);
     let first = 0;
     lines.forEach((line, i) => {
       const inLine = word.start >= first && word.end <= first + line.length;
@@ -262,6 +274,11 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
         const draw = (g: CanvasRenderingContext2D, paint: () => void) => {
           g.save();
           g.translate(lx + p.x, middle);
+          if (p.lit && word.box) {
+            const wide = litBoxWidth(p.width, size, word.pop);
+            g.fillStyle = color;
+            g.fillRect(-wide / 2, rise - up * size, wide, (up + down) * size);
+          }
           if (p.lit && word.pop) g.scale(LIT_GROWN, LIT_GROWN);
           paint();
           g.restore();
@@ -269,9 +286,6 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
         if (p.lit && word.box) {
           boxed = (g) =>
             draw(g, () => {
-              const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = g.measureText(p.text);
-              g.fillStyle = color;
-              g.fillRect(-p.width / 2 - LIT_PAD * size, rise - up, p.width + 2 * LIT_PAD * size, up + down);
               g.fillStyle = inkOn(color);
               g.fillText(p.text, -p.width / 2, rise);
             });
@@ -315,6 +329,8 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
     if (boxed) {
       g.save();
       textLayout(c, W, H, g);
+      // The letters' own sheet is placed already.
+      g.resetTransform();
       place(g);
       boxed(g);
       g.restore();
