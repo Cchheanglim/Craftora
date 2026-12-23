@@ -2749,7 +2749,7 @@ export default function App() {
     const img = new Image();
     img.src = source.previewUrl;
     await img.decode().catch(() => {});
-    return { path, source };
+    return { path, source, width: img.naturalWidth, height: img.naturalHeight };
   };
   /** A painted layer's pixels become its photo, with `room` added round it if painted past its edges (one undo step); the new file's path. */
   const paintLayer = async (clipId: string, png: Blob, tool?: PaintTool, room?: Room) => {
@@ -3441,13 +3441,14 @@ export default function App() {
   };
   const openLight = fxLayer?.fx?.find((f) => f.id === shownFx && hasPoint(f.kind) && !f.off);
 
-  /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. */
-  const resizeImage = (width: number, height: number) => {
+  /** Image size: everything grows or shrinks with the picture (layers are placed in shares of it); guides follow. `live`:
+   *  in the undo step just made. */
+  const resizeImage = (width: number, height: number, live = false) => {
     const image = projectRef.current.image;
     if (!image || (width === image.width && height === image.height)) return;
     const [kx, ky] = [width / image.width, height / image.height];
     const guides = image.guides && { x: image.guides.x.map((v) => v * kx), y: image.guides.y.map((v) => v * ky) };
-    api.edit({ type: "setImage", patch: { width, height, ...(guides && { guides }) }, name: "Image size" });
+    (live ? api.editLive : api.edit)({ type: "setImage", patch: { width, height, ...(guides && { guides }) }, name: "Image size" });
   };
   /** Canvas size: room added or cut round the layers from `anchor`, each layer keeping its pixel size and place. */
   const resizeCanvas = async (width: number, height: number, anchor: Anchor, background: string) => {
@@ -5644,8 +5645,11 @@ export default function App() {
             if (wanted) makeEnhanced(wanted);
           }}
           onPhoto={async (path) => {
-            const { source } = await openLayerSource(path);
+            const { source, width, height } = await openLayerSource(path);
             api.edit({ type: "paint", clipId: enhancing.clipId, source, newMediaId: crypto.randomUUID(), by: "enhance" });
+            // Image editor, twice as big: a photo that is the picture, pixel for pixel, makes the picture that big too.
+            const image = projectRef.current.image;
+            if (image && width === image.width * 2 && height === image.height * 2 && Math.max(width, height) <= MAX_IMAGE_SIDE) resizeImage(width, height, true);
             setEnhancing(null);
           }}
         />

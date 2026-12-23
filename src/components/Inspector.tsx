@@ -236,15 +236,18 @@ export function Inspector({
       {/* The Image editor's dense panel says it on hover instead. */}
       {!still && <p className="insp__hint">{ENHANCE_HINT}</p>}
       {onEnhance && !media?.source.animated && (
-        <fieldset className="insp__group">
-          <legend>
-            AI enhance
-            {clip.enhanced && (
-              <button type="button" className="insp__reset" onClick={() => (wanted && stopEnhanced(wanted), onChange({ enhanced: undefined }))}>
-                Turn off
-              </button>
-            )}
-          </legend>
+        <fieldset className="insp__group" aria-label="AI enhance">
+          {/* The Image editor's button says it by itself. */}
+          {!still && (
+            <legend>
+              AI enhance
+              {clip.enhanced && (
+                <button type="button" className="insp__reset" onClick={() => (wanted && stopEnhanced(wanted), onChange({ enhanced: undefined }))}>
+                  Turn off
+                </button>
+              )}
+            </legend>
+          )}
           {!media?.source.local ? (
             <div className="insp__hint">
               {downloading ? "Downloading it: AI enhance works once it's on this PC." : "Only a file on this PC can be enhanced."}
@@ -291,7 +294,7 @@ export function Inspector({
           ) : (
             <>
               <button type="button" className="btn btn--secondary" onClick={onEnhance} title={still ? AI_ENHANCE_HINT : undefined}>
-                <Icon name="wand" size={13} /> AI enhance
+                <Icon name="wand" size={13} /> {still ? "AI enhance…" : "Try it on one picture…"}
               </button>
               {!still && <p className="insp__hint">{AI_ENHANCE_HINT}</p>}
             </>

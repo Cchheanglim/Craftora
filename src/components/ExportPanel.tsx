@@ -154,6 +154,7 @@ export function ExportPanel({
             : settings.quality === "fast"
             ? `Re-made quickly${fastEncoder ? ` with ${fastEncoder}` : ""} (Fast).`
             : "Re-made at the best quality, slower and smaller (Best).";
+    const enhancing = plan.kind === "render" && plan.spec.media.some((m) => m.enhance);
     // The same link twice is one download (App `queueExport`).
     const sites = plan.kind === "render" ? new Set(plan.spec.media.filter((m) => !m.local).map((m) => `${m.src} ${m.format}`)).size : 0;
     const rows: [string, string][] = [
@@ -162,7 +163,7 @@ export function ExportPanel({
       ...(sites > 1 ? [["Website videos", `${sites}. Each one is saved in "${videosFolder(plan.fileName)}" in that folder as soon as it's downloaded, then they're joined into one ${isVideo ? "video" : "sound file"}.`] as [string, string]] : []),
       ...(isVideo ? [["Picture", plan.quality] as [string, string]] : []),
       ...facts(),
-      ["How", how],
+      ["How", enhancing ? `AI enhance comes first, unless a clip already has it. It can take many times longer than the video itself. Then: ${how[0].toLowerCase()}${how.slice(1)}` : how],
     ];
     const ok = await ask({
       title: "Add to queue?",
