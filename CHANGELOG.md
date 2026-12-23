@@ -19,6 +19,8 @@
 - **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
   keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own
   picture, a click plays it once in the player, and you set how long it takes. The saved video matches the preview.
+- **New welcome pictures**: the welcome guide opens with a picture we made in Blender, and shows the next one each time: a cat
+  asleep on a keyboard, a planet with a film strip for a ring, and a camp in the snow.
 - **Fill the black bars**: when a video doesn't fill the frame, Video > Background > Behind the video puts something
   there: a blurred copy of the video itself, a colour or a picture of yours. Use on all videos does the rest in one click.
 - **More text styles and animations**: 24 styles, and 30 animations: 12 to come in, 9 to go out and 9 that keep moving.

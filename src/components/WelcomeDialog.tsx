@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import camp from "../assets/welcome-camp.webp";
+import cat from "../assets/welcome-cat.webp";
+import planet from "../assets/welcome-planet.webp";
+import { inDesktopApp } from "../lib/engine";
 import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
-import { WelcomeScene } from "./WelcomeScene";
 import "./WelcomeDialog.css";
 
 // Not the old "craftora.welcomeDialog" (closed once): that ticked nothing, so it shows again until ticked.
 const HIDDEN_KEY = "craftora.hideWelcome";
+
+/** Our own pictures, made in Blender (the scenes live with Blender, not in this repo): each opening shows the next one. */
+const PICTURES = [cat, planet, camp];
+const PICTURE_KEY = "craftora.welcomePicture";
 
 /** Whether "Don't show this again" was ticked; until then the guide opens at every start. */
 export function welcomeHidden(): boolean {
@@ -46,12 +54,17 @@ export function WelcomeDialog({ onImport, onPasteLink, busy, onClose }: WelcomeD
   const ref = useRef<HTMLDialogElement>(null);
   const [leaving, setLeaving] = useState(false);
   const [hide, setHide] = useState(welcomeHidden);
+  const [version, setVersion] = useState("");
+  const [picture] = useState(() => (Number(stored(PICTURE_KEY)) || 0) % PICTURES.length);
+
+  useEffect(() => store(PICTURE_KEY, String((picture + 1) % PICTURES.length)), [picture]);
 
   useEffect(() => {
     const el = ref.current;
     if (el && !el.open) el.showModal();
     // showModal focuses the first button (the X) with a focus ring; the window itself takes focus instead.
     el?.focus();
+    if (inDesktopApp) void getVersion().then(setVersion);
   }, []);
 
   const close = (then?: () => void) => {
@@ -81,8 +94,11 @@ export function WelcomeDialog({ onImport, onPasteLink, busy, onClose }: WelcomeD
         if (e.target === e.currentTarget) close();
       }}
     >
+      <div className="welcome__picture">
+        <img src={PICTURES[picture]} alt="" width={1600} height={800} />
+        <span>{version}</span>
+      </div>
       <div className="welcome__box">
-        <WelcomeScene />
         <div className="welcome__head">
           <div>
             <h2 id="welcome-title">Welcome to Craftora</h2>

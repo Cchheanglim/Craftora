@@ -652,13 +652,14 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
 
 /// A clip's mask (maskShapes.ts `maskAlpha`) as a geq expression of pixel X, Y in a W × H box at T seconds into the
 /// clip: 0–255. Registers: 0 and 8 the mask's middle in pixels, 4 and 5 the pixel along the mask's own across and down
-/// (in the box's shorter sides), 6 and 7 its half width and height, 9 how much shows, 1–3 scratch. What changes only with
-/// time (0, 6, 7, 8) is worked out at each row's first pixel and kept: for every pixel it took four times as long.
+/// (in the box's shorter sides), 6 and 7 its half width and height, 9 how far round it anything can show (pixels for each
+/// of those), 1–3 scratch. What changes only with time (0, 6–9) is worked out at each row's first pixel and kept, and
+/// pixels too far away for the mask skip the sums: with both, a moving mask takes a fifth of the time.
 fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
     let at = |points: &[(f64, f64)], rest: f64| lerp(points, "T").unwrap_or_else(|| format!("{rest:.6}"));
     let (x, y, w, h) = (at(&keys.mask_x, m.x), at(&keys.mask_y, m.y), at(&keys.mask_w, m.w), at(&keys.mask_h, m.h));
     let soft = at(&keys.mask_soft, m.soft);
-    let row = format!("if(eq(X,0),st(0,({x})*W-0.5);st(8,({y})*H-0.5);st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2))");
+    let row = format!("if(eq(X,0),st(0,({x})*W-0.5);st(8,({y})*H-0.5);st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2);st(9,1.05*min(W,H)+(max({soft},0)*min(W,H)+2)/min(ld(6),ld(7))))");
     let turned = if keys.mask_angle.is_empty() {
         let (sin, cos) = m.angle.to_radians().sin_cos();
         format!("st(2,X-ld(0));st(3,Y-ld(8));st(4,(ld(2)*({cos:.9})+ld(3)*({sin:.9}))/min(W,H));st(5,(ld(3)*({cos:.9})-ld(2)*({sin:.9}))/min(W,H))")
@@ -693,9 +694,15 @@ fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
         ),
     };
     // Eased over the soft edge (at least a pixel); inverted, the other way round.
-    let shown = "ld(9)*ld(9)*(3-2*ld(9))";
+    let shown = "ld(1)*ld(1)*(3-2*ld(1))";
     let shown = if m.invert { format!("(1-{shown})") } else { shown.to_string() };
-    format!("{row};{turned};st(9,clip(0.5-({distance})/max({soft},1/min(W,H)),0,1));255*{shown}")
+    let shown = format!("{turned};st(1,clip(0.5-({distance})/max({soft},1/min(W,H)),0,1));255*{shown}");
+    let (across, down) = if keys.mask_angle.is_empty() && m.angle == 0.0 { ("ld(6)", "ld(7)") } else { ("hypot(ld(6),ld(7))", "hypot(ld(6),ld(7))") };
+    match m.kind {
+        // Without an end to them.
+        MaskKind::Split | MaskKind::Band => format!("{row};{shown}"),
+        _ => format!("{row};if(gt(abs(X-ld(0)),{across}*ld(9))+gt(abs(Y-ld(8)),{down}*ld(9)),{},{shown})", if m.invert { 255 } else { 0 }),
+    }
 }
 
 /// A typewriter step's box side at `u` seconds as an FFmpeg expression: the first step whose `until` is still ahead,
@@ -3306,7 +3313,8 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         "flash" => format!("fade=t=in:st={st}:d={d}:color=white"),
         // Drawn on each picture instead (`trail`).
         "motion-blur" => "null".into(),
-        "blur" => format!("gblur=sigma={:.2}", (BLUR_SHARE * f64::from(w) * s).max(0.01)),
+        // Three passes, or details stay visible through it that the preview's blur hides.
+        "blur" => format!("gblur=sigma={:.2}:steps=3", (BLUR_SHARE * f64::from(w) * s).max(0.01)),
         "mirror" => "hflip".into(),
         "zoom-in" => warp(&format!("(1+{:.4}*{through})", 0.3 * s), "0", "0"),
         "zoom-out" => warp(&format!("(1+{:.4}-{:.4}*{through})", 0.3 * s, 0.3 * s), "0", "0"),
@@ -3325,7 +3333,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             warp(&format!("(1+{:.4})", 0.06 * s), &dx, &dy)
         }
         "zoom-blur" => format!(
-            "gblur=sigma={:.2}:enable='{on}',{}",
+            "gblur=sigma={:.2}:steps=3:enable='{on}',{}",
             (0.6 * BLUR_SHARE * f64::from(w) * s).max(0.01),
             warp(&format!("(1+{:.4}*{through})", 0.3 * s), "0", "0")
         ),
@@ -3507,7 +3515,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let warmth = look_filter("warmth", (0.5 * s).clamp(0.0, 1.0)).unwrap_or_default();
             let p = format!("({:.4}*(0.5+0.5*(0.5-0.5*cos(2*PI*{:.4}*(t-{st})))))", 0.25 * s, 0.5 * v);
             format!(
-                "{}:enable='{on}',eq=brightness='{p}':saturation={:.4}:eval=frame:enable='{on}',gblur=sigma={:.2}",
+                "{}:enable='{on}',eq=brightness='{p}':saturation={:.4}:eval=frame:enable='{on}',gblur=sigma={:.2}:steps=3",
                 warmth.trim_start_matches(','),
                 1.0 + 0.2 * s,
                 (0.35 * BLUR_SHARE * f64::from(w) * s).max(0.01)
@@ -3534,7 +3542,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             format!("eq=contrast='1-{p}':brightness='-0.438*{p}':saturation='1-{p}':eval=frame")
         }
         "soft-glow" => format!(
-            "eq=brightness={:.4}:contrast={:.4}:saturation={:.4}:enable='{on}',gblur=sigma={:.2}",
+            "eq=brightness={:.4}:contrast={:.4}:saturation={:.4}:enable='{on}',gblur=sigma={:.2}:steps=3",
             0.12 * s,
             1.0 - 0.08 * s,
             1.0 + 0.15 * s,
@@ -4863,7 +4871,7 @@ mod tests {
     fn draws_each_effect_block() {
         assert_eq!(effect_filter("fade-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=2.000:d=3.000:color=black");
         assert_eq!(effect_filter("flash", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=0.000:d=1.000:color=white");
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0)).unwrap(), "gblur=sigma=6.00");
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0)).unwrap(), "gblur=sigma=6.00:steps=3");
         assert_eq!(effect_filter("mirror", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "hflip");
         assert!(effect_filter("explode", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).is_none());
         // Zoom: 1 to 1.3 eased over the block, timed by frame count at the export's rate.
@@ -4871,7 +4879,7 @@ mod tests {
         assert!(zoom.starts_with("perspective=x0='W/2-(W/2+0)/(1+0.3000*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/3.000,0,1))))'"), "{zoom}");
         assert!(zoom.ends_with(":eval=frame"));
         // Strength and speed: twice the blur; a punch every half second; shake steady (no fall-off) at twice the speed.
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00");
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00:steps=3");
         assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000),0.5000)"));
         let shake = effect_filter("shake", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap();
         assert!(shake.contains("sin(2*PI*14.6000*((in-1)/30-0.000))") && !shake.contains("pow(1-"), "{shake}");
@@ -4888,7 +4896,7 @@ mod tests {
         assert!(effect_filter("bars", 1.0, 2.0, (1080, 1920, 30), (1.0, 1.0)).unwrap().contains("ih*0.1000)"));
         let on = "enable='between(t,1.000,2.000)'";
         assert_eq!(timed("hflip", on), "hflip=enable='between(t,1.000,2.000)'");
-        assert_eq!(timed("gblur=sigma=6.00", on), "gblur=sigma=6.00:enable='between(t,1.000,2.000)'");
+        assert_eq!(timed("gblur=sigma=6.00:steps=3", on), "gblur=sigma=6.00:steps=3:enable='between(t,1.000,2.000)'");
     }
 
     #[test]
@@ -4923,7 +4931,7 @@ mod tests {
             let filter = effect_filter(id, 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0));
             assert!(filter.as_ref().is_some_and(|f| !f.is_empty()), "{id} returned {filter:?}");
         }
-        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:enable='between(t,0.000,2.000)',perspective="));
+        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:steps=3:enable='between(t,0.000,2.000)',perspective="));
         assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000)*2.0000,1)"));
         assert!(effect_filter("swing", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='4.0000*PI/180*sin(2*PI*0.6000*(t-0.000))':c=black@0:"));
         assert!(effect_filter("spin-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='-1.0000*PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/0.6000,0,1))))':c=black@0:"));

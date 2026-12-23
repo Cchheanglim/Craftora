@@ -1344,7 +1344,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div
             className="preview__pictures"
-            style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
+            style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: still ? blocks.filter : solid(blocks.filter), transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
           >
           {blocks.filter?.includes("tear-") && <FxDefs markup={tearDefs(blocks.filter)} />}
           {over.length > 0 && <LutGround steps={over} />}
@@ -1375,6 +1375,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 z={stack?.get(clip.id)}
                 clip={clip}
                 time={time}
+                opaque={Boolean(mediaOf(clip)?.hasVideo && !mediaOf(clip)?.source.image)}
                 stageAspect={stageAspect}
                 stageWidth={stageRef.current?.clientWidth ?? frame.width}
                 visible={t !== null && !trackHidden(clip)}
@@ -2014,8 +2015,15 @@ const revealStyle = (reveal?: string): CSSProperties =>
  * `transitionMix`). In sRGB like the CSS functions and the export; hidden by size, not `display: none` (that would
  * switch the filters off).
  */
+/** A blur fades out at its picture's edges, where the export's doesn't: made solid again after it, on a picture that's solid. */
+const solid = (filter: string | undefined) => (filter?.includes("blur(") ? `${filter} url(#solid)` : filter);
 const WARMTH_FILTERS = (
   <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+    <filter id="solid" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+      <feComponentTransfer>
+        <feFuncA type="linear" slope={0} intercept={1} />
+      </feComponentTransfer>
+    </filter>
     {Array.from({ length: 201 }, (_, i) => i - 100).map((w) => (
       <filter key={w} id={`warmth-${w}`} colorInterpolationFilters="sRGB">
         <feColorMatrix type="matrix" values={warmthMatrix(w / 100)} />
@@ -2200,6 +2208,8 @@ interface PictureLayerProps {
   /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   poster?: string;
+  /** Its picture has no see-through parts of its own (a video). */
+  opaque: boolean;
   /** What fills the frame behind it (behind.ts `behindOf`), and that picture's address when it's one. */
   behind?: Behind;
   behindSrc?: string;
@@ -2233,7 +2243,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // With something behind it, its opacity, fades and transition go on the two together, as in the export, not on its box.
   const whole: CSSProperties[] = [{ display: "contents" }, { display: "contents" }];
   const flash = behind ? white : 0;
@@ -2387,7 +2397,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, p
               ? { visibility: "hidden" }
               : fx || zoom !== 1 || turn !== 0 || scaleX !== 1 || transFilter
               ? {
-                  filter: [fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
+                  filter: [opaque && !key ? solid(fx?.filter) : fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
                   transform:
                     [
                       turn !== 0 && `rotate(${turn}deg)`,
