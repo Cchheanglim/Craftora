@@ -195,6 +195,8 @@ picture or a photo on your PC.
 - **Adjustments, filters, text and shapes:** **Adjust** with one-click **Enhance**, **Filters**, still
   **Effects**, **Remove a colour**, crop (`C`), text, shapes, zoom/pan (`Ctrl+0`, `Space+drag`, `Tab`
   to hide panels) and a **Do-anything box** (`Ctrl+K`) for quick commands.
+- **Remove brush:** paint over something big in a photo, or draw round it, and it's gone. An AI eraser on your PC (a
+  208 MB download, asked for first) makes up what's behind it.
 - **Remove background:** cuts a person or object out of a photo inside Craftora on your PC (uses your
   graphics card when it can, otherwise the processor, no internet) and creates a layer mask so you can
   paint back missed parts; **Restore** removes the mask.
@@ -459,6 +461,7 @@ Craftora is [MIT-licensed](LICENSE). The bundled engines have their own licences
   exact FFmpeg source and build scripts.
 - **Deno** (runs YouTube's player code for yt-dlp): MIT.
 - **whisper.cpp** and the Whisper "base" speech model: MIT.
+- **LaMa** (the Remove brush's AI eraser, downloaded when you ask for it): Apache 2.0.
 
 Full details: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

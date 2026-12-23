@@ -21,7 +21,7 @@ These are the only times Craftora goes online:
   Manager; adding it sends it to VirusTotal once to see that it works). VirusTotal's
   [terms and privacy policy](https://www.virustotal.com/gui/terms-of-service) apply.
 - **A proxy, if you set one.** In Settings → Network you can enter an HTTP proxy. Fetching,
-  downloads, previews, pictures, captions, the speech model, "Is this link safe?" and the AI
+  downloads, previews, pictures, captions, the speech model, the AI eraser, "Is this link safe?" and the AI
   assistant then connect through it, so websites see the proxy's address instead of yours; Craftora's
   own window (signing in, some previews and pictures) uses it after a restart. If the proxy stops
   working, those connections fail instead of going direct. **Check** asks Cloudflare
@@ -32,6 +32,9 @@ These are the only times Craftora goes online:
   (its title or file name), and listens when the song isn't found;
   lrclib.net's own terms apply. The first time Craftora listens to a sound, it downloads the speech model
   (`ggml-base.bin`, 148 MB) from Hugging Face.
+- **The Remove brush.** The Image editor's Remove brush works on your PC; your photos aren't sent
+  anywhere. It needs an AI eraser (208 MB), which Craftora downloads from Hugging Face once, only
+  after you say yes. You can delete it in Settings → Privacy.
 - **Updating yt-dlp.** The **Update yt-dlp** button (Settings → Links) downloads the newest yt-dlp
   from GitHub.
 - **The AI assistant.** It is off until you add your own API key for Google Gemini, OpenAI

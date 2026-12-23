@@ -56,6 +56,13 @@ public models, and runs it with ONNX Runtime. Its spectrogram is made with
 [realfft](https://github.com/HEnquist/realfft) (MIT licence, Copyright (c) 2020 Henrik Enquist and RealFFT
 contributors), built on [rustfft](https://github.com/ejmahler/RustFFT) (MIT or Apache 2.0 licence).
 
+## LaMa (Apache 2.0)
+
+The Image editor's Remove brush uses LaMa ("Resolution-robust Large Mask Inpainting with Fourier Convolutions",
+[advimman/lama](https://github.com/advimman/lama), Apache 2.0 licence, Copyright (c) 2021 Samsung Research). It doesn't
+ship with Craftora: when you say yes, Craftora downloads the ONNX conversion published by
+[Carve](https://huggingface.co/Carve/LaMa-ONNX) on Hugging Face, and runs it with ONNX Runtime.
+
 ## ONNX Runtime (MIT)
 
 Craftora ships [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.24.4 (MIT licence,

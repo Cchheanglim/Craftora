@@ -384,11 +384,11 @@ const paths = {
   drop: <path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7Z" />,
   sharpen: <path d="M12 2 7 21h10L12 2ZM9.5 12h5" />,
   smudge: <path d="M10 13V4.5a1.5 1.5 0 0 1 3 0V12M13 11.5V10a1.5 1.5 0 0 1 3 0v2M16 11.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.6-2.2L3.4 16.7a1.6 1.6 0 0 1 2.5-2L8 17V13a1 1 0 0 1 2 0" />,
-  // Remove brush: someone who's going away.
+  // Remove brush: a line drawn round something, crossed out.
   remove: (
     <>
-      <circle cx="12" cy="7.5" r="4" strokeDasharray="2.7 2.3" />
-      <path d="M4.5 21a7.5 7.5 0 0 1 15 0" strokeDasharray="2.7 2.3" />
+      <circle cx="12" cy="12" r="9.5" strokeDasharray="4.2 3.26" />
+      <path d="m8.5 8.5 7 7M15.5 8.5l-7 7" />
     </>
   ),
   // Spot healing: a sticking plaster, turned.
