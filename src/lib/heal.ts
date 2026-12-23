@@ -472,11 +472,103 @@ export function blendIn(dest: Uint8ClampedArray, patch: Uint8ClampedArray, mask:
   return out;
 }
 
+/** The AI eraser's answer (lib/erase.ts): `filled`, a `side` × `side` picture of the whole, made up where `hole` marks. */
+export interface Filled {
+  filled: Uint8ClampedArray;
+  side: number;
+  hole: Uint8Array;
+  /** Part of `filled` (`box`: x, y, width, height), 4 × as big with its detail redrawn (compose.ts `aiSharpen`). */
+  crisp?: { px: Uint8ClampedArray; box: [number, number, number, number] };
+}
+
+/** RGBA pixels of a `w` × `h` picture read between them: channel `c` at (x, y), whose whole numbers are pixels' middles. */
+function between(px: ArrayLike<number>, w: number, h: number, x: number, y: number, c: number) {
+  const fx = Math.min(w - 1, Math.max(0, x));
+  const fy = Math.min(h - 1, Math.max(0, y));
+  const [x0, y0] = [Math.floor(fx), Math.floor(fy)];
+  const i = (y0 * w + x0) * 4 + c;
+  const right = x0 < w - 1 ? 4 : 0;
+  const down = y0 < h - 1 ? w * 4 : 0;
+  const top = px[i] + (px[i + right] - px[i]) * (fx - x0);
+  return top + (px[i + down] + (px[i + down + right] - px[i + down]) * (fx - x0) - top) * (fy - y0);
+}
+
+/**
+ * The Remove brush's fill at full size: `rgba` (`w` × `h`) with the eraser's small answer blown up in its missing pixels.
+ * That alone is soft and clean, so it gets `crisp`'s detail, only as much as makes it as sharp as the photo round the
+ * hole, and then the photo's grain. The other pixels are left as they are.
+ */
+export function fullSize(rgba: Uint8ClampedArray, w: number, h: number, { filled, side, hole, crisp }: Filled): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(rgba);
+  const [kx, ky] = [side / w, side / h];
+  const missing = (x: number, y: number) => hole[Math.floor((y + 0.5) * ky) * side + Math.floor((x + 0.5) * kx)] === 1;
+  const [bx, by, bw, bh] = crisp?.box ?? [0, 0, side, side];
+  // `crisp` shrunk back is the answer without the faint checks the eraser leaves in it, a little off in colour:
+  // `calm` has the answer's own colour back, evened over 9 × 9.
+  const plain = new Float32Array(crisp ? bw * bh * 4 : 0);
+  if (crisp) for (let i = 0; i < crisp.px.length; i++) plain[((Math.floor(i / (bw * 64)) * bw + ((i >> 4) % bw)) << 2) + (i & 3)] += crisp.px[i] / 16;
+  const calm = crisp ? plain.slice() : filled;
+  for (let i = 0; i < plain.length; i++) {
+    const [x, y] = [(i >> 2) % bw, Math.floor((i >> 2) / bw)];
+    let [sum, n] = [0, 0];
+    for (let yy = Math.max(0, y - 4); yy <= Math.min(bh - 1, y + 4); yy++)
+      for (let xx = Math.max(0, x - 4); xx <= Math.min(bw - 1, x + 4); xx++, n++) sum += filled[((by + yy) * side + bx + xx) * 4 + (i & 3)] - plain[(yy * bw + xx) * 4 + (i & 3)];
+    calm[i] += sum / n;
+  }
+  const soft = (x: number, y: number, c: number) => between(calm, bw, bh, (x + 0.5) * kx - bx - 0.5, (y + 0.5) * ky - by - 0.5, c);
+  /** What sharpening added. */
+  const detail = (x: number, y: number, c: number) => {
+    if (!crisp) return 0;
+    const [sx, sy] = [(x + 0.5) * kx - bx, (y + 0.5) * ky - by];
+    return between(crisp.px, bw * 4, bh * 4, sx * 4 - 0.5, sy * 4 - 0.5, c) - between(plain, bw, bh, sx - 0.5, sy - 0.5, c);
+  };
+  // How sharp and how grainy the photo is, against the answer in the same places: the known pixels round the hole.
+  const [x0, y0, x1, y1] = [Math.ceil(bx / kx), Math.ceil(by / ky), Math.min(w, Math.floor((bx + bw) / kx)), Math.min(h, Math.floor((by + bh) / ky))];
+  let [photo, redrawn] = [0, 0];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      if (missing(x, y)) continue;
+      photo += (rgba[(y * w + x) * 4 + 1] - soft(x, y, 1)) ** 2;
+      redrawn += detail(x, y, 1) ** 2;
+    }
+  }
+  const share = redrawn ? Math.min(1, Math.sqrt(photo / redrawn)) : 0;
+  const made = (x: number, y: number, c: number) => soft(x, y, c) + (share && share * detail(x, y, c));
+  /** The typical difference between a known pixel and its 3 × 3's average: grain, not edges (they're the few). */
+  const grain = (read: (x: number, y: number) => number) => {
+    const found: number[] = [];
+    for (let y = y0 + 1; y < y1 - 1; y += 3) {
+      for (let x = x0 + 1; x < x1 - 1; x += 3) {
+        if (missing(x, y)) continue;
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += read(x + dx, y + dy);
+        found.push(Math.abs(read(x, y) - sum / 9));
+      }
+    }
+    return found.length ? found.sort((a, b) => a - b)[found.length >> 1] / 0.636 : 0;
+  };
+  const lacking = Math.sqrt(Math.max(0, grain((x, y) => rgba[(y * w + x) * 4 + 1]) ** 2 - grain((x, y) => made(x, y, 1)) ** 2));
+  const rand = random(1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!missing(x, y)) continue;
+      const speck = lacking && lacking * Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+      const q = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) out[q + c] = made(x, y, c) + speck;
+      out[q + 3] = 255;
+    }
+  }
+  return out;
+}
+
 let worker: Worker | undefined;
 let asked = 0;
 
-/** `heal` in a worker, so the window keeps answering while a big spot is filled. */
-export function healLater(rgba: Uint8ClampedArray, w: number, h: number, hole: Uint8Array): Promise<Uint8ClampedArray> {
+/** What the worker is asked: a spot healed (`hole`), or the AI eraser's answer brought to full size. */
+export type HealJob = { rgba: Uint8ClampedArray; w: number; h: number } & ({ hole: Uint8Array } | { answer: Filled });
+
+/** `heal` or `fullSize` in a worker, so the window keeps answering while a big spot is filled. */
+export function healLater(job: HealJob): Promise<Uint8ClampedArray> {
   worker ??= new Worker(new URL("./heal.worker.ts", import.meta.url), { type: "module" });
   const id = ++asked;
   const w_ = worker;
@@ -488,6 +580,6 @@ export function healLater(rgba: Uint8ClampedArray, w: number, h: number, hole: U
       else reject(new Error(e.data.error ?? "The spot couldn't be healed."));
     };
     w_.addEventListener("message", answer);
-    w_.postMessage({ id, rgba, w, h, hole }, [rgba.buffer, hole.buffer]);
+    w_.postMessage({ id, ...job }, [job.rgba.buffer]);
   });
 }

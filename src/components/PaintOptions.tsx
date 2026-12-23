@@ -19,6 +19,7 @@ import {
   type PaintSettings,
   type PaintTool,
 } from "../lib/paint";
+import { ERASER_MB } from "../lib/erase";
 import { BrushPicker } from "./BrushPicker";
 import { Icon } from "./Icon";
 import { Select } from "./Select";
@@ -83,8 +84,12 @@ export function PaintOptions(props: {
   tool: PaintTool;
   settings: PaintSettings;
   onChange: (settings: PaintSettings) => void;
+  /** The Remove brush's AI eraser: on this PC or not, or how much of it is downloaded (%). */
+  eraser: boolean | number;
+  onGetEraser: () => void;
+  onStopEraser: () => void;
 }): JSX.Element {
-  const { tool, settings, onChange } = props;
+  const { tool, settings, onChange, eraser, onGetEraser, onStopEraser } = props;
 
   if (strokes(tool)) {
     const tip = settings[tool];
@@ -148,6 +153,21 @@ export function PaintOptions(props: {
         )}
         {copies(tool) && toggle("Aligned", settings[tool].aligned, () => patch({ aligned: !settings[tool].aligned }))}
         {tool !== "brush" && tool !== "eraser" && toggle("Sample all layers", settings[tool].allLayers, () => patch({ allLayers: !settings[tool].allLayers }))}
+        {tool === "remove" && eraser === false && (
+          <button type="button" className="btn btn--ghost" onClick={onGetEraser}>
+            <Icon name="download" size={12} /> Get the AI eraser ({ERASER_MB} MB)
+          </button>
+        )}
+        {tool === "remove" && typeof eraser === "number" && (
+          <>
+            <span className="paint-opts__label" role="status">
+              Getting the AI eraser… {eraser}%
+            </span>
+            <button type="button" className="btn btn--ghost" onClick={onStopEraser}>
+              Cancel
+            </button>
+          </>
+        )}
         {tool === "smudge" && toggle("Finger painting", settings.smudge.finger, () => patch({ finger: !settings.smudge.finger }))}
         {tool === "liquify" && (
           <div className="segmented" role="group" aria-label="Liquify">

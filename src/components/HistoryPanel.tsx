@@ -20,6 +20,7 @@ const ICONS: [RegExp, IconName][] = [
   [/mask/i, "clipped"],
   [/^Paint$/, "brush"],
   [/^(Spot healing|Healing brush)$/, "heal"],
+  [/^Remove brush$/, "remove"],
   [/^Clone stamp$/, "stamp"],
   [/^Blur$/, "drop"],
   [/^Sharpen$/, "sharpen"],

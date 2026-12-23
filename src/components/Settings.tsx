@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { cacheSize, checkAddress, clearCache, deleteSpeechModel, errorText, getAdBlock, getProxy, inDesktopApp, interfaceSizes, openDataFolder, problemReport, setAdBlock, setInterfaceSize, setProxy, speechModels, startWithWindows, type CacheSize, type ProxyState, type Startup, type SpeechModelId, type SpeechModels } from "../lib/engine";
+import { deleteEraser, ERASER_MB, eraserReady } from "../lib/erase";
 import { store, stored } from "../lib/stored";
 import { Icon } from "./Icon";
 import { AiConnections } from "./AiConnections";
@@ -382,6 +383,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           { category: "privacy", label: "Hidden items", hint: "Things you hide on Projects, Media library, Downloads, History and Exports.", words: "hide hidden list", show: () => <HiddenRow /> },
           { category: "privacy", label: "Block ads on websites you open in Craftora", hint: "For example when you log in to a website so a video can be fetched.", words: "ads trackers block adblock tracking", show: () => <AdsRow /> },
           { category: "privacy", label: "Temporary files (cache)", hint: CACHE_HINT, words: "cache clear space disk storage free delete", show: () => <CacheRow /> },
+          { category: "privacy", label: "AI eraser", hint: "What the Image editor's Remove brush works with.", words: "remove brush erase object ai download delete space disk free", show: () => <EraserRow /> },
           { category: "network", label: "Proxy", hint: "Send Craftora's internet traffic through another computer, so websites see its address instead of yours.", words: "http address vpn check", show: () => <ProxyRow /> },
         ] satisfies Item[]
       : []),
@@ -867,6 +869,38 @@ function CacheRow() {
       <button type="button" className="btn btn--secondary" disabled={!size || total === 0 || clearing} onClick={() => void clear()}>
         <Icon name="trash" size={14} />
         {clearing ? "Clearing…" : "Clear now"}
+      </button>
+    </Row>
+  );
+}
+
+/** The Remove brush's download: whether it's here, and its room back. */
+function EraserRow() {
+  const [there, setThere] = useState<boolean | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => void eraserReady().then(setThere, () => {}), []);
+  const remove = async () => {
+    setNote(null);
+    try {
+      await deleteEraser();
+      setThere(false);
+    } catch (err) {
+      setNote(errorText(err));
+    }
+  };
+  return (
+    <Row
+      label="AI eraser"
+      hint={
+        <>
+          {there ? `What the Image editor's Remove brush works with (${ERASER_MB} MB). Delete it to free the space; the brush asks before getting it again.` : "What the Image editor's Remove brush works with. It isn't on this PC: the brush asks before getting it."}
+          {note && <p>{note}</p>}
+        </>
+      }
+    >
+      <button type="button" className="btn btn--secondary" disabled={!there} onClick={() => void remove()}>
+        <Icon name="trash" size={14} />
+        Delete
       </button>
     </Row>
   );

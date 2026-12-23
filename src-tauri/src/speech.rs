@@ -16,16 +16,17 @@ use crate::captions::Caption;
 use crate::engine::{ffmpeg_dir, last_error, run_to_end, FFMPEG, WHISPER, YT_DLP};
 use crate::local::{normalize, OpenedFiles};
 
-/// A whisper.cpp speech model (multilingual: it finds the language), downloaded once from Hugging Face.
-struct SpeechModel {
+/// A whisper.cpp speech model (multilingual: it finds the language), downloaded once from Hugging Face. Also the other
+/// AI files downloaded when first needed (the Remove brush's too, `erase.rs`).
+pub(crate) struct SpeechModel {
     /// What the page calls it (`speech_models`, `make_captions`).
-    id: &'static str,
-    repo: &'static str,
-    file: &'static str,
-    bytes: u64,
-    sha256: &'static str,
+    pub(crate) id: &'static str,
+    pub(crate) repo: &'static str,
+    pub(crate) file: &'static str,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: &'static str,
     /// Its `-dtw` preset.
-    dtw: &'static str,
+    pub(crate) dtw: &'static str,
 }
 
 const fn whisper_model(id: &'static str, file: &'static str, bytes: u64, sha256: &'static str, dtw: &'static str) -> SpeechModel {
@@ -111,15 +112,21 @@ fn report(app: &AppHandle, id: &str, stage: &'static str, percent: f64) {
     let _ = app.emit("speech-progress", Progress { id, stage, percent });
 }
 
+/// Where a model is kept, and whether it's there (its hash was checked when it downloaded).
+pub(crate) fn on_disk(app: &AppHandle, model: &SpeechModel) -> Result<(PathBuf, bool), String> {
+    let path = speech_dir(app)?.join(model.file);
+    let there = std::fs::metadata(&path).is_ok_and(|m| m.len() == model.bytes);
+    Ok((path, there))
+}
+
 /// The speech model on disk, downloading it the first time.
-async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf, String> {
+pub(crate) async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf, String> {
     let dir = speech_dir(app)?;
-    let path = dir.join(model.file);
-    // Its hash was checked when it downloaded.
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() == model.bytes) {
+    let (path, there) = on_disk(app, model)?;
+    if there {
         return Ok(path);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a folder for the speech model: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a folder for the AI file: {e}"))?;
     // No overall time limit (the shared client has one): 150–190 MB can take minutes.
     let client = crate::privacy::client_builder()
         .connect_timeout(Duration::from_secs(20))
@@ -127,7 +134,7 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
         .map_err(|e| e.to_string())?;
     let url = format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file);
     let part = dir.join(format!("{}.part", model.file));
-    let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the AI file: {e}"))?;
     let mut shown = -1.0;
     let (done, hash) = fetch_resuming(&client, &url, &mut file, model.bytes, Duration::from_secs(2), |done| {
         let percent = (done as f64 / model.bytes as f64 * 100.0).floor();
@@ -141,9 +148,9 @@ async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Result<PathBuf
     drop(file);
     if done != model.bytes || hash != model.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err("The speech model didn't download properly. Try again.".into());
+        return Err("The AI file didn't download properly. Try again.".into());
     }
-    std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+    std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save the AI file: {e}"))?;
     Ok(path)
 }
 
@@ -163,23 +170,23 @@ async fn fetch_resuming(client: &reqwest::Client, url: &str, file: &mut std::fs:
         let mut response = match request.send().await {
             Ok(response) => response,
             Err(_) if tries < 3 => continue,
-            Err(e) => return Err(format!("Couldn't download the speech model: {e}")),
+            Err(e) => return Err(format!("Couldn't download the AI file: {e}")),
         };
         if !response.status().is_success() || (done > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT) {
-            return Err(format!("Couldn't download the speech model: its server answered {}.", response.status()));
+            return Err(format!("Couldn't download the AI file: its server answered {}.", response.status()));
         }
         loop {
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
                 Err(_) if tries < 3 => break,
-                Err(e) => return Err(format!("The speech model stopped downloading: {e}")),
+                Err(e) => return Err(format!("The AI file stopped downloading: {e}")),
             };
             done += chunk.len() as u64;
             if done > bytes {
                 break;
             }
-            file.write_all(&chunk).map_err(|e| format!("Couldn't save the speech model: {e}"))?;
+            file.write_all(&chunk).map_err(|e| format!("Couldn't save the AI file: {e}"))?;
             hash.update(&chunk);
             progress(done);
         }
@@ -187,7 +194,7 @@ async fn fetch_resuming(client: &reqwest::Client, url: &str, file: &mut std::fs:
             return Ok((done, format!("{:x}", hash.finalize())));
         }
     }
-    Err("The speech model stopped downloading. Try again.".into())
+    Err("The AI file stopped downloading. Try again.".into())
 }
 
 /// Makes captions from what's said in a video: `source` is a file opened in Craftora (`local`) or
@@ -269,7 +276,7 @@ pub(crate) fn clean_work_dirs(app: &AppHandle, started: std::time::SystemTime) {
 static RUNNING: Mutex<std::collections::BTreeMap<String, tokio::task::AbortHandle>> = Mutex::new(std::collections::BTreeMap::new());
 
 /// Runs `work` as its own task, so Cancel can stop it: whisper, FFmpeg and yt-dlp end with it (`tie`).
-async fn cancellable<T: Send + 'static>(id: &str, work: impl std::future::Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn cancellable<T: Send + 'static>(id: &str, work: impl std::future::Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
     let task = tauri::async_runtime::spawn(work);
     RUNNING.lock().unwrap().insert(id.to_owned(), task.inner().abort_handle());
     let done = task.await.unwrap_or_else(|_| Err("Cancelled".into()));

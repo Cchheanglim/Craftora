@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 import { composeCanvas, photo } from "../lib/compose";
 import { errorText } from "../lib/engine";
 import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
+import { erase, fillInside, lookRound } from "../lib/erase";
 import { blendIn, healLater } from "../lib/heal";
 import { colourDab, liquifyDab, pixelDab, smoothDab } from "../lib/portrait";
-import { ROUND, apply, copies, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
+import { ROUND, apply, copies, mends, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
@@ -32,6 +33,9 @@ export interface Painting {
   onMaskLive?: (clipId: string, dataUrl: string | null) => void;
   /** Layer `clipId`'s mask finished: sets `Clip.mask` to the new PNG data URL (one undo step, no file on disk). */
   onMaskPainted?: (clipId: string, dataUrl: string) => void;
+  /** The Remove brush's AI eraser is on this PC; if not, a press asks to get it. */
+  canRemove: boolean;
+  onGetEraser: () => void;
   /** Symmetry's middle dragged on the picture (Brush and Eraser). */
   onSymmetry?: (symmetry: SymmetrySettings) => void;
   /** Eyedropper: the picture's colour under the click (Alt: for the background colour). */
@@ -366,7 +370,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   /** The layer (or its mask) to paint on, its pixels ready: the picked layer, or a new one. */
   const open = async (): Promise<Session> => {
     const { painting: p, project: proj } = now.current;
-    const samples = p.tool === "heal" || copies(p.tool);
+    const samples = mends(p.tool) || copies(p.tool);
     if (p.mask && samples) throw new Error("This tool works on a layer's pixels: click its thumbnail in Layers first.");
     const reads = samples || retouches(p.tool);
     if (p.mask) {
@@ -683,7 +687,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       return;
     }
     // Spot healing shows where it will heal as dark see-through paint, as photo editors do; the Healing brush copies fully.
-    const opacity = tool === "heal" ? 0.45 : tool === "healbrush" || retouches(tool) || s.mixer ? 1 : now.current.painting.settings[tool].opacity;
+    const opacity = mends(tool) ? 0.45 : tool === "healbrush" || retouches(tool) || s.mixer ? 1 : now.current.painting.settings[tool].opacity;
     const [x0, y0] = [Math.max(0, Math.floor(s.dirty[0])), Math.max(0, Math.floor(s.dirty[1]))];
     const [x1, y1] = [Math.min(s.live.width, Math.ceil(s.dirty[2])), Math.min(s.live.height, Math.ceil(s.dirty[3]))];
     s.dirty = undefined;
@@ -880,7 +884,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       liveMaskTimer.current = 0;
       s.done = true;
       redraw(s, o.tool);
-      if (o.tool === "heal") return void healStroke(s);
+      if (mends(o.tool)) return void healStroke(s, o.tool);
       if (o.tool === "healbrush") return healBrushStroke(s);
       return save(s);
     }
@@ -938,11 +942,11 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
 
   /**
-   * Spot healing: what the stroke covered (kept to the selection) made from the pixels round it (lib/heal.ts, in a
-   * worker): the layer's own, or with Sample all layers what every visible layer shows there. Laid over the layer by the
-   * tip's soft edge, then saved like a stroke.
+   * Spot healing and the Remove brush: what the stroke covered (kept to the selection) made from the pixels round it (by
+   * lib/heal.ts in a worker, or lib/erase.ts, which also takes what the stroke went round): the layer's own, or with Sample
+   * all layers what every visible layer shows there. Laid over the layer by the tip's soft edge, then saved like a stroke.
    */
-  const healStroke = async (s: Session) => {
+  const healStroke = async (s: Session, tool: "heal" | "remove") => {
     const area = s.covered;
     if (!area) return onLive(null);
     const [w, h] = [s.base.width, s.base.height];
@@ -950,16 +954,32 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (bx1 <= bx0 || by1 <= by0) return onLive(null);
     // As much again of the layer round it to take from.
     const margin = Math.max(16, bx1 - bx0, by1 - by0);
-    const [x0, y0] = [Math.max(0, bx0 - margin), Math.max(0, by0 - margin)];
-    const [rw, rh] = [Math.min(w, bx1 + margin) - x0, Math.min(h, by1 + margin) - y0];
-    const covered = keepTo(copyOf(s.dabs!), s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
+    const near = { x: Math.max(0, bx0 - margin), y: Math.max(0, by0 - margin) };
+    const look = tool === "remove" ? lookRound([bx0, by0, bx1, by1], w, h) : { ...near, width: Math.min(w, bx1 + margin) - near.x, height: Math.min(h, by1 + margin) - near.y };
+    const { x: x0, y: y0, width: rw, height: rh } = look;
+    const dabs = copyOf(s.dabs!);
+    if (tool === "remove") {
+      const dctx = dabs.getContext("2d")!;
+      const drawn = dctx.getImageData(x0, y0, rw, rh);
+      fillInside(drawn.data, rw, rh);
+      dctx.putImageData(drawn, x0, y0);
+    }
+    const covered = keepTo(dabs, s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
     const hole = new Uint8Array(rw * rh);
     for (let i = 0; i < hole.length; i++) hole[i] = covered[i * 4 + 3] > 8 ? 1 : 0;
     if (!hole.some((v) => v)) return onLive(null);
+    now.current.painting.onError("");
     setHealing(true);
     try {
-      const source = now.current.painting.settings.heal.allLayers ? await shownIn(s) : s.base;
-      const healed = await healLater(source.getContext("2d")!.getImageData(x0, y0, rw, rh).data, rw, rh, hole);
+      const all = now.current.painting.settings[tool].allLayers;
+      const picture = (all ? await shownIn(s) : s.base).getContext("2d")!.getImageData(x0, y0, rw, rh);
+      if (!hole.some((v, i) => v && picture.data[i * 4 + 3])) throw new Error(all ? "there's nothing here." : "this layer has nothing here. Pick the photo's layer, or turn on Sample all layers.");
+      // The strokes before this one are saved first, so a photo that changes from here on was changed by something else.
+      await saving.current;
+      const photo = () => s.clipId && now.current.project.clips.find((c) => c.id === s.clipId)?.mediaId;
+      const before = photo();
+      const healed = tool === "remove" ? await erase(picture, hole) : await healLater({ rgba: picture.data, w: rw, h: rh, hole });
+      if (photo() !== before) throw new Error("the layer changed meanwhile. Try again.");
       // Faded out by the tip's soft edge, laid over the layer.
       const patch = new ImageData(rw, rh);
       for (let i = 0; i < rw * rh; i++) {
@@ -971,12 +991,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       const ctx = s.live.getContext("2d")!;
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(s.base, 0, 0);
+      // The eraser's answer is solid: a cut-out layer keeps its see-through parts.
+      if (tool === "remove" && !all) ctx.globalCompositeOperation = "source-atop";
       ctx.drawImage(over, x0, y0);
+      ctx.globalCompositeOperation = "source-over";
       show(s);
       save(s);
     } catch (err) {
       onLive(null);
-      now.current.painting.onError(`Couldn't heal: ${message(err)}`);
+      now.current.painting.onError(`Couldn't ${tool === "remove" ? "remove that" : "heal"}: ${message(err)}`);
     } finally {
       setHealing(false);
     }
@@ -1018,6 +1041,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const p = at(e);
     const tool = now.current.painting.tool;
     if (tool === "eyedropper") return void pick(p, e.altKey);
+    // Nothing to paint with until the AI eraser is on this PC: that's asked first.
+    if (tool === "remove" && !now.current.painting.canRemove) return now.current.painting.onGetEraser();
     let shift: Pt | undefined;
     if (copies(tool)) {
       if (e.altKey) {
@@ -1250,7 +1275,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
           />,
           document.body,
         )}
-      {healing && <span className="preview__healing">Healing…</span>}
+      {healing && <span className="preview__healing">{painting.tool === "remove" ? "Removing it…" : "Healing…"}</span>}
       {copies(painting.tool) && createPortal(<span ref={sourceMark} className="preview__source" aria-hidden="true" />, document.body)}
       {symmetry && (
         <>

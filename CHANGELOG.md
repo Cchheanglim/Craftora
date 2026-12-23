@@ -7,7 +7,11 @@
 - **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
   blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
-  Export has a switch that does it to every video and photo. The Image editor has it too. It all runs on your PC.
+  Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
+  made twice as big makes the whole picture twice as big.
+- **Remove brush**: paint over something big in a photo, such as a person, a sign or a boat, or just draw a line round it,
+  and it's gone. An AI eraser on your PC makes up what could be behind it, as sharp and grainy as the photo. It's in the Image
+  editor, under the healing brushes. The first time, Craftora asks before getting the eraser (208 MB, once).
 - **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
   keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own
   picture, a click plays it once in the player, and you set how long it takes. The saved video matches the preview.
@@ -395,6 +399,8 @@
 
 **Fixed**
 
+- The Queue in the Image editor is easy to read when Craftora is Light; its title and file names were dark on dark.
+- Stabilize: the first frame of a trimmed clip is the right one in the preview; it could show the one before it.
 - **A lost connection no longer ruins a download**: it keeps what it has, says "No connection · goes on by itself", and
   carries on from there when the internet is back. It used to stop and start that video over, and some streamed videos
   could be saved with pieces missing.
