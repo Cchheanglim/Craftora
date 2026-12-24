@@ -132,7 +132,9 @@
 .preview__face {
   position: absolute;
   padding: 0;
-  border: 1.5px solid rgb(255 255 255 / 0.75);
+  border: 0;
+  /* Not a border: the work area zooms it, and a border is never thinner than 1px before that. */
+  box-shadow: inset 0 0 0 calc(1.5px * var(--unscale, 1)) rgb(255 255 255 / 0.75);
   border-radius: 2px;
   background: transparent;
   pointer-events: auto;
@@ -140,14 +142,15 @@
 }
 
 .preview__face.is-picked {
-  border-color: #fff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
+  box-shadow: inset 0 0 0 calc(1.5px * var(--unscale, 1)) #fff, 0 0 0 calc(1px * var(--unscale, 1)) rgb(0 0 0 / 0.5);
 }
 
 .preview__face span {
   position: absolute;
-  left: -1.5px;
+  left: 0;
   bottom: 100%;
+  scale: var(--unscale, 1);
+  transform-origin: 0 100%;
   padding: 1px 5px;
   background: rgb(0 0 0 / 0.65);
   color: #fff;

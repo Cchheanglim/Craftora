@@ -76,11 +76,17 @@ export function CropDialog({
   const [levelling, setLevelling] = useState(false);
   const [line, setLine] = useState<Line | null>(null);
   const zoom = straightenZoom(angle, aspect);
+  // Until the picture is there its shape isn't known: 1:1 would come out as something else.
+  const waiting = !frame && !failed;
+  const doneRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (el && !el.open) el.showModal();
   }, []);
+  useEffect(() => {
+    if (!waiting) doneRef.current?.focus();
+  }, [waiting]);
 
   const ratio = boxRatio(CROP_RATIOS.find((r) => r.id === shape)?.ratio ?? null, aspect);
 
@@ -207,6 +213,7 @@ export function CropDialog({
               type="button"
               className="btn btn--secondary crop-dialog__shape"
               aria-pressed={shape === r.id}
+              disabled={waiting}
               onClick={() => pickShape(r.id, r.ratio)}
             >
               {r.label}
@@ -295,7 +302,7 @@ export function CropDialog({
           <button type="button" className="btn btn--secondary" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="btn btn--primary" onClick={() => onDone(cropOf(box), cut ?? undefined, angle)} autoFocus>
+          <button ref={doneRef} type="button" className="btn btn--primary" disabled={waiting} onClick={() => onDone(cropOf(box), cut ?? undefined, angle)}>
             Done
           </button>
         </div>

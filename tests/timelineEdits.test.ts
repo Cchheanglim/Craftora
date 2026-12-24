@@ -89,6 +89,14 @@ test("with the magnet, captions follow clips that make room or change places", (
   expect(captions(p, { type: "moveClips", clipIds: ["a"], clipId: "a", start: 0, trackId: "t" })).toEqual(later(-5));
 });
 
+test("a caption said during a crossfade goes with the clip that says it", () => {
+  const talk = { ...video, captions: { label: "English", lines: [{ start: 9, end: 9.9, text: "last" }, { start: 10.1, end: 10.9, text: "first" }] } };
+  const p = captioned({ ...made([clip("a", 0, 0, 10), clip("b", 9, 10, 20, { transition: cross })]), media: [talk, photo] });
+  expect(row(p, "cap")).toEqual(["last 9-9.9", "first 9.1-9.9"]);
+  const turned = edit(p, { type: "updateClip", clipId: "a", patch: { reverse: true } });
+  expect(row(turned, "cap")).toEqual(["last 0.1-1", "first 9.1-9.9"]);
+});
+
 test("captions stay where they are when a clip is dragged without the magnet, or when they're moved themselves", () => {
   const p = captioned(made([clip("a", 0, 0, 20), clip("x", 30, 20, 25)]));
   const start = ["one 1-2", "two 7-8", "three 14-15"];
@@ -98,7 +106,7 @@ test("captions stay where they are when a clip is dragged without the magnet, or
   const two = p.clips.find((c) => c.text === "two")!;
   expect(captions(p, { type: "moveClip", clipId: two.id, start: 10, trackId: "cap" })).toEqual(["one 1-2", "two 10-11", "three 14-15"]);
   // A clip the dragged one pushes along takes its own with it.
-  const pushed = edit(p, { type: "moveClip", clipId: "x", start: 0, trackId: "t" });
+  const pushed = edit(captioned(made([clip("a", 2, 0, 20), clip("x", 30, 20, 25)])), { type: "moveClip", clipId: "x", start: 0, trackId: "t" });
   expect(row(pushed)).toEqual(["x 0-5", "a 5-25"]);
   expect(row(pushed, "cap")).toEqual(["one 6-7", "two 12-13", "three 19-20"]);
 });

@@ -105,7 +105,9 @@ export function ExportPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sizeKey]);
   const size = measured?.for === sizeKey ? measured : null;
-  const guess = `${size?.exact ? "" : "≈ "}${formatSize(size?.mb ?? (plan.kind === "empty" ? 0 : plan.sizeMb))}`;
+  const mb = size?.mb ?? (plan.kind === "empty" ? 0 : plan.sizeMb);
+  // 0: a website or a live recording that didn't say.
+  const guess = mb > 0 ? `${size?.exact ? "" : "≈ "}${formatSize(mb)}` : "Not known";
   const sizeText = !size && !still && measuring === sizeKey ? "Measuring…" : guess;
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; inside: Element | null } | null>(null);
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -158,7 +160,7 @@ export function ExportPanel({
     // The same link twice is one download (App `queueExport`).
     const sites = plan.kind === "render" ? new Set(plan.spec.media.filter((m) => !m.local).map((m) => `${m.src} ${m.format}`)).size : 0;
     const rows: [string, string][] = [
-      ["File", `${plan.fileName} · ${guess}`],
+      ["File", mb > 0 ? `${plan.fileName} · ${guess}` : plan.fileName],
       ["Saves to", folder],
       ...(sites > 1 ? [["Website videos", `${sites}. Each one is saved in "${videosFolder(plan.fileName)}" in that folder as soon as it's downloaded, then they're joined into one ${isVideo ? "video" : "sound file"}.`] as [string, string]] : []),
       ...(isVideo ? [["Picture", plan.quality] as [string, string]] : []),

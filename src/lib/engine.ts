@@ -162,9 +162,9 @@ export const recordLive = (spec: { id: string; url: string; title: string; forma
   invoke<string>("record_live", { spec }).catch((err) => Promise.reject(new Error(message(err))));
 /** Ends a recording and keeps it: the job finishes with the whole video as an MP4. */
 export const stopRecording = (id: string) => invoke<boolean>("stop_recording", { id });
-/** Lets the preview and exports read a file on this PC without probing it. */
 /** Where the file at `old` would be in the folder `path` is in. */
 export const besideOf = (path: string, old: string) => path.replace(/[^\\/]*$/, "") + (old.split(/[\\/]/).pop() ?? "");
+/** Lets the preview and exports read a file on this PC without probing it. */
 export const allowLocal = (path: string) => invoke("allow_local", { path });
 
 /**
@@ -560,8 +560,10 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
   // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
   const video = spec.output !== "image";
-  // An animation places a video, picture or shape by itself too; a text only when it turns, or has letters FFmpeg's fonts lack.
-  const posed = (c: RenderClip) => video && (turns(c.motion) || (c.role === "text" && needsPage(c.text ?? "")) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
+  /** A text with letters FFmpeg's fonts lack. */
+  const paged = (c: RenderClip) => c.role === "text" && needsPage(c.text ?? "");
+  // An animation places a video, picture or shape by itself too; a text only when it turns, or is `paged`.
+  const posed = (c: RenderClip) => video && (turns(c.motion) || (c.motion && paged(c)) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
   // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
   const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
     box = picture ? (box ?? (await inkBox(picture))) : undefined;
@@ -599,7 +601,7 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
           : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
         : c.role === "text" && posed(c)
           ? posedText(c)
-          : c.role === "text" && spec.output === "image"
+          : c.role === "text" && (!video || paged(c))
             ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
             : c.role === "text" && c.motion?.lit
               ? { ...c, lit: litRuns(c, c.motion.lit, c.out - c.in, spec.width, spec.height) }

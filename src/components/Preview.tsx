@@ -6,7 +6,7 @@ import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
 import type { Box } from "../project/follow";
 import { FollowPicker, type FollowHow } from "./FollowPicker";
-import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBox, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
@@ -20,7 +20,7 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
+import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, splitDefs, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
 import { inkOn, layerText, litBox, litBoxWidth, textLayout, textShadowFilter } from "../lib/textPicture";
@@ -211,6 +211,8 @@ interface Gesture {
   cell?: number;
   /** Quarter turns: a drag slides the picture along its own sides. */
   rotate?: number;
+  /** How far the layer is turned (degrees): its handles go along its own sides. */
+  angle: number;
   /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
   mode: "move" | "turn" | Corner | Edge;
   originX: number;
@@ -560,7 +562,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     // Not over a hidden layer, nor over the brush, selection, text or colour picking surfaces (they took the presses).
     if (screen && el && clip && !painting && !selecting && !placeText && !picking && getComputedStyle(el).visibility !== "hidden") {
       const [s, r, css] = [screen.getBoundingClientRect(), el.getBoundingClientRect(), getComputedStyle(el)];
-      // The work area shows the screen zoomed; the frame is placed in the screen's own pixels.
+      // The work area shows the screen zoomed; the frame is placed in the screen's own pixels, with the zoom undone for
+      // its line and grab spots.
       const k = s.width / parseFloat(getComputedStyle(screen).width) || 1;
       const turn = (clip.mediaId ? clip.angle : clip.rotate) ?? 0;
       on = { outlined: el.classList.contains("is-selected") };
@@ -568,8 +571,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
         Object.assign(frameRef.current.style, {
           left: `${(r.left + r.width / 2 - s.left) / k - screen.clientLeft}px`,
           top: `${(r.top + r.height / 2 - s.top) / k - screen.clientTop}px`,
-          width: css.width,
-          height: css.height,
+          width: `${parseFloat(css.width) * k}px`,
+          height: `${parseFloat(css.height) * k}px`,
+          scale: String(1 / k),
           rotate: turn ? `${turn}deg` : "",
         });
       }
@@ -822,8 +826,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   onPointerMove.current = (e) => {
     const g = gestureRef.current;
     if (!g) return;
-    const dx = e.clientX - g.originX;
-    const dy = e.clientY - g.originY;
+    let dx = e.clientX - g.originX;
+    let dy = e.clientY - g.originY;
     if (!g.moved) {
       if (Math.hypot(dx, dy) < 3) return;
       g.moved = true;
@@ -876,10 +880,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       }
       return;
     }
+    // From here on its handles: the drag along the layer's own sides.
+    const [cos, sin] = [Math.cos((g.angle * Math.PI) / 180), Math.sin((g.angle * Math.PI) / 180)];
+    [dx, dy] = [dx * cos + dy * sin, dy * cos - dx * sin];
     // The Image editor lets a layer sit past the picture's edges or outgrow it (as a move does); a video stays inside.
     const inFrame = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
-    const spot = (left: number, top: number, width: number, height: number) =>
-      still ? spotAt(g, { left, top, width, height }, stage.width, stage.height) : { x: inFrame(stage.width, width, left), y: inFrame(stage.height, height, top) };
+    const spot = (left: number, top: number, width: number, height: number) => {
+      const to = turnedBox({ left: left0, top: top0, width: box.width, height: box.height }, { left, top, width, height }, g.angle);
+      return still ? spotAt(g, to, stage.width, stage.height) : { x: inFrame(stage.width, width, to.left), y: inFrame(stage.height, height, to.top) };
+    };
     if (g.isText && (g.mode === "e" || g.mode === "w")) {
       // A text box's side: its width (the lines wrap to it again), the other side and its top staying where they are.
       const clip = saved.clips.find((c) => c.id === g.clipId);
@@ -914,6 +923,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           stage.width,
           stage.height,
           Boolean(still),
+          g.angle,
         ),
       );
       return;
@@ -1008,6 +1018,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       pan: inCell ? clip.crop : undefined,
       cell,
       rotate: clip.rotate,
+      angle: (clip.mediaId ? clip.angle : clip.rotate) ?? 0,
       mode,
       originX: e.clientX,
       originY: e.clientY,
@@ -1281,7 +1292,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 placeText(x, y, width / r.width);
               }}
             >
-              {boxDraft && <span className="preview__box-draft" style={{ left: boxDraft.left, top: boxDraft.top, width: boxDraft.width, height: boxDraft.height }} />}
+              {boxDraft && <span className="preview__box-draft" style={{ left: `calc(${boxDraft.left}px * var(--unscale, 1))`, top: `calc(${boxDraft.top}px * var(--unscale, 1))`, width: boxDraft.width, height: boxDraft.height }} />}
             </div>
           )}
           {painting && <PaintSurface painting={painting} project={project} width={frame.width} height={frame.height} onLive={setLive} />}
@@ -1346,7 +1357,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             className="preview__pictures"
             style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: still ? blocks.filter : solid(blocks.filter), transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
           >
-          {blocks.filter?.includes("tear-") && <FxDefs markup={tearDefs(blocks.filter)} />}
+          {/tear-|kaleido-|lens-/.test(blocks.filter ?? "") && <FxDefs markup={tearDefs(blocks.filter) + splitDefs(blocks.filter)} />}
           {over.length > 0 && <LutGround steps={over} />}
           {pictures.map((own) => {
             // Painted past its edges: as big as its live pixels.
@@ -1401,7 +1412,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 maskFrame={editMask && isSelected && !still && maskParams(clip) ? (W, H) => <MaskFrame mask={maskParams(clip)!} W={W} H={H} onStart={(handle) => beginMaskGesture(clip, handle)} /> : undefined}
                 viewingMask={viewingMaskClip?.id === clip.id}
                 clipTo={clipTo(clip)}
-                drawnFrom={still && media.source.image && media.source.local ? media.source.url : undefined}
+                drawnFrom={still && media.source.image && media.source.local ? (live?.clipId === clip.id ? live.canvas : media.source.url) : undefined}
                 faceMarks={faceMarks?.clipId === clip.id ? faceMarks : undefined}
                 onPointerDown={beginGesture(clip, "move")}
                 onContextMenu={openItemMenu(clip)}
@@ -1410,7 +1421,6 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 {(onShape, style, onReady, onLoadedMetadata) =>
                   media.source.image ? (
                     <>
-                      {live?.clipId === clip.id && <LiveCanvas canvas={live.canvas} className={clip.mirror ? "preview__video is-mirrored" : "preview__video"} style={style} />}
                       {media.source.animated && canPlay ? (
                         <GifLayer
                           src={media.source.previewUrl}
@@ -1444,6 +1454,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                           }}
                         />
                       )}
+                      {/* After the photo: LutPicture takes the last one there. */}
+                      {live?.clipId === clip.id && <LiveCanvas canvas={live.canvas} className={clip.mirror ? "preview__video is-mirrored" : "preview__video"} style={style} />}
                     </>
                   ) : (
                   <>
@@ -2036,16 +2048,26 @@ const WARMTH_FILTERS = (
       </filter>
     ))}
     {/* RGB split, by Strength 0–100: red moved left and blue right by a share of the picture's own width (the export's
-        rgbashift), green kept, added back together. */}
+        rgbashift), green kept, added back together. The strip each one leaves at the picture's edge keeps its own (r0, b0). */}
     {Array.from({ length: 101 }, (_, k) => {
       const dx = (RGB_SHARE * k) / 50;
       return (
         <filter key={`rgb-${k}`} id={`rgb-${k}`} colorInterpolationFilters="sRGB" primitiveUnits="objectBoundingBox">
           <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r" />
-          <feOffset in="r" dx={-dx} result="red" />
+          <feOffset in="r" dx={-dx} result="r1" />
+          <feOffset in="r" x={0.995 - dx} width={0.005 + dx} result="r0" />
+          <feMerge result="red">
+            <feMergeNode in="r0" />
+            <feMergeNode in="r1" />
+          </feMerge>
           <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green" />
           <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b" />
-          <feOffset in="b" dx={dx} result="blue" />
+          <feOffset in="b" dx={dx} result="b1" />
+          <feOffset in="b" x={0} width={0.005 + dx} result="b0" />
+          <feMerge result="blue">
+            <feMergeNode in="b0" />
+            <feMergeNode in="b1" />
+          </feMerge>
           <feComposite in="red" in2="green" operator="arithmetic" k2={1} k3={1} result="rg" />
           <feComposite in="rg" in2="blue" operator="arithmetic" k2={1} k3={1} />
         </filter>
@@ -2073,7 +2095,11 @@ const WARMTH_FILTERS = (
     {Array.from({ length: 51 }, (_, k) => (
       <filter key={`dissolve-${k}`} id={`dissolve-${k}`} colorInterpolationFilters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves={1} seed={1} result="n" />
-        <feComponentTransfer in="n" result="m">
+        {/* Spread evenly from 0 to 1 (noise is mostly near the middle), so the picture comes in evenly too. */}
+        <feComponentTransfer in="n" result="even">
+          <feFuncA type="table" tableValues="0 0 0 0 0.001 0.004 0.027 0.084 0.177 0.31 0.5 0.693 0.828 0.911 0.972 0.996 1 1 1 1 1" />
+        </feComponentTransfer>
+        <feComponentTransfer in="even" result="m">
           <feFuncA type="linear" slope={20} intercept={(k / 50) * 21 - 20} />
         </feComponentTransfer>
         <feComposite in="SourceGraphic" in2="m" operator="in" />
@@ -2126,39 +2152,6 @@ const WARMTH_FILTERS = (
             <feMergeNode in="dots" />
           </feMerge>
           <feComposite in2="SourceAlpha" operator="in" />
-        </filter>
-      );
-    })}
-    {Array.from({ length: 101 }, (_, k) => {
-      const s = k / 50;
-      const d = 0.035 * s;
-      const w = 0.22 * Math.min(1, s);
-      const c = 1 - 3 * w;
-      return (
-        <filter key={`kaleido-${k}`} id={`kaleido-${k}`} colorInterpolationFilters="sRGB" primitiveUnits="objectBoundingBox">
-          <feOffset in="SourceGraphic" dx={-d} dy={-d} result="f1" />
-          <feOffset in="SourceGraphic" dx={d} dy={-d} result="f2" />
-          <feOffset in="SourceGraphic" dx={0} dy={d} result="f3" />
-          <feComposite in="SourceGraphic" in2="f1" operator="arithmetic" k2={c} k3={w} result="m1" />
-          <feComposite in="m1" in2="f2" operator="arithmetic" k2={1} k3={w} result="m2" />
-          <feComposite in="m2" in2="f3" operator="arithmetic" k2={1} k3={w} />
-        </filter>
-      );
-    })}
-    {Array.from({ length: 101 }, (_, k) => {
-      const s = k / 50;
-      const d = (0.6 * RGB_SHARE * k) / 50;
-      return (
-        <filter key={`lens-${k}`} id={`lens-${k}`} colorInterpolationFilters="sRGB" primitiveUnits="objectBoundingBox">
-          <feTurbulence type="fractalNoise" baseFrequency="0.003" numOctaves={1} seed={5} result="w" />
-          <feDisplacementMap in="SourceGraphic" in2="w" scale={0.04 * s} xChannelSelector="R" yChannelSelector="G" result="d" />
-          <feColorMatrix in="d" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r" />
-          <feOffset in="r" dx={-d} dy={-d} result="red" />
-          <feColorMatrix in="d" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green" />
-          <feColorMatrix in="d" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b" />
-          <feOffset in="b" dx={d} dy={d} result="blue" />
-          <feComposite in="red" in2="green" operator="arithmetic" k2={1} k3={1} result="rg" />
-          <feComposite in="rg" in2="blue" operator="arithmetic" k2={1} k3={1} />
         </filter>
       );
     })}
@@ -2232,8 +2225,8 @@ interface PictureLayerProps {
   viewingMask?: boolean;
   /** The Image editor: clipped to its base (lib/clipMask.tsx): its mask's id and the base's pixels on a W × H picture. */
   clipTo?: { id: string; alpha?: ClipAlpha; W: number; H: number };
-  /** The Image editor: the photo's file on this PC, for an effect stack the page draws itself (`DrawnPicture`). */
-  drawnFrom?: string;
+  /** The Image editor: the photo's file on this PC (its canvas while it's painted on), for an effect stack the page draws itself (`DrawnPicture`). */
+  drawnFrom?: string | HTMLCanvasElement;
   faceMarks?: PreviewProps["faceMarks"];
   onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
@@ -2255,7 +2248,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
   if (behind) {
     const place: CSSProperties = { position: "absolute", inset: 0 };
     whole[0] = { ...place, isolation: "isolate", visibility: visible ? "visible" : "hidden", opacity, transform: `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)`, ...revealStyle(reveal) };
-    whole[1] = { ...place, filter: transFilter || undefined, transform: `rotate(${turn}deg) scale(${zoom * scaleX}, ${zoom})` };
+    whole[1] = { ...place, filter: solid(transFilter) || undefined, transform: `rotate(${turn}deg) scale(${zoom * scaleX}, ${zoom})` };
     [opacity, white, shift, lift, zoom, turn, reveal, scaleX, transFilter] = [1, 0, 0, 0, 1, 0, "", 1, ""];
   }
   // The video's own shape, known once it has loaded.
@@ -2393,7 +2386,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
       {/* The mask goes on the box's pixels, not on the box itself, which also holds the selection frame. */}
       <div style={pixels?.maskImage && !viewingMask ? { position: "absolute", inset: 0, ...pixels } : { display: "contents" }}>
       {/* Clarity's filters, sized to this layer on screen (effects.ts `clarityDefs`). */}
-      {(/clarity-|tear-/.test(fx?.filter ?? "") || stack) && <FxDefs markup={clarityDefs(fx?.filter) + tearDefs(fx?.filter) + (stack?.markup ?? "")} />}
+      {(/clarity-|tear-|kaleido-|lens-/.test(fx?.filter ?? "") || stack) && <FxDefs markup={clarityDefs(fx?.filter) + tearDefs(fx?.filter) + splitDefs(fx?.filter) + (stack?.markup ?? "")} />}
       <div className="preview__crop" style={turned}>
         <div
           className="preview__clip-fx"
@@ -2402,7 +2395,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
               ? { visibility: "hidden" }
               : fx || zoom !== 1 || turn !== 0 || scaleX !== 1 || transFilter
               ? {
-                  filter: [opaque && !key ? solid(fx?.filter) : fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
+                  filter: [fx?.filter, transFilter].map((f) => (opaque && !key ? solid(f) : f)).filter(Boolean).join(" ") || undefined,
                   transform:
                     [
                       turn !== 0 && `rotate(${turn}deg)`,
@@ -2445,7 +2438,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
             />
           )}
         </div>
-        {drawn && <DrawnPicture clip={clip} path={drawnFrom!} width={boxWidth} height={boxWidth / aspect} onDrawn={setDrawnIn} />}
+        {drawn && <DrawnPicture clip={clip} from={drawnFrom!} width={boxWidth} height={boxWidth / aspect} onDrawn={setDrawnIn} />}
         {faceMarks && (
           // Over the whole photo as it sits in the crop window, so each face's box is in shares of the photo.
           <div className="preview__faces" style={video}>
@@ -2577,7 +2570,7 @@ const PLACE_ONLY = new Set(["x", "y", "pastX", "pastY", "angle", "opacity", "fil
  * The Image editor: a photo whose effect stack turns or grows it (radial and zoom blur), its crop window drawn by
  * compose.ts `filteredPicture` as the saved picture will be, at the screen's pixels, over the plain one.
  */
-function DrawnPicture({ clip, path, width, height, onDrawn }: { clip: Clip; path: string; width: number; height: number; onDrawn: (shown: boolean) => void }) {
+function DrawnPicture({ clip, from, width, height, onDrawn }: { clip: Clip; from: string | HTMLCanvasElement; width: number; height: number; onDrawn: (shown: boolean) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const key = JSON.stringify(clip, (k, v) => (PLACE_ONLY.has(k) ? undefined : v));
   const scale = Math.min(window.devicePixelRatio || 1, 2048 / Math.max(width, height, 1));
@@ -2586,20 +2579,33 @@ function DrawnPicture({ clip, path, width, height, onDrawn }: { clip: Clip; path
   latest.current = clip;
   useEffect(() => {
     let stop = false;
-    Promise.all([drawnPhoto(path), partsOf(latest.current)])
-      .then(([img, parts]) => {
-        const c = canvas.current;
-        if (stop || !c) return;
-        const { inner } = filteredPicture(latest.current, img, bw, bh, parts);
-        [c.width, c.height] = [inner.width, inner.height];
-        c.getContext("2d")!.drawImage(inner, 0, 0);
-        onDrawn(true);
-      })
-      .catch(() => {});
+    let next = 0;
+    let took = 0;
+    const draw = () =>
+      Promise.all([typeof from === "string" ? drawnPhoto(from) : from, partsOf(latest.current)])
+        .then(([img, parts]) => {
+          const c = canvas.current;
+          if (stop || !c) return;
+          const began = performance.now();
+          const { inner } = filteredPicture(latest.current, img, bw, bh, parts);
+          [c.width, c.height] = [inner.width, inner.height];
+          c.getContext("2d")!.drawImage(inner, 0, 0);
+          took = performance.now() - began;
+          onDrawn(true);
+        })
+        .catch(() => {})
+        .finally(() => (next = 0));
+    // Painted on: drawn again as the stroke goes, with rests as long as a drawing takes, so the brush keeps up.
+    const painted = () => (next ||= window.setTimeout(draw, took));
+    void draw();
+    const live = typeof from === "string" ? undefined : from;
+    live?.addEventListener("drawn", painted);
     return () => {
       stop = true;
+      window.clearTimeout(next);
+      live?.removeEventListener("drawn", painted);
     };
-  }, [key, path, bw, bh, onDrawn]);
+  }, [key, from, bw, bh, onDrawn]);
   return <canvas ref={canvas} className="preview__drawn" aria-hidden="true" />;
 }
 

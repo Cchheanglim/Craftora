@@ -3,7 +3,7 @@ import type { Clip } from "../src/project/model";
 import { NO_CROP } from "../src/project/model";
 import { applyEdit } from "../src/project/actions";
 import { shapeBox } from "../src/project/shapes";
-import { MAX_STILL_PICTURE, arrangeMoves, canvasPatch, cropInPlace, layerBox, movedBy, placeAt } from "../src/project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, canvasPatch, cropInPlace, croppedPicture, layerBox, movedBy, placeAt } from "../src/project/layerBox";
 
 const pic = (more: Partial<Clip> = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, ...more }) as Clip;
 const near = (a: Record<string, number>, b: Record<string, number>) => Object.keys(b).forEach((k) => expect(a[k]).toBeCloseTo(b[k], 6));
@@ -83,7 +83,7 @@ test("canvas size keeps every layer's pixel box, from the anchor", () => {
   // A 16:9 photo filling a 1600 x 900 picture; the picture cut to 900 x 900 from the middle: 350 px off each side.
   const photo = pic();
   const box = layerBox(photo, 16 / 9, 1600, 900);
-  const cut = { ...photo, ...canvasPatch(photo, false, box, 16 / 9, 1600, 900, 900, 900, [0.5, 0.5]) } as Clip;
+  const cut = { ...photo, ...canvasPatch(photo, false, box, 16 / 9, 1600, 900, 900, 900, [-350, 0]) } as Clip;
   near({ ...layerBox(cut, 16 / 9, 900, 900) }, { left: -350, top: 0, width: 1600, height: 900 });
   // Room added on the right and below (anchor top left): it stays at the corner.
   const grown = { ...photo, ...canvasPatch(photo, false, box, 16 / 9, 1600, 900, 2000, 1500, [0, 0]) } as Clip;
@@ -91,13 +91,29 @@ test("canvas size keeps every layer's pixel box, from the anchor", () => {
   // A shape, anchored bottom right: moved by the room added.
   const s = { ...pic({ size: 0.25, aspect: 1, x: 0.2, y: 0.3 }), shape: "rect" } as Clip;
   const sBox = layerBox(s, 1, 1600, 900);
-  near({ ...layerBox({ ...s, ...canvasPatch(s, false, sBox, 1, 1600, 900, 1800, 1000, [1, 1]) } as Clip, 1, 1800, 1000) }, { left: sBox.left + 200, top: sBox.top + 100, width: sBox.width, height: sBox.height });
+  near({ ...layerBox({ ...s, ...canvasPatch(s, false, sBox, 1, 1600, 900, 1800, 1000, [200, 100]) } as Clip, 1, 1800, 1000) }, { left: sBox.left + 200, top: sBox.top + 100, width: sBox.width, height: sBox.height });
   // A text: letters keep their pixel height, a text box its pixel width, the place follows the anchor.
   const t = { ...pic({ size: 0.1, x: 0.25, y: 0.5 }), wrap: 0.5 } as Clip;
   const tBox = { left: 200, top: 400, width: 800, height: 100 };
-  const tp = canvasPatch(t, true, tBox, 1, 1600, 900, 1200, 1800, [0.5, 0]) as Record<string, number>;
+  const tp = canvasPatch(t, true, tBox, 1, 1600, 900, 1200, 1800, [-200, 0]) as Record<string, number>;
   near(tp, { size: 0.05, wrap: (0.5 * 1600) / 1200 });
   near({ left: (1200 - 800) * tp.x, top: (1800 - 100) * tp.y }, { left: 200 - 200, top: 400 });
+});
+
+test("cropping the photo that is the picture shrinks the picture to it, and a wider crop brings it back", () => {
+  const [W, H] = [1600, 900];
+  const photo = pic();
+  const crop = { left: 0.25, right: 0.35, top: 0.1, bottom: 0 };
+  const cut = { ...photo, ...cropInPlace(photo, 16 / 9, W, H, crop) } as Clip;
+  const to = croppedPicture(layerBox(photo, 16 / 9, W, H), layerBox(cut, 16 / 9, W, H), W, H)!;
+  expect(to).toEqual({ left: 400, top: 90, width: 640, height: 810 });
+  const placed = { ...cut, ...canvasPatch(cut, false, layerBox(cut, 16 / 9, W, H), 16 / 9, W, H, to.width, to.height, [-to.left, -to.top]) } as Clip;
+  near({ ...layerBox(placed, 16 / 9, to.width, to.height) }, { left: 0, top: 0, width: 640, height: 810 });
+  const whole = { ...placed, ...cropInPlace(placed, 16 / 9, 640, 810, NO_CROP) } as Clip;
+  expect(croppedPicture(layerBox(placed, 16 / 9, 640, 810), layerBox(whole, 16 / 9, 640, 810), 640, 810)).toEqual({ left: -400, top: -90, width: W, height: H });
+  // A smaller photo on the picture: the picture stays.
+  const small = pic({ size: 0.5 });
+  expect(croppedPicture(layerBox(small, 16 / 9, W, H), layerBox(small, 16 / 9, W, H), W, H)).toBeNull();
 });
 
 test("a layer as big as the picture moves, and so does one nearly as big or hanging far out", () => {

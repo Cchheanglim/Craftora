@@ -38,6 +38,7 @@ function isInputTarget(target: EventTarget | null): boolean {
 /** The picture's room around it in the work area (px each side). */
 const MARGIN = 32;
 const MIN_ZOOM = 0.1;
+/** The most zoom: this many times the fitted picture or its real pixels, whichever is bigger (a big photo's fit is small). */
 const MAX_ZOOM = 8;
 
 function clampPan(
@@ -133,8 +134,8 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
     };
     // Zoom keeping the work area's point (px from its centre) still.
     const zoomBy = (next: number, px = 0, py = 0) => {
-      const { zoom: z, pan: p } = now.current;
-      const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+      const { zoom: z, pan: p, areaSize: a, imageSize: img } = now.current;
+      const nz = Math.min(MAX_ZOOM * Math.max(1, img.width / (fittedWidth(a, img) || Infinity)), Math.max(MIN_ZOOM, next));
       setZoom(nz);
       setPan(clamp(px - ((px - p.x) * nz) / z, py - ((py - p.y) * nz) / z, nz));
     };
@@ -527,9 +528,13 @@ export function ImageWorkspace(props: {
       >
         <div
           className="image-ws__camera"
-          style={{ transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`, transformOrigin: "center" }}
+          style={{ transform: `translate(${view.pan.x}px, ${view.pan.y}px)` }}
         >
-          {canvas}
+          {/* Laid out at its zoomed size, not scaled by a transform: that puts layers on whole pixels before the zoom, some
+              picture pixels off at 800%. `--unscale` undoes the zoom for the lines and marks drawn on the picture. */}
+          <div className="image-ws__sheet" style={{ zoom: view.zoom, width: `${view.zoom * 100}%`, height: `${view.zoom * 100}%`, "--unscale": 1 / view.zoom } as CSSProperties}>
+            {canvas}
+          </div>
         </div>
         {stageBox && (rulers || grid || guides?.show) && (
           <Rulers

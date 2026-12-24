@@ -7,7 +7,7 @@ import { MASKS } from "./maskShapes";
  * seconds from the clip's start on the timeline, so keys stay put when the clip moves.
  */
 /** The mask's (maskShapes.ts) are the clip fields of the same name. */
-export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume" | MaskProp;
+export type KeyProp = "x" | "y" | "size" | "angle" | "opacity" | "volume" | "unmutedVolume" | MaskProp;
 export type MaskProp = "maskX" | "maskY" | "maskW" | "maskH" | "maskAngle" | "maskSoft";
 export type Ease = "smooth" | "linear" | "in" | "out" | "hold";
 export interface Key {
@@ -88,6 +88,8 @@ export function baseValue(clip: Clip, prop: KeyProp): number {
       return clip.opacity ?? 1;
     case "volume":
       return clip.volume;
+    case "unmutedVolume":
+      return clip.unmutedVolume ?? 1;
     case "maskX":
     case "maskY":
       return clip[prop] ?? 0.5;
@@ -178,6 +180,14 @@ export function keyedPatch<P extends Partial<Clip>>(clip: Clip, patch: P, u: num
     delete next[field];
   }
   return (keys ? { ...next, keys } : next) as P;
+}
+
+/** Mute clip, or its sound back: as its volume, its volume keys wait as `unmutedVolume` (silent meanwhile, still cut and moved along). */
+export function muteClip(clip: Clip): Pick<Clip, "volume" | "unmutedVolume" | "keys"> {
+  const { volume, unmutedVolume, ...keys } = clip.keys ?? {};
+  return clip.volume > 0
+    ? { volume: 0, unmutedVolume: clip.volume, keys: clip.keys && { ...keys, unmutedVolume: volume } }
+    : { volume: clip.unmutedVolume ?? 1, unmutedVolume: undefined, keys: clip.keys && { ...keys, volume: volume ?? unmutedVolume } };
 }
 
 /** Keys moved `by` seconds later (a clip's start trimmed by -`by`). A property may be there with no list (followPath.ts `coverUp`). */

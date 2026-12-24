@@ -263,7 +263,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       out: c.out,
       speed: c.mediaId ? c.speed : 1,
       curve: c.mediaId && c.curve ? c.curve : [],
-      volume: trackSilent(track) ? 0 : c.volume,
+      volume: trackSilent(track) ? 0 : keys?.volume?.length ? 1 : c.volume,
       mirror: c.mirror,
       reverse: c.reverse,
       // A shape's angle is drawn into its picture (`shape`), not turned by FFmpeg.

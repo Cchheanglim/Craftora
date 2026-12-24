@@ -170,6 +170,7 @@ const keyOf = (line: number, word: number) => `${line}:${word}`;
 export function Transcript({ project, api, time, seek, captionStatus, onMakeCaptions, onCancelCaptions, onSaveSrt, onOpenCaptions, siteCaptions, onSiteCaptions, siteCaption }: TranscriptProps) {
   const lines = useMemo(() => transcript(project), [project]);
   const words = useMemo(() => lines.map(wordsOf), [lines]);
+  const clips = useMemo(() => new Map(project.clips.map((c) => [c.id, c])), [project]);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [replacement, setReplacement] = useState("");
@@ -196,7 +197,7 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
   // Edits change the lines: earlier picks would point at other words.
   useEffect(() => setPicked(new Set()), [lines]);
 
-  const clipOf = (line: number) => project.clips.find((c) => c.id === lines[line].clipId);
+  const clipOf = (line: number) => clips.get(lines[line].clipId);
   /** A word's media time on the timeline. */
   const timelineAt = (line: number, mediaT: number) => {
     const clip = clipOf(line);
@@ -217,13 +218,13 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
   const current = lines.findIndex((l) => time >= l.start && time < l.end);
   const needle = query.trim().toLowerCase();
   /** Each place the searched word (or words) is said: cut them all at once, or one line's. */
-  const matches = findSaid(words, needle, kept);
-  const matched = new Set(matches.flat().map(([l, w]) => keyOf(l, w)));
-  /** Picked to cut wins, then the search's matches; on the current line, marks the word at `time` and words still ahead. */
-  const wordClass = (line: number, word: number) => {
+  const matches = useMemo(() => findSaid(words, needle, kept), [words, clips, needle]);
+  const matched = useMemo(() => new Set(matches.flat().map(([l, w]) => keyOf(l, w))), [matches]);
+  /** Picked to cut wins, then the search's matches; on the line at the playhead, marks the word at `time` and words still ahead. */
+  const wordClass = (line: number, word: number, playing: boolean) => {
     if (picked.has(keyOf(line, word))) return "is-picked";
     if (matched.has(keyOf(line, word))) return "is-match";
-    if (line !== current) return undefined;
+    if (!playing) return undefined;
     const [start, end] = saidAt(line, word);
     if (time < start) return "is-unsaid";
     if (words[line][word].word && time < end) return "is-said";
@@ -234,9 +235,10 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
     currentRef.current?.scrollIntoView({ block: "nearest" });
   }, [current]);
 
-  const shown = lines
-    .map((_, i) => i)
-    .filter((i) => words[i].some((w, j) => w.word && kept(i, j)) && (!needle || lines[i].text.toLowerCase().includes(needle)));
+  const shown = useMemo(
+    () => lines.map((_, i) => i).filter((i) => words[i].some((w, j) => w.word && kept(i, j)) && (!needle || lines[i].text.toLowerCase().includes(needle))),
+    [words, clips, needle],
+  );
 
   const pickedWords = [...picked].map((k) => k.split(":").map(Number) as [number, number]).filter(([l, w]) => words[l]?.[w]);
 
@@ -295,6 +297,109 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
       cut(pickedWords);
     } else if (e.key === "Escape") setPicked(new Set());
   };
+
+  /** A line's row; `playing`: the one at the playhead. */
+  const row = (i: number, playing: boolean) => {
+    const line = lines[i];
+    return (
+      <li key={line.id} ref={playing ? currentRef : undefined} className={playing ? "transcript__line is-current" : "transcript__line"}>
+        <button type="button" className="transcript__time mono" onClick={() => seek(line.start)} aria-label={`Jump to ${formatClock(line.start)}`}>
+          {formatClock(line.start)}
+        </button>
+        {editing === line.id ? (
+          <input
+            className="field transcript__input"
+            aria-label="Caption text"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => finishEditing(i)}
+            // Not the list's Delete (which cuts picked words) or its word picking.
+            onMouseUp={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") cancelled.current = true;
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+          />
+        ) : (
+          <>
+            <span className="transcript__text">
+              {/* Who speaks, where the speaker changes: click to name them. */}
+              {line.speaker && line.mediaId && line.speaker !== lines[i - 1]?.speaker &&
+                (naming?.mediaId === line.mediaId && naming.speaker === line.speaker ? (
+                  <input
+                    className="field transcript__speaker-input"
+                    aria-label={`Name for ${speakerName(namesOf(line.mediaId), line.speaker)}`}
+                    autoFocus
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onBlur={rename}
+                    onMouseUp={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Escape") setNaming(null);
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="transcript__speaker"
+                    style={{ color: speakerOwnColour(project.captionLayout ?? CAPTIONS, line.speaker!, project.media.find((m) => m.id === line.mediaId)?.captions?.colours) }}
+                    onMouseUp={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      setNameDraft(namesOf(line.mediaId)?.[line.speaker! - 1] ?? "");
+                      setNaming({ mediaId: line.mediaId!, speaker: line.speaker! });
+                    }}
+                  >
+                    {speakerName(namesOf(line.mediaId), line.speaker)}
+                  </button>
+                ))}
+              {words[i].map((w, j) => kept(i, j) && (
+                <span
+                  key={j}
+                  data-word={w.word ? keyOf(i, j) : undefined}
+                  className={wordClass(i, j, playing)}
+                  onClick={() => {
+                    if (!window.getSelection()?.isCollapsed) return;
+                    seek(saidAt(i, j)[0]);
+                  }}
+                >
+                  {w.text}
+                </span>
+              ))}
+            </span>
+            {needle && matches.some((m) => m[0][0] === i) && (
+              <button
+                type="button"
+                className="btn btn--icon transcript__cut"
+                aria-label={`Cut “${query.trim()}” at ${formatClock(line.start)}`}
+                title={`Cut “${query.trim()}” here`}
+                onClick={() => cut(matches.filter((m) => m[0][0] === i).flat())}
+              >
+                <Icon name="scissors" size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--icon transcript__edit"
+              aria-label={`Edit the caption at ${formatClock(line.start)}`}
+              title="Edit this caption"
+              onClick={() => {
+                setDraft(line.text);
+                setEditing(line.id);
+              }}
+            >
+              <Icon name="pencil" size={13} />
+            </button>
+          </>
+        )}
+      </li>
+    );
+  };
+  // While it plays, only the line at the playhead is drawn again: a long video has thousands.
+  const rows = useMemo(() => shown.map((i) => row(i, false)), [shown, matched, picked, query, editing, draft, naming, nameDraft, project, api, seek]);
 
   if (lines.length === 0) {
     return (
@@ -374,105 +479,7 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
       </div>
 
       <ol ref={listRef} className="transcript__lines" tabIndex={0} aria-label="What's said" onKeyDown={onKeyDown} onMouseUp={() => void pickSelection()}>
-        {shown.map((i) => {
-          const line = lines[i];
-          return (
-            <li key={line.id} ref={i === current ? currentRef : undefined} className={i === current ? "transcript__line is-current" : "transcript__line"}>
-              <button type="button" className="transcript__time mono" onClick={() => seek(line.start)} aria-label={`Jump to ${formatClock(line.start)}`}>
-                {formatClock(line.start)}
-              </button>
-              {editing === line.id ? (
-                <input
-                  className="field transcript__input"
-                  aria-label="Caption text"
-                  autoFocus
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onBlur={() => finishEditing(i)}
-                  // Not the list's Delete (which cuts picked words) or its word picking.
-                  onMouseUp={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Escape") cancelled.current = true;
-                    if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-                  }}
-                />
-              ) : (
-                <>
-                  <span className="transcript__text">
-                    {/* Who speaks, where the speaker changes: click to name them. */}
-                    {line.speaker && line.mediaId && line.speaker !== lines[i - 1]?.speaker &&
-                      (naming?.mediaId === line.mediaId && naming.speaker === line.speaker ? (
-                        <input
-                          className="field transcript__speaker-input"
-                          aria-label={`Name for ${speakerName(namesOf(line.mediaId), line.speaker)}`}
-                          autoFocus
-                          value={nameDraft}
-                          onChange={(e) => setNameDraft(e.target.value)}
-                          onBlur={rename}
-                          onMouseUp={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === "Escape") setNaming(null);
-                            if (e.key === "Enter") e.currentTarget.blur();
-                          }}
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          className="transcript__speaker"
-                          style={{ color: speakerOwnColour(project.captionLayout ?? CAPTIONS, line.speaker!, project.media.find((m) => m.id === line.mediaId)?.captions?.colours) }}
-                          onMouseUp={(e) => e.stopPropagation()}
-                          onClick={() => {
-                            setNameDraft(namesOf(line.mediaId)?.[line.speaker! - 1] ?? "");
-                            setNaming({ mediaId: line.mediaId!, speaker: line.speaker! });
-                          }}
-                        >
-                          {speakerName(namesOf(line.mediaId), line.speaker)}
-                        </button>
-                      ))}
-                    {words[i].map((w, j) => kept(i, j) && (
-                      <span
-                        key={j}
-                        data-word={w.word ? keyOf(i, j) : undefined}
-                        className={wordClass(i, j)}
-                        onClick={() => {
-                          if (!window.getSelection()?.isCollapsed) return;
-                          seek(saidAt(i, j)[0]);
-                        }}
-                      >
-                        {w.text}
-                      </span>
-                    ))}
-                  </span>
-                  {needle && matches.some((m) => m[0][0] === i) && (
-                    <button
-                      type="button"
-                      className="btn btn--icon transcript__cut"
-                      aria-label={`Cut “${query.trim()}” at ${formatClock(line.start)}`}
-                      title={`Cut “${query.trim()}” here`}
-                      onClick={() => cut(matches.filter((m) => m[0][0] === i).flat())}
-                    >
-                      <Icon name="scissors" size={13} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn--icon transcript__edit"
-                    aria-label={`Edit the caption at ${formatClock(line.start)}`}
-                    title="Edit this caption"
-                    onClick={() => {
-                      setDraft(line.text);
-                      setEditing(line.id);
-                    }}
-                  >
-                    <Icon name="pencil" size={13} />
-                  </button>
-                </>
-              )}
-            </li>
-          );
-        })}
+        {shown.map((i, k) => (i === current ? row(i, true) : rows[k]))}
         {captionStatus && <li className="transcript__line transcript__pending">{`${captionStatus[0].toUpperCase()}${captionStatus.slice(1)}. The rest fills in as it's made.`}</li>}
       </ol>
     </div>

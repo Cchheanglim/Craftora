@@ -76,12 +76,12 @@ export function placeAt(clip: Placed, picture: number, W: number, H: number, box
 
 /**
  * Canvas size (Image > Canvas size): what keeps a layer at its pixel box `box` on the `W` × `H` picture when the picture
- * becomes `W2` × `H2`, the old one sitting at `anchor` in it (0, 0.5 or 1 each way: left/top, middle, right/bottom), as
- * photo editors add or cut room round the layers. A text's letters keep their pixel height (`size` is a share of the
+ * becomes `W2` × `H2`, the old one's corner sitting at `offset` (px) in it, as photo editors add or cut room round the
+ * layers. A text's letters keep their pixel height (`size` is a share of the
  * picture's height) and its box its pixel width; `picture` = a photo's own width / height.
  */
-export function canvasPatch(clip: Placed & Pick<Clip, "wrap">, text: boolean, box: PixelBox, picture: number, W: number, H: number, W2: number, H2: number, anchor: readonly [number, number]): Partial<Clip> {
-  const moved = { ...box, left: box.left + (W2 - W) * anchor[0], top: box.top + (H2 - H) * anchor[1] };
+export function canvasPatch(clip: Placed & Pick<Clip, "wrap">, text: boolean, box: PixelBox, picture: number, W: number, H: number, W2: number, H2: number, offset: readonly [number, number]): Partial<Clip> {
+  const moved = { ...box, left: box.left + offset[0], top: box.top + offset[1] };
   if (!text) return placeAt(clip, picture, W2, H2, moved);
   return { size: (clip.size * H) / H2, ...(clip.wrap && { wrap: (clip.wrap * W) / W2 }), ...spotAt(clip, moved, W2, H2) };
 }
@@ -107,13 +107,35 @@ export function cropInPlace(clip: Placed & Pick<Clip, "angle">, picture: number,
   return { crop, ...placeAt({ ...clip, crop }, picture, W, H, { left: cx - bw / 2, top: cy - bh / 2, width: bw, height: bh }) };
 }
 
+/**
+ * Where the `W` × `H` picture goes when its photo is cropped from box `was` to `now`: onto what was kept, so no empty bars
+ * are left. Null for a layer that didn't cover the picture (only that layer is cropped).
+ */
+export function croppedPicture(was: PixelBox, now: PixelBox, W: number, H: number): PixelBox | null {
+  const covers = was.left < 1 && was.top < 1 && was.left + was.width > W - 1 && was.top + was.height > H - 1;
+  if (!covers) return null;
+  // 16 px: the smallest picture there is (`setImage`).
+  return { left: Math.round(now.left), top: Math.round(now.top), width: Math.max(16, Math.round(now.width)), height: Math.max(16, Math.round(now.height)) };
+}
+
+/**
+ * A layer turned by `angle` degrees about its middle, one of its sides or corners dragged along its own sides from `was`
+ * to `to`: where that box goes so the sides left alone stay put on screen (its middle, which it turns about, moved).
+ */
+export function turnedBox(was: PixelBox, to: PixelBox, angle: number): PixelBox {
+  const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
+  const [mx, my] = [to.left + to.width / 2 - was.left - was.width / 2, to.top + to.height / 2 - was.top - was.height / 2];
+  return { ...to, left: to.left + mx * cos - my * sin - mx, top: to.top + mx * sin + my * cos - my };
+}
+
 const MIN_PICTURE = 0.1;
 const MIN_ASPECT = 0.05;
 const MAX_ASPECT = 5;
 
 /**
  * New `size`, `aspect`, `x` and `y` for a photo or video clip after dragging one side (`n`/`s`/`e`/`w`) by `delta`
- * px on a `W` × `H` stage, keeping the opposite side put (`freeEdges` allows placing past the stage edges).
+ * px (along the clip's own sides when it's turned by `angle`) on a `W` × `H` stage, keeping the opposite side put
+ * (`freeEdges` allows placing past the stage edges).
  */
 export function stretchSide(
   clip: Pick<Clip, "size" | "x" | "y" | "fill">,
@@ -123,6 +145,7 @@ export function stretchSide(
   W: number,
   H: number,
   freeEdges = false,
+  angle = 0,
 ): Spot & { size: number; aspect: number } {
   const inFrame = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
   const currentAspect = box.height / Math.max(1, box.width);
@@ -132,12 +155,12 @@ export function stretchSide(
   let width = box.width;
   let height = box.height;
   if (side === "e" || side === "w") {
-    const room = freeEdges ? Infinity : side === "w" ? box.left + box.width : W - box.left;
+    const room = freeEdges ? Infinity : angle ? W : side === "w" ? box.left + box.width : W - box.left;
     const maxW = Math.min(height / minAspect, !clip.fill || height > H ? room : Infinity);
     const minW = Math.min(maxW, Math.max(height / maxAspect, clip.fill || height / H < MIN_PICTURE ? MIN_PICTURE * W : 0));
     width = clamp(box.width + (side === "w" ? -delta : delta), minW, maxW);
   } else {
-    const room = freeEdges ? Infinity : side === "n" ? box.top + box.height : H - box.top;
+    const room = freeEdges ? Infinity : angle ? H : side === "n" ? box.top + box.height : H - box.top;
     const maxH = Math.min(width * maxAspect, !clip.fill || width > W ? room : Infinity);
     const minH = Math.min(maxH, Math.max(width * minAspect, clip.fill || width / W < MIN_PICTURE ? MIN_PICTURE * H : 0));
     height = clamp(box.height + (side === "n" ? -delta : delta), minH, maxH);
@@ -148,8 +171,11 @@ export function stretchSide(
   const size = clamp(width / fit, MIN_PICTURE, freeEdges ? MAX_STILL_PICTURE : 1);
   const actualW = fit * size;
   const actualH = actualW * aspect;
-  const left = side === "w" ? box.left + box.width - actualW : box.left;
-  const top = side === "n" ? box.top + box.height - actualH : box.top;
+  const { left, top } = turnedBox(
+    box,
+    { left: side === "w" ? box.left + box.width - actualW : box.left, top: side === "n" ? box.top + box.height - actualH : box.top, width: actualW, height: actualH },
+    angle,
+  );
   const spot = freeEdges ? spotAt(clip, { left, top, width: actualW, height: actualH }, W, H) : { x: inFrame(W, actualW, left), y: inFrame(H, actualH, top) };
   return { size, aspect, ...spot };
 }

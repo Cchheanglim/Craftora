@@ -77,7 +77,22 @@ test("each season comes in its months, and its scenery stays on the bar", () => 
         if (width === 520) expect(x).toBeLessThan(width);
       });
       if (width === 520) expect(ground).toBeGreaterThan(width - 36);
-      for (let step = 0; step < 400; step += 7) drawAir(season, width, 23, step, (x, y, colour) => expect([Number.isInteger(x), Number.isInteger(y), /^#[0-9a-f]{6}$/.test(colour)]).toEqual([true, true, true]));
+    }
+    // What's in the air glides: a small part of a pixel at a time, and it only jumps back to the start out of sight.
+    const [width, height] = [260, 23];
+    const boxes = (step: number) => {
+      const all: number[][] = [];
+      drawAir(season, width, height, step, (x, y, w, h, colour) => (expect(colour).toMatch(/^#[0-9a-f]{6}$/), all.push([x, y, w, h])));
+      return all;
+    };
+    const hidden = ([x, y, w, h]: number[]) => x + w <= 0 || x >= width || y + h <= 0 || y >= height;
+    let before = boxes(0);
+    expect(before.length).toBeGreaterThan(0);
+    for (let step = 1 / 8; step < 1500; step += 1 / 8) {
+      const now = boxes(step);
+      const jumped = now.filter((box, i) => box.some((v, k) => Math.abs(v - before[i][k]) > 0.25) && !(hidden(box) && hidden(before[i])));
+      if (jumped.length || now.length !== before.length) throw new Error(`${season} jumps at step ${step}: ${JSON.stringify(jumped)}`);
+      before = now;
     }
   }
   expect(SEASON_CHOICES.map(([id]) => readSeason(id))).toEqual(SEASON_CHOICES.map(([id]) => id));
