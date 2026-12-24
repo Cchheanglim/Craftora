@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, timelineTimeAt, transcript, wordsOf, type Project } from "../project/model";
+import { applyEdit } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
@@ -249,7 +250,8 @@ export function Transcript({ project, api, time, seek, captionStatus, onMakeCapt
         return { clipId: lines[l].clipId, start: word.start, end };
       }),
     );
-    for (const [clipId, r] of ranges) api.edit({ type: "cutSilences", clipId, ranges: r, exact: true });
+    // Words from several clips: still one undo step.
+    api.commit([...ranges].reduce((p, [clipId, r]) => applyEdit(p, { type: "cutSilences", clipId, ranges: r, exact: true }), project), false, "Cut words");
     setPicked(new Set());
   };
 

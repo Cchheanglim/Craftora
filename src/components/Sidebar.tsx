@@ -251,7 +251,7 @@ export function Sidebar({
             <p className="side__hint">Browser preview. Downloads are simulated; open the desktop app to export for real.</p>
           )}
           {typeof engines === "object" && (!engines.ytDlp || !engines.ffmpeg) && (
-            <p className="side__hint">An engine is missing. Run scripts/fetch-sidecars.ps1, then restart Craftora.</p>
+            <p className="side__hint">A part of Craftora is missing: an antivirus may have removed it. Install Craftora again; your projects stay.</p>
           )}
         </section>
       )}

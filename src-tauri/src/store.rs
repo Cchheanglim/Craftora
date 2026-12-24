@@ -2,6 +2,7 @@
 //! (`%APPDATA%\com.cchheanglim.craftora`): one file per project, the export history, and
 //! settings such as the save folder.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -38,8 +39,14 @@ pub(crate) fn write_json(path: &Path, contents: &str) -> Result<(), String> {
     }
     serde_json::from_str::<serde_json::Value>(contents).map_err(|e| format!("Not valid JSON: {e}"))?;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, contents).map_err(|e| format!("Couldn't save: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("Couldn't save: {e}"))
+    let write = || {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        // On the disk before it takes the old file's place, or a power cut could leave an empty one there.
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e| crate::jobs::couldnt_save(&e))
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, String> {
@@ -132,7 +139,15 @@ pub fn delete_project(app: AppHandle, id: String) -> Result<(), String> {
 /// Finished exports, as the UI wrote them; `[]` before the first one.
 #[tauri::command]
 pub fn load_history(app: AppHandle) -> Result<String, String> {
-    Ok(read_text(&data_dir(&app)?.join("history.json"))?.unwrap_or_else(|| "[]".into()))
+    Ok(history_at(&data_dir(&app)?.join("history.json")))
+}
+
+fn history_at(path: &Path) -> String {
+    let text = list_at(path).unwrap_or_else(|_| {
+        set_aside(path);
+        None
+    });
+    text.unwrap_or_else(|| "[]".into())
 }
 
 #[tauri::command]
@@ -168,7 +183,12 @@ pub fn save_list(app: AppHandle, key: String, contents: String) -> Result<(), St
     write_json(&data_dir(&app)?.join(file), &contents)
 }
 
-/// A list's text; one that isn't JSON is set aside (the page's own copy answers instead).
+/// The page's paused downloads as last saved; `None` when there's no telling.
+pub(crate) fn paused_downloads(app: &AppHandle) -> Option<String> {
+    read_text(&data_dir(app).ok()?.join("paused-downloads.json")).ok()?
+}
+
+/// A list's text; one that isn't JSON is set aside (the page's own copy answers instead, or it starts empty).
 fn list_at(path: &Path) -> Result<Option<String>, String> {
     let text = read_text(path)?;
     if text.as_deref().is_some_and(|t| serde_json::from_str::<serde_json::Value>(t).is_err()) {
@@ -518,11 +538,11 @@ pub fn set_backup_dir(app: AppHandle, path: String) -> Result<String, String> {
     get_backup_dir(app)
 }
 
-/// Exports are only ever these kinds of file: Play and Delete refuse anything else.
+/// Exports and downloads are only ever these kinds of file: Play and Delete refuse anything else.
 fn is_media(file: &Path) -> bool {
     file.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "mkv" | "webm" | "mov" | "mp3" | "m4a" | "wav" | "flac" | "opus"))
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "mkv" | "webm" | "mov" | "mp3" | "m4a" | "wav" | "flac" | "opus" | "png" | "jpg" | "webp" | "bmp" | "tiff" | "gif"))
 }
 
 /// Opens an exported media file in the PC's default player.
@@ -546,7 +566,7 @@ pub async fn delete_file(path: String) -> Result<(), String> {
         return Ok(());
     }
     if !is_media(&file) || !file.is_file() {
-        return Err("Only video and sound files can be deleted here.".into());
+        return Err("Only videos, sounds and pictures can be deleted here.".into());
     }
     // The path reaches PowerShell through the environment, never inside the script text.
     let mut command = std::process::Command::new("powershell");
@@ -597,7 +617,7 @@ pub fn save_snapshot(app: AppHandle, bytes: Vec<u8>, title: String) -> Result<St
 /// Moves a finished snapshot into the export folder and opens it for the editor; its path.
 pub(crate) fn keep_snapshot(app: &AppHandle, png: &Path, title: &str) -> Result<String, String> {
     let dir = crate::jobs::output_dir(app)?;
-    let saved = crate::jobs::deliver(png, &dir, &format!("{}_snapshot", crate::jobs::safe_stem(title)), "png")?;
+    let saved = crate::jobs::deliver(png, &dir, &format!("{}_snapshot", crate::jobs::safe_stem(&format!("{title}.png"))), "png")?;
     let normalized = crate::local::normalize(&saved)?;
     crate::local::allow_preview(app, &normalized)?;
     app.state::<crate::local::OpenedFiles>().allow(normalized.clone());
@@ -756,7 +776,32 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, converted, deleted_files, image_kind, list_at, on_screen, project_entries, settings_at};
+    use super::{Place, converted, deleted_files, history_at, image_kind, is_media, list_at, on_screen, project_entries, settings_at, write_json};
+
+    #[test]
+    fn plays_and_deletes_every_kind_of_file_it_exports() {
+        for name in ["a.mp4", "a.mkv", "a.gif", "a.mp3", "a.wav", "a.flac", "a.png", "a.JPG", "a.webp", "a.bmp", "a.tiff"] {
+            assert!(is_media(std::path::Path::new(name)), "{name}");
+        }
+        assert!(!is_media(std::path::Path::new("a.exe")));
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("craftora-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        assert_eq!(history_at(&path), "[]");
+        for damaged in [&b"[{\"id\":"[..], &b"\xff\xfe"[..]] {
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(history_at(&path), "[]");
+            write_json(&path, "[1]").unwrap();
+            let kept: Vec<Vec<u8>> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name() != "history.json").map(|e| std::fs::read(e.path()).unwrap()).collect();
+            assert!(kept.iter().any(|k| k == damaged), "{kept:?}");
+        }
+        assert_eq!(history_at(&path), "[1]");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn makes_bmp_tiff_and_gif_from_the_pages_png() {

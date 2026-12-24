@@ -142,7 +142,7 @@ function updateText(status: Updates["status"]): string {
     case "installing":
       return `Installing version ${status.version}…`;
     case "error":
-      return `Couldn't check for updates: ${status.message}`;
+      return status.message;
     default:
       return "";
   }

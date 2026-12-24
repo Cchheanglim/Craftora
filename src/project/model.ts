@@ -732,6 +732,13 @@ export function speakerColour(layout: CaptionLayout, speaker?: number, colours?:
   return speakerOwnColour(layout, speaker, colours);
 }
 
+/** The colours picked for the speakers of the video that plays under a caption on the timeline. */
+export const coloursUnder = (p: Project, caption: Clip) =>
+  p.clips
+    .filter((c) => c.mediaId && c.start <= caption.start + 0.001 && caption.start < clipEnd(c))
+    .map((c) => p.media.find((m) => m.id === c.mediaId)?.captions?.colours)
+    .find(Boolean);
+
 /** A caption's text with its speaker shown as the captions' look asks: "Capri: …" (names), or "- …" where the
  * speaker changes from the line before (dash). */
 export function spokenText(text: string, layout: CaptionLayout, names: string[] | undefined, speaker?: number, before?: number): string {
@@ -1275,9 +1282,12 @@ export const CAPTION_CHARS = 80;
 /** How many words a caption has, split at spaces as whisper's word times are (`Caption.words`). */
 const spokenCount = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
+/** Letters (not signs) of scripts without spaces between words: Khmer, Japanese, Chinese. */
+export const UNSPACED = /[\u1780-\u17D3\u17DC\u3040-\u30FF\u3400-\u9FFF]/;
+
 /**
- * Captions cut into pieces of at most `max` characters, at whole words (Khmer and Thai too, which
- * don't put spaces between words), each piece shown for its share of its line's time. Some sites'
+ * Captions cut into pieces of at most `max` characters, at whole words (Khmer's too, which has no
+ * spaces between them), each piece shown for its share of its line's time. Some sites'
  * captions hold a whole paragraph per line, which covered the picture.
  */
 export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption[] {
@@ -1294,10 +1304,24 @@ export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption
       }
       current += part;
     };
+    // Marks stay with their word ("rain,", "(twice)."): a piece starts after a space, or between two words written without.
+    const parts: string[] = [];
     for (const { segment } of words.segment(line.text)) {
-      // A "word" longer than a piece (no word breaks found): cut it between letters instead.
-      if (segment.length > max) for (const { segment: letter } of letters.segment(segment)) add(letter);
-      else add(segment);
+      const last = parts[parts.length - 1] ?? "";
+      const apart = /\s$/.test(last) ? /\S/.test(segment) : UNSPACED.test(last.slice(-1)) && UNSPACED.test(segment[0]);
+      if (apart || !last) parts.push(segment);
+      else parts[parts.length - 1] += segment;
+    }
+    for (const part of parts) {
+      if (part.trim().length <= max) {
+        add(part);
+        continue;
+      }
+      // Longer than a piece (a web address): cut at its marks, and a "word" longer than that between letters.
+      for (const { segment } of words.segment(part)) {
+        if (segment.length > max) for (const { segment: letter } of letters.segment(segment)) add(letter);
+        else add(segment);
+      }
     }
     if (current.trim()) pieces.push(current.trim());
     const total = pieces.reduce((n, p) => n + p.length, 0);
@@ -1410,10 +1434,10 @@ export interface TranscriptLine {
 export function transcript(p: Project): TranscriptLine[] {
   const lines: TranscriptLine[] = [];
   const seen = new Set<string>();
+  // Once per video: cut up, it has hundreds of clips.
+  const pieces = new Map(p.media.map((m) => [m.id, captionLines(m.captions?.lines ?? [])]));
   for (const clip of p.clips) {
-    const captions = p.media.find((m) => m.id === clip.mediaId)?.captions?.lines;
-    if (!captions?.length) continue;
-    for (const piece of captionLines(captions)) {
+    for (const piece of pieces.get(clip.mediaId ?? "") ?? []) {
       const from = Math.max(piece.start, clip.in);
       const to = Math.min(piece.end, clip.out);
       if (to - from < 0.05) continue;
@@ -1433,6 +1457,8 @@ export function transcript(p: Project): TranscriptLine[] {
 /** A word (or the space or mark between words) of a transcript line, timed in media seconds. */
 export interface TranscriptWord {
   text: string;
+  /** Where it starts in the line's text. */
+  at: number;
   start: number;
   end: number;
   /** False for spaces and punctuation. */
@@ -1444,7 +1470,7 @@ export interface TranscriptWord {
  * last until the line ends, and the letters of a word written without spaces (Khmer, Chinese) share its time. Without
  * them (a website's captions, lyrics, an edit that changed how many words there are), by where each sits in the line.
  */
-export function wordsOf(line: TranscriptLine): TranscriptWord[] {
+export function wordsOf(line: Pick<TranscriptLine, "text" | "words" | "mediaStart" | "mediaEnd">): TranscriptWord[] {
   const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const length = Math.max(1, line.text.length);
   const span = line.mediaEnd - line.mediaStart;
@@ -1463,10 +1489,28 @@ export function wordsOf(line: TranscriptLine): TranscriptWord[] {
   };
   return [...segmenter.segment(line.text)].map(({ segment, index, isWordLike }) => ({
     text: segment,
+    at: index,
     start: at(index),
     end: at(index + segment.length),
     word: Boolean(isWordLike),
   }));
+}
+
+/** Whether a caption has whisper's time for every word it shows (a retyped line may not fit them). */
+export const wordsTimed = (line: Caption) => Boolean(line.words?.length) && line.words?.length === spokenCount(line.text);
+
+/**
+ * The words of a caption line that `clip` says: with whisper's times, those it plays some of. Guessed times only tell
+ * where the clip was cut at a word (in the Transcript); cut anywhere else, at a pause say, it may say any of the line.
+ */
+export function wordsIn(line: Caption, clip: Clip): TranscriptWord[] {
+  const words = wordsOf({ ...line, mediaStart: line.start, mediaEnd: line.end });
+  const edge = (t: number, whole: number) => (wordsTimed(line) || words.some((w) => Math.abs(w.start - t) < 0.002) ? t : whole);
+  const [from, to] = [edge(clip.in, line.start), edge(clip.out, line.end)];
+  const said = words.filter((w) => Math.min(w.end, to) - Math.max(w.start, from) >= Math.min(0.05, (w.end - w.start) / 2));
+  // Only a mark left of it: nothing said. Nor does it start with the mark of a word cut off.
+  if (words.some((w) => w.word) && !said.some((w) => w.word)) return [];
+  return said.slice(Math.max(0, said.findIndex((w) => w.word || w.at === 0 || /\s/.test(line.text[w.at - 1]))));
 }
 
 /** Words picked to cut, as media-time ranges per clip, touching ones joined. */

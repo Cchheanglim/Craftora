@@ -41,6 +41,8 @@ import {
   pickFolder,
   saveGifFrom,
   saveSnapshot,
+  stopRecording,
+  besideOf,
   snapshot,
   saveVoice,
   saveSrt,
@@ -115,6 +117,7 @@ import { useGlideScroll } from "./lib/glide";
 import { behindAll, behindOf, behindPicture } from "./project/behind";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
+import { stepName } from "./project/stepName";
 import { usePlayback } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, inPlayOrder, planExport, sizeSamples, specAt, videosFolder, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import { editsOf, type CopiedEdits } from "./lib/batch";
@@ -850,6 +853,8 @@ export default function App() {
   // The assistant reads these at the moment it needs them, between network calls.
   const projectRef = useRef(project);
   projectRef.current = project;
+  // While a slider changes how long a clip takes (`retime`), the project before it.
+  const retimeHeld = useRef<{ key: string; from: Project; shown: Project } | null>(null);
   const timeRef = useRef(playback.time);
   timeRef.current = playback.time;
   const currentProject = useCallback(() => projectRef.current, []);
@@ -904,17 +909,26 @@ export default function App() {
   }, []);
 
   // Save the project a moment after each change. Empty projects aren't worth keeping.
-  const pendingSave = useRef<(() => Promise<void>) | undefined>(undefined);
+  /** Saves the last change; why it couldn't, or null. Here until that change is really saved. */
+  const pendingSave = useRef<(() => Promise<string | null>) | undefined>(undefined);
   useEffect(() => {
     if (project.media.length === 0 && project.clips.length === 0) return;
     const save = async () => {
-      pendingSave.current = undefined;
-      const base = projectEntry(projectId, project);
-      const thumbnail = project.image && !project.cover ? (await composeThumbnail(project)) ?? base.thumbnail : base.thumbnail;
-      const entry = { ...base, thumbnail };
-      return saveProject({ ...entry, version: 1, project })
-        .then(() => setProjects((list) => [entry, ...list.filter((p) => p.id !== entry.id)]))
-        .catch((err) => setError(`Couldn't save the project: ${errorText(err)}`));
+      try {
+        const base = projectEntry(projectId, project);
+        const thumbnail = project.image && !project.cover ? (await composeThumbnail(project)) ?? base.thumbnail : base.thumbnail;
+        // A newer change came meanwhile: its save has this one too, and mustn't be written over.
+        if (pendingSave.current !== save) return null;
+        const entry = { ...base, thumbnail };
+        await saveProject({ ...entry, version: 1, project });
+        setProjects((list) => [entry, ...list.filter((p) => p.id !== entry.id)]);
+        if (pendingSave.current === save) pendingSave.current = undefined;
+        return null;
+      } catch (err) {
+        const why = errorText(err);
+        setError(`Couldn't save the project: ${why}`);
+        return why;
+      }
     };
     pendingSave.current = save;
     const timer = window.setTimeout(save, AUTOSAVE_MS);
@@ -1315,6 +1329,18 @@ export default function App() {
     Object.values(captioning).filter((text) => text !== "couldn't make captions").length;
   const runningRef = useRef(running);
   runningRef.current = running;
+  const recordingLive = queue.jobs.filter((j) => j.record?.live && isRunning(j)).map((j) => j.id);
+  const recordingLiveRef = useRef(recordingLive);
+  recordingLiveRef.current = recordingLive;
+  /** What closing, quitting or updating stops, for the question before it. */
+  const unfinished = (doing: string) => {
+    const live = recordingLiveRef.current.length;
+    const count = runningRef.current - live;
+    return [
+      count > 0 && `${count === 1 ? "1 export or caption is" : `${count} exports or captions are`} not finished. ${doing} stops ${count === 1 ? "it" : "them"} and what ${count === 1 ? "it has" : "they have"} done so far is lost.`,
+      live > 0 && `${doing} ends ${live === 1 ? "the live recording" : `${live} live recordings`}. What's recorded so far is kept: it's in Downloads soon after Craftora opens again.`,
+    ].filter(Boolean).join(" ");
+  };
   // Downloads downloading or waiting their turn: closing the window hands them to the tray, which goes on with them.
   const handed = queue.jobs.flatMap((j): HandedDownload[] => {
     if (!resumable(j) || j.record || !(isRunning(j) || j.status === "waiting")) return [];
@@ -1350,6 +1376,51 @@ export default function App() {
       if (errorText(err) !== "Cancelled") setError(`Couldn't get the AI eraser: ${errorText(err)}`);
     }
   };
+  /** The window in front, for a question. Never a reason not to ask it. */
+  const bringForward = async () => {
+    const win = getCurrentWindow();
+    await win.unminimize().catch(() => {});
+    await win.show().catch(() => {});
+    await win.setFocus().catch(() => {});
+  };
+  /** Saves what isn't saved yet; why it couldn't, or null. */
+  const saveNow = async () => {
+    let why: string | null = null;
+    while (pendingSave.current && !why) why = await pendingSave.current();
+    return why;
+  };
+  /** Before the open project is left: saves it. If it can't be, asks; false when the person stays with it. */
+  const saveOrAsk = useCallback(async () => {
+    const why = await saveNow();
+    if (!why) return true;
+    if (inDesktopApp) await bringForward();
+    const ok = await askClose({
+      title: "Your last changes aren't saved",
+      message: `${why} If you go on now, the last changes to “${projectName(projectRef.current)}” are lost.`,
+      note: "Cancel takes you back, with everything still there.",
+      confirmLabel: "Go on without saving",
+      danger: true,
+    });
+    if (ok) pendingSave.current = undefined;
+    return ok;
+  }, [askClose]);
+  /** Installs a new version: only asks when something is still running or can't be saved. */
+  const installUpdate = () =>
+    updates.install(async () => {
+      if (runningRef.current > 0) {
+        const ok = await askClose({
+          title: "Update Craftora now?",
+          message: unfinished("Updating"),
+          note: "Downloads stop where they are and go on when Craftora opens again.",
+          confirmLabel: "Stop and update",
+          danger: true,
+        });
+        if (!ok) return false;
+      }
+      if (!(await saveOrAsk())) return false;
+      await Promise.all([flushStored(), listsWritten()]);
+      return true;
+    });
   /** Closes the window: downloads going on carry on from the tray, else Craftora quits (lib.rs). False when the user stayed. */
   const closeWindow = useCallback(async () => {
     const count = runningRef.current;
@@ -1357,7 +1428,7 @@ export default function App() {
     if (count > 0) {
       const ok = await askClose({
         title: "Close Craftora?",
-        message: `${count === 1 ? "1 export or caption is" : `${count} exports or captions are`} not finished. Closing stops ${count === 1 ? "it" : "them"} and what ${count === 1 ? "it has" : "they have"} done so far is lost.`,
+        message: unfinished("Closing"),
         note: downloads.length ? "Downloads go on in the background: Craftora's icon by the clock shows them." : "Downloads are kept and go on where they stopped next time.",
         confirmLabel: "Stop and close",
         danger: true,
@@ -1365,11 +1436,16 @@ export default function App() {
       if (!ok) return false;
     }
     // The last change, if autosave hasn't saved it yet, and a setting just changed.
-    await Promise.all([pendingSave.current?.(), flushStored(), listsWritten()]);
-    if (downloads.length) await handOver(downloads).catch(() => {});
+    if (!(await saveOrAsk())) return false;
+    await Promise.all([flushStored(), listsWritten()]);
+    if (downloads.length) {
+      // Craftora stays by the clock: a recording would go on there, unseen.
+      for (const id of recordingLiveRef.current) void stopRecording(id);
+      await handOver(downloads).catch(() => {});
+    }
     await getCurrentWindow().destroy();
     return true;
-  }, [askClose]);
+  }, [askClose, saveOrAsk]);
   useEffect(() => {
     if (!inDesktopApp) return;
     const stop = getCurrentWindow().onCloseRequested(async (event) => {
@@ -1393,27 +1469,24 @@ export default function App() {
         else queue.cancel(id);
       }),
       listen("tray-quit", async () => {
-        const count = runningRef.current;
-        if (count > 0) {
-          const win = getCurrentWindow();
-          await win.unminimize();
-          await win.show();
-          await win.setFocus();
+        if (runningRef.current > 0) {
+          await bringForward();
           const ok = await askClose({
             title: "Quit Craftora?",
-            message: `${count === 1 ? "1 export or caption is" : `${count} exports or captions are`} not finished. Quitting stops ${count === 1 ? "it" : "them"} and what ${count === 1 ? "it has" : "they have"} done so far is lost.`,
+            message: unfinished("Quitting"),
             note: "Downloads stop where they are and go on next time Craftora opens.",
             confirmLabel: "Stop and quit",
             danger: true,
           });
           if (!ok) return;
         }
+        if (!(await saveOrAsk())) return;
         await Promise.all([flushStored(), listsWritten()]);
         await quitApp();
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
-  }, [askClose, queue.pauseAll, queue.resumeAll, queue.pause, queue.resume, queue.cancel]);
+  }, [askClose, saveOrAsk, queue.pauseAll, queue.resumeAll, queue.pause, queue.resume, queue.cancel]);
   // A notification clicked while the window was closed opened it again on its page.
   useEffect(() => {
     if (queue.openOn) setView(queue.openOn as View);
@@ -1760,7 +1833,7 @@ export default function App() {
         .then(async (path) => {
           if (path !== job.outputPath) queue.edit(job.id, { outputPath: path });
           const local = await openLocal(path);
-          if (job.prefetch || !job.record?.live) queue.downloaded(job.id, mediaId, path);
+          queue.downloaded(job.id, mediaId, path, recordings.current.get(job.id)?.path);
           // The same link added again (same quality) shared this download: it becomes the file too.
           const got = job.prefetch;
           const items = projectRef.current.media.filter(
@@ -2005,14 +2078,24 @@ export default function App() {
       prepare(item.id, fresh);
     } catch (err) {
       setError(`Couldn't open that file: ${errorText(err)}`);
+      return;
+    }
+    // Files usually move together: the others that can't be found, if they're in the same folder now.
+    for (const other of projectRef.current.media) {
+      if (other.id === item.id || !other.missing || !other.source.local) continue;
+      const fresh = await openLocal(besideOf(path, other.source.url)).catch(() => null);
+      // Another file that only has the same name isn't it.
+      if (!fresh || Math.abs(fresh.duration - other.source.duration) > 1) continue;
+      api.refreshMedia(other.id, { source: { ...withOrigin(fresh, other.source), duration: other.source.duration }, missing: false });
+      prepare(other.id, fresh);
     }
   };
 
   const openProject = async (id: string) => {
+    if (!(await saveOrAsk())) return;
     try {
       const saved = await loadProject(id);
       const opened = upgradeProject(saved.project);
-      void pendingSave.current?.();
       api.reset(opened);
       setProjectId(id);
       setSelectedId(null);
@@ -2026,14 +2109,16 @@ export default function App() {
   };
   openLatest.current = openProject;
 
-  const startProject = (next: Project) => {
-    void pendingSave.current?.();
+  /** False when the person stayed with the open project (`saveOrAsk`). */
+  const startProject = async (next: Project) => {
+    if (!(await saveOrAsk())) return false;
     api.reset(next);
     setProjectId(crypto.randomUUID());
     setSelectedId(null);
     playback.pause();
     playback.seek(0);
     setView(next.image ? "image" : "editor");
+    return true;
   };
   const newProject = (image = false) => startProject(image ? newImageProject() : emptyProject());
 
@@ -2052,7 +2137,7 @@ export default function App() {
       let next = newImageProject(Math.round(img.naturalWidth * k), Math.round(img.naturalHeight * k));
       next = applyEdit(next, { type: "importMedia", item });
       const clipId = crypto.randomUUID();
-      startProject(applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 }));
+      if (!(await startProject(applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 })))) return;
       // The photo comes picked, its Filters and Cut out ready.
       setSelectedId(clipId);
     } catch (err) {
@@ -2067,15 +2152,15 @@ export default function App() {
   const go = async (next: View) => {
     const image = next === "image";
     if (image && view !== "image") {
+      if ((!project.image || project.clips.length > 0) && !(await newProject(true))) return;
       setNewImageOpen(true);
-      if (!project.image || project.clips.length > 0) return newProject(true);
     }
     if (next === "editor" && project.image) {
       // Right after start the list may not be in yet.
       const list = projects.length ? projects : await (projectsLoad.current ?? Promise.resolve(projects));
       const last = list.find((p) => Boolean(p.image) === image && !p.broken);
       if (last) void openProject(last.id);
-      else newProject(image);
+      else void newProject(image);
       return;
     }
     setView(next);
@@ -2134,7 +2219,7 @@ export default function App() {
   const packThisProject = async () => {
     setError(null);
     // Its file as it is now: pack.rs packs the saved project.
-    await pendingSave.current?.();
+    if (await saveNow()) return;
     const name = projectName(project);
     const dest = await pickPackPlace(name);
     if (!dest) return;
@@ -2168,6 +2253,7 @@ export default function App() {
   const removeProject = async (id: string) => {
     try {
       await deleteProject(id);
+      if (id === projectId) pendingSave.current = undefined;
       setProjects((list) => list.filter((p) => p.id !== id));
       if (id === projectId) {
         api.reset(emptyProject());
@@ -2362,7 +2448,7 @@ export default function App() {
     const under = (c: (typeof project.clips)[number]) => t > c.start && t < clipEnd(c);
     const selectedClip = project.clips.find((c) => c.id === selectedId && under(c));
     if (selectedClip) return selectedClip;
-    for (const track of [...project.tracks].reverse()) {
+    for (const track of project.tracks.filter((track) => !track.locked).reverse()) {
       const clip = project.clips.find((c) => c.trackId === track.id && under(c));
       if (clip) return clip;
     }
@@ -2374,6 +2460,30 @@ export default function App() {
     const clip = splitTarget();
     if (clip) api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: playback.time });
   };
+  /** I and O: the selected clip starts or ends at the playhead, unless nothing of it would be left. One undo step. */
+  const trimToPlayhead = (edge: "start" | "end") => {
+    const t = playback.time;
+    const clip = project.clips.find((c) => c.id === selectedId);
+    if (!clip || (edge === "start" ? t >= clipEnd(clip) : t <= clip.start)) return;
+    api.edit({ type: "trimClip", clipId: clip.id, edge, time: t, settle: true });
+  };
+  /**
+   * A slider or graph that changes how long a clip takes (Duration, a transition's length, a speed curve). Each step is
+   * worked out from the project before the first (`edit` gets the clip as it was there): clips and captions pushed along
+   * come back, and never drift.
+   */
+  const retime = (clip: Clip, edit: (was: Clip) => EditAction, live = false) => {
+    const key = `${edit(clip).type} ${clip.id}`;
+    const held = retimeHeld.current;
+    const from = held?.key === key && held.shown === project ? held.from : project;
+    const step = edit(from.clips.find((c) => c.id === clip.id)!);
+    const shown = applyEdit(from, step);
+    retimeHeld.current = { key, from, shown };
+    api.commit(shown, live, stepName(step));
+  };
+  /** The Duration sliders: `clip` made `seconds` long. */
+  const setLength = (clip: Clip, seconds: number, live?: boolean) =>
+    retime(clip, (was) => ({ type: "trimClip", clipId: clip.id, edge: "end", time: was.start + Math.max(0.2, seconds), settle: true }), live);
   /**
    * A filter, effect or transition from the right panel, dropped on track `trackId` at `time` (or
    * clicked: at the playhead, on the selected clip's track). One undo step.
@@ -2615,13 +2725,15 @@ export default function App() {
       if (!next) return setError("Couldn't follow it. Put the box closer round it and try again.");
       api.commit(next, false, cover ? "Cover a moving thing" : "Follow a moving thing");
       if (cover) setSelectedId(id);
-      const shown = seen.filter((s) => s.box).sort((m, n) => timelineTimeAt(sourceNow, m.t) - timelineTimeAt(sourceNow, n.t));
-      const [start, end] = [shown[0], shown[shown.length - 1]];
+      // Out over the picture's edge, a blur goes along; anywhere else it only guesses.
+      const shown = seen.flatMap((s) => (s.box ? [{ at: timelineTimeAt(sourceNow, s.t), left: cover && atEdge(s.box) }] : [])).sort((m, n) => m.at - n.at);
+      const end = shown[shown.length - 1];
       const lost = [
-        timelineTimeAt(sourceNow, start.t) > first + 0.5 && !(cover && atEdge(start.box!)) && `before ${formatClock(timelineTimeAt(sourceNow, start.t))}`,
-        timelineTimeAt(sourceNow, end.t) < last - 0.5 && !(cover && atEdge(end.box!)) && `after ${formatClock(timelineTimeAt(sourceNow, end.t))}`,
+        shown[0].at > first + 0.5 && !shown[0].left && `before ${formatClock(shown[0].at)}`,
+        ...shown.slice(1).map((s, i) => s.at - shown[i].at > 1 && !shown[i].left && `from ${formatClock(shown[i].at)} to ${formatClock(s.at)}`),
+        end.at < last - 0.5 && !end.left && `after ${formatClock(end.at)}`,
       ].filter(Boolean);
-      if (lost.length) setError(`Craftora couldn't see it ${lost.join(" or ")}, so ${cover ? "the blur" : "the clip"} waits where it saw it last. Check that part.`);
+      if (lost.length) setError(`Craftora couldn't see it ${lost.slice(0, 3).join(" or ")}, so ${cover ? "the blur" : "the clip"} is only a guess there. Check that part.`);
     } catch (err) {
       if (going()) setError(errorText(err));
     } finally {
@@ -2810,6 +2922,11 @@ export default function App() {
   };
   const remove = () => {
     if (!selectedId) return;
+    // With its transition picked, that's what goes, not the clip it leads into.
+    if (transitionClip && !picks.length) {
+      api.edit({ type: "setTransition", clipId: transitionClip.id, transition: null });
+      return setSelectedTransition(null);
+    }
     // Several layers or clips picked: all of them, one undo step.
     if (picks.length) api.commit(picks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
     else api.edit({ type: "deleteClip", clipId: selectedId });
@@ -3367,10 +3484,9 @@ export default function App() {
     const id = crypto.randomUUID();
     // An edited video renders links from whole downloads (or copies in progress), which go on where
     // they were after a pause, and then the editor plays the files instead of streaming the links.
-    const copies =
-      plan.kind === "render"
-        ? queue.jobs.filter((j) => j.record && !j.record.live && j.status !== "finished" && j.status !== "failed" && plan.spec.media.some((s) => s.id === j.record!.mediaId))
-        : [];
+    // An untouched one waits for its copy too: so far only the start of the video is there.
+    const inExport = (mediaId: string) => (plan.kind === "render" ? plan.spec.media.some((s) => s.id === mediaId) : plan.spec.local && source.clips.some((c) => c.mediaId === mediaId));
+    const copies = queue.jobs.filter((j) => j.record && !j.record.live && j.status !== "finished" && j.status !== "failed" && inExport(j.record.mediaId));
     const links =
       plan.kind === "render"
         ? inPlayOrder(source.media.filter((m) => !m.source.local && !m.source.live && !copies.some((j) => j.record!.mediaId === m.id) && plan.spec.media.some((s) => s.id === m.id)), source.clips)
@@ -3685,8 +3801,7 @@ export default function App() {
       cells.push(clipId);
     }
     if (cells.length < 2) return setError("Pick 2 to 9 photos for a collage.");
-    startProject(layCollage(next, { layout: layoutsFor(cells.length)[0].id, spacing: 0.02, corner: 0, cells }, aspects));
-    setImageTool("collage");
+    if (await startProject(layCollage(next, { layout: layoutsFor(cells.length)[0].id, spacing: 0.02, corner: 0, cells }, aspects))) setImageTool("collage");
   };
   /** Collage tool: the photos already in the picture laid out (the first grid for how many there are). One undo step. */
   const makeCollage = async () => {
@@ -3791,27 +3906,17 @@ export default function App() {
   const freezeFrame = async (clip: Clip, time: number) => {
     const media = project.media.find((m) => m.id === clip.mediaId);
     if (!media || media.source.image || !inDesktopApp) return;
-    const at = Math.min(Math.max(time, clip.start + MIN_CLIP), clipEnd(clip) - MIN_CLIP);
+    // Just inside the shortest part a cut can leave (right on it, there's no cut).
+    const shortest = MIN_CLIP + 0.001;
+    const at = Math.min(Math.max(time, clip.start + shortest), clipEnd(clip) - shortest);
     setError(null);
     try {
       const bytes = await captureFrame(media.source.previewUrl, mediaTimeAt(clip, at));
       if (!bytes) throw new Error("Couldn't read that frame of the video. Download it for editing, then try again.");
       const path = await saveSnapshot(Array.from(bytes), `${media.name.replace(/\.[a-z0-9]{2,4}$/i, "")}_freeze`);
       const still = importSource(await openLocal(path), false);
-      const track = project.tracks.find((t) => t.id === clip.trackId);
-      const rest = crypto.randomUUID();
       const stillId = crypto.randomUUID();
-      api.checkpoint();
-      api.editLive({ type: "splitClip", clipId: clip.id, newClipId: rest, at });
-      if (!track?.magnetic) {
-        // Make room: everything after the cut on this track moves along, last first.
-        const after = project.clips.filter((c) => c.trackId === clip.trackId && c.id !== clip.id && c.start >= at - 0.001);
-        for (const c of [...after].sort((a, b) => b.start - a.start)) api.editLive({ type: "moveClip", clipId: c.id, start: c.start + FREEZE_LENGTH, trackId: c.trackId });
-        api.editLive({ type: "moveClip", clipId: rest, start: at + FREEZE_LENGTH, trackId: clip.trackId });
-      }
-      // Its length up front, so it fits the gap on this track (a 5 s picture didn't, and went on another track).
-      api.editLive({ type: "addClip", clipId: stillId, mediaId: still.id, trackId: clip.trackId, at, length: FREEZE_LENGTH });
-      api.editLive({ type: "settle" });
+      api.edit({ type: "freezeClip", clipId: clip.id, at, length: FREEZE_LENGTH, mediaId: still.id, newClipIds: [crypto.randomUUID(), stillId] });
       setSelectedId(stillId);
     } catch (err) {
       setError(errorText(err));
@@ -4046,8 +4151,8 @@ export default function App() {
           seekFrame: (which) => playback.seek(t + (which ? 1 / 30 : -1 / 30)),
           volume: (which) => window.dispatchEvent(new CustomEvent("craftora:volume", { detail: which ? -0.1 : 0.1 })),
           seekEnds: (which) => playback.seek(which ? duration : 0),
-          trimStart: () => selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "start", time: t }),
-          trimEnd: () => selectedId && api.edit({ type: "trimClip", clipId: selectedId, edge: "end", time: t }),
+          trimStart: () => trimToPlayhead("start"),
+          trimEnd: () => trimToPlayhead("end"),
         };
     const id = Object.keys(actions).find((name) => pressed(e, name));
     // Space on a button presses the button.
@@ -4144,9 +4249,7 @@ export default function App() {
           : undefined
       }
       onBlockChange={(patch, live) => selected && (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
-      onBlockDuration={(seconds, live) =>
-        selected && (live ? api.editLive : api.edit)({ type: "trimClip", clipId: selected.id, edge: "end", time: selected.start + Math.max(0.2, seconds) })
-      }
+      onBlockDuration={(seconds, live) => selected && setLength(selected, seconds, live)}
       onRemoveBlock={() => {
         if (!selected) return;
         api.edit({ type: "deleteClip", clipId: selected.id });
@@ -4154,7 +4257,7 @@ export default function App() {
       }}
       onTransitionChange={(transition, live) => {
         if (!transitionClip) return;
-        (live ? api.editLive : api.edit)({ type: "setTransition", clipId: transitionClip.id, transition });
+        retime(transitionClip, () => ({ type: "setTransition", clipId: transitionClip.id, transition }), live);
         if (!transition) setSelectedTransition(null);
       }}
       onApplyToAll={applyTransitionToAll}
@@ -4208,8 +4311,8 @@ export default function App() {
               setView("editor");
               setExportOpen(true);
             },
-            onClose: () => {
-              void pendingSave.current?.();
+            onClose: async () => {
+              if (!(await saveOrAsk())) return;
               api.reset(emptyProject());
               setProjectId(crypto.randomUUID());
               setSelectedId(null);
@@ -5205,16 +5308,12 @@ export default function App() {
                 }, seconds * 1000 + 150);
               }}
               trackName={trackLabel(project, selectedTrack)}
-              onChange={(patch, live) => (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })}
+              onChange={(patch, live) =>
+                "curve" in patch ? retime(selected, () => ({ type: "updateClip", clipId: selected.id, patch }), live) : (live ? api.editLive : api.edit)({ type: "updateClip", clipId: selected.id, patch })
+              }
               onDuration={
                 !selected.mediaId || project.media.find((m) => m.id === selected.mediaId)?.source.image
-                  ? (seconds, live) =>
-                      (live ? api.editLive : api.edit)({
-                        type: "trimClip",
-                        clipId: selected.id,
-                        edge: "end",
-                        time: selected.start + Math.max(0.2, seconds),
-                      })
+                  ? (seconds, live) => setLength(selected, seconds, live)
                   : undefined
               }
               onSpeed={(speed) => api.edit({ type: "setSpeed", clipId: selected.id, speed })}
@@ -5296,7 +5395,7 @@ export default function App() {
         openId={project.image ? projectId : undefined}
         onCreate={(width, height, background) => {
           setNewImageOpen(false);
-          startProject(newImageProject(width, height, background));
+          void startProject(newImageProject(width, height, background));
         }}
         onOpenPhoto={() => {
           setNewImageOpen(false);
@@ -5390,7 +5489,7 @@ export default function App() {
         }
         update={
           updates.status.kind === "available"
-            ? { label: `Update to v${updates.status.version}`, onClick: () => void updates.install() }
+            ? { label: `Update to v${updates.status.version}`, onClick: () => void installUpdate() }
             : updates.status.kind === "installing"
               ? { label: `Updating${updates.status.percent === null ? "…" : ` ${updates.status.percent}%`}` }
               : undefined
@@ -5435,7 +5534,7 @@ export default function App() {
             onDuplicateProject={(id) => void duplicateProject(id)}
             recent={shownExports}
             outputDir={outputDir}
-            updates={updates}
+            updates={{ ...updates, install: installUpdate }}
             onOpenWelcome={() => setWelcoming(true)}
             onSeeProjects={() => setView("projects")}
           />
@@ -5497,7 +5596,7 @@ export default function App() {
             maxRunning={maxRunning}
             onMaxRunning={chooseMaxRunning}
             links={linkSettings}
-            updates={updates}
+            updates={{ ...updates, install: installUpdate }}
             onResetPanels={resetPanels}
           />
         )}

@@ -239,9 +239,9 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
             <Icon name="stop" size={14} />
           </button>
         ) : failed ? (
-          <span className="queue__failed" title={job.error}>
+          <span className="queue__failed">
             <Icon name="alert" size={14} />
-            <span className="truncate">{job.error ?? "Failed"}</span>
+            <span>{job.error ?? "Failed"}</span>
           </span>
         ) : (
           <>
@@ -289,7 +289,7 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
             <Icon name="play" size={14} />
           </button>
         )}
-        {failed && (
+        {failed && !job.record?.live && (
           <button type="button" className="btn btn--icon" aria-label={`Retry ${job.title}`} title="Retry" onClick={() => queue.retry(job.id)}>
             <Icon name="rotate" size={14} />
           </button>

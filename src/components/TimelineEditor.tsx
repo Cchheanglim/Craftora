@@ -129,9 +129,10 @@ type Gesture =
   | { kind: "scrub" }
   /** A box drawn from empty track space (`x`, `y` in the timeline's own pixels); `keep`: what was picked before it (Ctrl). */
   | { kind: "box"; x: number; y: number; originX: number; originY: number; moved: boolean; keep: string[] }
-  /** `ids`: every clip that moves with it, when there are several. */
-  | { kind: "clip"; clipId: string; ids: string[]; mode: DragMode; originX: number; originStart: number; originEdge: number; moved: boolean; onWave: boolean }
-  | { kind: "transition"; clipId: string; originX: number; origin: number };
+  /** `ids`: every clip that moves with it, when there are several; `grab`: how far into the clip it's held; `from`: the project before the drag;
+   *  `trim`: the last trim of it. */
+  | { kind: "clip"; clipId: string; ids: string[]; mode: DragMode; originX: number; grab: number; originEdge: number; from: Project; trim?: Extract<EditAction, { type: "trimClip" }>; moved: boolean; onWave: boolean }
+  | { kind: "transition"; clipId: string; originX: number; origin: number; from: Project; moved: boolean };
 
 /** The track buttons' widths: full, and compact (only ⋯ and Cover), dragged between by the line beside them. */
 const HEADS_FULL = 158;
@@ -490,7 +491,8 @@ export function TimelineEditor({
 
   /** Snaps to the playhead and to other clips' edges when within a few pixels, or else to a marker or beat. */
   // `playhead`: also the playhead itself (not when it's the playhead being dragged: it would stick to itself).
-  const snap = (t: number, ignore: string[] = [], playhead = true) => {
+  // `within`: the project whose clips to snap to.
+  const snap = (t: number, ignore: string[] = [], playhead = true, within = project) => {
     // Settings > Video editor: snapping off places everything freely.
     if (!preference("timelineSnap")) return t;
     const nearest = (targets: number[]) => {
@@ -505,7 +507,7 @@ export function TimelineEditor({
       }
       return best;
     };
-    const others = project.clips.filter((c) => !ignore.includes(c.id));
+    const others = within.clips.filter((c) => !ignore.includes(c.id));
     const edge = nearest([...(playhead ? [0, playback.time] : [0]), ...others.flatMap((c) => [c.start, clipEnd(c)])]);
     // Edges first: zoomed out, a beat is always closer than the edge being joined.
     return edge !== t ? edge : nearest([...(project.marks ?? []), ...others.flatMap(clipMarks)]);
@@ -524,6 +526,10 @@ export function TimelineEditor({
   // props through refs that are refreshed on every render.
   const onPointerMove = useRef<(e: PointerEvent) => void>(() => {});
   const onPointerUp = useRef<(e: PointerEvent) => void>(() => {});
+
+  /** A drag's change so far, worked out from the project before it (`from`): with the magnet clips slide back after every
+   *  change, so trimming what's there now would cut again each time, and captions that move along would drift. */
+  const dragged = (from: Project, edit: EditAction, name: string) => api.commit({ ...applyEdit(from, edit), media: project.media }, true, name);
 
   /** Near the timeline's left or right edge, a drag scrolls it along. */
   const scrollAtEdge = (clientX: number) => {
@@ -564,16 +570,18 @@ export function TimelineEditor({
       return;
     }
     if (g.kind === "transition") {
+      if (!g.moved) {
+        // A click only picks it: no undo step.
+        if (Math.abs(e.clientX - g.originX) < DRAG_THRESHOLD) return;
+        g.moved = true;
+        api.checkpoint();
+      }
       scrollAtEdge(e.clientX);
       const clip = project.clips.find((c) => c.id === g.clipId);
       if (!clip?.transition) return;
       const raw = g.origin + (g.originX - e.clientX) / pps;
       const duration = Math.min(5, Math.max(0.1, Math.round(raw * 10) / 10));
-      api.editLive({
-        type: "setTransition",
-        clipId: clip.id,
-        transition: { ...clip.transition, duration },
-      });
+      dragged(g.from, { type: "setTransition", clipId: clip.id, transition: { ...clip.transition, duration } }, "Transition length");
       return;
     }
     const dx = e.clientX - g.originX;
@@ -586,11 +594,11 @@ export function TimelineEditor({
         setTrimTip({ clipId: g.clipId, edge: g.mode });
       }
     }
-    const dt = dx / pps;
     const clip = project.clips.find((c) => c.id === g.clipId);
     if (!clip) return;
+    scrollAtEdge(e.clientX);
     if (g.mode === "move") {
-      let start = g.originStart + dt;
+      let start = timeAt(e.clientX) - g.grab;
       // Snap either edge of the clip; of several, where the first one starts and the last one ends.
       const along = project.clips.filter((c) => g.ids.includes(c.id));
       const first = along.length ? Math.min(...along.map((c) => c.start)) - clip.start : 0;
@@ -611,8 +619,8 @@ export function TimelineEditor({
       const oneTrack = along.every((c) => c.trackId === clip.trackId);
       setGhost({ clipId: clip.id, ids: g.ids, start: Math.max(-first, start), trackId, newTrack: oneTrack ? newTrack : undefined });
     } else {
-      scrollAtEdge(e.clientX);
-      api.editLive({ type: "trimClip", clipId: clip.id, edge: g.mode, time: snap(getTimeAt(e.clientX, g), [clip.id]) });
+      g.trim = { type: "trimClip", clipId: clip.id, edge: g.mode, time: snap(getTimeAt(e.clientX, g), [clip.id], true, g.from) };
+      dragged(g.from, g.trim, "Trim");
     }
   };
 
@@ -623,10 +631,7 @@ export function TimelineEditor({
     setFadeDrag(null);
     setTrimTip(null);
     if (!g) return;
-    if (g.kind === "transition") {
-      api.editLive({ type: "settle" });
-      return;
-    }
+    if (g.kind === "transition") return;
     if (g.kind === "box") {
       setBox(null);
       // Not drawn: a click on empty space, which moves the playhead there.
@@ -663,13 +668,11 @@ export function TimelineEditor({
       api.checkpoint();
       api.editLive({ type: "addTrack", trackId, below: final.newTrack === "bottom" });
       api.editLive(moveOf({ ...final, trackId }));
-      api.editLive({ type: "settle" });
       return;
     }
-    if (g.mode === "move" && final) {
-      api.edit(moveOf(final));
-    }
-    api.editLive({ type: "settle" });
+    if (g.mode === "move" && final) api.edit(moveOf(final));
+    // Let go: what the clip now runs into makes room.
+    if (g.trim) dragged(g.from, { ...g.trim, settle: true }, "Trim");
   };
 
   const laneChanged = (clipId: string, clientY: number) => {
@@ -725,8 +728,9 @@ export function TimelineEditor({
       ids: several.length > 1 ? several : [],
       mode,
       originX: e.clientX,
-      originStart: clip.start,
+      grab: timeAt(e.clientX) - clip.start,
       originEdge: mode === "end" ? clipEnd(clip) : clip.start,
+      from: project,
       moved: false,
       onWave: mode === "move" && Boolean((e.target as Element).closest(".tl__wave-band")),
     });
@@ -738,9 +742,8 @@ export function TimelineEditor({
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     onSelectTransition?.(clip.id);
-    api.checkpoint();
     setFadeDrag({ clipId: clip.id, edge: "trans" });
-    startGesture({ kind: "transition", clipId: clip.id, originX: e.clientX, origin: clip.transition.duration });
+    startGesture({ kind: "transition", clipId: clip.id, originX: e.clientX, origin: clip.transition.duration, from: project, moved: false });
   };
 
   /** Press on the ruler, the playhead or empty track space: move the playhead and follow the pointer. */
@@ -769,7 +772,7 @@ export function TimelineEditor({
   const onMediaDrop = (track: Track) => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (track.locked) return;
     const mediaId = mediaDrag.current;
-    if (mediaId) api.edit({ type: "addClip", clipId: crypto.randomUUID(), mediaId, trackId: track.id, at: timeAt(e.clientX) });
+    if (mediaId) api.edit({ type: "addClip", clipId: crypto.randomUUID(), mediaId, trackId: track.id, at: snap(timeAt(e.clientX)) });
     // A transition dropped a few pixels from a cut goes on that cut, however far out the timeline is zoomed (further
     // into a clip it cuts the clip there).
     else if (fxDrag.current) onDropFx(fxDrag.current, track.id, fxDrag.current.kind === "transition" ? snap(timeAt(e.clientX), [], false) : timeAt(e.clientX));

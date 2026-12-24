@@ -9,6 +9,11 @@
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
   Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
   made twice as big makes the whole picture twice as big.
+- **Follow a moving thing**: a text, picture or shape can stay by something that moves in a video, such as a face, a car or
+  a ball. Pick it, press Edit > Follow a moving thing and drag a box round the thing. It can grow and shrink with it too.
+  On a video, the same button is Cover a moving thing: it puts a blur or squares over a face or a number plate and keeps
+  it there. Craftora tells you which part it couldn't see, so you can check it. In a crowd, always look through the
+  result before you share it.
 - **Captions that light up word by word**: the whole line stays up and the word being said gets its own colour, or a box
   behind it, and can grow a little. Pick Text > Captions > Words > Light up, then the colour. The saved video matches the
   preview, in English and in Khmer too. "As they're said" and "One at a time" now follow the voice better for captions

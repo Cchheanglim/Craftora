@@ -38,6 +38,8 @@ export function useUpdates() {
   const [version, setVersion] = useState<string | null>(null);
   const [auto, setAutoState] = useState(readAuto);
   const update = useRef<Update | null>(null);
+  /** It's downloaded, waiting for the person to let it install. */
+  const fetched = useRef(false);
 
   const checkNow = useCallback(async () => {
     if (!canUpdate) return;
@@ -45,30 +47,38 @@ export function useUpdates() {
     try {
       const found = await check();
       update.current = found;
+      fetched.current = false;
       setStatus(found ? { kind: "available", version: found.version } : { kind: "current" });
     } catch (err) {
-      setStatus({ kind: "error", message: errorText(err) });
+      setStatus({ kind: "error", message: `Couldn't check for updates: ${errorText(err)}` });
     }
   }, []);
 
-  /** Downloads and installs the update; the app restarts into the new version. */
-  const install = useCallback(async () => {
+  /**
+   * Downloads and installs the update; the app restarts into the new version. `ready` is asked once it's downloaded, as
+   * installing closes Craftora at once: false leaves it for later.
+   */
+  const install = useCallback(async (ready: () => Promise<boolean>) => {
     const found = update.current;
     if (!found) return;
     let total = 0;
     let received = 0;
     setStatus({ kind: "installing", version: found.version, percent: null });
     try {
-      await found.downloadAndInstall((event) => {
-        if (event.event === "Started") total = event.data.contentLength ?? 0;
-        if (event.event === "Progress") {
-          received += event.data.chunkLength;
-          setStatus({ kind: "installing", version: found.version, percent: total ? Math.round((received / total) * 100) : null });
-        }
-      });
+      if (!fetched.current)
+        await found.download((event) => {
+          if (event.event === "Started") total = event.data.contentLength ?? 0;
+          if (event.event === "Progress") {
+            received += event.data.chunkLength;
+            setStatus({ kind: "installing", version: found.version, percent: total ? Math.round((received / total) * 100) : null });
+          }
+        });
+      fetched.current = true;
+      if (!(await ready())) return setStatus({ kind: "available", version: found.version });
+      await found.install();
       await relaunch();
     } catch (err) {
-      setStatus({ kind: "error", message: errorText(err) });
+      setStatus({ kind: "error", message: `Couldn't install the update: ${errorText(err)}` });
     }
   }, []);
 
@@ -90,4 +100,5 @@ export function useUpdates() {
   return { status, version, auto, setAuto, checkNow, install, available: canUpdate };
 }
 
-export type Updates = ReturnType<typeof useUpdates>;
+/** As the pages get it: App saves everything, and asks about what's running, before it installs. */
+export type Updates = Omit<ReturnType<typeof useUpdates>, "install"> & { install: () => Promise<void> };
