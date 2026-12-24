@@ -550,13 +550,13 @@ function captionsAlong(was: Project, now: Project, action: EditAction): Project 
    * A caption cut into, or over two clips, as one made afresh now: just when and what is left of its line. A retyped one
    * keeps its text. None when it was moved, or its line shows in more or fewer places now (a frozen frame inside it).
    */
-  const afresh = (c: Clip, { clip, lines }: Said, near: number): Partial<Clip> | undefined => {
+  const afresh = (c: Clip, { clip, lines }: Said) => {
     if (!readable.has(lines)) readable.set(lines, captionLines(lines));
     const middle = mediaTimeAt(clip, clamp((c.start + clipEnd(c)) / 2, clip.start, clipEnd(clip)));
     for (const line of readable.get(lines)!.filter((l) => l.start <= middle && l.end >= middle)) {
       const [old, left] = [was, now].map((p) => shownLines([line], p.clips.filter((x) => x.mediaId === clip.mediaId).sort(byStart)));
       const k = old.findIndex((o) => Math.abs(o.start - c.start) < 0.02 && Math.abs(o.end - clipEnd(c)) < 0.02);
-      if (k < 0 || left.length !== old.length || Math.abs(left[k].start - near) > clipLength(c)) continue;
+      if (k < 0 || left.length !== old.length) continue;
       const { start, end } = left[k];
       const [had, has] = [old[k], left[k]].map((part) => saidIn(line, part));
       if (had.text === has.text && Math.abs(start - c.start) < 2e-3 && Math.abs(end - clipEnd(c)) < 2e-3) return;
@@ -583,20 +583,21 @@ function captionsAlong(was: Project, now: Project, action: EditAction): Project 
       Math.min(...lines.filter((l) => l.end > clip.in && l.start < clip.out).map((l) => Math.abs(Math.min(timelineTimeAt(clip, l.start), timelineTimeAt(clip, l.end)) - c.start)));
     const own = under.length > 1 ? under.reduce((a, b) => (off(b) < off(a) ? b : a)) : under[0];
     if (!own || own.stay) return [moved];
-    if (own.goes) return [];
     const { clip, left } = own;
     const mediaAt = (t: number) => mediaTimeAt(clip, inside(own, t));
     // How far into what's left `t` is: a cut or a frozen frame between two parts takes no time.
     const played = (t: number) => way(own) * left.reduce((sum, x) => sum + timelineTimeAt(x, mediaAt(t)) - x.start, 0) + past(own, t);
     const [from, to] = [mediaAt(c.start), mediaAt(end)].sort((a, b) => a - b);
     const shown = left.reduce((sum, x) => sum + Math.max(0, Math.min(x.out, to) - Math.max(x.in, from)), 0);
+    const cut = own.goes || shown < to - from - 2e-3;
+    const partly = cut || altered.some((s) => s !== own && s.clip.start < end && s.end > c.start);
+    const anew = partly && (own.goes || way(own) > 0) ? afresh(c, own) : undefined;
     // Under the shortest clip's worth of it left by a cut is only a flash.
-    if (shown < to - from - 2e-3 && shown < MIN_CLIP * averageSpeed(clip)) return [];
+    if (cut && (anew ? anew.out < MIN_CLIP : own.goes || shown < MIN_CLIP * averageSpeed(clip))) return [];
+    if (anew && own.goes) return [{ ...moved, ...anew }];
     const first = way(own) > 0 ? c.start : end;
     const start = Math.max(0, at(own, first) + way(own) * past(own, first));
     const length = played(end) - played(c.start);
-    const partly = shown < to - from - 2e-3 || altered.some((s) => s !== own && s.clip.start < end && s.end > c.start);
-    const anew = partly && way(own) > 0 ? afresh(c, own, start) : undefined;
     if (!anew && Math.abs(start - c.start) < 2e-3 && Math.abs(length - clipLength(c)) < 2e-3) return [moved];
     return [{ ...moved, start: round(start), out: round(length), wordTimes: way(own) > 0 ? c.wordTimes?.map((w) => round(played(c.start + w) - played(c.start))) : c.wordTimes, ...anew }];
   });

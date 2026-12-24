@@ -1386,17 +1386,22 @@ impl ClipSpec {
         }
         chain.push_str(&self.tempo(i));
         chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
-        match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
+        let mut gain = match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
             // Keyframed: the keys are the volume (the clip's own is the first key's).
-            Some(volume) => chain.push_str(&format!(",volume='{volume}':eval=frame")),
-            None => chain.push_str(&format!(",volume={:.2}", self.volume)),
-        }
+            Some(volume) => format!(",volume='{volume}':eval=frame"),
+            None => format!(",volume={:.2}", self.volume),
+        };
         for r in self.ramps(true) {
-            chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
+            gain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
         }
-        chain.push_str(&self.transition_sound());
-        chain.push_str(&self.duck_sound());
-        chain
+        gain.push_str(&self.transition_sound());
+        gain.push_str(&self.duck_sound());
+        // `eval=frame` sets the volume once for each block of sound: at a file's own ~20 ms the steps are heard as clicks.
+        // Back in ordinary blocks after, or mixing takes twice the time.
+        if gain.contains(":eval=frame") {
+            gain = format!(",asetnsamples=n=128:p=0{gain},asetnsamples=n=1024:p=0");
+        }
+        chain + &gain
     }
 
     /// Lower while someone talks, as the preview plays it (model.ts `duckGain`): straight lines between the points over
@@ -2325,6 +2330,18 @@ fn export_frames(total: f64, fps: u32) -> u64 {
     (total * f64::from(fps) - 1e-6).ceil().max(1.0) as u64
 }
 
+/// The first frame shown at or after `t` (times are rounded to a thousandth). A clip's frames start there: `setpts` alone
+/// cuts a time between two frames down to the one before, so the clip ended a frame early and black showed at the cut.
+fn frame_at(t: f64, fps: u32) -> f64 {
+    ((t - 0.0006) * f64::from(fps)).ceil() + 0.0
+}
+
+/// On for the frames from `from` up to `to`: clips that meet share no frame and leave none out.
+fn during(from: f64, to: f64, fps: u32) -> String {
+    let edge = |t: f64| (frame_at(t, fps) - 0.5) / f64::from(fps);
+    format!("enable='between(t,{:.4},{:.4})'", edge(from), edge(to))
+}
+
 /// Whether something from `start` to `end` seconds shows in export frames `first..last`, with a frame to spare each
 /// way (one too many costs a little decoding; one too few would leave a hole).
 fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
@@ -2448,6 +2465,9 @@ fn draw<'a>(
     let early = |c: &ClipSpec, source: &Source| {
         (!is_video || c.role != Role::Video || !source.info.has_video).then(|| (c.in_point - source.offset).clamp(0.0, SOUND_MARGIN))
     };
+    // A snapshot's one frame is at the playhead's own time, between two frames: clips keep their own times to the microsecond.
+    let starting = |t: f64| if at.is_some() { format!("settb=AVTB,setpts=PTS+{t:.6}/TB") } else { format!("setpts=round(PTS+{:.6}/TB)", frame_at(t, fps) / f64::from(fps)) };
+    let on_from = |from: f64, to: f64| if at.is_some() { format!("enable='between(t,{},{})'", secs(from), secs(to)) } else { during(from, to, fps) };
     let counted = |line: String, before: f64| if before > 0.0 { line.replace("(in-1)", &format!("(in-1+{before})")) } else { line };
     let mut inputs: Vec<String> = Vec::new();
     let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
@@ -2621,10 +2641,10 @@ fn draw<'a>(
                     let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
                     let slid = |x: &str, y: &str| format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", whole.slide('W'), whole.slide('H'));
                     let line = format!(
-                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},setpts=PTS+{}/TB[v{i}]",
+                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},tpad=stop=1:stop_mode=clone,{}[v{i}]",
                         clip.masking(i),
                         if bare.is_some() { "" } else { &moves },
-                        secs(clip.start)
+                        starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
                     if let Some(behind) = &whole.behind {
@@ -2635,7 +2655,7 @@ fn draw<'a>(
                         graph.push(match behind {
                             // Blurred small, in 10 bits so its soft slopes don't band when stretched.
                             Behind::Blur { amount } => format!(
-                                "[c{i}b]fps={fps}{from_there},{}{look}{},format=yuv444p10le,gblur=sigma={:.3}:steps=4{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
+                                "[c{i}b]fps={fps}{from_there},tpad=stop=1:stop_mode=clone,{}{look}{},format=yuv444p10le,gblur=sigma={:.3}:steps=4{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
                                 cover(BEHIND_WIDTH, behind_height(w, h)),
                                 if source.image { flat } else { "" },
                                 BEHIND_BLUR * amount / 100.0 * f64::from(BEHIND_WIDTH)
@@ -2654,23 +2674,25 @@ fn draw<'a>(
                     }
                     let (under, drawn) = if bare.is_some() { (format!("b{i}"), format!("g{i}")) } else { (picture.clone(), format!("p{i}")) };
                     let place = if bare.is_some() { format!("x='{x}':y='{y}':eof_action=pass:repeatlast=0") } else { slid(&x, &y) };
-                    let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
+                    // On what's behind it: for all of it, the two are timed together after.
+                    let on = if bare.is_some() { format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end())) } else { on_from(clip.start, clip.end()) };
                     match clip.blend {
                         // Blended: placed on a see-through frame, mixed with what's under it by the mode's sums (in RGB, as
                         // the preview mixes), then laid over by its own see-through: under × (1 - α) + mixed × α.
                         Some(blend) => {
-                            let (canvas, placed, rgb, rgba) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le", "gbrap10le") } else { ("yuva444p", "yuv444", "gbrp", "gbrap") };
+                            let (canvas, placed, rgb, step) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le", 4) } else { ("yuva444p", "yuv444", "gbrp", 1) };
                             let sums = blend_sums(blend);
-                            // Add is under + clip × α, then kept to white (CSS plus-lighter), not a part of the full sum.
-                            let (weaker, solid) = if blend == Blend::PlusLighter {
-                                (format!("format={rgba},premultiply=inplace=1,"), ",lut=y='if(val,maxval,0)'")
+                            // Add is under + clip × α, kept to white (CSS plus-lighter): placed on black, and laid where it isn't black.
+                            let (empty, seen) = if blend == Blend::PlusLighter {
+                                let (black, grey) = (16 * step, 128 * step);
+                                (format!("format={},lutyuv=y={black}:u={grey}:v={grey}", canvas.replace("yuva", "yuv")), "extractplanes=y,lut=y='if(gt(val,0.063*maxval),maxval,0)'".to_string())
                             } else {
-                                (String::new(), "")
+                                (format!("format={canvas},lut=a=0"), "alphaextract".to_string())
                             };
                             graph.push(format!(
-                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]format={canvas},lut=a=0[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
-                                 [x{i}e]split[x{i}f][x{i}g];[x{i}c]format={rgb}[x{i}h];[x{i}f]{weaker}format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
-                                 [x{i}g]alphaextract{solid}[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
+                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]{empty}[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
+                                 [x{i}e]split[x{i}f][x{i}g];[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
+                                 [x{i}g]{seen}[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
                             ));
                         }
                         None => graph.push(format!("[{under}][v{i}]overlay={place}{mix}:{on}[{drawn}]")),
@@ -2681,8 +2703,8 @@ fn draw<'a>(
                         let layer = if moves.is_empty() { String::new() } else { format!("format={layer}{moves},") };
                         // A snapshot is taken just after its frame's time, when the last one would already be over.
                         let held = if at.is_some() { "tpad=stop=1:stop_mode=clone," } else { "" };
-                        graph.push(counted(format!("[g{i}]{layer}{held}setpts=PTS+{start}/TB[o{i}]"), skip as f64));
-                        graph.push(format!("[{picture}][o{i}]overlay={}{mix}:enable='between(t,{start},{end})'[p{i}]", slid("0", "0")));
+                        graph.push(counted(format!("[g{i}]{layer}{held}{}[o{i}]", starting(whole.start)), skip as f64));
+                        graph.push(format!("[{picture}][o{i}]overlay={}{mix}:{}[p{i}]", slid("0", "0"), on_from(whole.start, whole.end())));
                     }
                     picture = format!("p{i}");
                 }
@@ -2702,12 +2724,13 @@ fn draw<'a>(
                     // The output's own clock: a picture's (25 a second) held every sixth frame twice, so a turning text stuttered.
                     let repeat = if clip.steps.is_empty() { format!("loop=loop={frames}:size=1:start=0") } else { format!("fps={fps}{from_there}") };
                     let line = format!(
-                        "[{k}:v]format=rgba,{repeat},settb=1/{fps},setpts={n}{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
+                        "[{k}:v]format=rgba,{repeat},settb=1/{fps},setpts={n}{}{posing}{},{}[s{i}]",
                         clip.picture_fades(),
-                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
+                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() },
+                        starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
-                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
+                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:{}[p{i}]", on_from(clip.start, clip.end())));
                     picture = format!("p{i}");
                 }
                 Role::Text => {
@@ -3546,10 +3569,10 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let burst = format!("if(gt({wave},0.45),1,if(lt({wave},-0.45),-1,0))");
             let dx = format!("({:.4}*W*({burst}))", 0.035 * s);
             let dy = format!("({:.4}*H*sin(2*PI*{:.4}*{u})*gt(abs({wave}),0.45))", 0.008 * s, 13.1 * v);
-            // The colours pull further apart in a burst.
+            // The colours pull further apart in a burst, by the frame's own time: a snapshot's clock is a little past it.
             let split = |share: f64, when: &str| {
                 let n = (share * RGB_SHARE * f64::from(w) * s).round() as i64;
-                format!("rgbashift=rh={}:bh={n}:edge=smear:enable='{on}*{when}(abs({}),0.45)'", -n, wave.replace(&u, &format!("(t-{st})")))
+                format!("rgbashift=rh={}:bh={n}:edge=smear:enable='{on}*{when}(abs({}),0.45)'", -n, wave.replace(&u, &format!("(floor(t*{fps}+0.01)/{fps}-{st})")))
             };
             format!("{},{},{}", split(1.0, "gt"), split(0.4, "lte"), warp(&format!("(1+{:.4})", 0.08 * s), &dx, &dy))
         }
@@ -3834,13 +3857,40 @@ fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
+        clip_input_args, cover_bytes, draw, during, effect_filter, export_frames, frame_at, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
         look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
     use std::collections::{HashMap, HashSet};
     use std::path::Path;
+
+    #[test]
+    fn clips_that_meet_between_two_frames_leave_no_frame_black() {
+        for fps in [24, 30, 60] {
+            // Cuts at odd times, as the playhead makes them, and some right on a frame.
+            let cuts: Vec<f64> = (0..60).map(|k| if k % 7 == 0 { f64::from(k) / 2.0 } else { (f64::from(k) * 500.0 + f64::from(k * 7919 % 487)).round() / 1000.0 }).collect();
+            let windows: Vec<(f64, f64)> = cuts
+                .windows(2)
+                .map(|c| {
+                    let on = during(c[0], c[1], fps);
+                    let (from, to) = on.trim_start_matches("enable='between(t,").trim_end_matches(")'").split_once(',').unwrap();
+                    (from.parse().unwrap(), to.parse().unwrap())
+                })
+                .collect();
+            for n in 0..(cuts[59] * f64::from(fps)) as u32 {
+                let t = f64::from(n) / f64::from(fps);
+                let on: Vec<usize> = (0..windows.len()).filter(|&i| (windows[i].0..=windows[i].1).contains(&t)).collect();
+                assert_eq!(on.len(), 1, "frame {n} at {fps} fps is in clips {on:?}");
+                // The clip has a frame for it: `fps` gives its length in whole frames, and the last one is held once.
+                let (start, length) = (cuts[on[0]], cuts[on[0] + 1] - cuts[on[0]]);
+                let nth = f64::from(n) - frame_at(start, fps);
+                assert!(nth >= 0.0 && nth <= (length * f64::from(fps)).round(), "frame {n} at {fps} fps is the clip's {nth}");
+            }
+        }
+        assert_eq!(frame_at(0.0, 30).to_string(), "0");
+        assert_eq!([frame_at(1.0, 30), frame_at(0.883, 30), frame_at(0.9, 30), frame_at(0.033, 30)], [30.0, 27.0, 27.0, 1.0]);
+    }
 
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
@@ -4159,6 +4209,87 @@ mod tests {
         assert!(cleaned.iter().all(|s| s.is_finite()), "broken samples");
         assert!(cleaned.len().abs_diff(noisy.len()) <= 480, "longer or shorter by more than 10 ms");
         assert!(db(&noisy) - db(&cleaned) > 15.0, "too little noise taken out");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The voices as FFmpeg runs them: nothing but silence comes out of silence (Alien's vibrato played leftover memory,
+    /// which failed most exports), and none is much quieter than the sound itself.
+    /// `cargo test --lib voices_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn voices_start_clean_and_are_as_loud() {
+        let dir = std::env::temp_dir().join(format!("craftora-voices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples = |volume: f64, voice: &str| -> Vec<f32> {
+            // Something like a voice: a buzz that comes and goes.
+            let source = format!("aevalsrc='{volume}*(2*mod(t*140,1)-1)*pow(sin(PI*3*t),2)':d=4:s=48000,lowpass=f=1500,aformat=channel_layouts=stereo");
+            let filter = format!("anull{}", super::voice_filter(voice, 0.0, false));
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", &source, "-af", &filter, "-f", "f32le", "out.raw"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        };
+        let db = |s: &[f32]| 10.0 * (s.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / s.len() as f64).log10();
+        let plain = db(&samples(0.6, ""));
+        for voice in ["chipmunk", "deep", "monster", "robot", "alien", "echo", "radio", "megaphone"] {
+            for _ in 0..5 {
+                assert!(samples(0.0, voice).iter().all(|s| s.abs() < 1e-4), "{voice}: noise out of silence");
+            }
+            let heard = samples(0.6, voice);
+            let peak = heard.iter().fold(0f32, |top, s| top.max(s.abs()));
+            println!("{voice}: {:+.1} dB, loudest sample {peak:.2}", db(&heard) - plain);
+            assert!(db(&heard) - plain > -9.0 && peak < 1.0, "{voice}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One file's sound cut into pieces that follow each other is the uncut sound, sample by sample, from compressed files
+    /// too; a sound that starts later than its picture stays late. `cargo test --lib pieces_of_a_sound -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn pieces_of_a_sound_join_without_a_gap() {
+        let dir = std::env::temp_dir().join(format!("craftora-joins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |line: &str| run_bundled("ffmpeg", &line.split(' ').map(String::from).collect::<Vec<_>>(), &dir);
+        let noise = "-y -v error -f lavfi -i anoisesrc=color=pink:amplitude=0.4:duration=8:sample_rate=48000:seed=3";
+        // (AAC's own made-up noise is another one each time it's read.)
+        run(&format!("{noise} -ac 2 -b:a 192k -aac_pns 0 s.m4a"));
+        run(&format!("{noise} -ac 2 -b:a 96k s.mp3"));
+        run(&format!("-y -v error -f lavfi -i testsrc2=s=160x90:r=30:d=8 {} -filter_complex [1:a]asetpts=PTS+0.4/TB,aformat=channel_layouts=stereo[a] -map 0:v -map [a] -c:a aac late.mp4", &noise[12..]));
+        // The timeline's sound as an audio export (or a video's) makes it.
+        let heard = |file: &str, output: &str, cuts: &[f64]| -> Vec<f32> {
+            let clips: Vec<String> = cuts.windows(2).map(|c| format!(r#"{{"role":"video","mediaId":"a","start":{},"in":{},"out":{}}}"#, c[0] - cuts[0], c[0], c[1])).collect();
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{}],"width":160,"height":90,"fps":30,"output":"{output}","container":"wav","fileName":"x"}}"#,
+                clips.join(",")
+            ))
+            .unwrap();
+            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
+            let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
+            let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+            let mut args: Vec<String> = ["-y", "-v", "error"].map(String::from).to_vec();
+            args.extend(drawn.inputs);
+            args.extend(["-/filter_complex", "graph.txt"].map(String::from));
+            if output == "video" {
+                args.extend(["-map", "[outv]", "-f", "null", "-"].map(String::from));
+            }
+            args.extend(["-map".into(), format!("[{}]", drawn.sound.unwrap()), "-ac".into(), "1".into(), "-f".into(), "f32le".into(), "out.raw".into()]);
+            run_bundled("ffmpeg", &args, &dir);
+            std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        };
+        for file in ["s.m4a", "s.mp3"] {
+            let whole = heard(file, "audio", &[0.0, 7.0]);
+            let cut = heard(file, "audio", &[0.0, 0.31, 1.5, 2.333, 5.001, 7.0]);
+            let off = whole.iter().zip(&cut).fold(0f32, |most, (a, b)| most.max((a - b).abs()));
+            println!("{file}: {} samples, cut {}; most off {off}", whole.len(), cut.len());
+            assert!(whole.len() == 7 * 48000 && cut.len() == whole.len() && off < 0.001, "{file}: {off}");
+        }
+        for output in ["audio", "video"] {
+            let late = heard("late.mp4", output, &[0.0, 3.0]);
+            let begins = late.iter().position(|s| s.abs() > 0.01).unwrap() as f64 / 48000.0;
+            println!("late sound, {output}: begins at {begins:.3} s, lasts {:.3} s", late.len() as f64 / 48000.0);
+            assert!((begins - 0.4).abs() < 0.03 && late.len() == 3 * 48000, "{output}: {begins}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4492,11 +4623,11 @@ mod tests {
         // Blurred: 5% of 240 px at 100, from the clip's own picture before it's sized; the fade is on the two together.
         let blur = graph(r#","size":0.5,"fadeIn":0.5,"opacity":0.5,"look":[["saturate",0.3]],"behind":{"kind":"blur","amount":50}"#);
         assert!(blur[1].contains(",split[c0a][c0b];[c0a]scale=w=540:h=960") && !blur[1].contains("fade=") && !blur[1].contains("aa=0.500"), "{}", blur[1]);
-        assert!(blur[2].starts_with("[c0b]fps=30,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
+        assert!(blur[2].starts_with("[c0b]fps=30,tpad=stop=1:stop_mode=clone,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
         assert!(blur[2].contains(",gblur=sigma=6.000:steps=4,scale=1080:1920,"));
         assert!(blur[3].starts_with("[b0][v0]overlay=") && blur[3].ends_with("enable='between(t,0.000,2.000)'[g0]"));
-        assert_eq!(blur[4], "[g0]format=yuva420p,fade=t=in:st=0.000:d=0.500:alpha=1,format=rgba,colorchannelmixer=aa=0.500,setpts=PTS+1.000/TB[o0]");
-        assert_eq!(blur[5], "[base][o0]overlay=x='0':y='0':eof_action=pass:repeatlast=0:enable='between(t,1.000,3.000)'[p0]");
+        assert_eq!(blur[4], "[g0]format=yuva420p,fade=t=in:st=0.000:d=0.500:alpha=1,format=rgba,colorchannelmixer=aa=0.500,setpts=round(PTS+1.000000/TB)[o0]");
+        assert_eq!(blur[5], "[base][o0]overlay=x='0':y='0':eof_action=pass:repeatlast=0:enable='between(t,0.9833,2.9833)'[p0]");
         // An animation's own fade stays on the clip, keyframed opacity goes on the two: each its own commands.
         let both = graph(r##","behind":{"kind":"color","color":"#3366cc"},"motion":{"alpha":[[0,0],[1,1]]},"keys":{"opacity":[[0,1],[2,0]]}"##).join(";");
         assert!(both.contains("sendcmd=f=alpha0.cmd,colorchannelmixer@a0=aa=0.000") && both.contains("sendcmd=f=alpha0b.cmd,colorchannelmixer@a0b=aa=1.000"), "{both}");
@@ -4816,10 +4947,11 @@ mod tests {
         assert_eq!(slide_in.slide('W'), "+W*(1-(0.5-0.5*cos(PI*clip((t-2.000)/1.000,0,1))))");
         assert_eq!(slide_in.slide('H'), "");
         assert_eq!(slide_in.picture_fades(), "");
-        assert_eq!(slide_in.sound_edits(0), ",volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame");
+        // In short blocks while the volume moves: it changes once a block.
+        assert_eq!(slide_in.sound_edits(0), ",asetnsamples=n=128:p=0,volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame,asetnsamples=n=1024:p=0");
         // Out, at 30%: falls from 2 s of the 3 s clip and dips to 30% in the middle (the preview's `transitionGain`).
         let quiet_out = clip(r#""transitionOut":1,"transitionOutKind":"dip","transitionOutVolume":0.3"#).sound_edits(0);
-        assert!(quiet_out.ends_with(",volume='cos(PI/2*clip((t-2.000)/1.000,0,1))*(1-0.700*sin(PI*clip((t-2.000)/1.000,0,1)))':eval=frame"), "{quiet_out}");
+        assert!(quiet_out.ends_with(",volume='cos(PI/2*clip((t-2.000)/1.000,0,1))*(1-0.700*sin(PI*clip((t-2.000)/1.000,0,1)))':eval=frame,asetnsamples=n=1024:p=0"), "{quiet_out}");
         assert!(!quiet_out.contains("afade"), "{quiet_out}");
         let slide_out = clip(r#""transitionOut":1,"transitionOutKind":"slide""#);
         assert_eq!(slide_out.slide('W'), "-W*(0.5-0.5*cos(PI*clip((t-4.000)/1.000,0,1)))");
@@ -4859,6 +4991,7 @@ mod tests {
         let quiet = clip(r#""soundFadeIn":0.5,"soundFadeOut":2"#);
         assert_eq!(quiet.picture_fades(), "");
         let sound = quiet.sound_edits(0);
+        assert!(!sound.contains("asetnsamples"), "{sound}");
         assert!(sound.contains(",afade=t=in:st=0.000:d=0.500") && sound.contains(",afade=t=out:st=1.000:d=2.000"), "{sound}");
         // A voice goes after the speed and before the volume; the Pitch slider adds to the voice's own shift.
         let chipmunk = clip(r#""voice":"chipmunk","pitch":5,"speed":2"#).sound_edits(0);
@@ -4881,7 +5014,7 @@ mod tests {
         // Lower while someone talks: one volume filter, last; halves of ifs down to the line (or flat gain) at t.
         let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits(0);
         assert!(
-            ducked.ends_with(",volume='if(lt(t,0.000),if(lt(t,-0.250),1.000,1.000-0.750*(t+0.250)/0.250),if(lt(t,1.500),0.250,if(lt(t,2.100),0.250+0.750*(t-1.500)/0.600,1.000)))':eval=frame"),
+            ducked.ends_with(",volume='if(lt(t,0.000),if(lt(t,-0.250),1.000,1.000-0.750*(t+0.250)/0.250),if(lt(t,1.500),0.250,if(lt(t,2.100),0.250+0.750*(t-1.500)/0.600,1.000)))':eval=frame,asetnsamples=n=1024:p=0"),
             "{ducked}"
         );
         assert!(!clip(r#""duck":[]"#).sound_edits(0).contains("clip("));

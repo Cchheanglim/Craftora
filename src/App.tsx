@@ -810,11 +810,11 @@ export default function App() {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const lastSelection = useRef<Selection | null>(null);
-  const changeSelection = (next: Selection | null, live = false) => {
+  const changeSelection = (next: Selection | null) => {
     if (next && isEmpty(next)) next = null;
     if (selectionRef.current) lastSelection.current = selectionRef.current;
     selectionRef.current = next;
-    api.select(next, live);
+    api.select(next);
   };
   const { project } = api;
   // The Image editor's status bar: the selection's size (a scan of the whole selection, so only when it changes).
@@ -5819,6 +5819,7 @@ export default function App() {
                 onMaskEdit={setMaskEdit}
                 maskView={maskView}
                 onMaskView={setMaskView}
+                onDuplicate={() => duplicate()}
                 onAddAdjustment={addAdjustment}
                 menu={[
                   menuItem("dup", "Duplicate layer"),

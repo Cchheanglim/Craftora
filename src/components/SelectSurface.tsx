@@ -7,8 +7,8 @@ export interface Selecting {
   tool: SelectTool;
   settings: SelectSettings;
   selection: Selection | null;
-  /** The new selection (null = nothing selected); `live`: still the step before it (a held arrow key). */
-  onChange: (selection: Selection | null, live?: boolean) => void;
+  /** The new selection (null = nothing selected). */
+  onChange: (selection: Selection | null) => void;
   /** Magic wand clicked at picture point `p`: App reads the picture's pixels and calls onChange itself. */
   onWand: (p: [number, number], mode: SelectMode) => void;
 }
@@ -148,8 +148,11 @@ export function SelectSurface({ selecting, width: W, height: H }: { selecting: S
     setLive({ kind: "polygon", points: o.points.slice(), rubber: p });
   };
 
+  // How far the arrow key held now has moved the outline (picture px).
+  const held = useRef<Pt | null>(null);
   const cancel = () => {
     drag.current = null;
+    held.current = null;
     if (!poly.current) setLive(null);
   };
 
@@ -182,27 +185,43 @@ export function SelectSurface({ selecting, width: W, height: H }: { selecting: S
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawing]);
 
-  // The arrows move the outline 1 px (Shift: 10), a held key one undo step. Counted from where they began: the selection's
-  // grid can be coarser than a pixel, and what goes past the picture's edge comes back.
+  // The arrows move the outline 1 px (Shift: 10), a held key one undo step when it's let go. Counted from where they
+  // began: the selection's grid can be coarser than a pixel, and what goes past the picture's edge comes back.
   const nudged = useRef<{ from: Selection; by: Pt; to: Selection } | null>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      const { selecting: s, W: w, H: h } = now.current;
-      if (!dir || !s.selection || drag.current || poly.current || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!dir || !now.current.selecting.selection || drag.current || poly.current || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
       if ((e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) || document.querySelector("dialog[open]")) return;
       e.preventDefault();
       const step = e.shiftKey ? 10 : 1;
+      const [x, y] = held.current ?? [0, 0];
+      held.current = [x + dir[0] * step, y + dir[1] * step];
+      setLive({ kind: "move", offset: held.current });
+    };
+    const letGo = () => {
+      const moved = held.current;
+      if (!moved) return;
+      held.current = null;
+      setLive(null);
+      const { selecting: s, W: w, H: h } = now.current;
+      if (!s.selection) return;
       const { from, by } = nudged.current?.to === s.selection ? nudged.current : { from: s.selection, by: [0, 0] };
-      const next: Pt = [by[0] + dir[0] * step, by[1] + dir[1] * step];
-      const to = moveSelection(from, next[0], next[1], w, h);
+      const all: Pt = [by[0] + moved[0], by[1] + moved[1]];
+      const to = moveSelection(from, all[0], all[1], w, h);
       // Not all the way out of the picture: that would be no selection.
       if (isEmpty(to)) return;
-      nudged.current = { from, by: next, to };
-      s.onChange(to, e.repeat);
+      nudged.current = { from, by: all, to };
+      s.onChange(to);
     };
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keyup", letGo);
+    window.addEventListener("blur", letGo);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", letGo);
+      window.removeEventListener("blur", letGo);
+    };
   }, []);
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {

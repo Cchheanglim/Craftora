@@ -38,21 +38,13 @@ body.is-carrying * {
   margin-right: calc(var(--space-2) - var(--space-4));
 }
 
+/* Square, like the buttons beside it. */
+.pets__button {
+  width: var(--control-h);
+  padding: 0;
+}
+
 /* Under the bar's line, so it doesn't cover the pets' feet. */
-.pets__cat {
-  width: 24px;
-  height: 23px;
-}
-
-/* A thin light edge, so the black cat stays clear on a dark button too. */
-.pets__cat-fur {
-  fill: #1a1a1f;
-  stroke: rgb(255 255 255 / 0.8);
-  stroke-width: 30;
-  stroke-linejoin: round;
-  paint-order: stroke;
-}
-
 .pets__panel {
   position: absolute;
   top: calc(100% + 14px);

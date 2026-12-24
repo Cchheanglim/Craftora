@@ -75,6 +75,7 @@ export function LayersPanel({
   maskView,
   onMaskView,
   menu,
+  onDuplicate,
   onAddAdjustment,
   onHistory,
 }: {
@@ -93,6 +94,7 @@ export function LayersPanel({
   /** The picked layer's commands (App's Layer menu); shown under the panel's own items. */
   menu?: (MenuItem | "sep")[];
   /** The half-circle button's list: a new adjustment layer of that kind. */
+  onDuplicate: () => void;
   onAddAdjustment?: (kind: AdjustmentKind) => void;
   /** The Image editor: the History tab beside this one. */
   onHistory?: () => void;
@@ -600,12 +602,7 @@ export function LayersPanel({
             style={{ width: 26, height: 26 }}
             aria-label="Duplicate layer"
             disabled={!selectedClip}
-            onClick={() => {
-              if (!selectedClip) return;
-              const newClipId = crypto.randomUUID();
-              api.edit({ type: "duplicateClip", clipId: selectedClip.id, newClipId });
-              onSelect(newClipId);
-            }}
+            onClick={onDuplicate}
           >
             <Icon name="copy" size={14} />
           </button>
