@@ -506,10 +506,23 @@ const tearRandom = (n: number, k: number) => Math.abs(Math.sin(n * 12.9898 + k *
 /** One colour of the picture on its own. */
 const [RED, GREEN, BLUE] = ["1 0 0 0 0 0 0 0 0 0 0 0 0 0 0", "0 0 0 0 0 0 1 0 0 0 0 0 0 0 0", "0 0 0 0 0 0 0 0 0 0 0 0 1 0 0"].map((rows) => `${rows} 0 0 0 1 0`);
 
-/** One colour moved sideways, over itself where it was: the edge it leaves isn't without it (the export smears it). */
-const moved = (colour: string, dx: number, name: string) =>
-  `<feColorMatrix in="SourceGraphic" values="${colour}" result="${name}0"/><feOffset dx="${round4(dx)}" result="${name}1"/>` +
-  `<feMerge result="${name}"><feMergeNode in="${name}0"/><feMergeNode in="${name}1"/></feMerge>`;
+/** One colour moved, over itself where it was: the edge it leaves isn't without it (the export smears it). */
+const moved = (from: string, colour: string, [dx, dy]: [number, number], name: string) =>
+  dx || dy
+    ? `<feColorMatrix in="${from}" values="${colour}" result="${name}0"/><feOffset dx="${round4(dx)}" dy="${round4(dy)}" result="${name}1"/>` +
+      `<feMerge result="${name}"><feMergeNode in="${name}0"/><feMergeNode in="${name}1"/></feMerge>`
+    : `<feColorMatrix in="${from}" values="${colour}" result="${name}"/>`;
+
+/** `from` with its red, green and blue moved apart by shares of the picture's size (project.rs `rgbashift`), as `p`. */
+const apart = (from: string, red: [number, number], green: [number, number], blue: [number, number]) =>
+  moved(from, RED, red, "r") +
+  moved(from, GREEN, green, "g") +
+  moved(from, BLUE, blue, "b") +
+  `<feComposite in="r" in2="g" operator="arithmetic" k2="1" k3="1" result="rg"/>` +
+  `<feComposite in="rg" in2="b" operator="arithmetic" k2="1" k3="1" result="p"/>`;
+
+/** An SVG filter kept to the picture's own box, its numbers shares of it. */
+const boxFilter = (id: string, steps: string) => `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB" primitiveUnits="objectBoundingBox">${steps}</filter>`;
 
 /** The Broken signal filters a CSS filter string points at: an RGB split, then strips of it pulled sideways. */
 export function tearDefs(filter?: string): string {
@@ -517,21 +530,67 @@ export function tearDefs(filter?: string): string {
     .map((id) => {
       const [n, strength] = id.split("-").slice(1).map(Number);
       const s = strength / 50;
-      return (
-        `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB" primitiveUnits="objectBoundingBox">` +
-        moved(RED, -RGB_SHARE * s, "r") +
-        `<feColorMatrix in="SourceGraphic" values="${GREEN}" result="g"/>` +
-        moved(BLUE, RGB_SHARE * s, "b") +
-        `<feComposite in="r" in2="g" operator="arithmetic" k2="1" k3="1" result="rg"/>` +
-        `<feComposite in="rg" in2="b" operator="arithmetic" k2="1" k3="1" result="p"/>` +
+      return boxFilter(
+        id,
+        apart("SourceGraphic", [-RGB_SHARE * s, 0], [0, 0], [RGB_SHARE * s, 0]) +
         STRIPS.map(([high, reach], k) => {
           const y = (1 - high) * tearRandom(n, k + 1);
           return `<feOffset in="p" dx="${round4(2 * reach * s * (tearRandom(n, k + 21) - 0.5))}" x="0" y="${round4(y)}" width="1" height="${high}" result="s${k}"/>`;
         }).join("") +
-        `<feMerge><feMergeNode in="p"/>${STRIPS.map((_, k) => `<feMergeNode in="s${k}"/>`).join("")}</feMerge></filter>`
+        `<feMerge><feMergeNode in="p"/>${STRIPS.map((_, k) => `<feMergeNode in="s${k}"/>`).join("")}</feMerge>`,
       );
     })
     .join("");
+}
+
+/** The Kaleidoscope and Lens distort filters a CSS filter string points at (project.rs `effect_filter`, the same sums). */
+export function splitDefs(filter?: string): string {
+  return (filter?.match(/kaleido-\d+|lens-\d+-\d+/g) ?? [])
+    .map((id) => {
+      const [strength, shape] = id.split("-").slice(1).map(Number);
+      const s = strength / 50;
+      const d = 0.035 * s;
+      if (!shape) return boxFilter(id, apart("SourceGraphic", [-d, -d], [0, d], [d, -d]));
+      const [x, y] = [0.6 * RGB_SHARE * s, (0.6 * RGB_SHARE * s * shape) / 100];
+      return boxFilter(
+        id,
+        `<feImage href="${lensMap(shape / 100)}" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="map"/>` +
+          `<feDisplacementMap in="SourceGraphic" in2="map" scale="${round4(lensReach(shape / 100) * s)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>` +
+          apart("bent", [-x, -y], [0, 0], [x, y]),
+      );
+    })
+    .join("");
+}
+
+/** The farthest Lens distort pulls a spot at strength 1, in picture widths; `shape`: width / height. */
+const lensReach = (shape: number) => 0.2 * Math.max(1, 1 / shape);
+const lensMaps = new Map<number, string>();
+
+/**
+ * How far Lens distort pulls each spot of a picture of this shape, as a small BMP for feDisplacementMap: red across, green
+ * down, 0.5 not at all. r × (1 + 0.15 r² + 0.05 r⁴), r = 1 at the corners, as FFmpeg's lenscorrection bends it.
+ */
+export function lensMap(shape: number): string {
+  const known = lensMaps.get(shape);
+  if (known) return known;
+  const N = 64;
+  const bmp = new DataView(new ArrayBuffer(54 + 3 * N * N));
+  bmp.setUint16(0, 0x424d);
+  for (const [at, v] of [[2, bmp.byteLength], [10, 54], [14, 40], [18, N], [22, N], [26, 1 + (24 << 16)]]) bmp.setUint32(at, v, true);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      // Rows go from the bottom up; both ways in picture widths.
+      const [x, y] = [(i + 0.5) / N - 0.5, (0.5 - (j + 0.5) / N) / shape];
+      const r2 = (4 * (x * x + y * y)) / (1 + 1 / shape ** 2);
+      const pull = (0.15 * r2 + 0.05 * r2 * r2) / lensReach(shape);
+      const at = 54 + 3 * (j * N + i);
+      bmp.setUint8(at + 1, Math.round(255 * (0.5 + y * pull)));
+      bmp.setUint8(at + 2, Math.round(255 * (0.5 + x * pull)));
+    }
+  }
+  const url = `data:image/bmp;base64,${btoa(String.fromCharCode(...new Uint8Array(bmp.buffer)))}`;
+  lensMaps.set(shape, url);
+  return url;
 }
 
 /** Film burn's picture: soft light needs no more pixels (project.rs `light`). */
@@ -576,9 +635,9 @@ export function vignetteStops(s: number): [number, string][] {
   return Array.from({ length: 11 }, (_, i) => [i / 10, `rgba(0,0,0,${round4(1 - Math.cos((angle * i) / 10) ** 4)})`]);
 }
 
-/** Film grain's texture for the preview (the export draws FFmpeg's own noise): grey fractal noise, tiled. */
+/** Film grain's texture for the preview (the export draws FFmpeg's own noise): grey fractal noise, tiled; mid grey on average, so it doesn't brighten. */
 const GRAIN = `url("data:image/svg+xml,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="160" height="160" filter="url(#n)"/></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><filter id="n" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="${"0.36 0 0 0 0.32 ".repeat(3)}0 0 0 0 1"/></filter><rect width="160" height="160" filter="url(#n)"/></svg>`,
 )}")`;
 
 /** Blur's strength: its standard deviation as a share of the frame width (CSS blur and FFmpeg gblur both use one). */
@@ -830,8 +889,9 @@ export function blocksStyle(
       const y = -6 * s * (0.5 - 0.5 * Math.cos(2 * Math.PI * 1.5 * v * u));
       transforms.unshift(`translate(0%, ${round4(y)}%) scale(${round4(1 + 0.12 * s)})`);
     } else if (b.effect === "lens-distort") {
-      filters.push(`url(#lens-${Math.round(s * 50)})`);
-      transforms.unshift(`translate(0%, 0%) scale(${round4(1 + 0.14 * s)})`);
+      filters.push(`url(#lens-${Math.round(s * 50)}-${Math.round((100 * width) / height)})`);
+      // Just enough to hide what's bent in past the corners (project.rs `effect_filter`).
+      transforms.unshift(`translate(0%, 0%) scale(${round4(1 + 0.22 * s - 0.04 * s * s)})`);
       layers.push({ color: vignetteGradient(0.55 * s), opacity: 1 });
     } else if (b.effect === "pixelate") {
       const r = clamp(Math.round(PIXEL_SHARE * width * s), 0, PIXEL_MAX);

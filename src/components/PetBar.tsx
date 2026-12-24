@@ -74,7 +74,7 @@ const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y:
  * The pixel pets along the top bar (owner 2026-12-22, after the VS Code pets) in a season's scenery: all along Home's
  * (`whole`), after the link box on other pages. The button with a pet's face picks who's out, their colours and the
  * season, and has things to drag to them (petPlay.ts). A click on a pet brings the next thing it can do; dragged, it's
- * carried and drops back on the bar. Nothing is drawn while Craftora is minimized. With Settings' "Pets keep going" off
+ * carried and drops back on the bar. The pets go step by step, the air behind them glides. Nothing is drawn while Craftora is minimized. With Settings' "Pets keep going" off
  * they sleep, drawn once a second, while another program is in front; with less movement they sit still.
  */
 export function PetBar({ whole = false }: { whole?: boolean }) {
@@ -82,8 +82,11 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
   const [season, setSeason] = useState(pickedSeason);
   const [open, setOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  /** The scenery, drawn once: only the pets and what's in the air are drawn each step. */
+  /** The scenery, drawn once: only the pets are drawn each step, and what's in the air each frame. */
   const sceneRef = useRef<HTMLCanvasElement>(null);
+  const airRef = useRef<HTMLCanvasElement>(null);
+  /** How far the air has drifted, in steps: it goes on from there after a pause or a new pet. */
+  const drifted = useRef(0);
   const pets = useRef<Pet[]>([]);
   const gifts = useRef<Gift[]>([]);
   /** Draws the bar as it is now, and the ground's row on it (counted from its top, in the pets' pixels). */
@@ -104,9 +107,10 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     const still = lessMotion();
     const shownSeason = seasonShown(season);
     const always = preference("petsInBackground");
-    let step = 0;
     let naps = 0;
     let timer = 0;
+    let frame = 0;
+    let last = 0;
     let minimized = false;
     const long = () => Math.floor(canvas.width / pixelSize()) - 2;
 
@@ -122,7 +126,6 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
       const foot = canvas.height / size - rows;
       context.save();
       context.translate(0, foot * size);
-      if (shownSeason) drawAir(shownSeason, Math.floor(canvas.width / size), rows, step, dot);
       bar.current.ground = ground + foot;
       const lay = (gift: Gift) => {
         if (gift.held) return;
@@ -159,17 +162,44 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     };
     bar.current.draw = () => draw(false);
 
+    const drawSky = () => {
+      const air = airRef.current!;
+      const sky = air.getContext("2d")!;
+      const size = pixelSize();
+      sky.setTransform(1, 0, 0, 1, 0, 0);
+      sky.clearRect(0, 0, air.width, air.height);
+      if (!shownSeason) return;
+      sky.setTransform(size, 0, 0, size, 0, air.height % size);
+      drawAir(shownSeason, Math.floor(air.width / size), Math.floor(air.height / size), drifted.current, (x, y, width, height, colour) => {
+        sky.fillStyle = colour;
+        sky.fillRect(x, y, width, height);
+      });
+    };
+    const drift = (now: number) => {
+      frame = requestAnimationFrame(drift);
+      // Every other frame of a 144 Hz screen: nothing in the air goes faster than a few pixels a second.
+      if (now - last < 13) return;
+      drifted.current += (Math.min(now - last, 100) / 1000) * STEPS_A_SECOND;
+      last = now;
+      drawSky();
+    };
+
     const wake = () => {
       window.clearInterval(timer);
+      cancelAnimationFrame(frame);
       const awake = always || document.hasFocus();
       draw(!awake && !still);
+      drawSky();
       if (still || minimized || document.hidden || !canvas.width || (pets.current.length === 0 && !(shownSeason && awake))) return;
       if (!awake) {
         timer = window.setInterval(() => (naps++, draw(true)), 1000);
         return;
       }
+      if (shownSeason) {
+        last = performance.now();
+        frame = requestAnimationFrame(drift);
+      }
       timer = window.setInterval(() => {
-        step++;
         ({ pets: pets.current, gifts: gifts.current } = stepBar(pets.current, gifts.current, long()));
         draw(false);
       }, 1000 / STEPS_A_SECOND);
@@ -177,11 +207,11 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     const fit = () => {
       const box = canvas.parentElement;
       // The strip just went away: the watcher below can still call once before it's switched off.
-      if (!box || !sceneRef.current) return;
+      if (!box || !sceneRef.current || !airRef.current) return;
       const mostBefore = Math.max(1, long() - PET_W);
       const [width, height] = [box.clientWidth, box.clientHeight].map((px) => Math.floor(px * window.devicePixelRatio));
       const scene = sceneRef.current;
-      for (const each of [canvas, scene]) {
+      for (const each of [canvas, scene, airRef.current]) {
         if (each.width === width && each.height === height) continue;
         [each.width, each.height] = [width, height];
         each.style.width = `${width / window.devicePixelRatio}px`;
@@ -216,6 +246,7 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     document.addEventListener("visibilitychange", wake);
     return () => {
       window.clearInterval(timer);
+      cancelAnimationFrame(frame);
       watch.disconnect();
       void sized?.then((stop) => stop());
       window.removeEventListener("focus", wake);
@@ -335,6 +366,7 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     <>
       <div className={whole ? "pets is-whole" : "pets"}>
         <canvas ref={sceneRef} aria-hidden="true" />
+        <canvas ref={airRef} aria-hidden="true" />
         <canvas
           ref={canvasRef}
           aria-hidden="true"

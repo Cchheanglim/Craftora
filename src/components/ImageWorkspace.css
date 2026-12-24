@@ -481,13 +481,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transform-origin: center;
 }
 
-/* The canvas is the editor's Preview: here it fills the camera and loses its video-panel frame and black backdrop, so
+.image-ws__sheet {
+  flex: none;
+  display: flex;
+}
+
+/* The canvas is the editor's Preview: here it fills the sheet and loses its video-panel frame and black backdrop, so
    the grey work area reaches the picture's edges (the theme's glass rule needs this specificity to be overridden). */
-.image-ws__camera > .preview,
-:root[data-theme] .image-ws__camera > .preview {
+.image-ws__sheet > .preview,
+:root[data-theme] .image-ws__sheet > .preview {
   width: 100%;
   height: 100%;
   padding: 0;
@@ -891,20 +895,19 @@
 .app--image .preview__picture.is-selected,
 .app--image .preview__shape-box.is-selected,
 .app--image .preview__text.is-selected {
-  outline: 1px solid #ffffff;
-  outline-offset: -1px;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+  outline: none;
 }
 
-/* The picked layer's white line is its frame's, so it shows past the picture's edge; the layer keeps the dark ring (a
-   line drawn twice looks bolder on a turned layer). */
+/* Shadows: the work area zooms these, and an outline is never thinner than 1px before that. */
+.app--image .preview__stage .is-selected:not(.is-framed) {
+  box-shadow: 0 0 0 calc(1px * var(--unscale, 1)) #ffffff, 0 0 0 calc(2px * var(--unscale, 1)) rgb(0 0 0 / 0.55);
+}
+
+/* The picked layer's lines are its frame's, so they show past the picture's edge. */
 .app--image .preview__frame.is-outlined {
   outline: 1px solid #ffffff;
   outline-offset: -1px;
-}
-
-.app--image .preview__stage .is-selected.is-framed {
-  outline: none;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
 }
 
 /* Image editor only: the owner wants no dots in the Video editor (its edges still show the resize cursor). */

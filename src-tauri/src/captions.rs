@@ -250,46 +250,60 @@ pub(crate) fn seconds(time: &str) -> Option<f64> {
     time.trim().replace(',', ".").split(':').try_fold(0.0, |total, part| Some(total * 60.0 + part.parse::<f64>().ok()?))
 }
 
-/// A caption line without its styling tags (`<c>`, `<00:00:01.000>`…) and HTML entities.
+/// A caption line without its styling tags (`<c>`, `<00:00:01.000>`, `{\an8}`…; not "<3") and HTML entities.
 fn clean(line: &str) -> String {
     let mut text = String::new();
-    let mut in_tag = false;
-    for c in line.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => text.push(c),
-            _ => {}
+    let mut rest = line;
+    while let Some(at) = rest.find(['<', '{']) {
+        let (before, from) = rest.split_at(at);
+        text.push_str(before);
+        let tag = if from.starts_with('{') {
+            from.split_once('}').filter(|(tag, _)| tag.starts_with("{\\"))
+        } else {
+            from.split_once('>').filter(|(tag, _)| tag[1..].starts_with(|c: char| c.is_alphabetic() || c == '/') || tag.contains(':'))
+        };
+        rest = tag.map_or(&from[1..], |(_, after)| after);
+        if tag.is_none() {
+            text.push_str(&from[..1]);
         }
     }
+    text.push_str(rest);
     let text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Timed lines from a WebVTT file. Automatic captions (YouTube) scroll: each cue repeats the line
-/// before it, with blink-short cues in between, so a line already shown is dropped.
+/// Timed lines from a WebVTT or .srt file. Automatic captions (YouTube) scroll: each cue repeats the line before it,
+/// with blink-short cues in between, so a line still on screen from the cue before isn't shown again.
 pub(crate) fn parse_vtt(text: &str) -> Vec<Caption> {
-    let text = text.replace("\r\n", "\n");
     let mut out: Vec<Caption> = Vec::new();
-    let mut last_line = String::new();
-    for block in text.split("\n\n") {
-        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
-        let Some((from, to)) = lines.next().and_then(|t| t.split_once("-->")) else {
+    // The last line shown and when it went.
+    let (mut last_line, mut last_end) = (String::new(), f64::MIN);
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((from, to)) = line.split_once("-->") else { continue };
+        let (Some(start), Some(end)) = (seconds(from), to.split_whitespace().next().and_then(seconds)) else { continue };
+        if end - start < 0.05 {
             continue;
-        };
-        let (Some(start), Some(end)) = (seconds(from), to.split_whitespace().next().and_then(seconds)) else {
-            continue;
-        };
-        let mut fresh = Vec::new();
-        for line in lines.map(clean) {
-            if !line.is_empty() && line != last_line {
-                last_line.clone_from(&line);
-                fresh.push(line);
+        }
+        // Its words: up to a blank line, or to the next cue where a file has none between them.
+        let mut words = Vec::new();
+        while let Some(line) = lines.next_if(|l| !l.trim().is_empty() && !l.contains("-->")) {
+            let number = line.trim().bytes().all(|b| b.is_ascii_digit());
+            if !(number && lines.peek().is_some_and(|next| next.contains("-->"))) {
+                words.push(clean(line));
             }
         }
-        if !fresh.is_empty() && end - start >= 0.05 {
-            out.push(Caption { start, end, text: fresh.join(" "), words: None });
+        words.retain(|line| !line.is_empty());
+        let Some(last) = words.last().cloned() else { continue };
+        if start - last_end < 0.1 && words[0] == last_line {
+            words.remove(0);
         }
+        match out.last_mut() {
+            // Nothing new: the same words stay longer.
+            Some(shown) if words.is_empty() => shown.end = shown.end.max(end),
+            _ => out.push(Caption { start, end, text: words.join(" "), words: None }),
+        }
+        (last_line, last_end) = (last, end);
     }
     // One line at a time: each ends when the next one starts.
     for i in 1..out.len() {
@@ -326,8 +340,6 @@ pub fn open_captions(path: String) -> Result<Vec<Caption>, String> {
         return Err("The caption file is too big.".into());
     }
     let text = caption_text(&bytes);
-    // `parse_vtt` also reads .srt (cue blocks with "-->" and comma times); it drops a cue that repeats
-    // the line just before it (made for scrolling automatic captions).
     let lines = if ext == "lrc" { crate::speech::parse_lrc(&text, f64::MAX) } else { parse_vtt(&text) };
     if lines.is_empty() {
         return Err("No timed captions were found in this file.".into());
@@ -348,7 +360,9 @@ fn caption_text(bytes: &[u8]) -> String {
         }
         _ => String::from_utf8_lossy(bytes).into_owned(),
     };
-    text.trim_start_matches('\u{feff}').to_owned()
+    let text = text.trim_start_matches('\u{feff}');
+    // Old Mac files end their lines with "\r" alone.
+    if text.contains('\n') { text.to_owned() } else { text.replace('\r', "\n") }
 }
 
 /// SubRip text: numbered blocks of "start --> end" and the words, a blank line between them.
@@ -476,6 +490,23 @@ mod tests {
                 Caption { start: 2.01, end: 4.0, text: "how are you".into(), words: None },
             ]
         );
+    }
+
+    #[test]
+    fn reads_untidy_caption_files() {
+        let read = |text: &str| parse_vtt(&caption_text(text.as_bytes())).into_iter().map(|c| (c.start, c.end, c.text)).collect::<Vec<_>>();
+        let cues = |list: &[(f64, f64, &str)]| list.iter().map(|&(a, b, text)| (a, b, text.to_string())).collect::<Vec<_>>();
+        let cue = |n: u32, from: u32, to: u32, text: &str| format!("{n}\n00:00:{from:02},000 --> 00:00:{to:02},000\n{text}");
+        // The same words again later are said again; right after, they just stay.
+        let again = [cue(1, 1, 2, "No."), cue(2, 5, 6, "No."), cue(3, 6, 8, "No."), cue(4, 9, 10, "No.\nNo.\nI said no.")].join("\n\n");
+        assert_eq!(read(&again), cues(&[(1.0, 2.0, "No."), (5.0, 8.0, "No."), (9.0, 10.0, "No. No. I said no.")]));
+        // A blank line that holds a space, none at all (a caption that's a number stays), old Mac line ends.
+        let three = [cue(1, 1, 2, "One"), cue(2, 3, 4, "2"), cue(3, 5, 6, "ពីរ បី")];
+        let read_well = cues(&[(1.0, 2.0, "One"), (3.0, 4.0, "2"), (5.0, 6.0, "ពីរ បី")]);
+        for file in [three.join("\n \n"), three.join("\n"), three.join("\r\n\r\n"), three.join("\n\n").replace('\n', "\r"), three.join("\n\n").replace('\n', "\r\r\n")] {
+            assert_eq!(read(&file), read_well, "{file:?}");
+        }
+        assert_eq!(clean(r"{\an8}I <3 you <b>all</b> {laughs} <00:00:01.000><c.yellow>&lt;ok&gt;</c>"), "I <3 you all {laughs} <ok>");
     }
 
     #[test]

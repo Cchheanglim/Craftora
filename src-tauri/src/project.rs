@@ -29,6 +29,9 @@ const MAX_CLIPS: usize = 5000;
 /// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
 /// long 4K timelines run out of memory.
 const PART_INPUTS: usize = 48;
+/// Seconds of a file read before and after a clip's sound and cut off again (`draw`): after a jump, a compressed file's
+/// first packets come out silent (MP3) or not at all (AAC, Opus), which left a gap at every cut.
+const SOUND_MARGIN: f64 = 0.5;
 /// Text clips are only drawn on the picture: a 3-hour video's captions fit.
 const MAX_TEXT_CLIPS: usize = 5000;
 const MAX_TEXT: usize = 500;
@@ -1052,7 +1055,8 @@ impl ClipSpec {
         for n in 0..=frames {
             let v = value(n);
             if (v - last).abs() >= 0.002 {
-                commands.push_str(&format!("{:.4} colorchannelmixer@a{id} aa {v:.3};\n", n as f64 / f64::from(fps)));
+                // Half a frame early: a time rounded up past its frame would only reach the next one.
+                commands.push_str(&format!("{:.4} colorchannelmixer@a{id} aa {v:.3};\n", (n as f64 - 0.5).max(0.0) / f64::from(fps)));
                 last = v;
             }
         }
@@ -1154,7 +1158,8 @@ impl ClipSpec {
         // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
         let sized = !keys.size.is_empty() || grows;
         let canvas = turns || sized;
-        let room = format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0");
+        // An even number of pixels round each side: pad rounds an odd one down, and the picture sat 2 pixels off the middle.
+        let room = format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad=w='iw+4*ceil(({cw}-iw)/4)':h='ih+4*ceil(({ch}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // A deep layer's time is its own from 0 here (`t`; these filters' `n` starts at 1). It's sized last: a format
         // change after it (the fade's colorchannelmixer works in RGB) would be scaled back to the first frame's size.
         let deep_own = "t";
@@ -1165,10 +1170,10 @@ impl ClipSpec {
             (false, _) => (String::new(), String::new()),
             (true, false) => (format!("{room},perspective={perspective}:interpolation=linear:eval=frame{only_when}"), String::new()),
             (true, true) => {
-                let turned = if turns { format!(",rotate=a='{}':ow={cw}:oh={ch}:fillcolor=none", turn(deep_own)) } else { String::new() };
+                let turned = if turns { format!(",rotate=a='{}':fillcolor=none", turn(deep_own)) } else { String::new() };
                 let z = layer_zoom(deep_own);
                 // Even sizes for 4:2:0.
-                let resized = if sized { format!(",scale=w='max(2,trunc({cw}*{z}/2)*2)':h='max(2,trunc({ch}*{z}/2)*2)':eval=frame") } else { String::new() };
+                let resized = if sized { format!(",scale=w='max(2,trunc(iw*{z}/2)*2)':h='max(2,trunc(ih*{z}/2)*2)':eval=frame") } else { String::new() };
                 (format!("{room}{turned}"), resized)
             }
         };
@@ -1802,8 +1807,8 @@ struct Source {
 }
 
 /// FFmpeg input flags before and including `-i` for one clip. `lead`: seconds of the file a snapshot leaves out at the
-/// start (as the clip plays it).
-fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64) -> Vec<String> {
+/// start (as the clip plays it). `early`: read for its sound only, from that many seconds before it (`SOUND_MARGIN`).
+fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64, early: Option<f64>) -> Vec<String> {
     let mut args = if source.animated.is_some() {
         vec!["-ignore_loop".into(), "0".into(), "-t".into(), secs(clip.length())]
     } else if source.image {
@@ -1828,8 +1833,11 @@ fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64) -> Vec
             vec!["-noaccurate_seek".into(), "-ss".into(), from(lead)]
         }
     } else {
-        let from = (clip.in_point - source.offset).max(0.0);
-        vec!["-ss".into(), secs(from), "-t".into(), secs(clip.out - clip.in_point)]
+        let (early, late) = early.map_or((0.0, 0.0), |early| (early, SOUND_MARGIN));
+        let from = (clip.in_point - source.offset).max(0.0) - early;
+        // No jump to 0: it loses the first packet of AAC and Opus sound.
+        let jump = if from > 0.0 { vec!["-ss".into(), secs(from)] } else { Vec::new() };
+        [jump, vec!["-t".into(), secs(early + clip.out - clip.in_point + late)]].concat()
     };
     args.extend(["-i".into(), source.path.to_string_lossy().into_owned()]);
     args
@@ -2434,6 +2442,10 @@ fn draw<'a>(
     };
     // Half a second less for Smooth slow-mo, which needs the frames on both sides.
     let lead = |c: &ClipSpec, skip: u64| (c.played(skip as f64 / f64::from(fps)) - if c.smooth { 0.5 } else { 0.0 }).max(0.0);
+    // A clip whose picture isn't drawn (`clip_input_args`).
+    let early = |c: &ClipSpec, source: &Source| {
+        (!is_video || c.role != Role::Video || !source.info.has_video).then(|| (c.in_point - source.offset).clamp(0.0, SOUND_MARGIN))
+    };
     let counted = |line: String, before: f64| if before > 0.0 { line.replace("(in-1)", &format!("(in-1+{before})")) } else { line };
     let mut inputs: Vec<String> = Vec::new();
     let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
@@ -2449,7 +2461,7 @@ fn draw<'a>(
         if many {
             inputs.extend(["-threads".into(), "2".into()]);
         }
-        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source)))));
+        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source))), early(clip, source)));
         input_of.insert(i, (next_input, source));
         next_input += 1;
         if smoothed.contains(&i) {
@@ -2752,8 +2764,12 @@ fn draw<'a>(
         }
         let delay = (clip.start * 1000.0).round() as u64;
         let both_sides = if source.info.mono { ",pan=stereo|c0=c0|c1=c0" } else { "" };
+        let from = early(clip, source).unwrap_or(0.0);
+        // `async`, `first_pts`: silence where the file's sound starts later than its picture, so the two stay together.
         graph.push(format!(
-            "[{k}:a]asetpts=PTS-STARTPTS{both_sides}{},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
+            "[{k}:a]aresample=48000:async=1:min_comp=0:first_pts=0,atrim=start={}:end={},asetpts=PTS-STARTPTS{both_sides}{},aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
+            secs(from),
+            secs(from + clip.out - clip.in_point),
             clip.sound_edits(i)
         ));
         sounds.push(format!("[s{i}]"));
@@ -3350,6 +3366,9 @@ const RGB_SHARE: f64 = 0.008;
 const BLUR_SHARE: f64 = 0.006;
 const PIXEL_SHARE: f64 = 0.005;
 
+/// Wind's jagged edge: how far behind it is (a share of the width) at each eighth of the height (model.ts `transitionMix`).
+const WIND: [(f64, f64); 9] = [(0.0, 0.0), (0.125, 0.22), (0.25, 0.08), (0.375, 0.3), (0.5, 0.04), (0.625, 0.26), (0.75, 0.12), (0.875, 0.35), (1.0, 0.06)];
+
 /// "tear"'s strips: how high each one is and how far it's pulled at most, as shares of the picture (effects.ts `STRIPS`).
 const STRIPS: [(f64, f64); 5] = [(0.05, 0.10), (0.025, 0.22), (0.09, 0.06), (0.035, 0.16), (0.015, 0.30)];
 
@@ -3769,12 +3788,12 @@ mod tests {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
         let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
-        let gif_args = clip_input_args(&clip, &gif, 30, 0.0);
+        let gif_args = clip_input_args(&clip, &gif, 30, 0.0, None);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
         assert!(!gif_args.contains(&"-loop".to_string()));
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
-        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0, None), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
     }
 
     #[test]
@@ -3869,11 +3888,13 @@ mod tests {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
         let work = std::env::temp_dir();
         let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false).unwrap().0.split(",perspective").next().unwrap().to_string();
+        // At least this big, with an even number of pixels each side of the layer.
+        let canvas = |w: u32, h: u32| format!("pad=w='iw+4*ceil(({w}-iw)/4)':h='ih+4*ceil(({h}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // Only sized: frame-sized, as before.
-        assert!(pad(clip(r#""keys":{"size":[[0,1],[2,0.5]]}"#)).ends_with("pad=1928:1088:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        assert!(pad(clip(r#""keys":{"size":[[0,1],[2,0.5]]}"#)).ends_with(&canvas(1928, 1088)));
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
-        assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
-        assert!(pad(clip(r#""angle":10"#)).ends_with("pad=2212:2212:(ow-iw)/2:(oh-ih)/2:color=black@0"));
+        assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
+        assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
         // Only moved: no canvas, placed as an unposed clip is, its place following the keys.
         let (filters, x, _) = clip(r#""keys":{"x":[[0,0],[2,1]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false).unwrap();
         assert_eq!(filters, "");
@@ -3893,11 +3914,11 @@ mod tests {
         assert!(filters.is_empty() && x.contains("(W-w)+(") && x.ends_with(")*W"), "{filters} {x}");
         // Turned as it comes in and while it plays: both on a canvas its corners can't leave.
         let (filters, _, _) = pose(2, &clip(r#""turn":[[0,-90],[0.5,0]],"loop":{"period":1,"turn":[[0,0],[1,360]]}"#));
-        assert!(filters.contains("pad=1928:1088") && filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
-        // Fades over and over: the third round as the first.
+        assert!(filters.contains("ceil((1928-iw)/4)':h='ih+4*ceil((1088-ih)/4)") &&filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
+        // Fades over and over: the third round as the first, each frame's half a frame before it.
         pose(3, &clip(r#""loop":{"period":1,"alpha":[[0,1],[0.5,0.4],[1,1]]}"#));
         let cmd = std::fs::read_to_string(work.join("alpha3.cmd")).unwrap();
-        assert!(cmd.contains("0.5000 colorchannelmixer@a3 aa 0.400;") && cmd.contains("2.5000 colorchannelmixer@a3 aa 0.400;"), "{cmd}");
+        assert!(cmd.contains("0.4833 colorchannelmixer@a3 aa 0.400;") && cmd.contains("2.4833 colorchannelmixer@a3 aa 0.400;"), "{cmd}");
         assert!(!clip(r#""turn":[[0,5000]]"#).motion.unwrap().valid(3.0, "") && !clip(r#""loop":{"period":1,"dx":[[0,9]]}"#).motion.unwrap().valid(3.0, ""));
     }
 
@@ -3918,8 +3939,8 @@ mod tests {
         assert!(!x.contains("in-1") && x.starts_with("(0.2000)*(W-(300.00)*1)"), "{x}");
         assert!(y.ends_with("+(if(lt((t-0.000),0.5000),0.1000+(-0.1000)*clip(((t-0.000)-0.0000)/0.5000,0,1),0.0000))*H"), "{y}");
         let cmd = std::fs::read_to_string(work.join("alpha7.cmd")).unwrap();
-        // 0.2333 s: faded in 0.4667 × keys 0.9417; 1 s: all in × keys 0.75.
-        assert!(cmd.contains("0.2333 colorchannelmixer@a7 aa 0.439;") && cmd.contains("1.0000 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
+        // The frame at 0.2333 s: faded in 0.4667 × keys 0.9417; at 1 s: all in × keys 0.75. Each half a frame before it.
+        assert!(cmd.contains("0.2167 colorchannelmixer@a7 aa 0.439;") && cmd.contains("0.9833 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
     }
 
     #[test]
@@ -3929,7 +3950,7 @@ mod tests {
         // Turned and sized in an HDR export: rotate and scale (10-bit), no perspective (8-bit), centred by its size now.
         let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
         assert!(!filters.contains("perspective"), "{filters}");
-        assert!(filters.contains(",rotate=a='((if(lt(t,2.0000)") && filters.contains(":ow=2212:oh=2212:fillcolor=none,scale=w='max(2,trunc(2212*"), "{filters}");
+        assert!(filters.contains(",rotate=a='((if(lt(t,2.0000)") && filters.contains("ceil((2212-iw)/4)") && filters.contains(":fillcolor=none,scale=w='max(2,trunc(iw*"), "{filters}");
         // Faded too: sized after the fade, whose RGB format change would scale it back.
         let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
         assert!(filters.find("colorchannelmixer").unwrap() < filters.find(",scale=").unwrap() && filters.ends_with(":eval=frame"), "{filters}");
@@ -4752,14 +4773,14 @@ mod tests {
         // Zoom: the incoming clip fades in as it settles; each zoom only while its transition lasts.
         let zoom_in = clip(r#""transitionIn":1,"transitionInKind":"zoom""#);
         assert_eq!(zoom_in.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
-        let zooms = zoom_in.transition_moves(30);
+        let zooms = zoom_in.transition_moves((1920, 1080, 30));
         assert!(zooms.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))'"), "{zooms}");
         assert!(zooms.ends_with(":eval=frame:enable='between(t,0.000,1.000)'"), "{zooms}");
-        let zooms = clip(r#""transitionOut":1,"transitionOutKind":"zoom""#).transition_moves(30);
+        let zooms = clip(r#""transitionOut":1,"transitionOutKind":"zoom""#).transition_moves((1920, 1080, 30));
         assert!(zooms.contains("/(1+0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/1.000,0,1))))'") && zooms.ends_with("enable='between(t,2.000,3.000)'"), "{zooms}");
         // Spin: turned, then zoomed; the incoming clip fades in.
         let spin = clip(r#""transitionIn":1,"transitionInKind":"spin","transitionOut":1,"transitionOutKind":"spin""#);
-        let moves = spin.transition_moves(30);
+        let moves = spin.transition_moves((1920, 1080, 30));
         assert!(moves.starts_with(",rotate=a='-PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/1.000,0,1))))':c=black@0:enable='between(t,0.000,1.000)',perspective="), "{moves}");
         assert!(moves.contains(",rotate=a='PI/2*(0.5-0.5*cos(PI*clip((t-2.000)/1.000,0,1)))':c=black@0:enable='between(t,2.000,3.000)',perspective="), "{moves}");
         assert_eq!(spin.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
@@ -4807,7 +4828,7 @@ mod tests {
         assert!(!clip(r#""duck":[]"#).sound_edits(0).contains("clip("));
         // A crossfade moves, zooms and wipes nothing.
         let fade = clip(r#""transitionIn":1,"transitionOut":1"#);
-        assert_eq!(fade.slide('W') + &fade.slide('H') + &fade.transition_moves(30) + &fade.reveal_in(4, 30), "");
+        assert_eq!(fade.slide('W') + &fade.slide('H') + &fade.transition_moves((1920, 1080, 30)) +&fade.reveal_in(4, 30), "");
     }
 
     fn transition_clip(json: &str) -> ClipSpec {
@@ -4874,22 +4895,27 @@ mod tests {
     fn transition_blur_filter() {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"blur","transitionOut":1,"transitionOutKind":"blur""#);
         assert_eq!(c.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
-        let moves = c.transition_moves(30);
-        assert!(moves.starts_with(",gblur=sigma=13.9:enable='gte(t,0.000)*lt(t,0.125)'"), "{moves}");
-        assert!(moves.contains(",gblur=sigma=0.1:enable='gte(t,0.875)*lt(t,1.000)'"), "{moves}");
-        assert!(moves.contains(",gblur=sigma=0.1:enable='gte(t,2.000)*lt(t,2.125)'"), "{moves}");
-        assert!(moves.ends_with(",gblur=sigma=13.9:enable='gte(t,2.875)*lt(t,3.000)'"), "{moves}");
+        let moves = c.transition_moves((1920, 1080, 30));
+        assert!(moves.starts_with(",gblur=sigma=33.3:enable='gte(t,0.000)*lt(t,0.125)'"), "{moves}");
+        assert!(moves.contains(",gblur=sigma=0.3:enable='gte(t,0.875)*lt(t,1.000)'"), "{moves}");
+        assert!(moves.contains(",gblur=sigma=0.3:enable='gte(t,2.000)*lt(t,2.125)'"), "{moves}");
+        assert!(moves.ends_with(",gblur=sigma=33.3:enable='gte(t,2.875)*lt(t,3.000)'"), "{moves}");
+        // A share of the longer side: as strong on a tall video, twice the pixels in 4K.
+        assert_eq!(c.transition_moves((1080, 1920, 30)), moves);
+        assert!(c.transition_moves((3840, 2160, 30)).starts_with(",gblur=sigma=66.6:"));
     }
 
     #[test]
     fn transition_squeeze_filter() {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"squeeze""#);
-        let moves = c.transition_moves(30);
+        let moves = c.transition_moves((1920, 1080, 30));
+        // See-through edges first, or perspective smears them over the rest of the frame.
+        assert!(moves.starts_with(",drawbox=x=0:y=0:w=2:h=ih:color=black@0:t=fill:replace=1:enable='gte(t,0.000)*lt(t,1.000)',drawbox=x=iw-2:"), "{moves}");
         assert!(
-            moves.starts_with(",perspective=x0='W/2-W/2/max(0.001,(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))':y0='0':x1='W/2+W/2/max(0.001,"),
+            moves.contains(",perspective=x0='W/2-W/2/max(0.001,(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))':y0='0':x1='W/2+W/2/max(0.001,"),
             "{moves}"
         );
-        assert!(c.reveal_in(4, 30).contains("xfade=transition=horzopen:duration=1.000:offset=0"));
+        assert_eq!(c.reveal_in(4, 30), "");
         assert_eq!(c.picture_fades(), "");
     }
 
@@ -4929,17 +4955,18 @@ mod tests {
     fn transition_zoom_in_blur_filter() {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"zoom-in-blur","transitionOut":1,"transitionOutKind":"zoom-in-blur""#);
         assert_eq!(c.picture_fades(), ",fade=t=in:st=0.000:d=1.000:alpha=1");
-        let moves = c.transition_moves(30);
+        let moves = c.transition_moves((1920, 1080, 30));
         assert!(moves.starts_with(",perspective=x0='W/2-(W/2+0)/(1.5-0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/1.000,0,1))))'"), "{moves}");
-        assert!(moves.contains(",gblur=sigma=11.9:enable='gte(t,0.000)*lt(t,0.125)'"), "{moves}");
+        assert!(moves.contains(",gblur=sigma=28.5:enable='gte(t,0.000)*lt(t,0.125)'"), "{moves}");
         assert!(moves.contains("/(1+0.5*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/1.000,0,1))))'"), "{moves}");
-        assert!(moves.ends_with(",gblur=sigma=11.9:enable='gte(t,2.875)*lt(t,3.000)'"), "{moves}");
+        assert!(moves.ends_with(",gblur=sigma=28.5:enable='gte(t,2.875)*lt(t,3.000)'"), "{moves}");
     }
 
     #[test]
     fn transition_wipe_diag_filter() {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"wipe-diag""#);
-        assert!(c.reveal_in(4, 30).contains("xfade=transition=wipetl:duration=1.000:offset=0"));
+        let reveal = c.reveal_in(4, 30);
+        assert!(reveal.contains("scale=480:270,geq=lum='if(eq(X,0),st(0,2*T/1.000-(Y+0.5)/H));255*clip(") && !reveal.contains("xfade"), "{reveal}");
         assert_eq!(c.picture_fades(), "");
     }
 
@@ -4975,7 +5002,8 @@ mod tests {
     #[test]
     fn transition_wind_filter() {
         let c = transition_clip(r#""transitionIn":1,"transitionInKind":"wind""#);
-        assert!(c.reveal_in(4, 30).contains("xfade=transition=hrwind:duration=1.000:offset=0"));
+        let reveal = c.reveal_in(4, 30);
+        assert!(reveal.contains("st(0,1.35*T/1.000-if(lt(((Y+0.5)/H),0.5000)") && !reveal.contains("xfade"), "{reveal}");
         assert_eq!(c.picture_fades(), "");
     }
 

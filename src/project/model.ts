@@ -1010,6 +1010,11 @@ export function transitionMix(
   let scaleX = 1;
   let filter = "";
   const e = (p: number) => 0.5 - 0.5 * Math.cos(Math.PI * p);
+  // A share (in %) of the frame's longer side, so it looks as strong at any preview size (project.rs `transition_moves`).
+  const blur = (share: number) => (share >= 0.01 ? `blur(${share.toFixed(2)}cqmax)` : "");
+  // A gradient's soft edge, solid up to `from` and gone by `to`, eased as the export's xfade eases it.
+  const softEdge = (from: number, to: number, unit: string) =>
+    [0, 0.25, 0.5, 0.75, 1].map((k) => `rgba(0, 0, 0, ${1 - k * k * (3 - 2 * k)}) ${from + (to - from) * k}${unit}`).join(", ");
   const incoming = meets(order[i - 1], clip) ? transitionLength(order[i - 1], clip) : 0;
   if (incoming > 0 && t < clip.start + incoming) {
     const p = Math.max(0, (t - clip.start) / incoming);
@@ -1023,12 +1028,9 @@ export function transitionMix(
       if (p < 1) filter = `url(#dissolve-${Math.round(p * 50)})`;
     } else if (kind === "blur") {
       picture = p;
-      const b = Math.round(14 * (1 - e(p)) * 10) / 10;
-      if (b > 0) filter = `blur(${b}px)`;
-    } else if (kind === "squeeze") {
-      scaleX = Math.max(0.001, e(p));
-      if (p < 1) reveal = `inset(0 ${(1 - p) * 50}% 0 ${(1 - p) * 50}%)`;
-    } else if (kind === "slide" || kind === "cover-left") shift = 1 - e(p);
+      filter = blur(1.75 * (1 - e(p)));
+    } else if (kind === "squeeze") scaleX = Math.max(0.001, e(p));
+    else if (kind === "slide" || kind === "cover-left") shift = 1 - e(p);
     else if (kind === "slide-right" || kind === "cover-right") shift = -(1 - e(p));
     else if (kind === "slide-up") lift = 1 - e(p);
     else if (kind === "slide-down") lift = -(1 - e(p));
@@ -1042,8 +1044,7 @@ export function transitionMix(
     } else if (kind === "zoom-in-blur") {
       picture = p;
       zoom = 1.5 - 0.5 * e(p);
-      const b = Math.round(12 * (1 - e(p)) * 10) / 10;
-      if (b > 0) filter = `blur(${b}px)`;
+      filter = blur(1.5 * (1 - e(p)));
     } else if (kind === "spin") {
       picture = p;
       zoom = 1.5 - 0.5 * e(p);
@@ -1063,17 +1064,18 @@ export function transitionMix(
                 : `inset(0 0 ${h}% 0)`;
       }
     } else if (kind === "smooth-left") {
-      if (p < 1) reveal = `linear-gradient(to left, #000 ${p * 130 - 30}%, transparent ${p * 130}%)`;
+      if (p < 1) reveal = `linear-gradient(to left, ${softEdge(200 * p - 100, 200 * p, "%")})`;
     } else if (kind === "smooth-right") {
-      if (p < 1) reveal = `linear-gradient(to right, #000 ${p * 130 - 30}%, transparent ${p * 130}%)`;
+      if (p < 1) reveal = `linear-gradient(to right, ${softEdge(200 * p - 100, 200 * p, "%")})`;
     } else if (kind === "circle") {
       if (p < 1) reveal = `circle(${70.711 * p}% at 50% 50%)`;
     } else if (kind === "circle-close") {
       if (p < 1) reveal = `radial-gradient(circle farthest-corner at 50% 50%, transparent ${(1 - p) * 100}%, #000 ${(1 - p) * 100}%)`;
     } else if (kind === "radial") {
-      if (p < 1) reveal = `conic-gradient(from -90deg at 50% 50%, #000 ${p * 360}deg, transparent 0deg)`;
+      if (p < 1) reveal = `conic-gradient(from 0deg at 50% 50%, ${softEdge(450 * p - 102.3, 450 * p - 45, "deg")})`;
     } else if (kind === "wind") {
       if (p < 1) {
+        // project.rs `WIND` has the same.
         const edge = (lag: number) => Math.min(100, Math.max(0, (p * 1.35 - lag) * 100)).toFixed(1);
         const pts = [0, 0.22, 0.08, 0.3, 0.04, 0.26, 0.12, 0.35, 0.06].map((lag, k) => `${edge(lag)}% ${k * 12.5}%`).join(", ");
         reveal = `polygon(0 0, ${pts}, 0 100%)`;
@@ -1089,10 +1091,8 @@ export function transitionMix(
     // Crossfade, zoom, wipe and circle keep the outgoing picture underneath; dip fades it to black, flash to white.
     if (kind === "dip") picture = Math.min(picture, Math.max(0, 1 - 2 * p));
     else if (kind === "flash" || kind === "fade-white") white = Math.max(white, Math.min(1, 2 * p));
-    else if (kind === "blur") {
-      const b = Math.round(14 * e(p) * 10) / 10;
-      if (b > 0) filter = [filter, `blur(${b}px)`].filter(Boolean).join(" ");
-    } else if (kind === "slide") shift = -e(p);
+    else if (kind === "blur") filter = [filter, blur(1.75 * e(p))].filter(Boolean).join(" ");
+    else if (kind === "slide") shift = -e(p);
     else if (kind === "slide-right") shift = e(p);
     else if (kind === "slide-up") lift = -e(p);
     else if (kind === "slide-down") lift = e(p);
@@ -1101,8 +1101,7 @@ export function transitionMix(
     else if (kind === "zoom") zoom = 1 + 0.5 * e(p);
     else if (kind === "zoom-in-blur") {
       zoom = 1 + 0.5 * e(p);
-      const b = Math.round(12 * e(p) * 10) / 10;
-      if (b > 0) filter = [filter, `blur(${b}px)`].filter(Boolean).join(" ");
+      filter = [filter, blur(1.5 * e(p))].filter(Boolean).join(" ");
     } else if (kind === "spin") {
       zoom = 1 + 0.5 * e(p);
       turn = 90 * e(p);

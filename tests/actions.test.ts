@@ -629,6 +629,11 @@ test("directional slides and wipes, circle, and spin mix incoming and outgoing c
   expect(half("wipe-up")[1].reveal).toBe("inset(50% 0 0 0)");
   expect(half("wipe-down")[1].reveal).toBe("inset(0 0 50% 0)");
   expect(half("circle")[1].reveal.startsWith("circle(35.35")).toBe(true);
+  // Soft edges as wide as the export's, and a blur that's a share of the frame's longer side.
+  expect(half("smooth-left")[1].reveal).toStartWith("linear-gradient(to left, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.84375) 25%, rgba(0, 0, 0, 0.5) 50%");
+  expect(half("radial")[1].reveal).toEndWith("rgba(0, 0, 0, 0) 180deg)");
+  for (const m of half("zoom-in-blur")) expect(m.filter).toBe("blur(0.75cqmax)");
+  expect(half("squeeze")[1].reveal).toBe("");
   const [spOut, spIn] = half("spin");
   expect(spIn.picture).toBe(0.5);
   expect(spIn.zoom).toBeCloseTo(1.25);

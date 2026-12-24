@@ -736,6 +736,8 @@
   color: var(--text);
   mix-blend-mode: difference;
   pointer-events: none;
+  scale: var(--unscale, 1);
+  transform-origin: 0 0;
 }
 
 /* Typed into while bent: the typing box sits unseen over the bent letters, which show what's typed (Preview). */
@@ -765,7 +767,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  width: 2px;
+  width: calc(2px * var(--unscale, 1));
   background: currentColor;
 }
 
@@ -864,8 +866,10 @@
 /* Spot healing at work: a quiet note in the picture's corner. */
 .preview__healing {
   position: absolute;
-  left: 8px;
-  top: 8px;
+  left: calc(8px * var(--unscale, 1));
+  top: calc(8px * var(--unscale, 1));
+  scale: var(--unscale, 1);
+  transform-origin: 0 0;
   padding: 3px 8px;
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.7);
@@ -991,9 +995,11 @@
 
 .preview__picker-hint {
   position: absolute;
-  top: 8px;
+  top: calc(8px * var(--unscale, 1));
   left: 50%;
   translate: -50% 0;
+  scale: var(--unscale, 1);
+  transform-origin: 50% 0;
   padding: 4px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);

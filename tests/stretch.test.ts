@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { NO_CROP, emptyProject, mediaFromSource, newImageProject, type Clip, type Project } from "../src/project/model";
 import { applyEdit } from "../src/project/actions";
 import { planExport } from "../src/project/exportPlan";
-import { layerBox, placeAt, stretchSide } from "../src/project/layerBox";
+import { layerBox, placeAt, stretchSide, type PixelBox } from "../src/project/layerBox";
 import { reducer } from "../src/project/useProject";
 import { clipMaskBox, photoToMask, remapMaskAffine } from "../src/lib/mask";
 import { apply } from "../src/lib/paint";
@@ -80,6 +80,29 @@ test("stretchSide respects stage bounds in Video editor and clamps aspect/size",
   const thin = stretchSide(c, start, "s", -2000, 1920, 1080, false);
   expect(thin.aspect).toBeCloseTo(0.05, 5);
   expect(thin.size).toBeGreaterThanOrEqual(0.1);
+});
+
+test("a turned layer's dragged side goes out along its own turn, and the opposite side stays where it is on screen", () => {
+  /** The middle of `side` on screen, the box turned by `angle` about its own middle. */
+  const middle = (box: PixelBox, side: "e" | "w" | "n" | "s", angle: number) => {
+    const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
+    const [x, y] = { e: [box.width / 2, 0], w: [-box.width / 2, 0], n: [0, -box.height / 2], s: [0, box.height / 2] }[side];
+    return { x: box.left + box.width / 2 + x * cos - y * sin, y: box.top + box.height / 2 + x * sin + y * cos };
+  };
+  const opposite = { e: "w", w: "e", n: "s", s: "n" } as const;
+  for (const freeEdges of [true, false]) {
+    for (const angle of [0, 30, 90, 180, -120]) {
+      for (const side of ["e", "w", "n", "s"] as const) {
+        const c = pic({ size: 0.4, angle });
+        const box = layerBox(c, 1.5, 1200, 800);
+        const out = side === "e" || side === "s" ? 60 : -60;
+        const after = layerBox({ ...c, ...stretchSide(c, box, side, out, 1200, 800, freeEdges, angle) }, 1.5, 1200, 800);
+        near(middle(after, opposite[side], angle), middle(box, opposite[side], angle));
+        const [from, to] = [middle(box, side, angle), middle(after, side, angle)];
+        expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeCloseTo(60, 5);
+      }
+    }
+  }
 });
 
 test("placeAt keeps the stretched shape when resizing uniformly", () => {

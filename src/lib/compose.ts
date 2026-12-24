@@ -114,7 +114,7 @@ async function masked(ctx: CanvasRenderingContext2D, clip: Clip, box: MaskBox) {
  * itself when the stack has a drawn effect), for a `bw` × `bh` box: the crop window (its sides swapped by a quarter
  * turn), and the look whose colour layers and bars go over the box.
  */
-export function filteredPicture(clip: Clip, img: HTMLImageElement, bw: number, bh: number, parts?: HTMLImageElement) {
+export function filteredPicture(clip: Clip, img: HTMLImageElement | HTMLCanvasElement, bw: number, bh: number, parts?: HTMLImageElement) {
   const rotate = clip.rotate ?? 0;
   const sideways = rotate === 90 || rotate === 270;
   // The crop box: the box itself, or turned a quarter inside it.

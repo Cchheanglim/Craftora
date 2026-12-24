@@ -436,9 +436,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (grew) s.at = { ...at, ...withRoom(at, cut, W, H) };
   };
 
+  /** The shown pixels changed: what's drawn from them (Preview's DrawnPicture, LutPicture) follows. */
+  const drawn = (s: Session) => void s.live.dispatchEvent(new Event("drawn"));
   const show = (s: Session) => {
     shownNow.current = s.live;
     onLive({ clipId: s.clipId, canvas: s.live, settled: false, place: s.place });
+    drawn(s);
   };
   /** Keeps a layer's newest pixels for the next stroke. Only the last few layers' are kept; the others are read from their files again. */
   const keep = <T,>(known: Map<string, T>, clipId: string, entry: T) => {
@@ -696,7 +699,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (s.work === s.live) {
       s.dirty = undefined;
       if (s.mask) pushLiveMask(s);
-      return;
+      return drawn(s);
     }
     // Spot healing shows where it will heal as dark see-through paint, as photo editors do; the Healing brush copies fully.
     const opacity = mends(tool) ? 0.45 : tool === "healbrush" || retouches(tool) || s.mixer ? 1 : now.current.painting.settings[tool].opacity;
@@ -769,6 +772,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     if (s.mask) pushLiveMask(s);
+    drawn(s);
   };
   const frame = useRef(0);
   const later = (s: Session, tool: StrokeTool) => {
@@ -1144,11 +1148,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     // The pointer's marks are drawn on the screen, not on the zoomed picture (zoomed in, their lines grew thick and blocky):
     // the brush's circle at its size on screen, and, as Photoshop and Krita do, a small cross only while that circle is
     // too small to find (Canva and Picsart show the circle alone). The symmetry handle on the picture undoes the zoom.
-    const surface = e.currentTarget;
-    const shown = surface.getBoundingClientRect().width;
-    surface.style.setProperty("--unscale", String(surface.offsetWidth / shown || 1));
     if (cursor.current) {
-      const ring = (brushWidth / W) * shown;
+      const ring = (brushWidth / W) * e.currentTarget.getBoundingClientRect().width;
       cursor.current.classList.toggle("is-tiny", ring < 16);
       Object.assign(cursor.current.style, { left: `${e.clientX}px`, top: `${e.clientY}px`, width: `${ring}px`, display: "block" });
     }

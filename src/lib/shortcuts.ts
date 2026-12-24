@@ -120,8 +120,8 @@ export const SHORTCUTS: Shortcut[] = [
   s("zoom", "Image editor", "image", ["Ctrl++", "Ctrl+-"], "Zoom in or out", undefined, true),
   s("zoomFit", "Image editor", "image", "Ctrl+0", "Zoom to fit", undefined, true),
   s("panels", "Image editor", "image", "Tab", "Show or hide the panels", undefined, true),
-  s("copyLayer", "Image editor", "image", "Ctrl+C", "Copy the layer"),
-  s("cutLayer", "Image editor", "image", "Ctrl+X", "Cut the layer"),
+  s("copyLayer", "Image editor", "image", "Ctrl+C", "Copy the layer, or its selected part"),
+  s("cutLayer", "Image editor", "image", "Ctrl+X", "Cut the layer, or its selected part"),
   s("pasteLayer", "Image editor", "image", "Ctrl+V", "Paste"),
 ];
 

@@ -11,6 +11,8 @@ export const seasonOf = (day: Date): Season => SEASONS[Math.floor(((day.getMonth
 
 /** Puts a pixel down; colours are #rrggbb, or #rrggbbaa for see-through ones. */
 type Dot = (x: number, y: number, colour: string) => void;
+/** Fills a box; its place and sides can be parts of a pixel. */
+type Box = (x: number, y: number, width: number, height: number, colour: string) => void;
 type Art = string[];
 
 const ROUND: Art = ["...LLLL...", "..LLLLMM..", ".LLLMLMMM.", "LLMLLMMMMD", "LLLMMMMDMD", ".LMMMDMMDD", ".MMDMMDDD.", "...DTTD...", "....TT....", "....TT....", "...TTTT..."];
@@ -114,19 +116,21 @@ export function drawSeason(season: Season, width: number, height: number, dot: D
   }
 }
 
-/** What drifts through the air at `step`: petals, butterflies, leaves or snow. */
-export function drawAir(season: Season, width: number, height: number, step: number, dot: Dot) {
+/** What drifts through the air at `step` (parts of a step glide in between): petals, butterflies, leaves or snow. */
+export function drawAir(season: Season, width: number, height: number, step: number, box: Box) {
   const { air } = LOOKS[season];
   if (season === "summer") {
     // Butterflies: two wings that open and close.
     for (let i = 0; i < Math.ceil(width / 170); i++) {
-      const x = Math.round((chance(i) * width + step * (0.25 + 0.2 * chance(i + 9))) % (width + 20)) - 10;
-      const y = Math.round(height * 0.4 + 5 * Math.sin(step / 11 + i * 2) + 2 * Math.sin(step / 4 + i));
+      const x = ((chance(i) * width + step * (0.25 + 0.2 * chance(i + 9))) % (width + 20)) - 10;
+      const y = height * 0.4 + 5 * Math.sin(step / 11 + i * 2) + 2 * Math.sin(step / 4 + i);
       const colour = air[i % air.length];
-      if ((step + i) % 4 < 2) for (const [a, b] of [[0, 0], [2, 0], [0, 1], [2, 1]]) dot(x + a, y + b, colour);
-      else dot(x + 1, y - 1, colour);
-      dot(x + 1, y, "#3a2f2a");
-      dot(x + 1, y + 1, "#3a2f2a");
+      const open = 0.5 + 0.5 * Math.cos(((step + i) * Math.PI) / 2);
+      box(x + 1 - open, y, open, 2, colour);
+      box(x + 2, y, open, 2, colour);
+      // Closed, they stand up over the body.
+      box(x + 1, y - 1 + open, 1, 1 - open, colour);
+      box(x + 1, y, 1, 2, "#3a2f2a");
     }
     return;
   }
@@ -134,11 +138,12 @@ export function drawAir(season: Season, width: number, height: number, step: num
   const many = Math.ceil(width / (snow ? 9 : 26));
   for (let i = 0; i < many; i++) {
     const speed = (snow ? 0.22 : 0.16) + 0.2 * chance(i + 60);
-    const y = Math.floor((chance(i + 20) * height + step * speed) % height);
-    const x = Math.floor((chance(i) * width + step * (snow ? 0.08 : 0.22) + 2.5 * Math.sin(step / 9 + i)) % width);
+    // In from just outside and out again, so none pops up on the bar.
+    const y = ((chance(i + 20) * height + step * speed) % (height + 3)) - 2;
+    const x = ((chance(i) * width + step * (snow ? 0.08 : 0.22)) % (width + 10)) - 5 + 2.5 * Math.sin(step / 9 + i);
     const colour = air[i % air.length];
-    dot(x, y, colour);
-    if (!snow) dot(x + 1, y + ((step + i * 5) % 10 < 5 ? 0 : 1), colour);
+    box(x, y, 1, 1, colour);
+    if (!snow) box(x + 1, y + 0.5 - 0.5 * Math.cos(((step + i * 5) * Math.PI) / 5), 1, 1, colour);
   }
 }
 
