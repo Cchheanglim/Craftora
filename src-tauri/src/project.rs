@@ -1062,9 +1062,9 @@ impl ClipSpec {
     }
 
     /// Moved, sized, turned or faded by keyframes or an animation (a text's own, `draw_text` does), or turned by a free
-    /// angle: drawn by `pose`, not placed as it is.
+    /// angle, or drawn centred by the page (`reference`): drawn by `pose`, not placed as it is.
     fn posed(&self) -> bool {
-        self.angle.abs() > 0.01 || (self.role != Role::Text && self.motion.is_some()) || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
+        self.reference.is_some() || self.angle.abs() > 0.01 || (self.role != Role::Text && self.motion.is_some()) || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
     }
 
     /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels;
@@ -1238,8 +1238,8 @@ impl ClipSpec {
     }
 
     /// Zoom, spin, squeeze and blur transitions on the clip's own picture, in its own time (`in` counts its frames, `t`
-    /// is seconds), after it has a see-through layer (the turned corners). Each starts with a comma.
-    fn transition_moves(&self, fps: u32) -> String {
+    /// is seconds), after it has a see-through layer (the turned corners), for a `w` × `h` frame. Each starts with a comma.
+    fn transition_moves(&self, (w, h, fps): (u32, u32, u32)) -> String {
         let mut chain = String::new();
         let mut step = |from: f64, d: f64, incoming: bool, kind: TransitionKind| {
             let e = |time: &str| format!("(0.5-0.5*cos(PI*clip(({time}-{})/{},0,1)))", secs(from), secs(d));
@@ -1257,17 +1257,24 @@ impl ClipSpec {
                 chain.push_str(&format!(",{}", timed(&warp(&z, "0", "0"), &on)));
             }
             if incoming && kind == TransitionKind::Squeeze {
-                // Stretches horizontally from the middle (`scaleX = max(0.001, e(p))`), while `reveal_in` clips the edges.
+                // Stretches horizontally from the middle (`scaleX = max(0.001, e(p))`). Its edges are made see-through
+                // first: perspective fills what's outside the picture with them.
                 let sx = format!("max(0.001,{})", e(&format!("(in-1)/{fps}")));
                 let (left, right) = (format!("W/2-W/2/{sx}"), format!("W/2+W/2/{sx}"));
+                let on = format!("enable='gte(t,{})*lt(t,{})'", secs(from), secs(from + d));
+                for x in ["0", "iw-2"] {
+                    chain.push_str(&format!(",drawbox=x={x}:y=0:w=2:h=ih:color=black@0:t=fill:replace=1:{on}"));
+                }
                 let squeeze = format!("perspective=x0='{left}':y0='0':x1='{right}':y1='0':x2='{left}':y2='H':x3='{right}':y3='H':eval=frame");
                 chain.push_str(&format!(",{}", timed(&squeeze, &on)));
             }
-            let peak = match kind {
-                TransitionKind::Blur => 14.0,
-                TransitionKind::ZoomInBlur => 12.0,
-                _ => 0.0,
-            };
+            // Shares of the frame's longer side, as the preview's `cqmax` (model.ts `transitionMix`).
+            let peak = f64::from(w.max(h))
+                * match kind {
+                    TransitionKind::Blur => 0.0175,
+                    TransitionKind::ZoomInBlur => 0.015,
+                    _ => 0.0,
+                };
             if peak > 0.0 {
                 // gblur's sigma is fixed per filter: 8 slices follow `peak * (1 - e(p))` in and `peak * e(p)` out.
                 for k in 0..8 {
@@ -1302,22 +1309,26 @@ impl ClipSpec {
     /// the transition's first `n` frames go through it (xfade on the whole clip made a Wipe's export ~2× slower), then
     /// the rest is joined back on. Pads are named after clip `i`. Empty without one.
     fn reveal_in(&self, i: usize, fps: u32) -> String {
+        // How far across each row has come in (a share of the width), for the two xfade draws unlike the preview.
+        let edge = match self.transition_in_kind {
+            TransitionKind::WipeDiag => Some(format!("2*T/{}-(Y+0.5)/H", secs(self.transition_in))),
+            TransitionKind::Wind => lerp(&WIND, "((Y+0.5)/H)").map(|lag| format!("1.35*T/{}-{lag}", secs(self.transition_in))),
+            _ => None,
+        };
         let shape = match self.transition_in_kind {
             TransitionKind::Dissolve => "dissolve",
-            TransitionKind::Squeeze => "horzopen",
             TransitionKind::RevealLeft => "wipeleft",
             TransitionKind::RevealRight => "wiperight",
             TransitionKind::Wipe => "wiperight",
             TransitionKind::WipeLeft => "wipeleft",
             TransitionKind::WipeUp => "wipeup",
             TransitionKind::WipeDown => "wipedown",
-            TransitionKind::WipeDiag => "wipetl",
+            TransitionKind::WipeDiag | TransitionKind::Wind => "",
             TransitionKind::SmoothLeft => "smoothleft",
             TransitionKind::SmoothRight => "smoothright",
             TransitionKind::Circle => "circleopen",
             TransitionKind::CircleClose => "circleclose",
             TransitionKind::Radial => "radial",
-            TransitionKind::Wind => "hrwind",
             _ => return String::new(),
         };
         if self.transition_in <= 0.0 {
@@ -1325,7 +1336,12 @@ impl ClipSpec {
         }
         let d = secs(self.transition_in);
         let n = (self.transition_in * f64::from(fps) - 1e-6).ceil().max(1.0) as u64;
-        let reveal = if matches!(shape, "circleopen" | "circleclose") {
+        let reveal = if let Some(edge) = edge {
+            // Drawn small and stretched over the layer: geq on every pixel of a big frame is slow.
+            format!(
+                "split[w{i}a][w{i}b];[w{i}b]alphaextract,split=3[w{i}c][w{i}d][w{i}e];[w{i}d]format=gray,scale=480:270,geq=lum='if(eq(X,0),st(0,{edge}));255*clip((ld(0)*W-X)/2+0.25,0,1)'[w{i}f];[w{i}f][w{i}e]scale=w=rw:h=rh[w{i}g];[w{i}c][w{i}g]blend=all_mode=multiply[w{i}h];[w{i}a][w{i}h]alphamerge"
+            )
+        } else if matches!(shape, "circleopen" | "circleclose") {
             // xfade's circle has a soft edge as wide as the whole picture: its middle third, cut at half, is a sharp
             // circle growing evenly from nothing to the corners (or closing from the corners to the middle). Padding
             // puts the clip's frames in that third.
@@ -1433,9 +1449,11 @@ pub(crate) fn voice_filter(voice: &str, pitch: f64, denoise: bool) -> String {
         "deep" => (-5.0, ""),
         "monster" => (-9.0, ",lowpass=f=2200,volume=2,asoftclip=type=tanh"),
         // Every frequency's phase set to 0 (an even buzz at the window's rate, the voice's words kept), then a short
-        // metal ring.
-        "robot" => (0.0, ",afftfilt=real='hypot(re,im)':imag='0':win_size=512:overlap=0.75,aecho=0.8:0.6:10:0.5"),
-        "alien" => (4.0, ",vibrato=f=7:d=0.8"),
+        // metal ring. The buzz comes out much quieter than the voice, so it's raised.
+        "robot" => (0.0, ",afftfilt=real='hypot(re,im)':imag='0':win_size=512:overlap=0.75,volume=4,aecho=0.8:0.6:10:0.5"),
+        // vibrato first plays 5 ms of memory it never filled (often not numbers, which fails the encoder): silence goes
+        // in ahead and is cut off with it.
+        "alien" => (4.0, ",adelay=10:all=1,vibrato=f=7:d=0.8,atrim=start=0.01,asetpts=PTS-STARTPTS"),
         // A cave: walls close by and far, each answer fainter.
         "echo" => (0.0, ",aecho=0.8:0.7:60|110|170|260|380:0.5|0.4|0.32|0.25|0.18"),
         "radio" => (0.0, ",highpass=f=400,lowpass=f=3200,volume=2,asoftclip=type=tanh,volume=0.7"),
@@ -2586,7 +2604,7 @@ fn draw<'a>(
                         (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
                     };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
-                    let moves = format!("{}{reveal}{}", whole.transition_moves(fps), whole.picture_fades());
+                    let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
                     let slid = |x: &str, y: &str| format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", whole.slide('W'), whole.slide('H'));
                     let line = format!(
                         "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},setpts=PTS+{}/TB[v{i}]",
@@ -3886,6 +3904,8 @@ mod tests {
     #[test]
     fn a_posed_text_keeps_its_place_and_its_own_animation() {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"shape","start":0,"in":0,"out":2,"x":0.2,"y":0.9,"reference":[300,100],{json}}}"#)).unwrap() };
+        // Drawn centred, so it's always put in its place, also when nothing about it moves.
+        assert!(clip(r#""opacity":1"#).posed());
         let work = std::env::temp_dir().join("craftora-pose-test");
         std::fs::create_dir_all(&work).unwrap();
         // Only faded: no canvas, but the frame-sized picture is moved so the box sits at its x and y (it stayed centred).

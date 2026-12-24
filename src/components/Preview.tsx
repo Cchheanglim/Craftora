@@ -6,7 +6,7 @@ import type { Frame } from "../types";
 import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
 import type { Box } from "../project/follow";
 import { FollowPicker, type FollowHow } from "./FollowPicker";
-import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
+import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBox, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
@@ -211,6 +211,8 @@ interface Gesture {
   cell?: number;
   /** Quarter turns: a drag slides the picture along its own sides. */
   rotate?: number;
+  /** How far the layer is turned (degrees): its handles go along its own sides. */
+  angle: number;
   /** "turn": dragged from just outside a corner (Image editor), as photo editors turn a layer. */
   mode: "move" | "turn" | Corner | Edge;
   originX: number;
@@ -822,8 +824,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   onPointerMove.current = (e) => {
     const g = gestureRef.current;
     if (!g) return;
-    const dx = e.clientX - g.originX;
-    const dy = e.clientY - g.originY;
+    let dx = e.clientX - g.originX;
+    let dy = e.clientY - g.originY;
     if (!g.moved) {
       if (Math.hypot(dx, dy) < 3) return;
       g.moved = true;
@@ -876,10 +878,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       }
       return;
     }
+    // From here on its handles: the drag along the layer's own sides.
+    const [cos, sin] = [Math.cos((g.angle * Math.PI) / 180), Math.sin((g.angle * Math.PI) / 180)];
+    [dx, dy] = [dx * cos + dy * sin, dy * cos - dx * sin];
     // The Image editor lets a layer sit past the picture's edges or outgrow it (as a move does); a video stays inside.
     const inFrame = (total: number, used: number, offset: number) => (total - used <= 0 ? 0.5 : clamp(offset / (total - used), 0, 1));
-    const spot = (left: number, top: number, width: number, height: number) =>
-      still ? spotAt(g, { left, top, width, height }, stage.width, stage.height) : { x: inFrame(stage.width, width, left), y: inFrame(stage.height, height, top) };
+    const spot = (left: number, top: number, width: number, height: number) => {
+      const to = turnedBox({ left: left0, top: top0, width: box.width, height: box.height }, { left, top, width, height }, g.angle);
+      return still ? spotAt(g, to, stage.width, stage.height) : { x: inFrame(stage.width, width, to.left), y: inFrame(stage.height, height, to.top) };
+    };
     if (g.isText && (g.mode === "e" || g.mode === "w")) {
       // A text box's side: its width (the lines wrap to it again), the other side and its top staying where they are.
       const clip = saved.clips.find((c) => c.id === g.clipId);
@@ -914,6 +921,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           stage.width,
           stage.height,
           Boolean(still),
+          g.angle,
         ),
       );
       return;
@@ -1008,6 +1016,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       pan: inCell ? clip.crop : undefined,
       cell,
       rotate: clip.rotate,
+      angle: (clip.mediaId ? clip.angle : clip.rotate) ?? 0,
       mode,
       originX: e.clientX,
       originY: e.clientY,

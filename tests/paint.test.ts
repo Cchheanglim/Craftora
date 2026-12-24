@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { apply, dabsAlong, floodMask, invert, multiply, photoToImage, roomFor, scaleOf, tipStops, withRoom } from "../src/lib/paint";
+import { apply, dabsAlong, floodMask, invert, multiply, photoToImage, roomFor, scaleOf, strokeSaves, tipStops, withRoom } from "../src/lib/paint";
 
 const NO_CROP = { left: 0, top: 0, right: 0, bottom: 0 };
 const layer = (patch: object = {}) => ({ size: 1, x: 0.5, y: 0.5, crop: NO_CROP, mirror: false, ...patch });
@@ -113,4 +113,28 @@ test("painting past a layer's edges makes it bigger with every pixel staying whe
   }
   // A photo far finer than the picture keeps its edges: its canvas would be huge.
   expect(roomFor(layer({ size: 0.1 }), { width: 6000, height: 3000 }, W, H)).toBeNull();
+});
+
+test("strokes save in the order painted, and an undo waits for them but never hangs", async () => {
+  const saves = strokeSaves(50);
+  const log: string[] = [];
+  // Nothing being saved: at once.
+  saves.step(() => log.push("undo"));
+  expect(log).toEqual(["undo"]);
+  await saves.landed();
+  const slow = (name: string, ms: number) => () => new Promise<void>((done) => setTimeout(() => (log.push(name), done()), ms));
+  void saves.add(slow("first", 20));
+  void saves.add(slow("second", 1));
+  saves.step(() => log.push("undo"));
+  expect([saves.busy(), saves.stepping()]).toEqual([true, true]);
+  await saves.done();
+  expect(log).toEqual(["undo", "first", "second", "undo"]);
+  await Promise.resolve();
+  expect([saves.busy(), saves.stepping()]).toEqual([false, false]);
+  // One fails, one never ends: the undo still comes.
+  void saves.add(() => Promise.reject(new Error("disk full")));
+  void saves.add(() => new Promise(() => {}));
+  saves.step(() => log.push("after"));
+  await saves.done();
+  expect(log[4]).toBe("after");
 });

@@ -31,7 +31,7 @@ const ICONS: [RegExp, IconName][] = [
   [/^Colour brush$/, "tint"],
   [/^Liquify$/, "liquify"],
   [/^Remove background$/, "scissors"],
-  [/^(Duplicate layer|Paste|Merge down|Merge visible|Flatten image)$/, "copy"],
+  [/^(Duplicate layer|Paste|Merge down|Merge layers|Merge visible|Flatten image)$/, "copy"],
   [/group/i, "folder"],
   [/^Guides$/, "grid"],
   [/^Background colour$/, "bucket"],

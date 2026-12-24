@@ -21,7 +21,7 @@ import { applyMaskTo, maskOn, usedMask, type MaskBox } from "./mask";
 import { layerText, textCanvas, textLayout } from "./textPicture";
 
 /** A layer's blend mode as a canvas draws it ("Add", CSS plus-lighter, is the canvas's "lighter"). */
-const canvasBlend = (blend: Clip["blend"]): GlobalCompositeOperation => (!blend || blend === "normal" ? "source-over" : blend === "plus-lighter" ? "lighter" : blend);
+export const canvasBlend = (blend: Clip["blend"]): GlobalCompositeOperation => (!blend || blend === "normal" ? "source-over" : blend === "plus-lighter" ? "lighter" : blend);
 
 /** How to save: the picture's size, see-through or on its background colour, and the file type. */
 export interface ComposeOptions {
@@ -420,12 +420,14 @@ function fitTo(picture: HTMLCanvasElement, width: number, height: number): HTMLC
 
 /**
  * The picture drawn on a canvas (`composeImage` before it's a file; the eyedropper reads it). `below`: only the layers
- * under that layer's clip (an adjustment layer's histogram).
+ * under that layer's clip (an adjustment layer's histogram). `only`: just these layers, still cut to the shape of the
+ * ones they're clipped to. `onto`: drawn over this picture instead of the background colour.
  */
-export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent"> & { below?: string }): Promise<HTMLCanvasElement> {
+export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent"> & { below?: string; only?: ReadonlySet<string>; onto?: HTMLCanvasElement }): Promise<HTMLCanvasElement> {
   const { width: W, height: H } = options;
   const [canvas, ctx] = sheet(W, H);
-  if (!options.transparent && project.image?.background) {
+  if (options.onto) ctx.drawImage(options.onto, 0, 0);
+  else if (!options.transparent && project.image?.background) {
     ctx.fillStyle = project.image.background;
     ctx.fillRect(0, 0, W, H);
   }
@@ -444,7 +446,7 @@ export async function composeCanvas(project: Project, options: Pick<ComposeOptio
     .join("");
   document.body.append(styles);
   try {
-    await drawLayers(project, ctx, tag, W, H, options.below);
+    await drawLayers(project, ctx, tag, W, H, options.below, options.only);
   } finally {
     styles.remove();
   }
@@ -474,13 +476,13 @@ export async function composeThumbnail(project: Project, longSide = 480): Promis
   return promise;
 }
 
-/** Every layer from the bottom of the Layers list up (to just under `below`'s layer when given). */
-async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: string, W: number, H: number, below?: string) {
+/** Every layer from the bottom of the Layers list up (to just under `below`'s layer, and just the `only` ones, when given). */
+async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: string, W: number, H: number, below?: string, only?: ReadonlySet<string>) {
   // The Layers order, as the preview stacks them (z-index): bottom track first; on a track, later clips over earlier ones.
   const trackIndex = new Map(project.tracks.map((t, i) => [t.id, i]));
   const order = (c: Clip) => (project.tracks.length - (trackIndex.get(c.trackId) ?? 0)) * 10_000 + trackOrder(project, c.trackId).indexOf(c);
   const hidden = (c: Clip) => Boolean(project.tracks.find((t) => t.id === c.trackId)?.hidden);
-  const shown = project.clips.filter((c) => !hidden(c) && c.start <= 0 && clipEnd(c) > 0);
+  const shown = project.clips.filter((c) => (!only || only.has(c.id)) && !hidden(c) && c.start <= 0 && clipEnd(c) > 0);
   const byOrder = (a: Clip, b: Clip) => order(a) - order(b);
 
   // Each base's pixels, drawn once per drawing: the layers clipped to it show only there.

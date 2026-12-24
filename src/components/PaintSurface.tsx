@@ -6,7 +6,7 @@ import { clipMaskBox, greyHex, maskAffine } from "../lib/mask";
 import { erase, fillInside, lookRound } from "../lib/erase";
 import { blendIn, healLater } from "../lib/heal";
 import { colourDab, liquifyDab, pixelDab, smoothDab } from "../lib/portrait";
-import { ROUND, apply, copies, mends, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
+import { ROUND, apply, copies, mends, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeSaves, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
@@ -24,6 +24,8 @@ export interface Painting {
   mask?: boolean;
   /** Paint lands only inside it (none = everywhere). */
   selection?: Selection | null;
+  /** Its strokes being saved: App's, as undo and the like wait for them, also once another tool is picked. */
+  saves: StrokeSaves;
   /** Adds an empty layer the picture's size and picks it; its clip id. */
   onNewLayer: () => Promise<string>;
   /** Layer `clipId` now looks like `png` (by `tool`), its photo grown by `room` if painted past its edges: saves it and swaps
@@ -75,7 +77,7 @@ interface Session {
   mask?: boolean;
   maskSeq?: number;
   done?: boolean;
-  /** The new layer being made for it (no `clipId` yet). */
+  /** The new layer being made for it (no `clipId` yet; none: the stroke is the first on it). */
   made?: Promise<string>;
   /** Picture pixel → layer pixel. */
   toLayer: Affine;
@@ -270,8 +272,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   const liveMaskTimer = useRef(0);
   const lastLivePush = useRef(0);
   const encodingLive = useRef(false);
-  // Saves land in the order they were painted.
-  const saving = useRef(Promise.resolve());
+  // The pixels shown now: an older stroke that lands meanwhile leaves them be.
+  const shownNow = useRef<HTMLCanvasElement | null>(null);
   // The new layer the last stroke made, until it's the picked layer (strokes before that go onto it too).
   const fresh = useRef<{ made: Promise<string>; canvas: HTMLCanvasElement } | null>(null);
   useEffect(() => {
@@ -369,6 +371,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   /** The layer (or its mask) to paint on, its pixels ready: the picked layer, or a new one. */
   const open = async (): Promise<Session> => {
+    const { saves } = now.current.painting;
+    // From what an undo still waiting leaves; and strokes from before another tool was picked aren't known here.
+    if (saves.stepping() || (!latest.current.size && !latestMask.current.size && !fresh.current)) await saves.landed();
     const { painting: p, project: proj } = now.current;
     const samples = mends(p.tool) || copies(p.tool);
     if (p.mask && samples) throw new Error("This tool works on a layer's pixels: click its thumbnail in Layers first.");
@@ -388,7 +393,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (!clip || !media) {
       // A new layer, or the one the last stroke is still making (it isn't picked yet).
       const base = fresh.current?.canvas ?? canvasOf(W, H)[0];
-      return { clipId: null, toLayer: [1, 0, 0, 1, 0, 0], base, live: copyOf(base), width: 0, carry: 0 };
+      return { clipId: null, made: fresh.current?.made, toLayer: [1, 0, 0, 1, 0, 0], base, live: copyOf(base), width: 0, carry: 0 };
     }
     const known = latest.current.get(clip.id);
     const base = known && (known.url === null || known.url === media.source.url) ? known.canvas : await pixelsOf(media.source.url);
@@ -431,21 +436,29 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (grew) s.at = { ...at, ...withRoom(at, cut, W, H) };
   };
 
-  const show = (s: Session, settled = false) => onLive({ clipId: s.clipId, canvas: s.live, settled, place: s.place });
+  const show = (s: Session) => {
+    shownNow.current = s.live;
+    onLive({ clipId: s.clipId, canvas: s.live, settled: false, place: s.place });
+  };
+  /** Keeps a layer's newest pixels for the next stroke. Only the last few layers' are kept; the others are read from their files again. */
+  const keep = <T,>(known: Map<string, T>, clipId: string, entry: T) => {
+    known.delete(clipId);
+    known.set(clipId, entry);
+    for (const old of known.keys()) if (known.size > 4) known.delete(old);
+  };
 
   /** The session's result becomes the layer's photo or mask (after the saves before it). */
   const save = (s: Session) => {
+    const { saves } = now.current.painting;
+    // Its pixels are kept at once, not when its turn to be saved comes: the next stroke builds on them.
     if (s.mask && s.clipId) {
       const clipId = s.clipId;
       const seq = s.maskSeq;
       const urlPromise = dataUrlOf(s.live);
       urlPromise.catch(() => {});
-      saving.current = saving.current.then(async () => {
-        const entry = { canvas: s.live, url: null as string | null };
-        const known = latestMask.current;
-        known.delete(clipId);
-        known.set(clipId, entry);
-        for (const old of known.keys()) if (known.size > 4) known.delete(old);
+      const entry = { canvas: s.live, url: null as string | null };
+      keep(latestMask.current, clipId, entry);
+      void saves.add(async () => {
         try {
           const url = await urlPromise;
           entry.url = url;
@@ -461,34 +474,33 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     if (s.clipId === null) {
       // The layer is made once something is painted on it.
-      if (!fresh.current) {
+      if (!s.made && !fresh.current) {
         const made = now.current.painting.onNewLayer();
         // Its failure is reported below.
         made.catch(() => {});
         fresh.current = { made, canvas: s.live };
       }
-      fresh.current.canvas = s.live;
-      s.made = fresh.current.made;
+      if (fresh.current) fresh.current.canvas = s.live;
+      s.made ??= fresh.current!.made;
     }
     trim(s);
+    shownNow.current = s.live;
     // Made into a file now, while the saves before it finish.
     const png = pngOf(s.live);
     png.catch(() => {});
-    saving.current = saving.current.then(async () => {
-      const entry = { canvas: s.live, url: null as string | null, at: s.at };
+    const entry = { canvas: s.live, url: null as string | null, at: s.at };
+    if (s.clipId) keep(latest.current, s.clipId, entry);
+    else void s.made!.then((clipId) => keep(latest.current, clipId, entry)).catch(() => {});
+    const { tool } = now.current.painting;
+    void saves.add(async () => {
       let clipId: string | undefined;
       try {
         clipId = s.clipId ?? (await s.made!);
-        const known = latest.current;
-        known.delete(clipId);
-        known.set(clipId, entry);
-        // Only the last few layers' pixels are kept; the others are read from their files again.
-        for (const old of known.keys()) if (known.size > 4) known.delete(old);
-        entry.url = await now.current.painting.onPainted(clipId, await png, now.current.painting.tool, s.room);
-        onLive({ clipId, canvas: s.live, settled: true, place: s.place });
+        entry.url = await now.current.painting.onPainted(clipId, await png, tool, s.room);
+        if (shownNow.current === s.live) onLive({ clipId, canvas: s.live, settled: true, place: s.place });
       } catch (err) {
         if (clipId && latest.current.get(clipId) === entry) latest.current.delete(clipId);
-        onLive(null);
+        if (shownNow.current === s.live) onLive(null);
         now.current.painting.onError(`Couldn't paint: ${message(err)}`);
       }
     });
@@ -903,6 +915,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   /** The whole picture as it shows, in the session's layer's pixels (Sample all layers). */
   const shownIn = async (s: Session) => {
+    await now.current.painting.saves.landed();
     const [shown, sctx] = canvasOf(s.base.width, s.base.height);
     sctx.setTransform(...s.toLayer);
     sctx.drawImage(await composeCanvas(now.current.project, { width: W, height: H }), 0, 0);
@@ -975,7 +988,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       const picture = (all ? await shownIn(s) : s.base).getContext("2d")!.getImageData(x0, y0, rw, rh);
       if (!hole.some((v, i) => v && picture.data[i * 4 + 3])) throw new Error(all ? "there's nothing here." : "this layer has nothing here. Pick the photo's layer, or turn on Sample all layers.");
       // The strokes before this one are saved first, so a photo that changes from here on was changed by something else.
-      await saving.current;
+      await now.current.painting.saves.landed();
       const photo = () => s.clipId && now.current.project.clips.find((c) => c.id === s.clipId)?.mediaId;
       const before = photo();
       const healed = tool === "remove" ? await erase(picture, hole) : await healLater({ rgba: picture.data, w: rw, h: rh, hole });
@@ -1006,6 +1019,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   };
 
   const pick = async (p: Pt, background: boolean) => {
+    // With the strokes just painted.
+    await now.current.painting.saves.landed();
     const { project: proj, painting: paint } = now.current;
     if (paint.mask && paint.clipId) {
       const clip = proj.clips.find((c) => c.id === paint.clipId);
@@ -1081,7 +1096,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         later(s, tool);
       }, 40);
     }
-    open().then(
+    const { saves } = now.current.painting;
+    const opening = open().then(
       async (s) => {
         if (copies(o.tool)) {
           if (now.current.painting.settings[o.tool].allLayers) s.from = await shownIn(s);
@@ -1107,6 +1123,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         now.current.painting.onError(`Couldn't paint on this layer: ${message(err)}`);
       },
     );
+    saves.opening = opening;
+    void opening.catch(() => {}).then(() => saves.opening === opening && (saves.opening = undefined));
   };
 
   /** The copy tools' crosshair: where they copy from (picture px). */

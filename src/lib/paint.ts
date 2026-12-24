@@ -568,3 +568,51 @@ export function floodMask(data: Uint8ClampedArray, w: number, h: number, x: numb
   }
   return mask;
 }
+
+/**
+ * Strokes being saved, one after another as they were painted, and what must not overtake them: undo, export, merge,
+ * closing. Each save shows its own error; one that failed, or took longer than `slowest` ms, holds nothing up.
+ */
+export function strokeSaves(slowest = 60_000) {
+  let last = Promise.resolve();
+  let left = 0;
+  let steps = 0;
+  const add = (run: () => unknown) => {
+    const go = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([run(), new Promise((resolve) => (timer = setTimeout(resolve, slowest)))]);
+      } catch {
+        // Shown by whoever made the save.
+      } finally {
+        clearTimeout(timer);
+        left--;
+      }
+    };
+    last = left++ ? last.then(go) : go();
+    return last;
+  };
+  const saves = {
+    add,
+    /** The layer being read for a stroke just pressed: not in the line yet. */
+    opening: undefined as Promise<unknown> | undefined,
+    /** Everything in the line so far is saved. */
+    landed: () => last,
+    /** The same, with the stroke that's still reading its layer. */
+    done: async () => {
+      await saves.opening;
+      await last;
+    },
+    /** Undo, a merge, a fill: runs after the strokes before it (at once when there are none). */
+    step: (run: () => unknown): void => {
+      if (saves.opening) return void saves.opening.then(() => saves.step(run));
+      steps++;
+      void add(run).then(() => steps--);
+    },
+    /** A step waits or runs: a new stroke starts from what it leaves. */
+    stepping: () => steps > 0,
+    busy: () => left > 0 || Boolean(saves.opening),
+  };
+  return saves;
+}
+export type StrokeSaves = ReturnType<typeof strokeSaves>;
