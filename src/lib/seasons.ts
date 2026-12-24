@@ -139,7 +139,7 @@ export function drawAir(season: Season, width: number, height: number, step: num
   for (let i = 0; i < many; i++) {
     const speed = (snow ? 0.22 : 0.16) + 0.2 * chance(i + 60);
     // In from just outside and out again, so none pops up on the bar.
-    const y = ((chance(i + 20) * height + step * speed) % (height + 3)) - 2;
+    const y = ((chance(i + 20) * height + step * speed) % (height + 4)) - 3;
     const x = ((chance(i) * width + step * (snow ? 0.08 : 0.22)) % (width + 10)) - 5 + 2.5 * Math.sin(step / 9 + i);
     const colour = air[i % air.length];
     box(x, y, 1, 1, colour);

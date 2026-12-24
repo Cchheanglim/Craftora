@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { combine, ellipsePoints, featherSelection, moveSelection, outlinePath, polygonSelection, rectPoints, type Selection, type SelectMode, type SelectSettings, type SelectTool } from "../lib/selection";
+import { combine, ellipsePoints, featherSelection, isEmpty, moveSelection, outlinePath, polygonSelection, rectPoints, type Selection, type SelectMode, type SelectSettings, type SelectTool } from "../lib/selection";
 import "./SelectSurface.css";
 
 /** What the selection tools do (Preview's `selecting`); App keeps the selection. */
@@ -7,8 +7,8 @@ export interface Selecting {
   tool: SelectTool;
   settings: SelectSettings;
   selection: Selection | null;
-  /** The new selection (null = nothing selected). */
-  onChange: (selection: Selection | null) => void;
+  /** The new selection (null = nothing selected); `live`: still the step before it (a held arrow key). */
+  onChange: (selection: Selection | null, live?: boolean) => void;
   /** Magic wand clicked at picture point `p`: App reads the picture's pixels and calls onChange itself. */
   onWand: (p: [number, number], mode: SelectMode) => void;
 }
@@ -148,15 +148,22 @@ export function SelectSurface({ selecting, width: W, height: H }: { selecting: S
     setLive({ kind: "polygon", points: o.points.slice(), rubber: p });
   };
 
-  const polyOpen = live?.kind === "polygon";
+  const cancel = () => {
+    drag.current = null;
+    if (!poly.current) setLive(null);
+  };
+
+  const drawing = live !== null;
   useEffect(() => {
-    if (!polyOpen) return;
+    if (!drawing) return;
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], [role=menu], [role=menubar]")) return;
       if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector("dialog[open]")) return;
       const o = poly.current;
-      if (!o) return;
-      if (e.key === "Enter") closePolygon();
+      if (!o) {
+        if (e.key !== "Escape") return;
+        cancel();
+      } else if (e.key === "Enter") closePolygon();
       else if (e.key === "Escape") {
         poly.current = null;
         setLive(null);
@@ -165,15 +172,38 @@ export function SelectSurface({ selecting, width: W, height: H }: { selecting: S
         if (!o.points.length) poly.current = null;
         setLive((l) => (o.points.length && l?.kind === "polygon" ? { ...l, points: o.points.slice() } : null));
       } else return;
-      // Keeps the app's own shortcuts (Delete = delete layer, Escape) off while a polygon is open.
+      // Keeps the app's own shortcuts (Delete = delete layer, Escape) off while a shape is being drawn.
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-    // closePolygon only reads refs.
+    // closePolygon and cancel only read refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polyOpen]);
+  }, [drawing]);
+
+  // The arrows move the outline 1 px (Shift: 10), a held key one undo step. Counted from where they began: the selection's
+  // grid can be coarser than a pixel, and what goes past the picture's edge comes back.
+  const nudged = useRef<{ from: Selection; by: Pt; to: Selection } | null>(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      const { selecting: s, W: w, H: h } = now.current;
+      if (!dir || !s.selection || drag.current || poly.current || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+      if ((e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      const { from, by } = nudged.current?.to === s.selection ? nudged.current : { from: s.selection, by: [0, 0] };
+      const next: Pt = [by[0] + dir[0] * step, by[1] + dir[1] * step];
+      const to = moveSelection(from, next[0], next[1], w, h);
+      // Not all the way out of the picture: that would be no selection.
+      if (isEmpty(to)) return;
+      nudged.current = { from, by: next, to };
+      s.onChange(to, e.repeat);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -229,11 +259,6 @@ export function SelectSurface({ selecting, width: W, height: H }: { selecting: S
     if (d.kind === "move") return void (s.selection && s.onChange(moveSelection(s.selection, d.end[0] - d.start[0], d.end[1] - d.start[1], W, H)));
     const [a, b] = corners(d.start, d.end, e.shiftKey && !d.shift, e.altKey && !d.alt);
     commit(d.kind === "lasso" ? d.points : d.kind === "marquee" ? rectPoints(a, b) : ellipsePoints(a, b), d.mode);
-  };
-
-  const cancel = () => {
-    drag.current = null;
-    if (!poly.current) setLive(null);
   };
 
   return (

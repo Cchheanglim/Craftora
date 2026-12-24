@@ -17,7 +17,7 @@
 .select-surface__line,
 .select-surface__ants {
   fill: none;
-  stroke-width: 1px;
+  stroke-width: calc(1px * var(--unscale, 1));
   shape-rendering: crispEdges;
 }
 
@@ -27,7 +27,7 @@
 
 .select-surface__ants {
   stroke: #000;
-  stroke-dasharray: 4px 4px;
+  stroke-dasharray: calc(4px * var(--unscale, 1)) calc(4px * var(--unscale, 1));
   animation: select-surface-ants 0.5s linear infinite;
 }
 
@@ -36,7 +36,7 @@
     stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: -8px;
+    stroke-dashoffset: calc(-8px * var(--unscale, 1));
   }
 }
 

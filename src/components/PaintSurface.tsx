@@ -826,6 +826,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   /** The layer's pixels arrived: catch up with the pointer, and finish if it already let go. */
   const ready = (o: Op, s: Session) => {
+    // Dropped with Esc while the layer was being read.
+    if (op.current !== o) return;
     o.session = s;
     const { selection } = now.current.painting;
     if (selection) s.keep = selectionInLayer(selection, W, H, s.toLayer, s.base.width, s.base.height);
@@ -1041,12 +1043,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       }
       return;
     }
-    // A small copy is enough to read one pixel, and quick on a big picture.
-    const k = Math.min(1, 1200 / Math.max(W, H));
     try {
-      const canvas = await composeCanvas(proj, { width: Math.round(W * k), height: Math.round(H * k) });
-      const [x, y] = [Math.min(canvas.width - 1, Math.max(0, Math.floor(p[0] * k))), Math.min(canvas.height - 1, Math.max(0, Math.floor(p[1] * k)))];
+      // At its full size: a smaller copy mixes neighbouring colours.
+      const canvas = await composeCanvas(proj, { width: W, height: H });
+      const [x, y] = [Math.min(W - 1, Math.max(0, Math.floor(p[0]))), Math.min(H - 1, Math.max(0, Math.floor(p[1])))];
       const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
+      canvas.width = 0;
       paint.onColour(hexOf(r, g, b), background);
     } catch (err) {
       paint.onError(`Couldn't read the colour: ${message(err)}`);
@@ -1059,7 +1061,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     e.preventDefault();
     const p = at(e);
     const tool = now.current.painting.tool;
-    if (tool === "eyedropper") return void pick(p, e.altKey);
+    // Alt+click with the Brush picks its colour, as in photo editors.
+    if (tool === "eyedropper" || (tool === "brush" && e.altKey)) return void pick(p, tool === "eyedropper" && e.altKey);
     // Nothing to paint with until the AI eraser is on this PC: that's asked first.
     if (tool === "remove" && !now.current.painting.canRemove) return now.current.painting.onGetEraser();
     let shift: Pt | undefined;
@@ -1232,6 +1235,41 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     o.ended = true;
     if (o.session) finish(o);
   };
+
+  /** Esc: the stroke or gradient being drawn is dropped, the layer as it was before it. */
+  const drop = (o: Op) => {
+    window.clearInterval(o.timer);
+    window.clearTimeout(o.hold);
+    op.current = null;
+    setGuide(null);
+    const s = o.session;
+    if (!s || !strokes(o.tool)) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    window.clearTimeout(liveMaskTimer.current);
+    liveMaskTimer.current = 0;
+    s.done = true;
+    if (s.mask) return now.current.painting.onMaskLive?.(s.clipId!, null);
+    const ctx = s.live.getContext("2d")!;
+    ctx.globalCompositeOperation = "copy";
+    ctx.drawImage(s.base, 0, 0);
+    // Still shown from here while the strokes before it are being saved.
+    show(s);
+    void now.current.painting.saves.landed().then(() => shownNow.current === s.live && onLive({ clipId: s.clipId, canvas: s.live, settled: true, place: s.place }));
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const o = op.current;
+      if (e.key !== "Escape" || !o || o.ended) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drop(o);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+    // drop only reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(
     () => () => {

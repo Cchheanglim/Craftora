@@ -810,11 +810,11 @@ export default function App() {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const lastSelection = useRef<Selection | null>(null);
-  const changeSelection = (next: Selection | null) => {
+  const changeSelection = (next: Selection | null, live = false) => {
     if (next && isEmpty(next)) next = null;
     if (selectionRef.current) lastSelection.current = selectionRef.current;
     selectionRef.current = next;
-    api.select(next);
+    api.select(next, live);
   };
   const { project } = api;
   // The Image editor's status bar: the selection's size (a scan of the whole selection, so only when it changes).
@@ -4751,6 +4751,16 @@ export default function App() {
                 : null,
               smart: snap && smartGuides,
               autoSelect,
+              onCopy: (ids) => {
+                // A stroke still being saved belongs on the copy too: the drag starts once it's there.
+                if (saves.busy()) return null;
+                const copies = ids.map(() => crypto.randomUUID());
+                api.checkpoint();
+                ids.forEach((clipId, i) => api.editLive({ type: "duplicateClip", clipId, newClipId: copies[i] }));
+                pickLayers(copies);
+                return copies;
+              },
+              onPick: pickLayers,
               onSwap: (a, b) => void swapCells(a, b).catch((err) => setError(`Couldn't swap the photos: ${errorText(err)}`)),
             }
           : undefined

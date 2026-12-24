@@ -46,3 +46,13 @@ test("a named change landing in the open step renames it (a collage drag that en
   s = reducer(s, { type: "commit", project: { ...s.project }, transient: true });
   expect(s.name).toBe("Swap photos");
 });
+
+test("Esc during a drag leaves no step, unless something else became one meanwhile", () => {
+  const start = reducer({ project: newImageProject(1600, 900), past: [], future: [], name: "Open" }, { type: "edit", edit: { type: "addText", clipId: "t", at: 0, text: "Hi" }, transient: false });
+  const move = { type: "updateClip", clipId: "t", patch: { x: 0.2 } } as const;
+  const dragged = reducer(reducer(start, { type: "checkpoint" }), { type: "edit", edit: move, transient: true });
+  const dropped = reducer(dragged, { type: "drop", clips: start.project.clips });
+  expect([dropped.project, dropped.name, dropped.past.length]).toEqual([start.project, start.name, start.past.length]);
+  const painted = reducer(dragged, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { opacity: 0.5 } }, transient: false });
+  expect(reducer(painted, { type: "drop", clips: start.project.clips })).toBe(painted);
+});
