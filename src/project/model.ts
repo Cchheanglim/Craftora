@@ -416,11 +416,26 @@ export interface Clip {
   /** Video editor: the markers put on it by hand, in media seconds (`clipMarks` has both, on the timeline). */
   marks?: number[];
   /** Captions: when each word starts, seconds from the clip's start (whisper's word times), for words shown as they're
-   * said (`CaptionLayout.reveal`); spread evenly over the clip when absent or the words changed. */
+   * said (`CaptionLayout.reveal`); by where each sits in the line when absent or the words changed. */
   wordTimes?: number[];
+  /** Captions: how the word being said lights up (`CaptionLayout.lit`). */
+  lit?: CaptionLit;
 }
 
-/** "words" and "word": captions shown as they're said, the words so far or just the one (`CaptionLayout.reveal`). */
+/** How a caption's word being said stands out from its line. */
+export interface CaptionLit {
+  /** The word's colour, or its box's (`LIT_COLOUR` when absent). */
+  color?: string;
+  /** A box behind the word, its letters black or white on it, whichever reads better. */
+  box?: boolean;
+  /** The word grows a little as it's said. */
+  pop?: boolean;
+}
+
+export const LIT_COLOUR = "#ffd60a";
+
+/** "words", "word" and "lit": captions shown as they're said, the words so far, just the one, or the whole line with that
+ * one lit up (`CaptionLayout.reveal`). */
 export type TextIn =
   | "fade"
   | "pop"
@@ -435,7 +450,8 @@ export type TextIn =
   | "swing-in"
   | "typewriter"
   | "words"
-  | "word";
+  | "word"
+  | "lit";
 export type TextOut = "fade" | "shrink" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "grow" | "spin-out" | "drop-out";
 export type TextLoop = "bounce" | "pulse" | "shake" | "wiggle" | "swing" | "float" | "spin" | "blink" | "heartbeat";
 
@@ -685,9 +701,11 @@ export interface CaptionLayout {
   /** Captions made from the sound: each speaker in a colour of their own ("colours", when absent), "- " where the
    * speaker changes, their name in front, or plain captions ("off"). */
   speakers?: SpeakerLook;
-  /** Each line's words as they're said: the words so far ("words") or only the one being said ("word"); the whole line
-   * at once when absent. */
-  reveal?: "words" | "word";
+  /** Each line's words as they're said: the words so far ("words"), only the one being said ("word") or the whole line
+   * with that one lit up ("lit"); the whole line at once when absent. */
+  reveal?: "words" | "word" | "lit";
+  /** "lit": how that word stands out. */
+  lit?: CaptionLit;
 }
 
 export const CAPTIONS: CaptionLayout = { x: 0.5, y: 0.9, size: 0.055 };

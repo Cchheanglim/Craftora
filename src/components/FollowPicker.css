@@ -1,0 +1,62 @@
+/* Follow a moving thing: the box put on it, over the preview (FollowPicker.tsx). */
+.follow {
+  position: absolute;
+  inset: 0;
+  z-index: 100000;
+  cursor: crosshair;
+  touch-action: none;
+  outline: none;
+}
+
+.follow__box {
+  position: absolute;
+  border: 1.5px solid #fff;
+  outline: 1px solid rgb(0 0 0 / 0.6);
+  cursor: move;
+}
+
+.follow:focus-visible .follow__box {
+  outline: 2px solid var(--accent);
+}
+
+.follow.is-busy,
+.follow.is-busy .follow__box {
+  border-style: dashed;
+  cursor: default;
+}
+
+.follow__corner {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 11px;
+  height: 11px;
+  border: 1px solid rgb(0 0 0 / 0.6);
+  background: #fff;
+  cursor: nwse-resize;
+}
+
+.follow__bar {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  translate: -50% 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.follow__bar .segmented > button {
+  padding-inline: 12px;
+}
+
+.follow__bar > span {
+  padding: 0 6px;
+}

@@ -3,7 +3,9 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
+import type { Box } from "../project/follow";
+import { FollowPicker, type FollowHow } from "./FollowPicker";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, type Arrange, type PixelBox } from "../project/layerBox";
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
@@ -18,10 +20,10 @@ import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "..
 import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
-import { BURN_SIZE, HALFTONE_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
+import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
-import { layerText, textLayout, textShadowFilter } from "../lib/textPicture";
+import { inkOn, layerText, litBox, litBoxWidth, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
@@ -108,6 +110,13 @@ interface PreviewProps {
   silent?: boolean;
   /** Remove a colour → Pick: the next click on this clip's picture gives its colour (#rrggbb); Escape or a click beside it cancels. */
   picking?: { clipId: string; onPicked: (color: string) => void; onCancel: (unreadable?: boolean) => void };
+  /** Follow a moving thing: the box to put on it, then how far it is; `copyOf` = the copy a clip plays in place of its file. */
+  follow?: {
+    cover: boolean;
+    percent?: number;
+    onStart: (box: Box, how: FollowHow, copyOf: (c: Clip) => { path: string; from: number } | undefined) => void;
+    onCancel: () => void;
+  };
   /** The Image editor: the picture on its background colour, without play controls; `snap` = what a dragged layer
    * snaps to besides the picture's edges and middle (View > Guides: picture pixels), null when View > Snap is off;
    * `smart` = View > Smart guides: the other layers' edges and middles too, with a line showing what it lined up on. */
@@ -255,6 +264,28 @@ const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `
 /** Text's edge (outline or box) as classes; see Preview.css. */
 const textClass = (clip: Clip, selected: boolean, framed = false) => ["preview__text", selected && "is-selected", framed && "is-framed", clip.edge && `is-${clip.edge}`, clip.bend && "is-bent"].filter(Boolean).join(" ");
 
+/** A caption's words, the one being said lit up (textMotion.ts `LitWord`); project.rs `Lit` draws the same. */
+function SaidWords({ text, clip, word }: { text: string; clip: Clip; word?: { start: number; end: number; scale: number } }) {
+  const { lit, size, font } = clip;
+  const box = useMemo(() => (lit?.box ? litBox({ text, size, font }) : undefined), [lit?.box, text, size, font]);
+  if (!word) return text;
+  const color = lit?.color ?? LIT_COLOUR;
+  const said = text.slice(word.start, word.end);
+  return (
+    <>
+      {text.slice(0, word.start)}
+      <span className={box ? "preview__lit is-boxed" : "preview__lit"} style={{ color: box ? inkOn(color) : color }}>
+        {/* In shares of the word's own width, and letter heights from its line's middle. */}
+        {box && <span className="preview__lit-box" style={{ background: color, width: `calc(${litBoxWidth(100, 0, lit?.pop)}% + ${litBoxWidth(0, 1)}em)`, height: `${box.up + box.down}em`, top: `calc(50% + ${box.rise - box.up}em)` }} />}
+        <span className="preview__lit-word" style={{ scale: word.scale }}>
+          {said}
+        </span>
+      </span>
+      {text.slice(word.end)}
+    </>
+  );
+}
+
 /**
  * Image editor: a text's letters made typeable in place (its own font, size and colour), all of them picked to type over.
  * Each change goes to the layer at once; Escape, Ctrl+Enter or a click elsewhere ends it (`onDone` with what's left).
@@ -352,7 +383,7 @@ function textFont(clip: Clip): CSSProperties {
 /** A time worked out by subtracting, without its rounding slip: 2.4 - 2 is 0.39999…, which shows the frame before. */
 const onFrame = (t: number) => Math.round(t * 1e6) / 1e6;
 
-export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
+export function Preview({ project: saved, api, playback, frame, duration, selectedId, picks = [], onSelect, onSnapshot, captionStatus, showCaptions, onToggleCaptions, onMakeCaptions, quality, onDownload, onDropShape, onDropMedia, placeText, silent, picking, follow, still, painting, maskView, selecting, selection, onItemMenu, light, faceMarks, editMask, ratio, split }: PreviewProps) {
   // A drag's moves (absolute values, by clip), drawn here at once and handed to the project when the pointer pauses or
   // lets go: through the project, every move redrew the whole app (menus, panels, layers) and dragging lagged.
   const [moving, setMoving] = useState<Record<string, ClipPatch>>({});
@@ -1204,6 +1235,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           }}
         >
           {picking && <ColourPicker stage={stageRef} picking={picking} />}
+          {follow && <FollowPicker cover={follow.cover} percent={follow.percent} onStart={(box, how) => follow.onStart(box, how, copyOf)} onCancel={follow.onCancel} />}
           {placeText && (
             <div
               className="preview__placer"
@@ -1312,7 +1344,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {turning && createPortal(<span className="preview__turning mono" style={{ left: turning.x + 14, top: turning.y + 14 }}>{turning.angle}°</span>, document.body)}
           <div
             className="preview__pictures"
-            style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: blocks.filter, transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
+            style={viewingMaskClip ? undefined : { background: over.length ? "none" : undefined, filter: still ? blocks.filter : solid(blocks.filter), transform: [blocks.transform, blocks.mirror && "scaleX(-1)"].filter(Boolean).join(" ") || undefined }}
           >
           {blocks.filter?.includes("tear-") && <FxDefs markup={tearDefs(blocks.filter)} />}
           {over.length > 0 && <LutGround steps={over} />}
@@ -1343,6 +1375,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 z={stack?.get(clip.id)}
                 clip={clip}
                 time={time}
+                opaque={Boolean(mediaOf(clip)?.hasVideo && !mediaOf(clip)?.source.image)}
                 stageAspect={stageAspect}
                 stageWidth={stageRef.current?.clientWidth ?? frame.width}
                 visible={t !== null && !trackHidden(clip)}
@@ -1565,7 +1598,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             // Its animation at this moment, as the export draws it (textMotion.ts). Picked and paused, it shows as set: a
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
             const lines = layerText(clip, frame.width, frame.height);
-            const pose = motionAt(isSelected && !playing ? undefined : textMotion(clip, lines), time - clip.start, lines);
+            // A caption's lit word hides nothing: it stays lit then, so its look can be picked.
+            const anim = !isSelected || playing ? clip.anim : clip.anim?.in?.kind === "lit" ? { in: { kind: "lit" as const, length: 1 } } : undefined;
+            const pose = motionAt(textMotion({ ...clip, anim }, lines), time - clip.start, lines);
             // Video text: just the glow (its shadow or outline is Preview.css's; project.rs `draw_text` draws the same).
             // Bent (Image editor): its pieces where the saved picture draws them (textPicture.ts `textLayout`), in ems.
             const bent = still && clip.bend ? textLayout({ ...clip, text: pose.text }, frame.width, frame.height) : undefined;
@@ -1590,7 +1625,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   )),
                   caret,
                 ]
-              : pose.text;
+              : <SaidWords text={pose.text} clip={clip} word={pose.lit} />;
             const shadows = still ? textShadowFilter(clip, Boolean(bent)) : clip.glow ? `drop-shadow(0 0 ${clip.glow}em ${clip.glowColor ?? "#ffffff"})` : undefined;
             const clipped = clipBases.has(clip.id) && !viewingMask;
             const letters =
@@ -1687,7 +1722,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               {/* Its words as they're said, when the captions show them so (actions.ts `sayingAnim`). */}
               {(() => {
                 const lines = textLines(clip.text ?? "", clip.size, frame, clip.font);
-                return motionAt(textMotion(clip, lines), time - clip.start, lines).text;
+                const said = motionAt(textMotion(clip, lines), time - clip.start, lines);
+                return <SaidWords text={said.text} clip={clip} word={said.lit} />;
               })()}
               {selectedId === SHOWN_CAPTIONS && handles(clip)}
             </div>
@@ -1979,8 +2015,15 @@ const revealStyle = (reveal?: string): CSSProperties =>
  * `transitionMix`). In sRGB like the CSS functions and the export; hidden by size, not `display: none` (that would
  * switch the filters off).
  */
+/** A blur fades out at its picture's edges, where the export's doesn't: made solid again after it, on a picture that's solid. */
+const solid = (filter: string | undefined) => (filter?.includes("blur(") ? `${filter} url(#solid)` : filter);
 const WARMTH_FILTERS = (
   <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+    <filter id="solid" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+      <feComponentTransfer>
+        <feFuncA type="linear" slope={0} intercept={1} />
+      </feComponentTransfer>
+    </filter>
     {Array.from({ length: 201 }, (_, i) => i - 100).map((w) => (
       <filter key={w} id={`warmth-${w}`} colorInterpolationFilters="sRGB">
         <feColorMatrix type="matrix" values={warmthMatrix(w / 100)} />
@@ -2036,7 +2079,7 @@ const WARMTH_FILTERS = (
         <feComposite in="SourceGraphic" in2="m" operator="in" />
       </filter>
     ))}
-    {Array.from({ length: 24 }, (_, i) => {
+    {Array.from({ length: PIXEL_MAX }, (_, i) => {
       const r = i + 1;
       const b = 2 * r + 1;
       return (
@@ -2044,7 +2087,12 @@ const WARMTH_FILTERS = (
           <feFlood x={r} y={r} width={1} height={1} />
           <feComposite x={0} y={0} width={b} height={b} />
           <feTile result="t" />
-          <feComposite in="SourceGraphic" in2="t" operator="in" />
+          {/* The square's average as the export gives it, not the one pixel in its middle; solid again by the picture's edge. */}
+          <feGaussianBlur in="SourceGraphic" stdDeviation={r / 2} />
+          <feComponentTransfer result="average">
+            <feFuncA type="linear" slope={1.05} />
+          </feComponentTransfer>
+          <feComposite in="average" in2="t" operator="in" />
           <feMorphology operator="dilate" radius={r} />
         </filter>
       );
@@ -2165,6 +2213,8 @@ interface PictureLayerProps {
   /** The Image editor's picked layer: the frame over it draws its white line (Preview `frameOn`). */
   framed?: boolean;
   poster?: string;
+  /** Its picture has no see-through parts of its own (a video). */
+  opaque: boolean;
   /** What fills the frame behind it (behind.ts `behindOf`), and that picture's address when it's one. */
   behind?: Behind;
   behindSrc?: string;
@@ -2198,7 +2248,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // With something behind it, its opacity, fades and transition go on the two together, as in the export, not on its box.
   const whole: CSSProperties[] = [{ display: "contents" }, { display: "contents" }];
   const flash = behind ? white : 0;
@@ -2352,7 +2402,7 @@ function PictureLayer({ clip, time, stageAspect, stageWidth, visible, opacity, p
               ? { visibility: "hidden" }
               : fx || zoom !== 1 || turn !== 0 || scaleX !== 1 || transFilter
               ? {
-                  filter: [fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
+                  filter: [opaque && !key ? solid(fx?.filter) : fx?.filter, transFilter].filter(Boolean).join(" ") || undefined,
                   transform:
                     [
                       turn !== 0 && `rotate(${turn}deg)`,

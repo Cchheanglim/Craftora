@@ -10,7 +10,7 @@ import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../t
 import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
-import { textLayout, textPng } from "./textPicture";
+import { litRuns, textLayout, textPng } from "./textPicture";
 import { turns } from "../project/textMotion";
 
 /** What happened to a save folder (folders.rs): renamed or moved, made again, its drive gone, or a file saved elsewhere. */
@@ -569,11 +569,23 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
     const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
     return width > 0 && height > 0 ? [width, height] : undefined;
   };
-  const drawCentred = (c: RenderClip) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
+  const drawCentred = (c: Parameters<typeof textPng>[0]) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
   const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
   const posedText = async (c: RenderClip) => {
     const whole = await referenced(c, drawCentred(c), textBox(c));
     const box = whole.reference;
+    // A lit caption: a picture for each word's turn, and one for before the first. The last word's stays till the end.
+    // shortcut: over 64 words (project.rs takes no more steps) it shows unlit; group words into steps if that's ever met.
+    const lit = c.motion?.lit;
+    if (box && lit?.words.length && lit.words.length <= 64) {
+      const at = (word?: (typeof lit.words)[number]) => drawCentred(word ? { ...c, word: { ...lit, ...word } } : c);
+      return {
+        ...whole,
+        picture: at(lit.words[lit.words.length - 1]),
+        motion: { ...c.motion, typing: lit.words.map((w) => ({ text: c.text, until: w.from })) },
+        steps: lit.words.map((_, i) => ({ picture: at(lit.words[i - 1]), reference: box })),
+      };
+    }
     if (!box || !c.motion?.typing?.length) return whole;
     return { ...whole, steps: c.motion.typing.map((s) => ({ picture: s.text ? drawCentred({ ...c, text: s.text }) : blank(), reference: (s.text && textBox({ ...c, text: s.text })) || box })) };
   };
@@ -587,7 +599,9 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
           ? posedText(c)
           : c.role === "text" && spec.output === "image"
             ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
-            : c,
+            : c.role === "text" && c.motion?.lit
+              ? { ...c, lit: litRuns(c, c.motion.lit, c.out - c.in, spec.width, spec.height) }
+              : c,
     ),
   );
   if (clips.some((c) => c.role === "shape" && (!c.picture || c.steps?.some((s) => !s.picture)))) throw new Error("A shape or text couldn't be drawn for the export.");
@@ -813,7 +827,9 @@ export const addLut = (path: string) => invoke<Lut>("add_lut", { path });
 export const removeLut = (id: string) => invoke<void>("remove_lut", { id });
 /** Its table as 32-bit numbers: the steps a side, then red, green and blue for each, red changing fastest. */
 export const lutTable = (id: string) => invoke<ArrayBuffer>("lut_table", { id });
-/** Small pictures of a video, 4 a second, and its cuts (frames.rs says how they're packed): at most 30 s a call. */
+/** Every picture of a part of an opened video, small and grey (frames.rs says how they're packed): at most 10 s a call. */
+export const greyFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("grey_frames", { path, start, end });
+/** Small pictures of a video, 4 a second, and its cuts: at most 30 s a call. */
 export const smallFrames = (path: string, start: number, end: number) => invoke<ArrayBuffer>("small_frames", { path, start, end });
 export const saveSnapshot = (bytes: number[], title: string) => invoke<string>("save_snapshot", { bytes, title });
 /** Saves a voice-over take (the recorder's WebM, sent as raw bytes) as an .m4a in the export folder; its path. */

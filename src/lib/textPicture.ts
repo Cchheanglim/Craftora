@@ -1,7 +1,17 @@
-import { textFontFace, textLines, wrapWords, type Clip } from "../project/model";
+import { LIT_COLOUR, textFontFace, textLines, wrapWords, type CaptionLit, type Clip } from "../project/model";
+import { LIT_GROWN, LIT_POP, type LitWord, type Points } from "../project/textMotion";
 import type { RenderClip } from "../types";
 
-type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number; pastX?: number; pastY?: number };
+type TextLook = Pick<RenderClip, "text" | "size" | "x" | "y" | "color" | "font" | "edge" | "edgeColor" | "edgeSize" | "opacity" | "edgeBlur" | "glow" | "glowColor" | "spacing" | "bend" | "wrap" | "align" | "leading"> & { rotate?: number; pastX?: number; pastY?: number; word?: CaptionLit & Pick<LitWord, "start" | "end"> };
+
+/** A colour that shows on `background` (#rrggbb): near-black on a light one, white on a dark one. */
+export const inkOn = (background: string) => {
+  // See-through: the checks are light.
+  if (!background) return "#111111";
+  const n = parseInt(background.slice(1, 7), 16);
+  const luma = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return luma > 150 ? "#111111" : "#ffffff";
+};
 
 /** A shadow in shares of the letter height, as CSS `drop-shadow` takes it. */
 export interface TextShadow {
@@ -80,6 +90,17 @@ export function bentPieces(lines: string[], measure: (run: string) => number, li
   return { pieces: pieces.map((p) => ({ ...p, x: p.x - left, y: p.y - top })), width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
+/** A lit word's box, in letter heights: `rise`, `up` and `down` are how far its line's baseline is under the line's
+ * middle, and how far the box goes over and under that baseline; as tall for every word of `text`. */
+export function litBox(c: Pick<TextLook, "text" | "size" | "font">) {
+  const { size, lineHeight, baseline } = textLayout({ ...c, x: 0.5, y: 0.5 }, 1920, 1080);
+  const [up, down] = [...c.text.split("\n"), "Ag"].map((line) => measuring!.measureText(line)).reduce((most, m) => [Math.max(most[0], m.actualBoundingBoxAscent), Math.max(most[1], m.actualBoundingBoxDescent)], [0, 0]);
+  return { rise: (baseline - lineHeight / 2) / size, up: up / size + 0.08, down: down / size + 0.08 };
+}
+
+/** How wide a lit word's box is: the word at its size once grown, and a little more on each side. All in the same unit. */
+export const litBoxWidth = (word: number, size: number, pop?: boolean) => word * (pop ? LIT_GROWN : 1) + 0.16 * size;
+
 /** One canvas for measuring text, reused (`textLayout` without its own). */
 let measuring: CanvasRenderingContext2D | undefined;
 
@@ -122,6 +143,69 @@ export function textLayout(c: Pick<TextLook, "text" | "size" | "x" | "y" | "font
   const width = bent?.width ?? (c.wrap ? c.wrap * W : Math.max(0, ...widths));
   const height = bent?.height ?? lines.length * lineHeight;
   return { size, lines, widths, ascent, descent, lineHeight, baseline, pieces: bent?.pieces, left: (W - width) * c.x + (c.pastX ?? 0) * W, top: (H - height) * c.y + (c.pastY ?? 0) * H, width, height };
+}
+
+/** A line cut round its lit word (`word`: its first letter in the line and the one after it), as pieces of one colour:
+ * their words, how wide they are and where their middle is, from the line's left. */
+function litPieces(line: string, word: [number, number] | undefined, measure: (run: string) => number) {
+  const rtl = RIGHT_TO_LEFT.test(line);
+  const [a, b] = word ?? [line.length, line.length];
+  return [line.slice(0, a), line.slice(a, b), line.slice(b)].flatMap((part, i) => {
+    const text = part.trim();
+    if (!text) return [];
+    const from = [0, a, b][i] + part.indexOf(text);
+    const width = measure(text);
+    return [{ text, lit: i === 1, width, x: width / 2 + (rtl ? measure(line) - measure(line.slice(0, from + text.length)) : measure(line.slice(0, from))) }];
+  });
+}
+
+/** A caption for the export with the word being said lit up (project.rs `Lit`). Lengths in letter heights, places from the
+ * text's middle. */
+export interface LitRuns {
+  width: number;
+  height: number;
+  /** A line's baseline under its middle: a word grows about that middle, as the preview's does. */
+  rise: number;
+  color: string;
+  /** On a box in that `color`: its letters' colour, and how far the box goes over and under the baseline (`litBox`). */
+  box?: { ink: string; up: number; down: number };
+  pop: Points;
+  /** Each drawn in one colour, its middle at `x` and its baseline at `y`, `from` until `until` seconds after the clip's
+   * start. `wide`: a lit word's box. */
+  runs: { text: string; x: number; y: number; from: number; until: number; lit: boolean; wide: number }[];
+}
+
+/** The fonts the export takes for letters the picked one lacks (project.rs `font_path`), to measure with the same. */
+const exportFont = (c: Pick<TextLook, "text" | "font">): TextLook["font"] => (/[\u1780-\u17FF]/.test(c.text) ? "pc:700:Khmer UI" : /[\u2190-\u2BFF]/.test(c.text) ? "arial" : c.font);
+
+/** `lit` (textMotion.ts) as the pieces the export draws over a clip of `length` seconds: a line's own words change only
+ * while one of them is lit, so it's whole the rest of the time. FFmpeg draws a text in one colour. */
+export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, length: number, W: number, H: number): LitRuns {
+  const drawn = { ...c, font: exportFont(c), x: 0.5, y: 0.5 };
+  const { rise, up, down } = litBox(drawn);
+  const ctx = (measuring ??= document.createElement("canvas").getContext("2d")!);
+  const { size, lines, widths, width, height, lineHeight, baseline } = textLayout(drawn, W, H, ctx);
+  const measure = (run: string) => ctx.measureText(run).width;
+  const color = lit.color ?? LIT_COLOUR;
+  const runs: LitRuns["runs"] = [];
+  let first = 0;
+  lines.forEach((line, i) => {
+    const y = (i * lineHeight + baseline - height / 2) / size;
+    const put = (from: number, until: number, word?: [number, number]) => {
+      if (until <= from) return;
+      for (const p of litPieces(line, word, measure)) runs.push({ text: p.text, x: (p.x - widths[i] / 2) / size, y, from, until, lit: p.lit, wide: litBoxWidth(p.width, size, lit.pop) / size });
+    };
+    let at = 0;
+    for (const w of lit.words) {
+      if (w.start < first || w.end > first + line.length) continue;
+      put(at, w.from);
+      put(w.from, w.until, [w.start - first, w.end - first]);
+      at = w.until;
+    }
+    put(at, length);
+    first += line.length + 1;
+  });
+  return { width: width / size, height: height / size, rise, color, box: lit.box ? { ink: inkOn(color), up, down } : undefined, pop: lit.pop ? LIT_POP : [], runs };
 }
 
 /**
@@ -175,7 +259,46 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
     ctx.fillText(p.text, -p.width / 2, 0);
     ctx.restore();
   }
-  if (!pieces) {
+  // A turned or keyframed caption's lit word (`litRuns` has the others'), at its size once grown; one on a box goes over
+  // the finished text, plain.
+  let boxed: ((g: CanvasRenderingContext2D) => void) | undefined;
+  const { word } = c;
+  if (word) {
+    const color = word.color ?? LIT_COLOUR;
+    const { up, down } = litBox(c);
+    let first = 0;
+    lines.forEach((line, i) => {
+      const inLine = word.start >= first && word.end <= first + line.length;
+      const [lx, middle, rise] = [left + (width - widths[i]) / 2, top + (i + 0.5) * lineHeight, baseline - lineHeight / 2];
+      for (const p of litPieces(line, inLine ? [word.start - first, word.end - first] : undefined, (run) => ctx.measureText(run).width)) {
+        const draw = (g: CanvasRenderingContext2D, paint: () => void) => {
+          g.save();
+          g.translate(lx + p.x, middle);
+          if (p.lit && word.box) {
+            const wide = litBoxWidth(p.width, size, word.pop);
+            g.fillStyle = color;
+            g.fillRect(-wide / 2, rise - up * size, wide, (up + down) * size);
+          }
+          if (p.lit && word.pop) g.scale(LIT_GROWN, LIT_GROWN);
+          paint();
+          g.restore();
+        };
+        if (p.lit && word.box) {
+          boxed = (g) =>
+            draw(g, () => {
+              g.fillStyle = inkOn(color);
+              g.fillText(p.text, -p.width / 2, rise);
+            });
+        } else
+          draw(ctx, () => {
+            if (c.edge === "outline") ctx.strokeText(p.text, -p.width / 2, rise);
+            ctx.fillStyle = p.lit ? color : c.color;
+            ctx.fillText(p.text, -p.width / 2, rise);
+          });
+      }
+      first += line.length + 1;
+    });
+  } else if (!pieces) {
     lines.forEach((line, i) => {
       // Lined up as its paragraph says (Preview's text-align): at the left, the right, or centred.
       const lx = left + (c.align === "left" ? 0 : c.align === "right" ? width - widths[i] : (width - widths[i]) / 2);
@@ -201,7 +324,20 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
     nctx.drawImage(ink, 0, 0);
     ink = next;
   }
-  if (c.edge !== "box") return { canvas: ink, x, y };
+  const finished = (canvas: HTMLCanvasElement) => {
+    const g = canvas.getContext("2d")!;
+    if (boxed) {
+      g.save();
+      textLayout(c, W, H, g);
+      // The letters' own sheet is placed already.
+      g.resetTransform();
+      place(g);
+      boxed(g);
+      g.restore();
+    }
+    return { canvas, x, y };
+  };
+  if (c.edge !== "box") return finished(ink);
   // Its background plus a 0.2em spread box-shadow: one rectangle, 0.2em bigger all round, under the letters' glow.
   const [out, octx] = sheet();
   octx.save();
@@ -210,7 +346,7 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
   octx.fillRect(left - 0.2 * size, top - 0.2 * size, width + 0.4 * size, height + 0.4 * size);
   octx.restore();
   octx.drawImage(ink, 0, 0);
-  return { canvas: out, x, y };
+  return finished(out);
 }
 
 /** `textCanvas` on a whole see-through `W` × `H` PNG at the text's opacity (the export of text on its own). */

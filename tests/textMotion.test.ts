@@ -68,9 +68,38 @@ test("captions as they're said: the words so far, or one at a time, from each wo
   expect([0.5, 2, 3.5].map((u) => motionAt(one, u, line).text)).toEqual(["We", "the", "kite"]);
   // Every step ends after the one before, at most 0.01 s past the clip (project.rs `valid`).
   expect(one.typing!.every((s, i, all) => s.until <= 4.01 && (i === 0 || s.until > all[i - 1].until))).toBe(true);
-  // Times that don't fit the words (a name in front): spread evenly.
+  // Times that don't fit the words (a name in front): by where each word sits in the line.
   const even = textMotion({ ...said, wordTimes: [0, 1] }, line)!;
-  expect(even.typing!.map((s) => s.until)).toEqual([0, 1, 2, 3]);
+  expect(even.typing!.map((s) => s.until)).toEqual([0, 0.75, 2, 3]);
+});
+
+test("a caption that lights up: the whole line stays, one word lit from its start until the next one's", () => {
+  const line = "We flew\nthe kite";
+  const said = { ...text({ in: { kind: "lit", length: 4 } }), text: line, wordTimes: [0.2, 1, 1, 3] };
+  const lit = (clip: Clip, u: number, shown = clip.text!) => {
+    const { text: whole, lit: word } = motionAt(textMotion(clip, shown), u, shown);
+    expect(whole).toBe(shown);
+    return word && shown.slice(word.start, word.end);
+  };
+  // Nothing before the first word; of two starting together, the later one; the last until the end.
+  expect([0.1, 0.5, 2, 3.5].map((u) => lit(said, u))).toEqual([undefined, "We", "the", "kite"]);
+  // Without times of its own, by where each word sits: a long word stays lit for longer.
+  const words = textMotion({ ...said, text: "a wonderful day", wordTimes: undefined }, "a wonderful day")!.lit!.words;
+  expect(words.map((w) => w.from)).toEqual([0, 0.5333, 3.2]);
+  expect(words.every((w, i) => w.until === (words[i + 1]?.from ?? 4))).toBe(true);
+  // It grows and settles only when asked to.
+  expect(motionAt(textMotion(said, line), 0.28, line).lit!.scale).toBe(1);
+  const popped = textMotion({ ...said, lit: { pop: true } }, line);
+  expect([0.2, 0.28, 0.9].map((u) => motionAt(popped, u, line).lit!.scale)).toEqual([1, 1.1, 1.05]);
+});
+
+test("Khmer, written without spaces, lights up word by word and in order", () => {
+  const line = "ខ្ញុំស្រឡាញ់អ្នក ណាស់";
+  const { words } = textMotion({ ...text({ in: { kind: "lit", length: 4 } }), text: line, wordTimes: [0, 3] }, line)!.lit!;
+  expect(words.length).toBeGreaterThan(2);
+  expect(words.map((w) => line.slice(w.start, w.end)).join("")).toBe(line.replace(" ", ""));
+  expect(words.every((w, i) => w.until > w.from && w.until === (words[i + 1]?.from ?? 4))).toBe(true);
+  expect(words[words.length - 1].from).toBeGreaterThanOrEqual(3);
 });
 
 /** project.rs `Motion::valid`: what the export takes over `span` seconds. */

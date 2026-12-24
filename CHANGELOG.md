@@ -9,12 +9,18 @@
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
   Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
   made twice as big makes the whole picture twice as big.
+- **Captions that light up word by word**: the whole line stays up and the word being said gets its own colour, or a box
+  behind it, and can grow a little. Pick Text > Captions > Words > Light up, then the colour. The saved video matches the
+  preview, in English and in Khmer too. "As they're said" and "One at a time" now follow the voice better for captions
+  that came from a website.
 - **Remove brush**: paint over something big in a photo, such as a person, a sign or a boat, or just draw a line round it,
   and it's gone. An AI eraser on your PC makes up what could be behind it, as sharp and grainy as the photo. It's in the Image
   editor, under the healing brushes. The first time, Craftora asks before getting the eraser (208 MB, once).
 - **Animations for videos and pictures**: pick a clip, then Video > Animation. 11 ways to come in, 9 to go out and 7 that
   keep moving while it shows, such as Slide, Zoom, Spin, Bounce, Swing and Shake. Each tile does its move on your own
   picture, a click plays it once in the player, and you set how long it takes. The saved video matches the preview.
+- **New welcome pictures**: the welcome guide opens with a picture we made in Blender, and shows the next one each time: a cat
+  asleep on a keyboard, a planet with a film strip for a ring, and a camp in the snow.
 - **Fill the black bars**: when a video doesn't fill the frame, Video > Background > Behind the video puts something
   there: a blurred copy of the video itself, a colour or a picture of yours. Use on all videos does the rest in one click.
 - **More text styles and animations**: 24 styles, and 30 animations: 12 to come in, 9 to go out and 9 that keep moving.

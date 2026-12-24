@@ -476,8 +476,10 @@ export function duotoneMatrix(s: number): string {
   return `${round4(1 - 0.65 * k)} ${round4(0.85 * k)} ${round4(0.15 * k)} 0 0 ${round4(0.1 * k)} ${round4(1 - 0.55 * k)} ${round4(0.35 * k)} 0 0 ${round4(0.45 * k)} ${round4(0.25 * k)} ${round4(1 - 0.3 * k)} 0 0 0 0 0 1 0`;
 }
 
-/** An effect's strength as a multiple of how it was made (0–2, 1 at the slider's middle) and its speed (0.5–3×). */
-export const effectStrength = (c: Pick<Clip, "effectStrength">) => clamp(c.effectStrength ?? 50, 0, 100) / 50;
+/** How far an effect's Strength goes: Blur and Squares far enough to hide a face that fills the picture. */
+export const strengthMax = (effect: Clip["effect"]) => (effect === "blur" || effect === "pixelate" ? 400 : 100);
+/** An effect's strength as a multiple of how it was made (0–2, those two 0–8; 1 at 50) and its speed (0.5–3×). */
+export const effectStrength = (c: Pick<Clip, "effect" | "effectStrength">) => clamp(c.effectStrength ?? 50, 0, strengthMax(c.effect)) / 50;
 export const effectSpeed = (c: Pick<Clip, "effectSpeed">) => clamp(c.effectSpeed ?? 1, 0.5, 3);
 
 /** RGB split: red moved left and blue right by this share of the width at strength 1 (project.rs `rgbashift`). */
@@ -584,6 +586,8 @@ export const BLUR_SHARE = 0.006;
 
 /** Pixelate's block radius at strength 1 as a share of the frame width (Preview.tsx `WARMTH_FILTERS`, project.rs `effect_filter`). */
 export const PIXEL_SHARE = 0.005;
+/** The biggest block radius the preview draws, in its own pixels. */
+export const PIXEL_MAX = 80;
 
 /** Halftone's dot cell (2r + 1 px) radius `r` at strength 1, as a share of the picture width (Preview.tsx `WARMTH_FILTERS`). */
 export const HALFTONE_SHARE = 0.005;
@@ -830,7 +834,7 @@ export function blocksStyle(
       transforms.unshift(`translate(0%, 0%) scale(${round4(1 + 0.14 * s)})`);
       layers.push({ color: vignetteGradient(0.55 * s), opacity: 1 });
     } else if (b.effect === "pixelate") {
-      const r = clamp(Math.round(PIXEL_SHARE * width * s), 0, 24);
+      const r = clamp(Math.round(PIXEL_SHARE * width * s), 0, PIXEL_MAX);
       if (r > 0) filters.push(`url(#pixelate-${r})`);
     } else if (b.effect === "halftone") {
       filters.push(`url(#halftone-${clamp(Math.round(HALFTONE_SHARE * width * s), 1, HALFTONE_MAX)})`);

@@ -326,6 +326,9 @@ struct ClipSpec {
     /// Text animations (textMotion.ts `TextMotion`), drawn as the preview draws them; still text when absent.
     #[serde(default)]
     motion: Option<Motion>,
+    /// Captions with the word being said lit up, drawn instead of `text`.
+    #[serde(default)]
+    lit: Option<Lit>,
     /// Pictures and text (an Image editor layer's opacity), 0–1.
     #[serde(default = "one")]
     opacity: f64,
@@ -551,6 +554,59 @@ struct Cycle {
     turn: Vec<(f64, f64)>,
 }
 
+/// A caption with the word being said lit up, as the page measured it (textPicture.ts `LitRuns`): lengths in letter
+/// heights, places from the text's middle.
+#[derive(Deserialize, Clone)]
+struct Lit {
+    width: f64,
+    height: f64,
+    /// A line's baseline under its middle, which a word grows about.
+    rise: f64,
+    /// The word's colour, or its box's.
+    color: String,
+    #[serde(rename = "box")]
+    boxed: Option<LitBox>,
+    /// The word's size ×, by seconds since it lit up.
+    pop: Vec<(f64, f64)>,
+    runs: Vec<LitRun>,
+}
+
+/// A lit word's box: its letters' colour, and how far it goes over and under the baseline.
+#[derive(Deserialize, Clone)]
+struct LitBox {
+    ink: String,
+    up: f64,
+    down: f64,
+}
+
+/// Words of one line drawn in one colour: their middle at `x`, their baseline at `y`, for some of the clip's seconds.
+/// `wide`: a lit word's box.
+#[derive(Deserialize, Clone)]
+struct LitRun {
+    text: String,
+    x: f64,
+    y: f64,
+    from: f64,
+    until: f64,
+    lit: bool,
+    wide: f64,
+}
+
+impl Lit {
+    /// Numbers and colours that go into the filter graph.
+    fn valid(&self, length: f64, hex: impl Fn(&str) -> bool) -> bool {
+        let near = |v: f64| (-200.0..=200.0).contains(&v);
+        near(self.width) && near(self.height) && near(self.rise)
+            && hex(&self.color)
+            && self.boxed.as_ref().is_none_or(|b| hex(&b.ink) && near(b.up) && near(b.down))
+            && self.pop.len() <= 64
+            && self.pop.iter().all(|&(t, v)| (0.0..=10.0).contains(&t) && (0.1..=3.0).contains(&v))
+            && self.pop.windows(2).all(|w| w[1].0 - w[0].0 > 0.00005)
+            && self.runs.len() <= 4 * MAX_TEXT
+            && self.runs.iter().all(|r| near(r.x) && near(r.y) && near(r.wide) && r.from >= 0.0 && r.until > r.from && r.until <= length + 0.01 && r.text.chars().count() <= MAX_TEXT)
+    }
+}
+
 /// Typewriter: `text` shows until `until` seconds after the clip's start.
 #[derive(Deserialize, Clone)]
 struct Typed {
@@ -595,17 +651,24 @@ fn duck_tree(points: &[(f64, f64)], lo: usize, hi: usize) -> String {
 }
 
 /// A clip's mask (maskShapes.ts `maskAlpha`) as a geq expression of pixel X, Y in a W × H box at T seconds into the
-/// clip: 0–255. Registers: 0 the box's shorter side, 4 and 5 the pixel along the mask's own across and down (shorter
-/// sides), 6 and 7 its half width and height, 8 the distance from its edge, 1–3 scratch.
+/// clip: 0–255. Registers: 0 and 8 the mask's middle in pixels, 4 and 5 the pixel along the mask's own across and down
+/// (in the box's shorter sides), 6 and 7 its half width and height, 9 how far round it anything can show (pixels for each
+/// of those), 1–3 scratch. What changes only with time (0, 6–9) is worked out at each row's first pixel and kept, and
+/// pixels too far away for the mask skip the sums: with both, a moving mask takes a fifth of the time.
 fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
     let at = |points: &[(f64, f64)], rest: f64| lerp(points, "T").unwrap_or_else(|| format!("{rest:.6}"));
     let (x, y, w, h) = (at(&keys.mask_x, m.x), at(&keys.mask_y, m.y), at(&keys.mask_w, m.w), at(&keys.mask_h, m.h));
-    let (angle, soft) = (at(&keys.mask_angle, m.angle), at(&keys.mask_soft, m.soft));
-    let setup = format!(
-        "st(0,min(W,H));st(1,({angle})*PI/180);st(2,X+0.5-({x})*W);st(3,Y+0.5-({y})*H);\
-         st(4,(ld(2)*cos(ld(1))+ld(3)*sin(ld(1)))/ld(0));st(5,(-ld(2)*sin(ld(1))+ld(3)*cos(ld(1)))/ld(0));\
-         st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2)"
-    );
+    let soft = at(&keys.mask_soft, m.soft);
+    let row = format!("if(eq(X,0),st(0,({x})*W-0.5);st(8,({y})*H-0.5);st(6,max({w},0.0001)/2);st(7,max({h},0.0001)/2);st(9,1.05*min(W,H)+(max({soft},0)*min(W,H)+2)/min(ld(6),ld(7))))");
+    let turned = if keys.mask_angle.is_empty() {
+        let (sin, cos) = m.angle.to_radians().sin_cos();
+        format!("st(2,X-ld(0));st(3,Y-ld(8));st(4,(ld(2)*({cos:.9})+ld(3)*({sin:.9}))/min(W,H));st(5,(ld(3)*({cos:.9})-ld(2)*({sin:.9}))/min(W,H))")
+    } else {
+        format!(
+            "st(1,({})*PI/180);st(2,X-ld(0));st(3,Y-ld(8));st(4,(ld(2)*cos(ld(1))+ld(3)*sin(ld(1)))/min(W,H));st(5,(ld(3)*cos(ld(1))-ld(2)*sin(ld(1)))/min(W,H))",
+            at(&keys.mask_angle, m.angle)
+        )
+    };
     // The same sums as maskShapes.ts `maskDistance`, kind by kind.
     let (k1x, k1y) = (0.809_016_994_375, -0.587_785_252_292);
     let (bax, bay) = (0.5 * -k1y, 0.5 * k1x - 1.0);
@@ -631,9 +694,15 @@ fn mask_expr(m: &ShapeMask, keys: &KeyPoints) -> String {
         ),
     };
     // Eased over the soft edge (at least a pixel); inverted, the other way round.
-    let shown = "ld(9)*ld(9)*(3-2*ld(9))";
+    let shown = "ld(1)*ld(1)*(3-2*ld(1))";
     let shown = if m.invert { format!("(1-{shown})") } else { shown.to_string() };
-    format!("{setup};st(8,{distance});st(9,clip(0.5-ld(8)/max({soft},1/ld(0)),0,1));255*{shown}")
+    let shown = format!("{turned};st(1,clip(0.5-({distance})/max({soft},1/min(W,H)),0,1));255*{shown}");
+    let (across, down) = if keys.mask_angle.is_empty() && m.angle == 0.0 { ("ld(6)", "ld(7)") } else { ("hypot(ld(6),ld(7))", "hypot(ld(6),ld(7))") };
+    match m.kind {
+        // Without an end to them.
+        MaskKind::Split | MaskKind::Band => format!("{row};{shown}"),
+        _ => format!("{row};if(gt(abs(X-ld(0)),{across}*ld(9))+gt(abs(Y-ld(8)),{down}*ld(9)),{},{shown})", if m.invert { 255 } else { 0 }),
+    }
 }
 
 /// A typewriter step's box side at `u` seconds as an FFmpeg expression: the first step whose `until` is still ahead,
@@ -663,11 +732,16 @@ fn points_at(points: &[(f64, f64)], u: f64) -> f64 {
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
 /// values held outside them (textMotion.ts `pointsAt`). None without points.
 fn lerp(points: &[(f64, f64)], u: &str) -> Option<String> {
-    let &(_, last) = points.last()?;
-    Some(points.windows(2).rev().fold(format!("{last:.4}"), |rest, w| {
-        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
-        format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*clip(({u}-{t0:.4})/{:.4},0,1),{rest})", v1 - v0, t1 - t0)
-    }))
+    // Halves of halves: FFmpeg gives up on ifs some 96 deep, which nine smooth keyframes one inside the other are.
+    Some(match points {
+        [] => return None,
+        [(_, v)] => format!("{v:.4}"),
+        [(t0, v0), (t1, v1)] => format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*clip(({u}-{t0:.4})/{:.4},0,1),{v1:.4})", v1 - v0, t1 - t0),
+        _ => {
+            let mid = points.len() / 2;
+            format!("if(lt({u},{:.4}),{},{})", points[mid].0, lerp(&points[..=mid], u)?, lerp(&points[mid..], u)?)
+        }
+    })
 }
 
 /// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, as a filter's `enable`: "0" when never.
@@ -1621,7 +1695,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || !(0.0..=1.0).contains(&clip.x)
             || !(0.0..=1.0).contains(&clip.y)
             || ![0, 90, 180, 270].contains(&clip.rotate)
-            || !(0.0..=2.0).contains(&clip.effect_strength)
+            || !(0.0..=if matches!(clip.effect.as_str(), "blur" | "pixelate") { 8.0 } else { 2.0 }).contains(&clip.effect_strength)
             || !(0.5..=3.0).contains(&clip.effect_speed)
             || clip.look.len() > MAX_LOOK_STEPS
             || !clip.look.iter().all(|(op, amount)| look_filter(op, *amount).is_some())
@@ -1649,6 +1723,9 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
         let bad_steps = !clip.steps.is_empty() && (clip.steps.len() != typed || clip.steps.iter().any(|s| !(s.reference.0.is_finite() && s.reference.1.is_finite() && s.reference.0 > 0.0 && s.reference.1 > 0.0)));
         if bad_steps || clip.motion.as_ref().is_some_and(|m| !m.valid(clip.length(), &clip.text)) {
             return Err("A text on the timeline has an invalid animation.".into());
+        }
+        if clip.lit.as_ref().is_some_and(|l| !l.valid(clip.length(), hex)) {
+            return Err("A caption on the timeline has an invalid look.".into());
         }
         // A library font is downloaded when it's picked (fonts.rs): without its file, the text would come out in another font.
         if clip.role == Role::Text && !["", "arial", "impact", "georgia", "comic"].contains(&clip.font.as_str()) && crate::fonts::installed(&clip.font).is_none() {
@@ -2600,7 +2677,8 @@ fn draw<'a>(
                     while let Some(next) = layered.next_if(|(_, c)| c.role == Role::Text && !glows(c) && !glows(clip)) {
                         run.push(next);
                     }
-                    if run.len() >= SHARED_TEXTS {
+                    // A lit caption is many pieces: a filter each would make every frame pass through them all.
+                    if run.len() >= SHARED_TEXTS || (!glows(clip) && run.iter().any(|(_, c)| c.lit.is_some())) {
                         picture = draw_texts(&mut graph, &run, &picture, work, h, hdr)?;
                         continue;
                     }
@@ -2863,15 +2941,22 @@ fn colours_first(source: &Source, hdr: bool) -> String {
     }
 }
 
-/// How drawtext draws a text clip: its font file, the options for its letters and for its glow's mask, and which text
-/// shows from when until when (a typewriter's parts, then the whole text).
+/// How drawtext draws a text clip: its font file, and what shows from when until when (a typewriter's parts, then the
+/// whole text; a lit caption's pieces, lit ones after the others).
 struct Letters {
     /// The letter height, in pixels.
     size: u32,
     font: String,
+    parts: Vec<Part>,
+}
+
+/// Words drawn in one go, `from` until `until`, with drawtext's options for the letters and for their glow's mask.
+struct Part {
+    text: String,
+    from: f64,
+    until: f64,
     style: String,
     glow_style: String,
-    parts: Vec<(String, f64, f64)>,
 }
 
 fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
@@ -2929,18 +3014,62 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
             format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
         }
     };
+    if let Some(lit) = &clip.lit {
+        // The middle of the text's box, where the preview has it, then each piece about it.
+        let px = f64::from(size);
+        let (bw, bh) = (lit.width * px, lit.height * px);
+        let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
+        let moved = |by: &[String], side: char| if by.is_empty() { String::new() } else { format!("+({})*{side}", by.join("+")) };
+        let cx = format!("(w-{bw:.2})*{x}+{:.2}{}", bw / 2.0, moved(&dx, 'w'));
+        let cy = format!("(h-{bh:.2})*{y}+{:.2}{}", bh / 2.0, moved(&dy, 'h'));
+        let mut parts = Vec::new();
+        // A box of its own size, its top left `x`, `y` from the text's middle: drawn round a dot that can't be seen.
+        // shortcut: its size stays while a size animation runs (boxw takes no expression); fine for captions, which come with none.
+        let backing = |x: f64, y: f64, wide: f64, tall: f64, color: &str, from: f64, until: f64| Part {
+            text: ".".into(),
+            from,
+            until,
+            style: format!("fontsize={size}:fontcolor=white@0:{color}:boxw={wide:.0}:boxh={tall:.0}:x='{cx}+{s}*({x:.2})':y='{cy}+{s}*({y:.2})'{alpha}"),
+            glow_style: "fontcolor=white@0".into(),
+        };
+        if clip.edge == "box" {
+            parts.push(backing(-bw / 2.0, -bh / 2.0, bw, bh, &edge(false), clip.start, clip.end()));
+        }
+        let mut runs: Vec<&LitRun> = lit.runs.iter().collect();
+        runs.sort_by_key(|r| r.lit);
+        for r in runs {
+            let (from, until) = (clip.start + r.from, (clip.start + r.until).min(clip.end()));
+            let grown = if r.lit { lerp(&lit.pop, &format!("(t-{})", secs(from))) } else { None }.unwrap_or_else(|| "1".into());
+            let at = {
+                let sized = if s == "1" && grown == "1" { size.to_string() } else { format!("'max(1,{size}*{s}*{grown})'") };
+                format!("fontsize={sized}:x='{cx}+{s}*({:.2})-text_w/2':y='{cy}+{s}*({:.2}+{:.2}*({grown}-1))':y_align=baseline", r.x * px, r.y * px, lit.rise * px)
+            };
+            let color = |hex: &str| paint(hex.trim_start_matches('#'));
+            let boxed = lit.boxed.as_ref().filter(|_| r.lit);
+            if let Some(b) = boxed {
+                parts.push(backing((r.x - r.wide / 2.0) * px, (r.y - b.up) * px, r.wide * px, (b.up + b.down) * px, &format!("box=1:boxcolor={}", color(&lit.color)), from, until));
+            }
+            // The whole text's box is drawn already; on its own box, a word is plain.
+            let edges = if boxed.is_some() || clip.edge == "box" { "box=0".to_string() } else { edge(false) };
+            let letters = color(boxed.map_or(if r.lit { &lit.color } else { &clip.color }, |b| &b.ink));
+            parts.push(Part { text: r.text.clone(), from, until, style: format!("fontcolor={letters}:{edges}:{at}{alpha}"), glow_style: format!("fontcolor=white:{}:{at}{alpha}", edge(true)) });
+        }
+        return Letters { size, font, parts };
+    }
     // Typewriter: each typed part for its time, then the whole text.
+    let (style, glow_style) = (format!("{}{alpha}", place(&paint(color), &edge(false))), format!("{}{alpha}", place("white", &edge(true))));
+    let part = |text: &str, from, until| Part { text: text.into(), from, until, style: style.clone(), glow_style: glow_style.clone() };
     let mut from = clip.start;
     let mut parts = Vec::new();
     for typed in &motion.typing {
         let until = clip.start + typed.until;
         if !typed.text.is_empty() {
-            parts.push((typed.text.clone(), from, until));
+            parts.push(part(&typed.text, from, until));
         }
         from = until;
     }
-    parts.push((clip.text.clone(), from, clip.end()));
-    Letters { size, font, style: format!("{}{alpha}", place(&paint(color), &edge(false))), glow_style: format!("{}{alpha}", place("white", &edge(true))), parts }
+    parts.push(part(&clip.text, from, clip.end()));
+    Letters { size, font, parts }
 }
 
 /// drawtext takes a colour, not a filter: an HDR export's colours are worked out here (`pq_colour`).
@@ -2956,7 +3085,7 @@ fn glows(clip: &ClipSpec) -> bool {
 const SHARED_TEXTS: usize = 10;
 
 /// Every drawtext option `letters` may set, back at FFmpeg's own value: a shared step keeps the last text's otherwise.
-const PLAIN_LETTERS: &str = "box=0:boxcolor=white:boxborderw=0:borderw=0:bordercolor=black:shadowcolor=black:shadowx=0:shadowy=0:line_spacing=0:alpha=1";
+const PLAIN_LETTERS: &str = "box=0:boxcolor=white:boxborderw=0:borderw=0:bordercolor=black:shadowcolor=black:shadowx=0:shadowy=0:line_spacing=0:alpha=1:y_align=text:boxw=0:boxh=0";
 
 /// Many text clips over `picture`, as `draw_text` draws them one by one, by a few drawtext steps told at each text's time
 /// what to draw. A step each made every frame pass through all of them: with 1,464 captions an export ran at 1.9× real
@@ -2973,8 +3102,8 @@ fn draw_texts(graph: &mut Vec<String>, texts: &[(usize, &ClipSpec)], picture: &s
     // (when, off before on, what)
     let mut commands: Vec<(i64, bool, String)> = Vec::new();
     for (_, clip) in texts {
-        let Letters { font, style, parts, .. } = letters(clip, h, hdr);
-        for (text, from, until) in parts {
+        let Letters { font, parts, .. } = letters(clip, h, hdr);
+        for Part { text, from, until, style, .. } in parts {
             let (from, until) = (ms(from), ms(until));
             if until <= from {
                 continue;
@@ -3010,23 +3139,21 @@ fn escaped(s: &str) -> String {
 fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, work: &Path, (w, h, fps): (u32, u32, u32), mix: &str, hdr: bool, skip: f64) -> Result<String, String> {
     let (start, end) = (secs(clip.start), secs(clip.end()));
     let mut picture = picture.to_string();
-    let Letters { size, font, style, glow_style, parts } = letters(clip, h, hdr);
+    let Letters { size, font, parts } = letters(clip, h, hdr);
     // Each goes in a file so no character can break the filter syntax.
     let last = parts.len() - 1;
     let mut shown = Vec::new();
-    for (k, (text, from, until)) in parts.iter().enumerate() {
-        let (file, on) = if k == last {
-            (format!("text{i}.txt"), format!("between(t,{},{end})", secs(*from)))
-        } else {
-            (format!("text{i}-{k}.txt"), format!("gte(t,{})*lt(t,{})", secs(*from), secs(*until)))
-        };
-        std::fs::write(work.join(&file), text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
-        shown.push((file, on));
+    for (k, part) in parts.iter().enumerate() {
+        let from = secs(part.from);
+        let file = if k == last { format!("text{i}.txt") } else { format!("text{i}-{k}.txt") };
+        let on = if part.until == clip.end() { format!("between(t,{from},{end})") } else { format!("gte(t,{from})*lt(t,{})", secs(part.until)) };
+        std::fs::write(work.join(&file), part.text.as_bytes()).map_err(|e| format!("Couldn't prepare text: {e}"))?;
+        shown.push((file, on, part));
     }
-    let draws = |style: &str| {
+    let draws = |style: fn(&Part) -> &str| {
         shown
             .iter()
-            .map(|(file, on)| format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{style}:enable='{on}'"))
+            .map(|(file, on, part)| format!("drawtext=fontfile='{font}':textfile='{file}':expansion=none:text_align=C:{}:enable='{on}'", style(part)))
             .collect::<Vec<_>>()
             .join(",")
     };
@@ -3044,13 +3171,13 @@ fn draw_text(graph: &mut Vec<String>, i: usize, clip: &ClipSpec, picture: &str, 
         } else {
             format!("boxblur={}:3", radius.round().max(1.0))
         };
-        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{from}/TB,{},{blur}[gm{i}]", draws(&glow_style)));
+        graph.push(format!("color=black:{sheet},format=gray,setpts=PTS+{from}/TB,{},{blur}[gm{i}]", draws(|p| &p.glow_style)));
         graph.push(format!("color={}:{sheet},format=rgba,setpts=PTS+{from}/TB[gc{i}]", text_paint(glow_color, hdr)));
         graph.push(format!("[gc{i}][gm{i}]alphamerge[g{i}]"));
         graph.push(format!("[{picture}][g{i}]overlay=0:0:eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[q{i}]"));
         picture = format!("q{i}");
     }
-    graph.push(format!("[{picture}]{}[p{i}]", draws(&style)));
+    graph.push(format!("[{picture}]{}[p{i}]", draws(|p| &p.style)));
     Ok(format!("p{i}"))
 }
 
@@ -3186,7 +3313,8 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         "flash" => format!("fade=t=in:st={st}:d={d}:color=white"),
         // Drawn on each picture instead (`trail`).
         "motion-blur" => "null".into(),
-        "blur" => format!("gblur=sigma={:.2}", (BLUR_SHARE * f64::from(w) * s).max(0.01)),
+        // Three passes, or details stay visible through it that the preview's blur hides.
+        "blur" => format!("gblur=sigma={:.2}:steps=3", (BLUR_SHARE * f64::from(w) * s).max(0.01)),
         "mirror" => "hflip".into(),
         "zoom-in" => warp(&format!("(1+{:.4}*{through})", 0.3 * s), "0", "0"),
         "zoom-out" => warp(&format!("(1+{:.4}-{:.4}*{through})", 0.3 * s, 0.3 * s), "0", "0"),
@@ -3205,7 +3333,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             warp(&format!("(1+{:.4})", 0.06 * s), &dx, &dy)
         }
         "zoom-blur" => format!(
-            "gblur=sigma={:.2}:enable='{on}',{}",
+            "gblur=sigma={:.2}:steps=3:enable='{on}',{}",
             (0.6 * BLUR_SHARE * f64::from(w) * s).max(0.01),
             warp(&format!("(1+{:.4}*{through})", 0.3 * s), "0", "0")
         ),
@@ -3269,7 +3397,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         // Grain on the brightness only, new every frame; the preview tiles a noise texture (a look-alike, not the same dots).
         "grain" => format!("noise=c0s={}:c0f=t+u", (14.0 * s).round() as i64),
         "pixelate" => {
-            let r = (PIXEL_SHARE * f64::from(w) * s).round().clamp(1.0, 24.0) as i64;
+            let r = (PIXEL_SHARE * f64::from(w) * s).round().clamp(1.0, 160.0) as i64;
             let b = 2 * r + 1;
             format!("pixelize=w={b}:h={b}")
         }
@@ -3387,7 +3515,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let warmth = look_filter("warmth", (0.5 * s).clamp(0.0, 1.0)).unwrap_or_default();
             let p = format!("({:.4}*(0.5+0.5*(0.5-0.5*cos(2*PI*{:.4}*(t-{st})))))", 0.25 * s, 0.5 * v);
             format!(
-                "{}:enable='{on}',eq=brightness='{p}':saturation={:.4}:eval=frame:enable='{on}',gblur=sigma={:.2}",
+                "{}:enable='{on}',eq=brightness='{p}':saturation={:.4}:eval=frame:enable='{on}',gblur=sigma={:.2}:steps=3",
                 warmth.trim_start_matches(','),
                 1.0 + 0.2 * s,
                 (0.35 * BLUR_SHARE * f64::from(w) * s).max(0.01)
@@ -3414,7 +3542,7 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             format!("eq=contrast='1-{p}':brightness='-0.438*{p}':saturation='1-{p}':eval=frame")
         }
         "soft-glow" => format!(
-            "eq=brightness={:.4}:contrast={:.4}:saturation={:.4}:enable='{on}',gblur=sigma={:.2}",
+            "eq=brightness={:.4}:contrast={:.4}:saturation={:.4}:enable='{on}',gblur=sigma={:.2}:steps=3",
             0.12 * s,
             1.0 - 0.08 * s,
             1.0 + 0.15 * s,
@@ -3603,8 +3731,12 @@ mod tests {
         assert_eq!(lerp(&[(0.0, 0.5)], "u").unwrap(), "0.5000");
         assert_eq!(
             lerp(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)], "u").unwrap(),
-            "if(lt(u,0.5000),0.0000+(1.0000)*clip((u-0.0000)/0.5000,0,1),if(lt(u,1.0000),1.0000+(-1.0000)*clip((u-0.5000)/0.5000,0,1),0.0000))"
+            "if(lt(u,0.5000),if(lt(u,0.5000),0.0000+(1.0000)*clip((u-0.0000)/0.5000,0,1),1.0000),if(lt(u,1.0000),1.0000+(-1.0000)*clip((u-0.5000)/0.5000,0,1),0.0000))"
         );
+        // A thousand points stay far from the 96 brackets deep FFmpeg gives up at.
+        let many: Vec<(f64, f64)> = (0..1000).map(|i| (f64::from(i) * 0.1, f64::from(i % 7))).collect();
+        let deepest = lerp(&many, "u").unwrap().chars().scan(0, |deep, c| { *deep += i32::from(c == '(') - i32::from(c == ')'); Some(*deep) }).max();
+        assert!(deepest.unwrap() < 16, "{deepest:?}");
         let motion = |json: &str| serde_json::from_str::<Motion>(json).unwrap();
         assert!(motion(r#"{"alpha":[[0,0],[0.5,1]],"loop":{"period":1,"dy":[[0,0],[1,-0.04]]},"typing":[{"text":"H","until":0.5}]}"#).valid(3.0, "Hi"));
         // Out of order, past the clip, too big, a typed text longer than the text.
@@ -3744,11 +3876,11 @@ mod tests {
         assert_eq!(clip("\"x\":0.5").masking(3), "");
         // Still: worked out on the first frame only, at full size; blend repeats it.
         let still = clip(mask).masking(3);
-        assert!(still.starts_with(",split=2[q3a][q3b];[q3b]alphaextract,split=2[q3c][q3d];[q3d]trim=end_frame=1,format=gray,geq=lum='st(0,min(W,H))"), "{still}");
+        assert!(still.starts_with(",split=2[q3a][q3b];[q3b]alphaextract,split=2[q3c][q3d];[q3d]trim=end_frame=1,format=gray,geq=lum='if(eq(X,0),st(0,(0.500000)*W-0.5)"), "{still}");
         assert!(still.ends_with("[q3g];[q3c][q3g]blend=all_mode=multiply:repeatlast=1[q3h];[q3a][q3h]alphamerge"), "{still}");
         // Keyframed: every frame at half size, stretched back to the layer's.
         let moving = clip(&format!(r#"{mask},"keys":{{"maskX":[[0,0.2],[2,0.8]]}}"#)).masking(3);
-        assert!(moving.contains("split=3[q3c][q3d][q3e]") && moving.contains("geq=lum='st(0,min(W,H));st(1,(0.000000)*PI/180);st(2,X+0.5-(if(lt(T,2.0000)") && moving.contains("[q3f][q3e]scale=w=rw:h=rh[q3g]"), "{moving}");
+        assert!(moving.contains("split=3[q3c][q3d][q3e]") && moving.contains("geq=lum='if(eq(X,0),st(0,(if(lt(T,2.0000)") && moving.contains("[q3f][q3e]scale=w=rw:h=rh[q3g]"), "{moving}");
     }
 
     #[test]
@@ -3834,16 +3966,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("craftora-mask-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for s in samples {
-            let expr = mask_expr(&s.mask, &KeyPoints::default());
-            let args: Vec<String> = ["-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:d=0.04,format=gray", "-vf", &format!("geq=lum='{expr}'"), "-frames:v", "1", "-f", "rawvideo", "mask.gray"]
-                .iter()
-                .map(|a| a.to_string())
-                .collect();
-            run_bundled("ffmpeg", &args, &dir);
-            let pixels = std::fs::read(dir.join("mask.gray")).unwrap();
-            let got: Vec<f64> = s.px.iter().map(|&(x, y)| f64::from(pixels[y * 160 + x])).collect();
-            eprintln!("{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
-            assert!(got.iter().zip(&s.values).all(|(a, b)| (a - b).abs() <= 2.0), "{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+            // Still, and keyframed so that it's just there after a second.
+            let there = |v: f64| vec![(0.0, v - 0.3), (0.5, v + 0.2), (2.0, v - 0.4)];
+            let m = &s.mask;
+            let keys = KeyPoints { mask_x: there(m.x), mask_y: there(m.y), mask_w: there(m.w), mask_h: there(m.h), mask_angle: there(m.angle), mask_soft: there(m.soft), ..Default::default() };
+            for expr in [mask_expr(m, &KeyPoints::default()), mask_expr(m, &keys)] {
+                let args: Vec<String> = ["-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:d=0.04,format=gray", "-vf", &format!("setpts=PTS+1/TB,geq=lum='{expr}'"), "-frames:v", "1", "-f", "rawvideo", "mask.gray"]
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect();
+                run_bundled("ffmpeg", &args, &dir);
+                let pixels = std::fs::read(dir.join("mask.gray")).unwrap();
+                let got: Vec<f64> = s.px.iter().map(|&(x, y)| f64::from(pixels[y * 160 + x])).collect();
+                eprintln!("{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+                assert!(got.iter().zip(&s.values).all(|(a, b)| (a - b).abs() <= 2.0), "{:?}: preview {:?}, export {got:?}", s.mask.kind, s.values);
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4401,6 +4538,34 @@ mod tests {
         assert!(at_2[1].contains(r"text\=Hi\\\:\\\ you\:"), "{}", at_2[1]);
     }
 
+    #[test]
+    fn a_lit_caption_draws_its_line_in_pieces_and_bad_ones_are_refused() {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#');
+        let clip = |more: &str, lit: &str| -> ClipSpec {
+            serde_json::from_str(&format!(
+                r##"{{"role":"text","layer":1,"start":10,"in":0,"out":2,"color":"#ffffff","size":0.1,"text":"We flew","x":0.5,"y":0.9{more},"lit":{{"width":4,"height":1.15,"rise":0.4,"color":"#ffd60a"{lit},"runs":[
+                {{"text":"We flew","x":0,"y":0.4,"from":0,"until":0.5,"lit":false,"wide":0}},{{"text":"We","x":-1.2,"y":0.4,"from":0.5,"until":1,"lit":true,"wide":1.6}},{{"text":"flew","x":0.8,"y":0.4,"from":0.5,"until":1,"lit":false,"wide":0}}]}}}}"##
+            ))
+            .unwrap()
+        };
+        let coloured = clip("", r#","pop":[]"#);
+        let parts = super::letters(&coloured, 1000, false).parts;
+        // The lit word last, over the others; each about the text's middle, its baseline 0.4 letter heights under it.
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.from, p.until)).collect::<Vec<_>>(), [("We flew", 10.0, 10.5), ("flew", 10.5, 11.0), ("We", 10.5, 11.0)]);
+        assert!(parts[1].style.starts_with("fontcolor=0xffffff:shadowcolor=black@0.6") && parts[2].style.starts_with("fontcolor=0xffd60a:shadowcolor=black@0.6"), "{}", parts[2].style);
+        assert!(parts[2].style.contains("fontsize=100:x='(w-400.00)*0.5+200.00+1*(-120.00)-text_w/2':y='(h-115.00)*0.9+57.50+1*(40.00+40.00*(1-1))':y_align=baseline"), "{}", parts[2].style);
+        // On a box: the box, then the word, plain; growing from when it's said. The whole text's own box is drawn first.
+        let boxed = clip(r#","edge":"box""#, r##","pop":[[0,1],[0.1,1.1]],"box":{"ink":"#111111","up":0.8,"down":0.3}"##);
+        let parts = super::letters(&boxed, 1000, false).parts;
+        assert_eq!(parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), [".", "We flew", "flew", ".", "We"]);
+        assert!(parts[0].style.contains("boxcolor=black@0.6:boxborderw=20:boxw=400:boxh=115") && parts[3].style.contains("boxcolor=0xffd60a:boxw=160:boxh=110"), "{} {}", parts[0].style, parts[3].style);
+        assert!(parts[4].style.starts_with("fontcolor=0x111111:box=0:") && parts[4].style.contains("fontsize='max(1,100*1*if(lt((t-10.500),0.1000)"), "{}", parts[4].style);
+        assert!(boxed.lit.as_ref().unwrap().valid(2.0, hex) && !boxed.lit.as_ref().unwrap().valid(0.9, hex));
+        let mut bad = coloured.lit.unwrap();
+        bad.color = "red:x=1".into();
+        assert!(!bad.valid(2.0, hex));
+    }
+
     /// The same frames as a step for each text, to the last bit.
     #[test]
     #[ignore = "runs FFmpeg"]
@@ -4706,7 +4871,7 @@ mod tests {
     fn draws_each_effect_block() {
         assert_eq!(effect_filter("fade-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=2.000:d=3.000:color=black");
         assert_eq!(effect_filter("flash", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=0.000:d=1.000:color=white");
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0)).unwrap(), "gblur=sigma=6.00");
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0)).unwrap(), "gblur=sigma=6.00:steps=3");
         assert_eq!(effect_filter("mirror", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "hflip");
         assert!(effect_filter("explode", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).is_none());
         // Zoom: 1 to 1.3 eased over the block, timed by frame count at the export's rate.
@@ -4714,7 +4879,7 @@ mod tests {
         assert!(zoom.starts_with("perspective=x0='W/2-(W/2+0)/(1+0.3000*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/3.000,0,1))))'"), "{zoom}");
         assert!(zoom.ends_with(":eval=frame"));
         // Strength and speed: twice the blur; a punch every half second; shake steady (no fall-off) at twice the speed.
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00");
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00:steps=3");
         assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000),0.5000)"));
         let shake = effect_filter("shake", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap();
         assert!(shake.contains("sin(2*PI*14.6000*((in-1)/30-0.000))") && !shake.contains("pow(1-"), "{shake}");
@@ -4731,7 +4896,7 @@ mod tests {
         assert!(effect_filter("bars", 1.0, 2.0, (1080, 1920, 30), (1.0, 1.0)).unwrap().contains("ih*0.1000)"));
         let on = "enable='between(t,1.000,2.000)'";
         assert_eq!(timed("hflip", on), "hflip=enable='between(t,1.000,2.000)'");
-        assert_eq!(timed("gblur=sigma=6.00", on), "gblur=sigma=6.00:enable='between(t,1.000,2.000)'");
+        assert_eq!(timed("gblur=sigma=6.00:steps=3", on), "gblur=sigma=6.00:steps=3:enable='between(t,1.000,2.000)'");
     }
 
     #[test]
@@ -4766,7 +4931,7 @@ mod tests {
             let filter = effect_filter(id, 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0));
             assert!(filter.as_ref().is_some_and(|f| !f.is_empty()), "{id} returned {filter:?}");
         }
-        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:enable='between(t,0.000,2.000)',perspective="));
+        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:steps=3:enable='between(t,0.000,2.000)',perspective="));
         assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000)*2.0000,1)"));
         assert!(effect_filter("swing", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='4.0000*PI/180*sin(2*PI*0.6000*(t-0.000))':c=black@0:"));
         assert!(effect_filter("spin-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='-1.0000*PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/0.6000,0,1))))':c=black@0:"));
@@ -4842,5 +5007,23 @@ mod tests {
         );
         let capped = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 1080, 24, 640);
         assert!(capped.contains(&"fps=24,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle".to_string()));
+    }
+
+    // TEMP-TEXTFIX: to be removed.
+    #[test]
+    #[ignore = "temporary"]
+    fn zz_textfix() {
+        let dir = std::path::PathBuf::from(std::env::var("TEXTFIX").unwrap());
+        for line in std::fs::read_to_string(dir.join(std::env::var("TEXTFIX_LIST").unwrap())).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let clip: ClipSpec = serde_json::from_value(v["clip"].clone()).unwrap();
+            let (name, w, h, t) = (v["name"].as_str().unwrap(), v["w"].as_u64().unwrap() as u32, v["h"].as_u64().unwrap() as u32, v["t"].as_f64().unwrap_or(0.5));
+            let mut graph = vec![format!("color=0x8090a0:s={w}x{h}:r=30:d=2,format=gbrp[base]")];
+            let last = super::draw_text(&mut graph, 0, &clip, "base", &dir, (w, h, 30), "", false, 0.0).unwrap();
+            println!("{name}: {}", graph.last().unwrap());
+            std::fs::write(dir.join("graph.txt"), graph.join(";")).unwrap();
+            let out = std::process::Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/check/run/ffmpeg.exe")).args(["-y", "-v", "error", "-/filter_complex", "graph.txt", "-map", &format!("[{last}]"), "-ss", &t.to_string(), "-frames:v", "1", "-update", "1", &format!("{}{name}.png", std::env::var("TEXTFIX_OUT").unwrap())]).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 }

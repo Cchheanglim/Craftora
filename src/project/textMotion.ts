@@ -2,7 +2,7 @@
  * Animations as numbers (a text's here, a video's or picture's in clipMotion.ts): the preview (Preview.tsx) and the
  * export (project.rs `Motion`) draw the same points, joined by straight lines, so both show the same thing at every moment.
  */
-import { clipLength, type Clip, type TextAnim, type TextIn, type TextLoop, type TextOut } from "./model";
+import { clipLength, type CaptionLit, type Clip, type TextAnim, type TextIn, type TextLoop, type TextOut } from "./model";
 
 /** The Text tab's choices, with the length (seconds) or loop time a new pick starts with. */
 export const TEXT_IN: { kind: TextIn; label: string; length: number }[] = [
@@ -61,7 +61,21 @@ export interface TextMotion {
   loop?: { period: number; alpha?: Points; scale?: Points; dx?: Points; dy?: Points; turn?: Points };
   /** Typewriter: the text shown until each `until`; the whole text after the last. */
   typing?: { text: string; until: number }[];
+  /** Captions: the whole line, with each word lit up while it's said. */
+  lit?: CaptionLit & { words: LitWord[] };
 }
+
+/** A word of the text shown (its letters `start` to `end`), lit from `from` until `until`. */
+export interface LitWord {
+  start: number;
+  end: number;
+  from: number;
+  until: number;
+}
+
+/** A lit word's size ×, by seconds since it lit up (`CaptionLit.pop`): small enough to stay off its neighbours. */
+export const LIT_GROWN = 1.05;
+export const LIT_POP: Points = [[0, 1], [0.08, 1.1], [0.2, LIT_GROWN]];
 
 /** Whether it turns: a text that does is drawn as a picture for the export (engine.ts `posed`), as FFmpeg's text can't. */
 export const turns = (motion: TextMotion | undefined) => Boolean(motion?.turn || motion?.loop?.turn);
@@ -109,6 +123,7 @@ const IN: Record<TextIn, Moves> = {
   typewriter: {},
   words: {},
   word: {},
+  lit: {},
 };
 const OUT: Record<TextOut, Moves> = {
   fade: { alpha: (q) => 1 - q },
@@ -181,26 +196,55 @@ export function textMotion(clip: Clip, shown: string): TextMotion | undefined {
     });
   }
   if (enter?.kind === "words" || enter?.kind === "word") motion.typing = saidWords(shown, enter.kind, clip.wordTimes, length);
+  if (enter?.kind === "lit") motion.lit = { ...clip.lit, words: litWords(shown, clip.wordTimes, length) };
   return motion;
+}
+
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Written without spaces between words (Khmer, Chinese, Japanese): their words are looked up instead. */
+const UNSPACED = /[\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF]/;
+
+/**
+ * When each word shown (split at spaces) starts, seconds from the clip's start: `times`, or by where each sits in the line,
+ * as the Transcript marks them (`wordsOf`), when they don't fit the words (a speaker's name in front, an edited line).
+ */
+function wordStarts(shown: string, times: number[] | undefined, length: number): number[] {
+  const spoken = [...shown.matchAll(/\S+/g)];
+  let last = 0;
+  return spoken.map((w, k) => (last = clamp(times?.length === spoken.length ? times[k] : (length * w.index) / shown.length, last, length)));
+}
+
+/** The words shown and when each is lit: from when it starts until the next one does. */
+function litWords(shown: string, times: number[] | undefined, length: number): LitWord[] {
+  const spoken = [...shown.matchAll(/\S+/g)];
+  const starts = wordStarts(shown, times, length);
+  return spoken.flatMap(([word], k) => {
+    const [from, until] = [starts[k], starts[k + 1] ?? length];
+    // Signs stay with the word before them; a word found this way takes its share of the time by its letters.
+    const cuts = UNSPACED.test(word) ? [...WORDS.segment(word)].filter((s, i) => i === 0 || s.isWordLike).map((s) => s.index) : [0];
+    const at = (i: number) => round4(from + ((until - from) * i) / word.length);
+    return cuts
+      .map((cut, i) => ({ start: spoken[k].index + cut, end: spoken[k].index + (cuts[i + 1] ?? word.length), from: at(cut), until: at(cuts[i + 1] ?? word.length) }))
+      .filter((w) => w.until > w.from);
+  });
 }
 
 /**
  * Captions as they're said: before each word starts, the words so far ("words") or the one before ("word"); after the
- * last starts, the whole line, or that last word alone till the end. `times`: when each word starts (seconds from the
- * clip's start), evenly spread when they don't fit the words shown (a speaker's name in front, an edited line).
+ * last starts, the whole line, or that last word alone till the end. `times`: as `wordStarts` takes them.
  */
 function saidWords(shown: string, kind: "words" | "word", times: number[] | undefined, length: number): TextMotion["typing"] {
   // Words at the even places, the spaces and line breaks between them at the odd ones.
   const parts = shown.split(/(\s+)/);
   const at = parts.flatMap((p, i) => (i % 2 === 0 && p ? [i] : []));
   if (at.length < 2) return undefined;
-  const starts = times?.length === at.length ? times : at.map((_, k) => (k * length) / at.length);
+  const starts = wordStarts(shown, times, length);
   const breaks = (text: string) => text.split("\n").length - 1;
   const steps = at.map((_, k) => {
     const said = k === 0 ? "" : kind === "word" ? parts[at[k - 1]] : parts.slice(0, at[k - 1] + 1).join("");
     // The words so far sit where they will in the whole line (later lines kept as empty ones), as the typewriter's.
     const text = kind === "word" ? said : said + "\n".repeat(breaks(shown) - breaks(said));
-    return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(clamp(starts[k], 0, length)) };
+    return { text: text.endsWith("\n") ? `${text} ` : text, until: round4(starts[k]) };
   });
   // The export lets the whole text show 0.01 s past the clip at most: past its end, so it never does.
   // Rounded down: up could pass that 0.01 s, and the export would refuse the text.
@@ -219,10 +263,12 @@ export function pointsAt(points: Points | undefined, u: number, rest: number): n
   return v0 + ((v1 - v0) * (u - t0)) / (t1 - t0);
 }
 
-/** How a clip looks `u` seconds after its start: opacity, size ×, moves (shares of the frame), turn (degrees) and, for a text, its words. */
+/** How a clip looks `u` seconds after its start: opacity, size ×, moves (shares of the frame), turn (degrees) and, for a
+ * text, its words and the one lit up (its letters and size ×). */
 export function motionAt(motion: TextMotion | undefined, u: number, shown: string) {
   const loop = motion?.loop;
   const cycle = loop ? ((u % loop.period) + loop.period) % loop.period : 0;
+  const lit = motion?.lit?.words.find((w) => u >= w.from && u < w.until);
   return {
     alpha: pointsAt(motion?.alpha, u, 1) * pointsAt(loop?.alpha, cycle, 1),
     scale: pointsAt(motion?.scale, u, 1) * pointsAt(loop?.scale, cycle, 1),
@@ -230,5 +276,6 @@ export function motionAt(motion: TextMotion | undefined, u: number, shown: strin
     dy: pointsAt(motion?.dy, u, 0) + pointsAt(loop?.dy, cycle, 0),
     turn: pointsAt(motion?.turn, u, 0) + pointsAt(loop?.turn, cycle, 0),
     text: motion?.typing?.find((s) => u < s.until)?.text ?? shown,
+    lit: lit && { ...lit, scale: motion?.lit?.pop ? pointsAt(LIT_POP, u - lit.from, 1) : 1 },
   };
 }

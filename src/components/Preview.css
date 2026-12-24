@@ -296,6 +296,30 @@
   box-shadow: 0 0 0 0.2em var(--edge-color, rgb(0 0 0 / 0.6));
 }
 
+/* A caption's word being said (captions that light up), over the words beside it: it may grow about its own middle, and
+   have a box behind it, its letters plain on that. */
+.preview__lit {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+}
+
+.preview__lit.is-boxed {
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
+.preview__lit-box {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  translate: -50%;
+}
+
+.preview__lit-word {
+  display: block;
+}
+
 /* The selected picture, shape or text: an outline with four square corner handles, kept inside
    the box so the frame's edge never clips them. Stacking stays as in the export. */
 .preview__picture.is-selected,
