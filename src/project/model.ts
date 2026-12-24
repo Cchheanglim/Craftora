@@ -1282,6 +1282,10 @@ export const CAPTION_CHARS = 80;
 /** How many words a caption has, split at spaces as whisper's word times are (`Caption.words`). */
 const spokenCount = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
+// Once: making one takes longer than using it on a line.
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** Letters (not signs) of scripts without spaces between words: Khmer, Japanese, Chinese. */
 export const UNSPACED = /[\u1780-\u17D3\u17DC\u3040-\u30FF\u3400-\u9FFF]/;
 
@@ -1291,8 +1295,6 @@ export const UNSPACED = /[\u1780-\u17D3\u17DC\u3040-\u30FF\u3400-\u9FFF]/;
  * captions hold a whole paragraph per line, which covered the picture.
  */
 export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption[] {
-  const words = new Intl.Segmenter(undefined, { granularity: "word" });
-  const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   return lines.flatMap((line) => {
     if (line.text.length <= max) return [line];
     const pieces: string[] = [];
@@ -1306,7 +1308,7 @@ export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption
     };
     // Marks stay with their word ("rain,", "(twice)."): a piece starts after a space, or between two words written without.
     const parts: string[] = [];
-    for (const { segment } of words.segment(line.text)) {
+    for (const { segment } of WORDS.segment(line.text)) {
       const last = parts[parts.length - 1] ?? "";
       const apart = /\s$/.test(last) ? /\S/.test(segment) : UNSPACED.test(last.slice(-1)) && UNSPACED.test(segment[0]);
       if (apart || !last) parts.push(segment);
@@ -1318,8 +1320,8 @@ export function readableCaptions(lines: Caption[], max = CAPTION_CHARS): Caption
         continue;
       }
       // Longer than a piece (a web address): cut at its marks, and a "word" longer than that between letters.
-      for (const { segment } of words.segment(part)) {
-        if (segment.length > max) for (const { segment: letter } of letters.segment(segment)) add(letter);
+      for (const { segment } of WORDS.segment(part)) {
+        if (segment.length > max) for (const { segment: letter } of LETTERS.segment(segment)) add(letter);
         else add(segment);
       }
     }
@@ -1471,7 +1473,6 @@ export interface TranscriptWord {
  * them (a website's captions, lyrics, an edit that changed how many words there are), by where each sits in the line.
  */
 export function wordsOf(line: Pick<TranscriptLine, "text" | "words" | "mediaStart" | "mediaEnd">): TranscriptWord[] {
-  const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const length = Math.max(1, line.text.length);
   const span = line.mediaEnd - line.mediaStart;
   const spoken = [...line.text.matchAll(/\S+/g)];
@@ -1487,7 +1488,7 @@ export function wordsOf(line: Pick<TranscriptLine, "text" | "words" | "mediaStar
     const next = starts[k + 1] ?? line.mediaEnd;
     return i <= from ? starts[k] : starts[k] + ((next - starts[k]) * (i - from)) / spoken[k][0].length;
   };
-  return [...segmenter.segment(line.text)].map(({ segment, index, isWordLike }) => ({
+  return [...WORDS.segment(line.text)].map(({ segment, index, isWordLike }) => ({
     text: segment,
     at: index,
     start: at(index),
@@ -1505,7 +1506,8 @@ export const wordsTimed = (line: Caption) => Boolean(line.words?.length) && line
  */
 export function wordsIn(line: Caption, clip: Clip): TranscriptWord[] {
   const words = wordsOf({ ...line, mediaStart: line.start, mediaEnd: line.end });
-  const edge = (t: number, whole: number) => (wordsTimed(line) || words.some((w) => Math.abs(w.start - t) < 0.002) ? t : whole);
+  const timed = wordsTimed(line);
+  const edge = (t: number, whole: number) => (timed || words.some((w) => Math.abs(w.start - t) < 0.002) ? t : whole);
   const [from, to] = [edge(clip.in, line.start), edge(clip.out, line.end)];
   const said = words.filter((w) => Math.min(w.end, to) - Math.max(w.start, from) >= Math.min(0.05, (w.end - w.start) / 2));
   // Only a mark left of it: nothing said. Nor does it start with the mark of a word cut off.

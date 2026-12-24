@@ -20,10 +20,10 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
   onOpenCaptions?: () => void;
 }) {
   const [scope, setScope] = useState<"all" | "line">("all");
-  // Not on every frame while it plays.
-  const spokenLines = useMemo(() => transcript(project), [project]);
   const layout = project.captionLayout ?? CAPTIONS;
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
+  // Not on every frame while it plays.
+  const spokenLines = useMemo(() => (captionTracks.size ? [] : transcript(project)), [project]);
   const withCaptions = project.media.filter((m) => m.captions?.lines.length);
   const speakersShow: SpeakerLook = layout.speakers ?? "colours";
   const spoken = withCaptions
@@ -49,7 +49,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
 
   // The caption at the playhead: a clip on the Captions track (once captions are on the timeline), else a video's line.
   const trackClip = project.clips.find((c) => captionTracks.has(c.trackId) && c.text && c.start <= time && time < clipEnd(c));
-  const said = captionTracks.size ? undefined : spokenLines.find((l) => l.start <= time && time < l.end);
+  const said = spokenLines.find((l) => l.start <= time && time < l.end);
   const mediaLine = said?.mediaId ? project.media.find((m) => m.id === said.mediaId)?.captions?.lines.find((c) => said.mediaStart >= c.start && said.mediaStart < c.end) : undefined;
   const lineText = trackClip?.text ?? said?.text;
   const oneLine = scope === "line";

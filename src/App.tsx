@@ -1,5 +1,5 @@
 import { reframed } from "./project/reframe";
-import { KEY_GROUPS, SAME_MOMENT, addKeys, easeKeys, isKeyed, keyAt, keyedClip, keyMoments, removeKeys, type KeyGroup, type KeyProp, type Keys } from "./project/keyframes";
+import { KEY_GROUPS, SAME_MOMENT, addKeys, easeKeys, isKeyed, keyAt, keyedClip, keyMoments, muteClip, removeKeys, type KeyGroup, type KeyProp, type Keys } from "./project/keyframes";
 import { KeyContext, type Keying } from "./components/KeyDiamond";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { flushStored, store, stored, storedWaiting } from "./lib/stored";
@@ -3999,7 +3999,8 @@ export default function App() {
       ungroup: () => groupPicks(false),
       split: () => withPicks(clip).length > 1 ? split() : api.edit({ type: "splitClip", clipId: clip.id, newClipId: crypto.randomUUID(), at: time }),
       duplicate: () => duplicate(clip.id),
-      mute: () => patch(clip.volume > 0 ? { volume: 0, unmutedVolume: clip.volume } : { volume: clip.unmutedVolume ?? 1, unmutedVolume: undefined }),
+      // The whole clip: `patch` would only add a volume key at the playhead.
+      mute: () => api.commit(applyEdit(project, { type: "updateClip", clipId: clip.id, patch: muteClip(clip) }), false),
       copyEffects: () => {
         const { look, lookAmount, adjust, effect, effectStrength, effectSpeed } = clip;
         copiedEffects.current = { look, lookAmount, adjust, effect, effectStrength, effectSpeed };

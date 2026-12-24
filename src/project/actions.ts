@@ -545,15 +545,13 @@ function captionsAlong(was: Project, now: Project, action: EditAction): Project 
     if (!c || c.mediaId || !tracks.has(c.trackId) || named.has(c.id)) return [moved];
     const end = clipEnd(c);
     // Most of it, not its middle: that may be over a frozen frame's still.
-    const over = said.map((s) => Math.min(end, s.end) - Math.max(c.start, s.clip.start));
-    const most = Math.max(1e-3, ...over);
-    const under = said.filter((_, i) => over[i] > most - 1e-3);
-    // Two that talk at once (a voice-over on a video): the one with a line there.
-    const talks = ({ clip, lines }: Said) => {
-      const t = mediaTimeAt(clip, (c.start + end) / 2);
-      return lines.some((l) => t >= l.start && t < l.end);
-    };
-    const own = (under.length > 1 && under.find(talks)) || under[0];
+    const over = said.filter((s) => s.clip.start < end && s.end > c.start).map((s) => ({ s, long: Math.min(end, s.end) - Math.max(c.start, s.clip.start) }));
+    const most = Math.max(1e-3, ...over.map((o) => o.long));
+    const under = over.filter((o) => o.long > most - 1e-3).map((o) => o.s);
+    // Two at once (a voice-over on a video, a crossfade): the one with a line starting closest to it.
+    const off = ({ clip, lines }: Said) =>
+      Math.min(...lines.filter((l) => l.end > clip.in && l.start < clip.out).map((l) => Math.abs(Math.min(timelineTimeAt(clip, l.start), timelineTimeAt(clip, l.end)) - c.start)));
+    const own = under.length > 1 ? under.reduce((a, b) => (off(b) < off(a) ? b : a)) : under[0];
     if (!own || own.stay) return [moved];
     if (own.goes) return [];
     const { clip, left } = own;
@@ -1036,9 +1034,9 @@ function edit(p: Project, action: EditAction): Project {
       if (clip.keys) [first, second] = [{ ...first, keys: firstKeys }, { ...second, keys: secondKeys }];
       // The fade in (and a text's in-animation) stays with the first part, the fade out with the second. A caption's
       // words go on being said in both.
-      const saying = ["words", "word", "lit"].includes(clip.anim?.in?.kind ?? "") ? clip.anim?.in : undefined;
+      const saying = ["words", "word", "lit"].includes(clip.anim?.in?.kind ?? "");
       first = fitFades({ ...first, fadeOut: 0, soundFadeOut: 0, anim: clip.anim && { ...clip.anim, out: undefined } });
-      second = fitFades({ ...second, fadeIn: 0, soundFadeIn: 0, transition: undefined, anim: clip.anim && { ...clip.anim, in: saying }, wordTimes: shiftWords(clip.wordTimes, -firstLength) });
+      second = fitFades({ ...second, fadeIn: 0, soundFadeIn: 0, transition: undefined, anim: saying ? clip.anim : clip.anim && { ...clip.anim, in: undefined }, wordTimes: shiftWords(clip.wordTimes, -firstLength) });
       // Cut inside the transition into the next clip: that one starts from this one's end again, or it would come before
       // the second part.
       const next = trackOrder(p, clip.trackId).find((c) => c.start > clip.start && c.start <= action.at);

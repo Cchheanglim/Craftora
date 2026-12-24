@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addKeys, easeKeys, keyedClip, keyedPatch, keyMoments, keyPoints, keyValue, removeKeys, splitKeys, type Key } from "../src/project/keyframes";
+import { addKeys, easeKeys, keyedClip, keyedPatch, keyMoments, keyPoints, keyValue, muteClip, removeKeys, splitKeys, type Key } from "../src/project/keyframes";
 import { applyEdit } from "../src/project/actions";
 import { emptyProject, mediaFromSource, mediaTimeAt, type Clip, type Project } from "../src/project/model";
 
@@ -83,4 +83,22 @@ test("a new speed keeps keyframes on the same moments of the picture", () => {
   shown(curved).forEach((m, i) => expect(m).toBeCloseTo([0, 4, 6][i], 3));
   const back = applyEdit(curved, { type: "setSpeed", clipId: "c", speed: 1 }) as typeof p;
   back.clips[0].keys!.x!.forEach((k, i) => expect(k.t).toBeCloseTo([0, 4, 6, 12][i], 3));
+});
+
+test("volume keyframes on a clip turned down to 0 are heard in the export; Mute clip silences them and brings them back", async () => {
+  const { planExport } = await import("../src/project/exportPlan");
+  const media = mediaFromSource({ url: "C:\\v.mp4", title: "v", uploader: "", duration: 10, local: true, previewUrl: "", streams: [{ id: "local:video", kind: "video", label: "", detail: "", sizeMb: 1 }] });
+  let p: Project = applyEdit(emptyProject(), { type: "importMedia", item: media });
+  p = applyEdit(p, { type: "addClip", clipId: "c", mediaId: media.id, at: 0 });
+  p = applyEdit(p, { type: "updateClip", clipId: "c", patch: { volume: 0, keys: { volume: keys([0, 0], [2, 1]) } } });
+  const heard = (q: Project) => {
+    const plan = planExport(q, { output: "video", videoContainer: "mp4", audioContainer: "mp3", cutMode: "precise", quality: "high", aspect: "16:9", resolution: 1080, fps: 30 });
+    return [keyedClip(q.clips[0], 3).volume, plan.kind === "render" && plan.spec.clips[0].volume];
+  };
+  expect(heard(p)).toEqual([1, 1]);
+  const mute = (q: Project) => applyEdit(q, { type: "updateClip", clipId: "c", patch: muteClip(q.clips[0]) });
+  p = applyEdit(p, { type: "updateClip", clipId: "c", patch: { volume: 0.8 } });
+  expect(heard(mute(p))).toEqual([0, 0]);
+  expect(heard(mute(mute(p)))).toEqual([1, 1]);
+  expect(mute(mute(p)).clips[0]).toMatchObject({ volume: 0.8, keys: { volume: keys([0, 0], [2, 1]) } });
 });

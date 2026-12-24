@@ -162,9 +162,9 @@ export const recordLive = (spec: { id: string; url: string; title: string; forma
   invoke<string>("record_live", { spec }).catch((err) => Promise.reject(new Error(message(err))));
 /** Ends a recording and keeps it: the job finishes with the whole video as an MP4. */
 export const stopRecording = (id: string) => invoke<boolean>("stop_recording", { id });
-/** Lets the preview and exports read a file on this PC without probing it. */
 /** Where the file at `old` would be in the folder `path` is in. */
 export const besideOf = (path: string, old: string) => path.replace(/[^\\/]*$/, "") + (old.split(/[\\/]/).pop() ?? "");
+/** Lets the preview and exports read a file on this PC without probing it. */
 export const allowLocal = (path: string) => invoke("allow_local", { path });
 
 /**
