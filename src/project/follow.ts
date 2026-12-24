@@ -30,8 +30,12 @@ const PIECES = 2;
 /** How alike (-1 to 1) the thing must be to count as still there, and to be taken for it after it was hidden. */
 const THERE = 0.55;
 const AGAIN = 0.8;
-/** Looks kept: the first and those it turned into. */
+/** Looks kept: the first and those it turned into, each at least this much like the first, or they'd become what's beside it. */
 const LOOKS = 8;
+const FIRST = 0.4;
+/** Found again: this much like the first look, and this much more than anywhere else, or it could be someone else. */
+const FIRST_AGAIN = 0.5;
+const CLEARLY = 0.09;
 /** The share of the thing that must be in the picture. */
 const SEEN = 0.45;
 /** The share of its points that must move together for a new look to be kept: fewer when something passes in front. */
@@ -193,6 +197,8 @@ export class Follower {
   private last: Box;
   private hidden = 0;
   private together = 0;
+  /** How far it moves from one picture to the next, lately. */
+  private speed = 0;
 
   constructor(picture: Grey, box: Box) {
     this.before = pyramid(picture);
@@ -212,10 +218,12 @@ export class Follower {
       return null;
     }
     this.hidden = 0;
+    if (found === steady) this.speed += (Math.hypot(found.box.x - this.last.x, found.box.y - this.last.y) - this.speed) / 8;
     this.last = found.box;
     // It looks different by now (it turned, the light changed): that's kept too, while it's surely still the same thing.
     if (found === steady && this.together >= TOGETHER && found.like < 0.9 && found.like > 0.7) {
-      this.looks.push(lookAt(now, found.box));
+      const look = lookAt(now, found.box);
+      if (alike(look, this.looks[0]) >= FIRST) this.looks.push(look);
       if (this.looks.length > LOOKS) this.looks.splice(1, 1);
     }
     return found.box;
@@ -281,11 +289,11 @@ export class Follower {
     return { box, like };
   }
 
-  /** Looks for the thing further and further from where it was last, then everywhere; null when it isn't there. */
+  /** Looks for the thing round where it was last, as far as it could have gone by now; null when it isn't there for sure. */
   private search(now: Level[]): { box: Box; like: number } | null {
     const { x, y, w, h } = this.last;
     const { width, height } = now[0];
-    const far = Math.max(w, h) * (0.8 + this.hidden * 0.25);
+    const far = Math.max(w, h) * 0.3 + (this.hidden + 1) * (1.5 * this.speed + 0.01 * Math.max(w, h));
     const step = Math.max(2, Math.min(w, h) / 7);
     const best: { box: Box; like: number }[] = [];
     for (let cy = Math.max(h * 0.35, y - far); cy <= Math.min(height - h * 0.35, y + far); cy += step) {
@@ -296,8 +304,11 @@ export class Follower {
     }
     // The likeliest places, looked at closely, a little nearer and further away too.
     best.sort((a, b) => b.like - a.like);
-    const close = best.slice(0, 4).flatMap((b) => [1, 0.87, 1.15].map((k) => this.settle(now, { ...b.box, w: w * k, h: h * k })));
+    const elsewhere = (a: Box, b: Box) => Math.abs(a.x - b.x) > w / 2 || Math.abs(a.y - b.y) > h / 2;
+    const rival = best.find((b) => elsewhere(b.box, best[0].box));
+    const close = [...best.slice(0, 4), ...(rival ? [rival] : [])].flatMap((b) => [1, 0.87, 1.15].map((k) => this.settle(now, { ...b.box, w: w * k, h: h * k })));
     const found = close.sort((a, b) => b.like - a.like)[0];
-    return found && found.like >= AGAIN ? found : null;
+    if (!found || found.like < AGAIN || alike(lookAt(now, found.box), this.looks[0]) < FIRST_AGAIN) return null;
+    return close.some((c) => elsewhere(c.box, found.box) && c.like > found.like - CLEARLY) ? null : found;
   }
 }

@@ -208,6 +208,11 @@ impl Jobs {
         true
     }
 
+    /// Whether any job but this one is running.
+    pub(crate) fn others(&self, id: &str) -> bool {
+        self.0.lock().unwrap().keys().any(|other| other != id)
+    }
+
     /// Stops every running process of a job without cancelling or pausing the job itself.
     pub(crate) fn kill_children(&self, id: &str) {
         let children = self
@@ -376,9 +381,18 @@ pub(crate) fn save_error(dir: &Path, e: &std::io::Error) -> String {
              another save folder in Settings.",
             dir.display()
         )
+    } else if e.kind() == std::io::ErrorKind::StorageFull {
+        format!("There's no room left on the disk for {}. Delete some files from it, then try again.", dir.display())
     } else {
         format!("Couldn't save the file to {}: {e}", dir.display())
     }
+}
+
+const DISK_FULL: &str = "This PC's disk is full. Delete some files, then try again.";
+
+/// Why Craftora couldn't save one of its own files (projects, settings, parts of a recording).
+pub(crate) fn couldnt_save(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::StorageFull { DISK_FULL.into() } else { format!("Couldn't save: {e}") }
 }
 
 /// A file stem from a title or a name the user typed, never empty. Spaces and accents stay; what
@@ -692,7 +706,7 @@ pub async fn download_media(app: AppHandle, spec: MediaDownload) -> Result<(), S
         let result = match downloaded {
             Ok(file) => {
                 let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
-                deliver_late(&task_app, &file, &dir, &safe_stem(&spec.title), &ext).map_err(|e| format!("{e} {KEPT}"))
+                deliver_late(&task_app, &file, &dir, &safe_stem(&format!("{}.{ext}", spec.title)), &ext).map_err(|e| format!("{e} {KEPT}"))
             }
             // Signed links (a pass in the address) stop working after a while.
             Err(e) if e.contains("401") || (e.contains("403") && e.contains(MISSING_PIECE)) => Err("This link has expired. Fetch its page again in Craftora to download it.".into()),
@@ -1100,6 +1114,8 @@ pub(crate) async fn run_streaming(
     match exit_code {
         Some(0) => Ok(()),
         _ if jobs.is_cancelled(id) => Err("Cancelled".into()),
+        // FFmpeg's and yt-dlp's words for it.
+        _ if errors.contains("No space left on device") => Err(DISK_FULL.into()),
         _ => Err(last_error(&errors)
             .or_else(|| errors.lines().last().map(str::to_string))
             .unwrap_or_else(|| format!("{program} stopped unexpectedly."))),
@@ -1142,6 +1158,15 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_is_said_in_plain_words() {
+        // Windows' own number for it.
+        let full = std::io::Error::from_raw_os_error(112);
+        for said in [couldnt_save(&full), save_error(Path::new("E:/Clips"), &full)] {
+            assert!(said.contains("Delete some files") && !said.contains("os error"), "{said}");
+        }
+    }
+
+    #[test]
     fn a_finished_file_that_cannot_be_saved_is_kept() {
         let work = std::env::temp_dir().join(format!("craftora-kept-{}", std::process::id()));
         std::fs::create_dir_all(&work).unwrap();
@@ -1175,6 +1200,8 @@ mod tests {
         assert_eq!(safe_stem("con.mp4"), "con_");
         assert_eq!(safe_stem("../../evil.mp4"), "evil");
         assert_eq!(safe_stem("???.mp4"), "clip");
+        // A title has no extension of its own: with the file's, a dot in it stays.
+        assert_eq!(safe_stem("Lesson 1.2.mp4"), "Lesson 1.2");
     }
 
     #[test]

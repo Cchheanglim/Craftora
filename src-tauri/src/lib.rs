@@ -275,6 +275,7 @@ pub fn run() {
                 speech::clean_work_dirs(&handle, started);
                 media_cache::clean(&handle);
             });
+            tauri::async_runtime::spawn(live::finish_leftovers(app.handle().clone()));
             // Find the fastest encoder now, so the first export doesn't wait for it.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

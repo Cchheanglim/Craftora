@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { exportFont, needsPage } from "../src/lib/textPicture";
 import { pcFont, pcFontId, textFontFace } from "../src/project/model";
 
 test("a PC font's id keeps its family and face weight, and the page draws that face", () => {
@@ -12,4 +13,19 @@ test("a PC font's id keeps its family and face weight, and the page draws that f
   expect(textFontFace('pc:400:A "B" \\C')?.family).toBe('"A \\"B\\" \\\\C", "Segoe UI", sans-serif');
   expect(textFontFace("impact")?.weight).toBe(400);
   expect(textFontFace(undefined)).toBeUndefined();
+});
+
+test("a text goes to the page's fonts only when no Windows font has all its letters", () => {
+  expect(["Hello 2026 ©", "សួស្តី Hello", "♪ Hello", "你好 Hello", "안녕 Hello", "日本語です"].filter(needsPage)).toEqual([]);
+  expect(["Wow 😀", "I ❤️ it", "សួស្តី ♪", "សួស្តី 你好", "안녕 你好"].filter((t) => !needsPage(t))).toEqual([]);
+});
+
+test("a lit caption is measured in the font the export takes for letters the picked one lacks", () => {
+  const font = (text: string, picked?: "impact" | "pc:700:DengXian") => exportFont({ text, font: picked });
+  expect([font("Hello"), font("Hello", "impact")]).toEqual([undefined, "impact"]);
+  expect([font("សួស្តី", "impact"), font("♪ Hello")]).toEqual(["pc:700:Khmer UI", "arial"]);
+  expect([font("Hello 你好", "impact"), font("♪ 你好"), font("Wow！")]).toEqual(Array(3).fill("pc:700:Microsoft YaHei"));
+  expect([font("日本語です"), font("Hello 안녕 世界")]).toEqual(["pc:700:Yu Gothic", "pc:700:Malgun Gothic"]);
+  // A PC font is picked for its letters.
+  expect(font("你好", "pc:700:DengXian")).toBe("pc:700:DengXian");
 });

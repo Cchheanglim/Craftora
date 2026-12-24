@@ -6,7 +6,7 @@
 //! before `-i`), so a clip from the end of a long video doesn't decode everything before it.
 //! Links are fetched first by yt-dlp, just the parts the timeline uses.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -313,7 +313,7 @@ struct ClipSpec {
     /// "outline", "box", or a soft shadow when empty.
     #[serde(default)]
     edge: String,
-    /// Text style presets (model.ts `Clip`): the edge's colour (#rrggbb) and strength; absent both, the old look.
+    /// Text style presets (model.ts `Clip`): the edge's colour (#rrggbb) and strength; absent, black and 1.
     #[serde(default)]
     edge_color: Option<String>,
     #[serde(default)]
@@ -2967,25 +2967,28 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     let font = font_file.to_string_lossy().replace('\\', "/").replace(':', "\\:");
     // The preview's lines are 1.15 letter heights apart (Preview.css); drawtext's are the font's own line
     // height (FreeType's, whole pixels), often more.
-    let lines = match std::fs::read(&font_file).ok().and_then(|b| line_height(&b)) {
-        Some(lh) if clip.text.contains('\n') => format!(":line_spacing={}", (1.15 * f64::from(size)).round() - (lh * f64::from(size)).round()),
+    // Each file read once: a Chinese font is 16 MB, and a long video has thousands of captions.
+    static HEIGHTS: Mutex<BTreeMap<PathBuf, Option<f64>>> = Mutex::new(BTreeMap::new());
+    let font_height = || *HEIGHTS.lock().unwrap().entry(font_file.clone()).or_insert_with(|| std::fs::read(&font_file).ok().and_then(|b| line_height(&b)));
+    let lines = match clip.text.contains('\n').then(font_height).flatten() {
+        Some(lh) => format!(":line_spacing={}", (1.15 * f64::from(size)).round() - (lh * f64::from(size)).round()),
         _ => String::new(),
     };
-    // As the preview draws them (Preview.css): an outline about 5% of the letter height, or a box; a
-    // style preset colours the edge (`validate` checked it) and makes it stronger. `glow`: the glow's
+    // As the preview draws them (Preview.css): an outline about 5% of the letter height, a box, or a shadow 6% of it
+    // away; a style preset colours the edge (`validate` checked it) and makes it stronger. `glow`: the glow's
     // mask, white letters and outline only (the preview's glow is round the letters, not the box).
     let k = clip.edge_size.unwrap_or(1.0);
     let tint = clip.edge_color.as_deref().map(|c| paint(c.trim_start_matches('#')));
+    let (shade, away) = (tint.as_deref().unwrap_or("black@0.6"), f64::from(size) * 0.06 * k);
     let edge = |glow: bool| match (clip.edge.as_str(), &tint) {
         ("outline", _) => format!("borderw={}:bordercolor={}", (f64::from(size) * 0.05 * k).round().max(1.0), if glow { "white" } else { tint.as_deref().unwrap_or("black") }),
         // shortcut: the glow leaves out the Shadow edge, which the preview's glow also spreads from (a faint
         // offset, the Neon style has an outline); draw the shadow into the mask if a shadowed glow looks off.
         _ if glow => "box=0".into(),
-        ("box", _) => format!("box=1:boxcolor={}:boxborderw={}", tint.as_deref().unwrap_or("black@0.6"), (f64::from(size) * 0.2).round()),
-        (_, None) if clip.edge_size.is_none() => "shadowcolor=black@0.6:shadowx=2:shadowy=2".into(),
-        (_, _) => {
-            let off = (f64::from(size) * 0.06 * k).round().max(1.0);
-            format!("shadowcolor={}:shadowx={off}:shadowy={off}", tint.as_deref().unwrap_or("black@0.6"))
+        ("box", _) => format!("box=1:boxcolor={shade}:boxborderw={}", (f64::from(size) * 0.2).round()),
+        _ => {
+            let off = away.round().max(1.0);
+            format!("shadowcolor={shade}:shadowx={off}:shadowy={off}")
         }
     };
     // Its animation (textMotion.ts), at `u` seconds into the clip: opacity times the fades, size about the
@@ -3004,14 +3007,15 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     // shortcut: line_spacing is whole pixels and doesn't grow with the size animation, so a growing or
     // shrinking multi-line text (pop) sits a little tighter or looser while it moves; draw each line on its
     // own if that shows.
-    let place = |paint: &str, edge: &str| {
+    let place = |paint: &str, edge: &str, off: f64| {
         if scale.is_empty() && dx.is_empty() && dy.is_empty() {
             format!("fontsize={size}:fontcolor={paint}:{edge}{lines}:x='(w-text_w)*{x}':y='(h-text_h)*{y}'")
         } else {
             let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
             let dx = if dx.is_empty() { String::new() } else { format!("+({})*w", dx.join("+")) };
             let dy = if dy.is_empty() { "0".into() } else { dy.join("+") };
-            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h'")
+            let off = if off > 0.0 { format!("+{off:.2}*{s}") } else { String::new() };
+            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}{off}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h{off}'")
         }
     };
     if let Some(lit) = &clip.lit {
@@ -3056,19 +3060,26 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
         }
         return Letters { size, font, parts };
     }
+    // drawtext's own shadow can't come closer while the letters are smaller, so a text whose size is animated has its
+    // shadow drawn as a text under it.
+    let under = (clip.edge.is_empty() && !scale.is_empty()).then(|| format!("{}{alpha}", place(shade, "box=0", away)));
+    let own_edge = if under.is_some() { "box=0".into() } else { edge(false) };
+    let (style, glow_style) = (format!("{}{alpha}", place(&paint(color), &own_edge, 0.0)), format!("{}{alpha}", place("white", &edge(true), 0.0)));
+    let part = |text: &str, from, until| {
+        let drawn = |style: &str, glow_style: &str| Part { text: text.into(), from, until, style: style.into(), glow_style: glow_style.into() };
+        under.iter().map(|u| drawn(u, "fontcolor=white@0")).chain([drawn(&style, &glow_style)]).collect::<Vec<_>>()
+    };
     // Typewriter: each typed part for its time, then the whole text.
-    let (style, glow_style) = (format!("{}{alpha}", place(&paint(color), &edge(false))), format!("{}{alpha}", place("white", &edge(true))));
-    let part = |text: &str, from, until| Part { text: text.into(), from, until, style: style.clone(), glow_style: glow_style.clone() };
     let mut from = clip.start;
     let mut parts = Vec::new();
     for typed in &motion.typing {
         let until = clip.start + typed.until;
         if !typed.text.is_empty() {
-            parts.push(part(&typed.text, from, until));
+            parts.extend(part(&typed.text, from, until));
         }
         from = until;
     }
-    parts.push(part(&clip.text, from, clip.end()));
+    parts.extend(part(&clip.text, from, clip.end()));
     Letters { size, font, parts }
 }
 
@@ -3196,7 +3207,7 @@ fn pq_colour(hex: &str) -> String {
 
 /// The chosen font (`font`, model.ts `TEXT_FONTS`), or a bold Windows font, that has the text's
 /// letters. drawtext shows a missing letter as an empty box and, unlike the preview, never tries
-/// another font.
+/// another font (textPicture.ts `exportFont` measures with the same ones).
 fn font_path(text: &str, font: &str) -> PathBuf {
     let fonts = std::env::var("WINDIR").map(|w| PathBuf::from(w).join("Fonts")).unwrap_or_else(|_| PathBuf::from(r"C:\Windows\Fonts"));
     let has = |from: char, to: char| text.chars().any(|c| (from..=to).contains(&c));
@@ -3208,7 +3219,15 @@ fn font_path(text: &str, font: &str) -> PathBuf {
     } else {
         &["segoeuib.ttf", "segoeui.ttf", "arialbd.ttf", "arial.ttf"]
     };
-    // The chosen fonts have Latin letters only: Khmer and symbols keep the fonts above.
+    // Nor has any of those Chinese, Japanese or Korean: the text's own language first, as each of these fonts draws the
+    // letters they share its own way.
+    let mut cjk = [["msyhbd.ttc", "msyh.ttc"], ["YuGothB.ttc", "msgothic.ttc"], ["malgunbd.ttf", "malgun.ttf"]];
+    if has('\u{1100}', '\u{11FF}') || has('\u{3130}', '\u{318F}') || has('\u{AC00}', '\u{D7FF}') {
+        cjk.rotate_left(2);
+    } else if has('\u{3040}', '\u{30FF}') || has('\u{31F0}', '\u{31FF}') || has('\u{FF66}', '\u{FF9F}') {
+        cjk.rotate_left(1);
+    }
+    // The chosen fonts are taken to have no Khmer or symbols: those keep the fonts above.
     let chosen: &[&str] = match font {
         "arial" => &["arialbd.ttf"],
         "impact" => &["impact.ttf"],
@@ -3218,23 +3237,54 @@ fn font_path(text: &str, font: &str) -> PathBuf {
     };
     let latin = !has('\u{1780}', '\u{17FF}') && !has('\u{2190}', '\u{2BFF}');
     // A font from the library (fonts.rs), downloaded when it was picked, or a PC font: `validate` refuses the export without it.
-    if let Some(file) = crate::fonts::installed(font).or_else(|| crate::fonts::pc_file(font)).filter(|_| latin) {
-        return file;
+    let own = crate::fonts::installed(font).or_else(|| crate::fonts::pc_file(font)).filter(|_| latin);
+    let windows = chosen.iter().filter(|_| latin).chain(names).chain(cjk.as_flattened()).map(|name| fonts.join(name)).filter(|p| p.exists());
+    // Every font has the Latin letters and common marks, and invisible signs aren't drawn: only the rest is looked for.
+    let rest = text.chars().filter(|c| *c > '\u{FF}' && !c.is_whitespace() && !matches!(c, '\u{2000}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'));
+    let (words, signs): (Vec<char>, Vec<char>) = rest.partition(|c| c.is_alphanumeric());
+    // The first font with them all, else the one that lacks the fewest, words before signs (none of these has emoji).
+    // shortcut: a text is drawn in one font, so a sign it lacks (♪ beside simplified Chinese) is still an empty box; draw
+    // the text in pieces, a font each, as a lit caption's are, if that shows up in videos.
+    let mut best: Option<([usize; 2], PathBuf)> = None;
+    for file in own.into_iter().chain(windows) {
+        let missing = [&words, &signs].map(|letters| lacking(&file, letters));
+        if best.as_ref().is_none_or(|(least, _)| missing < *least) {
+            best = Some((missing, file));
+        }
+        if missing == [0, 0] {
+            break;
+        }
     }
-    chosen
-        .iter()
-        .filter(|_| latin)
-        .chain(names)
-        .map(|name| fonts.join(name))
-        .find(|p| p.exists())
-        .unwrap_or_else(|| fonts.join("arial.ttf"))
+    best.map_or_else(|| fonts.join("arial.ttf"), |(_, file)| file)
+}
+
+/// How many of `letters` a font file hasn't got (a collection's first font, the one drawtext draws): all of them when it
+/// can't be read.
+fn lacking(file: &Path, letters: &[char]) -> usize {
+    #[cfg(windows)]
+    let ask = || unsafe {
+        use windows::Win32::Graphics::DirectWrite::*;
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let file = factory.CreateFontFileReference(&windows::core::HSTRING::from(file), None)?;
+        let (mut known, mut kind, mut face, mut count) = Default::default();
+        file.Analyze(&mut known, &mut kind, Some(&mut face), &mut count)?;
+        let face = factory.CreateFontFace(face, &[Some(file)], 0, DWRITE_FONT_SIMULATIONS_NONE)?;
+        let mut glyphs = vec![0u16; letters.len()];
+        face.GetGlyphIndices(letters.as_ptr().cast(), letters.len() as u32, glyphs.as_mut_ptr())?;
+        windows::core::Result::Ok(glyphs.iter().filter(|g| **g == 0).count())
+    };
+    #[cfg(not(windows))]
+    let ask = || Err::<usize, &Path>(file);
+    if letters.is_empty() { 0 } else { ask().unwrap_or(letters.len()) }
 }
 
 /// A TrueType/OpenType font file's line height over its size, as FreeType (so drawtext) spaces lines: the `hhea`
-/// table's ascender − descender + line gap, over the `head` table's units per em. None if it can't be read.
+/// table's ascender − descender + line gap, over the `head` table's units per em; a collection's (.ttc) first font's,
+/// the one drawtext draws. None if it can't be read.
 fn line_height(font: &[u8]) -> Option<f64> {
     let int = |at: usize, n: usize| font.get(at..at + n).map(|b| b.iter().fold(0u32, |v, &x| v << 8 | u32::from(x)));
-    let table = |tag: &[u8]| (0..int(4, 2)? as usize).map(|t| 12 + 16 * t).find(|&at| font.get(at..at + 4) == Some(tag)).and_then(|at| int(at + 8, 4)).map(|o| o as usize);
+    let start = if font.starts_with(b"ttcf") { int(12, 4)? as usize } else { 0 };
+    let table = |tag: &[u8]| (0..int(start + 4, 2)? as usize).map(|t| start + 12 + 16 * t).find(|&at| font.get(at..at + 4) == Some(tag)).and_then(|at| int(at + 8, 4)).map(|o| o as usize);
     let (head, hhea) = (table(b"head")?, table(b"hhea")?);
     let signed = |at: usize| int(at, 2).map(|v| f64::from(v as u16 as i16));
     let em = int(head + 18, 2)?;
@@ -4491,7 +4541,59 @@ mod tests {
         graph.clear();
         super::draw_text(&mut graph, 0, &clip(r#""text":"Hi""#), "base", &work, (1280, 720, 30), "", false, 0.0).unwrap();
         assert_eq!(graph.len(), 1);
-        assert!(!graph[0].contains("line_spacing") && graph[0].contains("shadowcolor=black@0.6:shadowx=2:shadowy=2"));
+        assert!(!graph[0].contains("line_spacing") && graph[0].contains("shadowcolor=black@0.6:shadowx=4:shadowy=4"));
+    }
+
+    #[test]
+    fn a_shadow_is_as_far_as_the_previews_at_any_size() {
+        let parts = |h: u32, more: &str| super::letters(&serde_json::from_str::<ClipSpec>(&format!(r##"{{"role":"text","layer":1,"start":1,"in":0,"out":2,"color":"#ffffff","size":0.1,"text":"Hi","x":0.5,"y":0.5{more}}}"##)).unwrap(), h, false).parts;
+        // 6% of the letter height (Preview.css `.preview__text`), in whole pixels, at least one.
+        for (h, off) in [(100, 1), (480, 3), (1080, 6), (2160, 13)] {
+            let drawn = parts(h, "");
+            assert!(drawn.len() == 1 && drawn[0].style.contains(&format!("shadowcolor=black@0.6:shadowx={off}:shadowy={off}:")), "{h}: {}", drawn[0].style);
+        }
+        // Growing: the shadow is a text of its own, under the letters, as far from them as they're big; not in the glow.
+        let grown = parts(1080, r#","motion":{"scale":[[0,0.2],[0.5,1]]}"#);
+        assert!(grown.len() == 2 && !grown[1].style.contains("shadow") && grown[0].glow_style == "fontcolor=white@0");
+        assert!(grown[0].style.contains("fontcolor=black@0.6:box=0:") && grown[0].style.matches("+6.48*max(0.01,").count() == 2, "{}", grown[0].style);
+        assert!(!grown[1].style.contains("+6.48") && grown[1].style.contains("fontcolor=0xffffff:"));
+        // An outline and a box have no shadow to draw.
+        assert_eq!(parts(1080, r#","edge":"outline","motion":{"scale":[[0,0.2],[0.5,1]]}"#).len(), 1);
+    }
+
+    /// Only the fonts this PC has are asked for.
+    #[cfg(windows)]
+    #[test]
+    fn letters_the_chosen_font_lacks_come_from_a_font_that_has_them() {
+        let fonts = std::path::PathBuf::from(std::env::var("WINDIR").unwrap()).join("Fonts");
+        for (text, font, file) in [
+            ("Hello", "", "segoeuib.ttf"),
+            ("Hello", "impact", "impact.ttf"),
+            ("សួស្តី Hello", "impact", "KhmerUIb.ttf"),
+            ("♪ Hello", "", "arialbd.ttf"),
+            ("Hello 你好世界", "", "msyhbd.ttc"),
+            ("歡迎 Hello", "impact", "msyhbd.ttc"),
+            ("♪ 你好 ♪", "", "YuGothB.ttc"),
+            // No bold font has both ♪ and 欢: the words come first.
+            ("♪ 欢 ♪", "", "msyhbd.ttc"),
+            ("Hello 日本語です", "", "YuGothB.ttc"),
+            ("Hello 안녕하세요", "georgia", "malgunbd.ttf"),
+            // Both in one line: the one font with all of them.
+            ("안녕 です", "", "malgunbd.ttf"),
+            ("こんにちは 欢迎", "", "msyhbd.ttc"),
+            // An emoji none of them has doesn't keep the rest from its font, or change a Latin text's.
+            ("你好 😀", "", "msyhbd.ttc"),
+            ("Hi 😀", "impact", "impact.ttf"),
+            // A PC font that has the letters stays.
+            ("你好", "pc:700:Yu Gothic", "YuGothB.ttc"),
+        ] {
+            let path = super::font_path(text, font);
+            assert!(!fonts.join(file).exists() || path.as_os_str().eq_ignore_ascii_case(fonts.join(file)), "{text}: {}", path.display());
+        }
+        // A collection's lines too: 1.15 letter heights apart, not Microsoft YaHei's own 1.32.
+        if let Ok(yahei) = std::fs::read(fonts.join("msyhbd.ttc")) {
+            assert!((1.2..1.5).contains(&super::line_height(&yahei).unwrap()));
+        }
     }
 
     /// Fourteen texts: fonts, edges, fades, growing, typed out, two on screen at once, and signs FFmpeg's own syntax uses.
@@ -4506,7 +4608,7 @@ mod tests {
         texts[2].push('"');
         texts.extend((0..8).map(|n| format!(r##""text":"Line {n}","edge":"{}","fadeIn":{}"##, ["outline", "box", ""][n % 3], 0.1 * (n % 2) as f64)));
         texts.push(r##""text":"Typed","motion":{"typing":[{"text":"","until":0.05},{"text":"Ty","until":0.15}]}"##.into());
-        texts.push(r##""text":"Last","font":"impact""##.into());
+        texts.push(r##""text":"Last","font":"impact","motion":{"scale":[[0,0.2],[0.2,1]]}"##.into());
         let clip = |(n, t): (usize, &String)| {
             // Each 0.333 s after the one before; every fourth stays on under the next.
             let (start, out) = (n as f64 * 0.333 + 0.01, if n % 4 == 1 { 0.5 } else { 0.3 });
@@ -5007,23 +5109,5 @@ mod tests {
         );
         let capped = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 1080, 24, 640);
         assert!(capped.contains(&"fps=24,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle".to_string()));
-    }
-
-    // TEMP-TEXTFIX: to be removed.
-    #[test]
-    #[ignore = "temporary"]
-    fn zz_textfix() {
-        let dir = std::path::PathBuf::from(std::env::var("TEXTFIX").unwrap());
-        for line in std::fs::read_to_string(dir.join(std::env::var("TEXTFIX_LIST").unwrap())).unwrap().lines().filter(|l| !l.trim().is_empty()) {
-            let v: serde_json::Value = serde_json::from_str(line).unwrap();
-            let clip: ClipSpec = serde_json::from_value(v["clip"].clone()).unwrap();
-            let (name, w, h, t) = (v["name"].as_str().unwrap(), v["w"].as_u64().unwrap() as u32, v["h"].as_u64().unwrap() as u32, v["t"].as_f64().unwrap_or(0.5));
-            let mut graph = vec![format!("color=0x8090a0:s={w}x{h}:r=30:d=2,format=gbrp[base]")];
-            let last = super::draw_text(&mut graph, 0, &clip, "base", &dir, (w, h, 30), "", false, 0.0).unwrap();
-            println!("{name}: {}", graph.last().unwrap());
-            std::fs::write(dir.join("graph.txt"), graph.join(";")).unwrap();
-            let out = std::process::Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/check/run/ffmpeg.exe")).args(["-y", "-v", "error", "-/filter_complex", "graph.txt", "-map", &format!("[{last}]"), "-ss", &t.to_string(), "-frames:v", "1", "-update", "1", &format!("{}{name}.png", std::env::var("TEXTFIX_OUT").unwrap())]).current_dir(&dir).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        }
     }
 }

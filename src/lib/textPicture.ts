@@ -57,8 +57,8 @@ const RIGHT_TO_LEFT = /^\P{L}*[֐-ࣿיִ-﷿ﹰ-﻿]/u;
 
 /**
  * Lines bent round a circle (`bend` -1 to 1: the widest line makes that share of a full circle, arching up when
- * positive and hanging down when negative), as pieces drawn one by one: letters (grapheme clusters, which keep Khmer,
- * Thai and Hindi letters whole) or words in scripts whose letters join. Each piece goes where the straight line has it,
+ * positive and hanging down when negative), as pieces drawn one by one: letters (grapheme clusters, which keep the letters
+ * of Khmer, Hindi and the like whole) or words in scripts whose letters join. Each piece goes where the straight line has it,
  * kerning included (the width up to and with it, less its own), on its line's circle; the lines share the circle's
  * middle. `baseline`: from a line box's top. The box holds every piece's line box, turned. Pure, for tests.
  */
@@ -175,8 +175,23 @@ export interface LitRuns {
   runs: { text: string; x: number; y: number; from: number; until: number; lit: boolean; wide: number }[];
 }
 
-/** The fonts the export takes for letters the picked one lacks (project.rs `font_path`), to measure with the same. */
-const exportFont = (c: Pick<TextLook, "text" | "font">): TextLook["font"] => (/[\u1780-\u17FF]/.test(c.text) ? "pc:700:Khmer UI" : /[\u2190-\u2BFF]/.test(c.text) ? "arial" : c.font);
+/** The fonts the export takes for letters the picked one lacks (project.rs `font_path`), to measure with the same.
+ * shortcut: a PC font is taken to have the Chinese, Japanese or Korean letters it's picked for; when it hasn't, words
+ * beside them measure a little off, so ask the PC (project.rs `lacking`) if a lit word shows out of place. */
+export const exportFont = ({ text, font }: Pick<TextLook, "text" | "font">): TextLook["font"] => {
+  if (/[\u1780-\u17FF]/.test(text)) return "pc:700:Khmer UI";
+  if (!font?.startsWith("pc:")) {
+    if (/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/.test(text)) return "pc:700:Malgun Gothic";
+    if (/[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/.test(text)) return "pc:700:Yu Gothic";
+    if (/[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u{20000}-\u{3FFFF}]/u.test(text)) return "pc:700:Microsoft YaHei";
+  }
+  return /[\u2190-\u2BFF]/.test(text) ? "arial" : font;
+};
+
+/** Letters no one Windows font has together: the export draws a text in one font (project.rs `font_path`), without emoji. */
+const ALONE = [/[\u1780-\u17FF]/, /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/, /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/, /[\u2190-\u2BFF]/];
+/** Whether only the page can draw all of `text`, in as many fonts as it takes (engine.ts `drawnByPage`). */
+export const needsPage = (text: string) => /\p{Emoji_Presentation}|\uFE0F/u.test(text) || ALONE.filter((letters) => letters.test(text)).length > 1;
 
 /** `lit` (textMotion.ts) as the pieces the export draws over a clip of `length` seconds: a line's own words change only
  * while one of them is lit, so it's whole the rest of the time. FFmpeg draws a text in one colour. */

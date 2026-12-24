@@ -2,21 +2,35 @@
 //! as numbered parts plus a growing playlist (an HLS "event" playlist) in a folder in
 //! Videos\Craftora\Downloads. The preview plays that playlist with hls.js through
 //! `http://cmedia.localhost/rec/<id>/…` (media_cache.rs); exports read it like a file on this PC.
-//! When the recording stops, or the stream ends, the parts become one MP4 and the folder goes.
-//! The folder isn't a `.craftora-` working folder, so a crash never throws a recording away.
+//! When the recording stops, or the stream ends, the parts become one MP4 and are deleted.
+//! The folder isn't a `.craftora-` working folder, so a crash never throws a recording away: the next start finishes
+//! it (`finish_leftovers`).
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine::FFMPEG;
-use crate::jobs::{deliver_late, downloads_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, spawn_job, work_root, Jobs};
+use crate::jobs::{couldnt_save, deliver_late, downloads_dir, is_web_link, progress_event, run_ffmpeg, run_streaming, safe_stem, spawn_job, work_root, Jobs};
 
 const PLAYLIST: &str = "index.m3u8";
+/// FFmpeg writes a new `PLAYLIST` here, then puts it in the old one's place.
+const NEXT_PLAYLIST: &str = "index.m3u8.tmp";
+/// `PLAYLIST` with its end marked: what exports read. An export reading `PLAYLIST` itself kept it open, so FFmpeg
+/// couldn't put a new one in its place, and without the end mark it began near the end and then waited forever.
+const SO_FAR: &str = "so-far.m3u8";
+const END: &str = "#EXT-X-ENDLIST";
+/// In the folder of a recording whose video is saved: that video's path.
+const SAVED: &str = "saved";
+const MARK: &str = " (live recording ";
+/// How often a leftover recording that's still in use is looked at again, and how long its list must have been quiet.
+const LATER: Duration = Duration::from_secs(60);
 
 /// Recordings in progress: job id → the folder FFmpeg writes into.
 #[derive(Default)]
@@ -32,7 +46,7 @@ pub struct LiveRecording {
 }
 
 /// Starts recording a live link (or making an HLS preview for a link the WebView can't play) as
-/// job `id`; returns the growing playlist's path. The job ends (`job-event` "done", with the MP4)
+/// job `id`; returns the path of the list exports read (`SO_FAR`). The job ends (`job-event` "done", with the MP4)
 /// when `stop_recording` is called or the video ends.
 #[tauri::command]
 pub async fn record_live(app: AppHandle, recordings: State<'_, Recordings>, spec: LiveRecording) -> Result<String, String> {
@@ -54,9 +68,9 @@ pub async fn record_live(app: AppHandle, recordings: State<'_, Recordings>, spec
         }
     }
     let dir = downloads_dir(&app)?;
-    let stem = safe_stem(&spec.title);
+    let stem = safe_stem(&format!("{}.mp4", spec.title));
     // FFmpeg records in Craftora's own folder (`work_root`); the finished MP4 goes into Downloads.
-    let folder = work_root(&app)?.join(format!("{stem} {}", folder_mark(&spec.id)));
+    let folder = work_root(&app)?.join(format!("{stem}{}", folder_mark(&spec.id)));
     std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't create the recording folder: {e}"))?;
     recordings.0.lock().unwrap().insert(spec.id.clone(), folder.clone());
 
@@ -76,13 +90,22 @@ pub async fn record_live(app: AppHandle, recordings: State<'_, Recordings>, spec
         }
         let result = finish(&task_app, &id, &task_folder, &dir, &stem, recorded).await;
         task_app.state::<Recordings>().0.lock().unwrap().remove(&id);
+        if result.is_ok() {
+            tauri::async_runtime::spawn(async move {
+                // An export may still be reading the parts.
+                while task_app.state::<Jobs>().others(&id) {
+                    tokio::time::sleep(LATER).await;
+                }
+                clear_parts(&task_folder);
+            });
+        }
         result
     });
     if let Err(e) = started {
         recordings.0.lock().unwrap().remove(&spec.id);
         return Err(e);
     }
-    Ok(folder.join(PLAYLIST).to_string_lossy().into_owned())
+    Ok(folder.join(SO_FAR).to_string_lossy().into_owned())
 }
 
 /// Ends a recording and keeps it (the queue's Stop). False when it isn't running.
@@ -94,7 +117,7 @@ pub fn stop_recording(jobs: State<'_, Jobs>, id: String) -> bool {
 /// The end of a recording folder's name; the job id tells a paused copy's folder apart.
 fn folder_mark(id: &str) -> String {
     let short_id: String = safe_stem(id).chars().take(8).collect();
-    format!("(live recording {short_id})")
+    format!("{MARK}{short_id})")
 }
 
 /// Throws away a paused copy's parts (cancelling it from the queue).
@@ -152,21 +175,125 @@ fn record_args(inputs: &[(String, BTreeMap<String, String>)], through_page: bool
     args
 }
 
-/// Turns the saved parts into one MP4 in the Downloads folder.
+/// Turns the saved parts into one MP4 in the Downloads folder. The parts stay (`clear_parts`).
 async fn finish(app: &AppHandle, id: &str, folder: &Path, dir: &Path, stem: &str, recorded: Result<(), String>) -> Result<PathBuf, String> {
-    let seconds = std::fs::read_to_string(folder.join(PLAYLIST)).map(|t| playlist_seconds(&t)).unwrap_or(0.0);
+    let list = newest_list(folder);
+    let seconds = playlist_seconds(&list);
     if app.state::<Jobs>().is_cancelled(id) || seconds <= 0.0 {
         let _ = std::fs::remove_dir_all(folder);
         return Err(recorded.err().unwrap_or_else(|| "The stream ended before anything was recorded.".into()));
     }
-    let args = ["-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i", PLAYLIST, "-c", "copy", "-movflags", "+faststart", "whole.mp4"]
+    let args = ["-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i", SO_FAR, "-c", "copy", "-movflags", "+faststart", "whole.mp4"]
         .map(String::from)
         .to_vec();
-    let kept = || format!("The recording is kept in {}.", folder.display());
-    run_ffmpeg(app, id, args, seconds, "processing", Some(folder)).await.map_err(|e| format!("Couldn't finish the recording: {e} {}", kept()))?;
-    let saved = deliver_late(app, &folder.join("whole.mp4"), dir, stem, "mp4").map_err(|e| format!("{e} {}", kept()))?;
-    let _ = std::fs::remove_dir_all(folder);
+    let kept = |e: String| format!("Couldn't finish the recording. {e} What was recorded is kept: Craftora tries again the next time it opens.");
+    write_so_far(folder, &list).map_err(|e| kept(couldnt_save(&e)))?;
+    run_ffmpeg(app, id, args, seconds, "processing", Some(folder)).await.map_err(|e| {
+        // Half a video, maybe on a full disk.
+        let _ = std::fs::remove_file(folder.join("whole.mp4"));
+        kept(e)
+    })?;
+    let saved = deliver_late(app, &folder.join("whole.mp4"), dir, stem, "mp4").map_err(kept)?;
+    let _ = std::fs::write(folder.join(SAVED), saved.to_string_lossy().as_bytes());
     Ok(saved)
+}
+
+/// Brings `SO_FAR` up to date with the recorder's `list`.
+fn write_so_far(folder: &Path, list: &str) -> std::io::Result<()> {
+    // The preview and the page ask for the list at the same time (`serve`).
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let list = list.trim_end();
+    let text = if list.ends_with(END) { format!("{list}\n") } else { format!("{list}\n{END}\n") };
+    let path = folder.join(SO_FAR);
+    // The list only grows: an older one that comes in late must not go over a newer one.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() >= text.len() as u64) {
+        return Ok(());
+    }
+    // Written in place: a file an export has open can't be replaced.
+    std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?.write_all(text.as_bytes())
+}
+
+/// The recorder's list with every part it saved: the newest one may not have made it into the old one's place.
+fn newest_list(folder: &Path) -> String {
+    let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_default();
+    let (list, next) = (read(PLAYLIST), read(NEXT_PLAYLIST));
+    // Stopped by a crash, it can end in the middle of a line.
+    if next.ends_with('\n') && playlist_seconds(&next) > playlist_seconds(&list) { next } else { list }
+}
+
+/// Deletes a saved recording's parts. `SAVED` stays, for projects that still point at them (`saved_as`).
+fn clear_parts(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten().filter(|e| e.file_name() != SAVED) {
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
+/// The saved video of the recording `path` is in: a project saved while it was recording points at its parts.
+pub(crate) fn saved_as(path: &Path) -> Option<PathBuf> {
+    let folder = path.parent()?;
+    folder.file_name()?.to_str()?.contains(MARK).then_some(())?;
+    let video = PathBuf::from(std::fs::read_to_string(folder.join(SAVED)).ok()?);
+    video.is_file().then_some(video)
+}
+
+/// The title of the recording in the working folder called `name`, when no download in `paused` (the page's saved list)
+/// goes on with it.
+fn leftover<'a>(name: &'a str, paused: &str) -> Option<&'a str> {
+    let (title, id) = name.rsplit_once(MARK)?;
+    let id = id.split(')').next().filter(|id| !id.is_empty())?;
+    (!paused.contains(id)).then_some(title)
+}
+
+/// Another copy of Craftora may be recording into it. Windows doesn't rename a folder a program works in or reads from.
+fn in_use(folder: &Path) -> bool {
+    let changed = std::fs::metadata(folder.join(PLAYLIST)).and_then(|m| m.modified());
+    let mut away = folder.as_os_str().to_owned();
+    away.push("~");
+    changed.is_ok_and(|t| t.elapsed().is_ok_and(|age| age < LATER)) || std::fs::rename(folder, &away).and_then(|()| std::fs::rename(&away, folder)).is_err()
+}
+
+/// Saves the recordings that closing Craftora or a crash cut short, and deletes the parts of the ones saved before.
+/// Their parts go at the next start: a project opened meanwhile plays from them.
+pub(crate) async fn finish_leftovers(app: AppHandle) {
+    let (Some(paused), Ok(root)) = (crate::store::paused_downloads(&app), work_root(&app)) else { return };
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    loop {
+        let mut busy = Vec::new();
+        for folder in folders {
+            let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(title) = leftover(&name, &paused).filter(|_| folder.is_dir()) else { continue };
+            if in_use(&folder) {
+                busy.push(folder);
+                continue;
+            }
+            if folder.join(SAVED).is_file() {
+                clear_parts(&folder);
+                continue;
+            }
+            // Nothing in its list: left as it is, never deleted.
+            if playlist_seconds(&newest_list(&folder)) <= 0.0 || !app.state::<Jobs>().register(&name) {
+                continue;
+            }
+            let result = match downloads_dir(&app) {
+                Ok(dir) => finish(&app, &name, &folder, &dir, title, Ok(())).await,
+                Err(e) => Err(e),
+            };
+            app.state::<Jobs>().finish(&name);
+            match result {
+                Ok(_) => {
+                    let _ = crate::notify::notify(app.clone(), "Recording saved".into(), title.into(), "It was cut short when Craftora closed. Click to open Downloads.".into(), "downloads".into());
+                }
+                Err(e) => crate::diag::note(format!("a recording cut short: {e}")),
+            }
+        }
+        if busy.is_empty() {
+            return;
+        }
+        folders = busy;
+        tokio::time::sleep(LATER).await;
+    }
 }
 
 /// Seconds of video a playlist lists: the sum of its `#EXTINF:<seconds>,` lines.
@@ -191,6 +318,11 @@ pub(crate) fn serve(app: &AppHandle, rest: &str) -> Response<Vec<u8>> {
             .body(Vec::new())
             .unwrap_or_default();
     };
+    if path.ends_with(PLAYLIST)
+        && let Some(folder) = path.parent()
+    {
+        let _ = write_so_far(folder, &String::from_utf8_lossy(&body));
+    }
     let kind = if path.extension().is_some_and(|e| e == "m3u8") { "application/vnd.apple.mpegurl" } else { "video/mp2t" };
     Response::builder()
         .status(StatusCode::OK)
@@ -204,8 +336,96 @@ pub(crate) fn serve(app: &AppHandle, rest: &str) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{playlist_seconds, record_args};
+    use super::{clear_parts, in_use, leftover, newest_list, playlist_seconds, record_args, saved_as, write_so_far, NEXT_PLAYLIST, PLAYLIST, SAVED, SO_FAR};
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// A made-up recording's folder, in a folder of its own.
+    fn folder(test: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("craftora-live-{test}-{}", std::process::id())).join("Made up (live recording 1a2b3c4d)");
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn list(parts: usize) -> String {
+        "#EXTM3U\n".to_string() + &(0..parts).map(|n| format!("#EXTINF:4.000000,\npart{n:05}.ts\n")).collect::<String>()
+    }
+
+    #[test]
+    fn exports_read_a_list_with_an_end_that_grows_while_they_read_it() {
+        let folder = folder("list");
+        let so_far = || std::fs::read_to_string(folder.join(SO_FAR)).unwrap();
+        write_so_far(&folder, &list(2)).unwrap();
+        // Opened as FFmpeg opens it: Windows lets nothing take its place then.
+        let mut open = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 3);
+        let reading = open.read(true).open(folder.join(SO_FAR)).unwrap();
+        write_so_far(&folder, &list(3)).unwrap();
+        assert_eq!(so_far(), list(3) + "#EXT-X-ENDLIST\n");
+        // An older list coming in late, and the finished one, which has its end already.
+        write_so_far(&folder, &list(1)).unwrap();
+        write_so_far(&folder, &(list(3) + "#EXT-X-ENDLIST\n")).unwrap();
+        assert_eq!(so_far(), list(3) + "#EXT-X-ENDLIST\n");
+        drop(reading);
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_recording_cut_short_is_finished_from_its_newest_list() {
+        let folder = folder("newest");
+        std::fs::write(folder.join(PLAYLIST), list(2)).unwrap();
+        assert_eq!(newest_list(&folder), list(2));
+        std::fs::write(folder.join(NEXT_PLAYLIST), list(5)).unwrap();
+        assert_eq!(newest_list(&folder), list(5));
+        // Half written.
+        std::fs::write(folder.join(NEXT_PLAYLIST), list(5).trim_end_matches("5.ts\n").trim_end()).unwrap();
+        assert_eq!(newest_list(&folder), list(2));
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_recordings_nobody_uses_are_picked_up() {
+        let paused = r#"[{"id":"9f8e7d6c-0000","record":{"live":false}}]"#;
+        assert_eq!(leftover("Made up 1.2 (live recording 1a2b3c4d)", paused), Some("Made up 1.2"));
+        // A paused copy of a link goes on by itself; exports' and downloads' working folders aren't recordings.
+        assert_eq!(leftover("Made up (live recording 9f8e7d6c)", paused), None);
+        assert_eq!(leftover(".craftora-1a2b3c4d", paused), None);
+
+        let folder = folder("use");
+        std::fs::write(folder.join(PLAYLIST), list(2)).unwrap();
+        assert!(in_use(&folder), "its list changed just now");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::File::options().write(true).open(folder.join(PLAYLIST)).unwrap().set_modified(old).unwrap();
+        assert!(!in_use(&folder));
+        #[cfg(windows)]
+        {
+            let reading = std::fs::File::open(folder.join(PLAYLIST)).unwrap();
+            assert!(in_use(&folder), "something has it open");
+            drop(reading);
+        }
+        assert!(folder.join(PLAYLIST).is_file());
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_project_finds_the_saved_video_of_its_recording() {
+        let folder = folder("saved");
+        std::fs::write(folder.join(SO_FAR), list(1)).unwrap();
+        let in_project = folder.join(SO_FAR);
+        assert_eq!(saved_as(&in_project), None);
+        let video = folder.with_file_name("Made up.mp4");
+        std::fs::write(&video, b"x").unwrap();
+        std::fs::write(folder.join(SAVED), video.to_str().unwrap()).unwrap();
+        clear_parts(&folder);
+        assert!(!in_project.exists());
+        assert_eq!(saved_as(&in_project), Some(video.clone()));
+        // Only for recordings: a file called "saved" beside any other video says nothing.
+        std::fs::write(folder.with_file_name(SAVED), video.to_str().unwrap()).unwrap();
+        assert_eq!(saved_as(&video), None);
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn adds_up_playlist_parts() {

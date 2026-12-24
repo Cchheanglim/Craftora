@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
-import { folded, reducer, resumable, shownAs } from "../src/state/useQueue";
-import { factsOf, progressText, statusText } from "../src/state/jobWords";
 import type { Job, RenderSpec } from "../src/types";
+
+// engine.ts looks at `window` when it loads (desktop app or browser preview).
+(globalThis as { window?: object }).window ??= {};
+const { folded, reducer, resumable, shownAs } = await import("../src/state/useQueue");
+const { factsOf, progressText, statusText } = await import("../src/state/jobWords");
 
 const job = (id: string, extra: Partial<Job>): Job => ({
   id,
@@ -32,6 +35,20 @@ test("an export renders a finished download's file and waits for the rest", () =
   expect(exported.render!.media[0]).toMatchObject({ src: "D:\\Downloads\\a.mp4", local: true });
   expect(exported.render!.media[1]).toMatchObject({ src: "https://example.com/b", local: false });
   expect(other).toBe(jobs[1]);
+});
+
+test("exports of a video still being copied or recorded take the finished file, whether they waited for it or not", () => {
+  const from = "D:\\Downloads\\Made up (live recording 1a2b3c4d)\\so-far.m3u8";
+  const path = "D:\\Downloads\\Made up.mp4";
+  const growing = { ...render, media: [{ id: "a", local: true, image: false, src: from }, render.media[1]] } as RenderSpec;
+  const cut = { id: "s", url: from, output: "video", container: "mp4", start: 0, end: 60, local: true } as Job["spec"];
+  const jobs = [job("edited", { render: growing }), job("cut", { spec: cut, after: ["copy"] }), job("failed", { status: "failed", spec: cut }), job("other", { render })];
+  const [edited, waited, failed, other] = reducer(jobs, { type: "downloaded", id: "copy", mediaId: "a", path, from });
+  expect(edited.render!.media.map((m) => m.src)).toEqual([path, "https://example.com/b"]);
+  expect(waited).toMatchObject({ after: [], spec: { url: path, local: true } });
+  // Tried again, it reads the file too: its folder goes once nothing uses it.
+  expect(failed.spec!.url).toBe(path);
+  expect(other).toBe(jobs[3]);
 });
 
 test("downloads of a whole link go on where they stopped; cuts, files and exports start again", () => {

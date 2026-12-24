@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { CAPTIONS, clipEnd, LIT_COLOUR, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
+import { useEffect, useMemo, useState } from "react";
+import { CAPTIONS, clipEnd, coloursUnder, LIT_COLOUR, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import type { CaptionLook } from "../types";
 import { ColorField, FontLibrary, Slider, TextStyles } from "./Inspector";
@@ -20,6 +20,8 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
   onOpenCaptions?: () => void;
 }) {
   const [scope, setScope] = useState<"all" | "line">("all");
+  // Not on every frame while it plays.
+  const spokenLines = useMemo(() => transcript(project), [project]);
   const layout = project.captionLayout ?? CAPTIONS;
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const withCaptions = project.media.filter((m) => m.captions?.lines.length);
@@ -47,7 +49,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
 
   // The caption at the playhead: a clip on the Captions track (once captions are on the timeline), else a video's line.
   const trackClip = project.clips.find((c) => captionTracks.has(c.trackId) && c.text && c.start <= time && time < clipEnd(c));
-  const said = captionTracks.size ? undefined : transcript(project).find((l) => l.start <= time && time < l.end);
+  const said = captionTracks.size ? undefined : spokenLines.find((l) => l.start <= time && time < l.end);
   const mediaLine = said?.mediaId ? project.media.find((m) => m.id === said.mediaId)?.captions?.lines.find((c) => said.mediaStart >= c.start && said.mediaStart < c.end) : undefined;
   const lineText = trackClip?.text ?? said?.text;
   const oneLine = scope === "line";
@@ -68,7 +70,7 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
     else if (said?.mediaId) run({ type: "styleCaption", mediaId: said.mediaId, at: said.mediaStart, look: patch });
   };
   const backToAll = () => {
-    if (trackClip) change({ ...ownLook, color: speakerColour(layout, trackClip.speaker, project.media.find((m) => m.id === trackClip.mediaId)?.captions?.colours) });
+    if (trackClip) change({ ...ownLook, color: speakerColour(layout, trackClip.speaker, coloursUnder(project, trackClip)) });
     else if (said?.mediaId) api.edit({ type: "styleCaption", mediaId: said.mediaId, at: said.mediaStart, look: null });
   };
   // Each speaker's name or colour, kept with the video's captions (a speaker's number is the video's own).

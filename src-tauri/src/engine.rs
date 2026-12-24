@@ -25,6 +25,9 @@ pub const WHISPER: &str = "whisper";
 /// resource folder). It takes yt-dlp's arguments and answers like `--dump-single-json`.
 pub const OBSERVER: &str = "craftora-observer";
 
+/// The page's sidebar says the same (Sidebar.tsx).
+const PART_MISSING: &str = "A part of Craftora is missing: an antivirus may have removed it. Install Craftora again; your projects stay.";
+
 /// The bundled FFmpeg: ffmpeg.exe and ffprobe.exe with the libraries they share, as the `ffmpeg`
 /// resource folder (one copy of the libraries instead of one built into each, 127 MB less).
 pub fn ffmpeg_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -89,7 +92,7 @@ pub fn command(app: &AppHandle, name: &str) -> Result<Command, String> {
             None => {
                 let bundled = resources.join("yt-dlp").join("yt-dlp.exe");
                 if !bundled.is_file() {
-                    return Err("yt-dlp is not bundled. Run scripts/fetch-sidecars.ps1, then restart Craftora.".into());
+                    return Err(PART_MISSING.into());
                 }
                 bundled
             }
@@ -107,7 +110,7 @@ pub fn command(app: &AppHandle, name: &str) -> Result<Command, String> {
     if name == OBSERVER {
         let exe = app.path().resource_dir().map_err(|e| e.to_string())?.join(OBSERVER).join("craftora-observer.exe");
         if !exe.is_file() {
-            return Err("The fetch engine is not bundled.".into());
+            return Err(PART_MISSING.into());
         }
         let command = app.shell().command(exe);
         return Ok(match crate::privacy::proxy() {
@@ -118,13 +121,13 @@ pub fn command(app: &AppHandle, name: &str) -> Result<Command, String> {
     if name == WHISPER {
         let exe = app.path().resource_dir().map_err(|e| e.to_string())?.join("whisper").join("whisper-cli.exe");
         if !exe.is_file() {
-            return Err("whisper is not bundled. Run scripts/fetch-sidecars.ps1, then restart Craftora.".into());
+            return Err(PART_MISSING.into());
         }
         return Ok(app.shell().command(exe));
     }
     let exe = ffmpeg_dir(app)?.join(format!("{name}.exe"));
     if !exe.is_file() {
-        return Err(format!("{name} is not bundled. Run scripts/fetch-sidecars.ps1, then restart Craftora."));
+        return Err(PART_MISSING.into());
     }
     let command = app.shell().command(exe);
     // FFmpeg and FFprobe read http_proxy for web addresses (https ones too, tunnelled through it).
@@ -288,7 +291,7 @@ async fn bundled_yt_dlp_version(app: &AppHandle) -> Result<(Vec<u32>, String), S
         .join("yt-dlp")
         .join("yt-dlp.exe");
     if !exe.is_file() {
-        return Err("yt-dlp is not bundled. Run scripts/fetch-sidecars.ps1, then restart Craftora.".into());
+        return Err(PART_MISSING.into());
     }
     let mut command: std::process::Command = app.shell().command(exe).args(["--version"]).into();
     command.stdin(std::process::Stdio::null());

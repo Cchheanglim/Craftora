@@ -396,6 +396,7 @@ pub fn allow_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: String)
 #[tauri::command]
 pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: String) -> Result<MediaSource, String> {
     let path = PathBuf::from(path);
+    let path = crate::live::saved_as(&path).unwrap_or(path);
     if !path.is_file() {
         return Err("That file doesn't exist or isn't a file.".into());
     }

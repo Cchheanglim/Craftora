@@ -11,6 +11,9 @@
     "dialog:allow-save",
     "core:window:allow-set-fullscreen",
     "core:window:allow-destroy",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
     "core:window:allow-set-progress-bar",
     "core:window:allow-request-user-attention",
     "clipboard-manager:allow-read-text"

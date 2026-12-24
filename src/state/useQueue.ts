@@ -22,7 +22,7 @@ type Action =
   | { type: "retry"; id: string }
   | { type: "remove"; id: string }
   | { type: "edit"; id: string; patch: Pick<Job, "rename" | "outputPath"> }
-  | { type: "downloaded"; id: string; mediaId: string; path: string }
+  | { type: "downloaded"; id: string; mediaId: string; path: string; from?: string }
   | { type: "pause"; id: string }
   | { type: "resume"; id: string }
   | { type: "pauseAll" }
@@ -104,16 +104,18 @@ export function reducer(jobs: Job[], action: Action): Job[] {
       return update(jobs, action.id, action.patch);
     case "downloaded": {
       // Exports waiting for this download render its file instead of the link; so does the same link added again (in
-      // the same quality), which shares the download.
+      // the same quality), which shares the download. So does every export of the unfinished copy (`from`).
       const got = jobs.find((j) => j.id === action.id)?.prefetch;
       const takes = (m: { id: string; local: boolean; src: string; format: string }) =>
         m.id === action.mediaId || Boolean(got && !m.local && m.src === got.url && m.format === got.format);
+      const growing = (src?: string) => action.from !== undefined && src === action.from;
       return jobs.map((j) =>
-        j.render && j.after?.includes(action.id)
+        j.after?.includes(action.id) || growing(j.spec?.url) || j.render?.media.some((m) => growing(m.src))
           ? {
               ...j,
-              after: j.after.filter((id) => id !== action.id),
-              render: { ...j.render, media: j.render.media.map((m) => (takes(m) ? { ...m, src: action.path, local: true } : m)) },
+              after: j.after?.filter((id) => id !== action.id),
+              render: j.render && { ...j.render, media: j.render.media.map((m) => (takes(m) || growing(m.src) ? { ...m, src: action.path, local: true } : m)) },
+              spec: j.spec && { ...j.spec, url: action.path },
             }
           : j,
       );
@@ -328,8 +330,8 @@ export function useQueue(initial: Job[], real: boolean, maxRunning = MAX_RUNNING
     remove: useCallback((id: string) => dispatch({ type: "remove", id }), []),
     /** A download's chosen name, or where its file is now. */
     edit: useCallback((id: string, patch: Pick<Job, "rename" | "outputPath">) => dispatch({ type: "edit", id, patch }), []),
-    /** A download for editing finished as `path`: exports waiting for it can start. */
-    downloaded: useCallback((id: string, mediaId: string, path: string) => dispatch({ type: "downloaded", id, mediaId, path }), []),
+    /** A download for editing or a recording finished as `path` (`from`: its unfinished copy): exports waiting for it can start. */
+    downloaded: useCallback((id: string, mediaId: string, path: string, from?: string) => dispatch({ type: "downloaded", id, mediaId, path, from }), []),
     pause,
     resume: useCallback((id: string) => dispatch({ type: "resume", id }), []),
     pauseAll,

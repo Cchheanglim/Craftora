@@ -34,13 +34,20 @@ test("adding, changing, easing and removing keys; a changed property with keys g
   expect(removeKeys(c, ["x", "y"], 0)).toBeUndefined();
 });
 
-test("splitting keys keeps both parts where they were at the cut", () => {
-  const c = clip({ keys: { x: keys([0, 0], [4, 1]) } });
-  const [a, b] = splitKeys(c, 1);
-  const at = keyValue(c.keys!.x, 1, 0);
-  expect(keyValue(a!.x, 1, 0)).toBeCloseTo(at);
-  expect(keyValue(b!.x, 0, 0)).toBeCloseTo(at);
-  expect(b!.x!.map((k) => k.t)).toEqual([0, 3]);
+test("a cut in the middle of a move doesn't change it, in the preview or the export; a property at rest gets a key there", () => {
+  // `size` there with no keys: as a blur that follows something leaves them (followPath.ts `coverUp`).
+  const c = clip({ keys: { x: keys([0, 0], [4, 1]), y: keys([0, 0.2], [1, 0.4]), size: undefined } });
+  const [a, b] = splitKeys(c, 1.6);
+  for (const u of [0.3, 1.1, 1.59, 1.61, 2, 3.2, 5]) {
+    const [part, t] = u < 1.6 ? [a!, u] : [b!, u - 1.6];
+    expect(keyValue(part.x, t, 0)).toBeCloseTo(keyValue(c.keys!.x, u, 0), 3);
+    expect(keyValue(part.y, t, 0)).toBeCloseTo(keyValue(c.keys!.y, u, 0), 3);
+  }
+  expect(keyPoints(b!.x!).map(([t, v]) => [t + 1.6, v])).toEqual(keyPoints(c.keys!.x!).map(([t, v]) => [expect.closeTo(t, 3), expect.closeTo(v, 5)]));
+  expect(b!.y!.map((k) => k.t)).toEqual([-1.6, -0.6, 0]);
+  // Only the keys inside a part show as diamonds.
+  expect(keyMoments({ ...c, out: 1.6, keys: a })).toEqual([0, 1, 1.6]);
+  expect(keyMoments({ ...c, in: 1.6, keys: b })).toEqual([0, 2.4]);
 });
 
 test("export points: eased stretches sampled, linear ones straight, a hold steps at the next key", () => {

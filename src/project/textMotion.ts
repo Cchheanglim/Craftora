@@ -2,7 +2,7 @@
  * Animations as numbers (a text's here, a video's or picture's in clipMotion.ts): the preview (Preview.tsx) and the
  * export (project.rs `Motion`) draw the same points, joined by straight lines, so both show the same thing at every moment.
  */
-import { clipLength, type CaptionLit, type Clip, type TextAnim, type TextIn, type TextLoop, type TextOut } from "./model";
+import { clipLength, UNSPACED, type CaptionLit, type Clip, type TextAnim, type TextIn, type TextLoop, type TextOut } from "./model";
 
 /** The Text tab's choices, with the length (seconds) or loop time a new pick starts with. */
 export const TEXT_IN: { kind: TextIn; label: string; length: number }[] = [
@@ -201,8 +201,6 @@ export function textMotion(clip: Clip, shown: string): TextMotion | undefined {
 }
 
 const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
-/** Written without spaces between words (Khmer, Chinese, Japanese): their words are looked up instead. */
-const UNSPACED = /[\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF]/;
 
 /**
  * When each word shown (split at spaces) starts, seconds from the clip's start: `times`, or by where each sits in the line,
@@ -220,7 +218,8 @@ function litWords(shown: string, times: number[] | undefined, length: number): L
   const starts = wordStarts(shown, times, length);
   return spoken.flatMap(([word], k) => {
     const [from, until] = [starts[k], starts[k + 1] ?? length];
-    // Signs stay with the word before them; a word found this way takes its share of the time by its letters.
+    // Written without spaces, the words are looked up; signs stay with the word before them, and each takes its share of
+    // the time by its letters.
     const cuts = UNSPACED.test(word) ? [...WORDS.segment(word)].filter((s, i) => i === 0 || s.isWordLike).map((s) => s.index) : [0];
     const at = (i: number) => round4(from + ((until - from) * i) / word.length);
     return cuts

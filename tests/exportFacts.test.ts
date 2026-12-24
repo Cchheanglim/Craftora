@@ -61,3 +61,28 @@ test("an export's website videos arrive in a folder beside it, in the order they
   const p = edit(emptyProject(), ...items.map((item): EditAction => ({ type: "importMedia", item })), ...["wind", "rain", "clouds", "wind"].map((mediaId, i): EditAction => ({ type: "addClip", clipId: `c${i}`, mediaId })));
   expect(inPlayOrder(items, p.clips).map((m) => m.id)).toEqual(["wind", "rain", "clouds"]);
 });
+
+test("an export is named after its project, or its file in any script, and the name stays short", () => {
+  const nameOf = (p: Project) => {
+    const plan = planExport(p, settings);
+    return plan.kind !== "empty" && plan.fileName;
+  };
+  const twoClips = (p: Project) => edit(p, { type: "addClip", clipId: "again", mediaId: p.media[0].id });
+  expect(nameOf(clouds())).toBe("clouds_0000-0100.mp4");
+  expect(nameOf(clouds(undefined, { url: "C:/made-up/ពពក និងភ្លៀង.mp4" }))).toBe("ពពកនិងភ្លៀង_0000-0100.mp4");
+  expect(nameOf({ ...twoClips(clouds()), name: "Trip 1.5 to the sea, part 2" })).toBe("Trip15totheseapart2_edit.mp4");
+  // Words are only told apart by spaces: a script without them can be one very long word. No letter is cut in two.
+  const long = nameOf({ ...clouds(), name: "ភ្លៀ".repeat(40) }) as string;
+  expect(long.length).toBeLessThan(80);
+  expect(long.split("_")[0]).toBe("ភ្លៀ".repeat(Math.floor(60 / "ភ្លៀ".length)));
+});
+
+test("a file an MP4 can't hold as it is gets made again; MKV copies it, and sound alone is always made", () => {
+  const kind = (detail: string, more: Partial<ExportSettings> = {}) => planExport(clouds(undefined, { streams: [{ id: "local:video", kind: "video", label: "1080p", detail, sizeMb: 1 }] }), { ...settings, ...more }).kind;
+  for (const detail of ["H.264 + AAC", "HEVC · no sound", "VP9 + Opus", "AV1 + EAC3", ""]) expect([detail, kind(detail)]).toEqual([detail, "simple"]);
+  for (const detail of ["VP8 + Vorbis", "WMV2 + WMAV2", "H.264 + PCM_U8", "PRORES · no sound"]) {
+    expect([detail, kind(detail)]).toEqual([detail, "render"]);
+    expect(kind(detail, { videoContainer: "mkv" })).toBe("simple");
+  }
+  expect(kind("H.264 + AAC", { output: "audio" })).toBe("render");
+});

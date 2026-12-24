@@ -36,6 +36,18 @@ test("a thing that moves and grows is followed, noticed when it's gone and found
   }
 });
 
+test("back between two that look alike, it doesn't guess which", () => {
+  const pair = (hidden: boolean) => {
+    const [a, b] = [scene(100, 60, 40, hidden), scene(145, 60, 40, hidden)];
+    return { ...a, data: Uint8Array.from(a.data, (v, i) => (i % a.width < 122 ? v : b.data[i])) };
+  };
+  const follower = new Follower(scene(120, 60, 40), { x: 120, y: 60, w: 40, h: 40 });
+  expect(follower.next(scene(120, 60, 40))).not.toBeNull();
+  for (let i = 0; i < 40; i++) expect(follower.next(pair(true))).toBeNull();
+  expect(follower.next(pair(false))).toBeNull();
+  expect(follower.next(scene(125, 60, 40))!.x).toBeCloseTo(125, 0);
+});
+
 test("a point of the file goes to the clip's box and back, however it's mirrored, cropped and turned", () => {
   for (const rotate of [undefined, 90, 180, 270] as const)
     for (const mirror of [false, true])

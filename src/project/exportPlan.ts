@@ -53,9 +53,17 @@ export type ExportPlan =
     }
   | { kind: "empty"; reason: string };
 
-function slug(title: string): string {
-  const words = title.replace(/\(.*?\)|\.[a-z0-9]{2,4}$/gi, "").match(/[A-Za-z0-9]+/g) ?? ["clip"];
-  return words.slice(0, 4).join("");
+/** The start of an export's name: the project's name when it was given one, else the first words of `title`. */
+function slug(project: Project, title: string): string {
+  // Letters of every script, with the marks some are written with.
+  const words = (project.name ?? title.replace(/\(.*?\)|\.[a-z0-9]{2,4}$/gi, "")).match(/[\p{L}\p{M}\p{N}]+/gu) ?? ["clip"];
+  let start = "";
+  // Never cut inside a letter: jobs.rs `safe_stem` keeps 80 characters, the end of the name (_edit) among them.
+  for (const { segment } of new Intl.Segmenter().segment((project.name ? words : words.slice(0, 4)).join(""))) {
+    if (start.length + segment.length > 60) break;
+    start += segment;
+  }
+  return start;
 }
 
 const compact = (seconds: number) => formatTimecode(seconds).slice(0, 8).replace(/:/g, "").replace(/^00/, "");
@@ -105,12 +113,18 @@ function singleUntouched(project: Project): { clip: Clip; media: MediaItem } | n
   return media?.hasVideo && !media.source.image && untouched && onVideoTrack ? { clip, media } : null;
 }
 
+/** What an MP4 can hold as it is, as local.rs names it ("H.264 + AAC", "VP9 · no sound"); the rest is made again. */
+const FITS_MP4 = /^(H\.264|HEVC|VP9|AV1|MPEG4|MPEG[12]VIDEO|MJPEG|PNG|FFV1)( · no sound| \+ (AAC|MP[23]|Opus|Vorbis|E?AC3|DTS|FLAC|ALAC|PCM_S(16|24)[LB]E))$/;
+
 /** Whether the Fast/Precise choice applies (only the single-cut path can skip re-encoding). */
 export function cutModeApplies(project: Project, settings: ExportSettings): boolean {
   const single = singleUntouched(project);
   // A GIF is always made from a render.
   if (!single || project.image || (settings.output === "video" && (settings.videoContainer === "gif" || settings.enhance))) return false;
-  return single.media.source.local ? settings.output === "video" : true;
+  const { local, streams } = single.media.source;
+  if (!local) return true;
+  const inside = streams.find((s) => s.id === "local:video")?.detail;
+  return settings.output === "video" && (settings.videoContainer !== "mp4" || !inside || FITS_MP4.test(inside));
 }
 
 /**
@@ -150,7 +164,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     const { clip, media } = single;
     const src = media.source;
     const length = clipLength(clip);
-    const fileName = `${settings.name?.trim() || `${slug(media.name)}_${compact(clip.in)}-${compact(clip.out)}`}.${container}`;
+    const fileName = `${settings.name?.trim() || `${slug(project, media.name)}_${compact(clip.in)}-${compact(clip.out)}`}.${container}`;
     const format = src.local ? "local" : isVideo ? media.videoFormat : media.audioFormat;
     // A file from this PC lists its sizes as "local:video" and "local:audio".
     const stream = src.streams.find((s) => s.id === (src.local ? `local:${isVideo ? "video" : "audio"}` : format));
@@ -318,7 +332,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
 
   const title = used[0]?.name ?? "Project";
   // A blank picture is an image of its own, not an edit of something.
-  const fileName = `${settings.name?.trim() || (still && !used.length ? "Image" : `${slug(title)}_edit`)}.${container}`;
+  const fileName = `${settings.name?.trim() || (still && !used.length && !project.name ? "Image" : `${slug(project, title)}_edit`)}.${container}`;
   // Rough: ~8 Mbit/s for 1080p video plus 192 kbit/s sound.
   const pixels = (frame.width * frame.height) / (1920 * 1080);
   const gif = isVideo && container === "gif" ? { width: Math.min(settings.gifWidth ?? 720, frame.width), fps: settings.gifFps ?? 15 } : null;

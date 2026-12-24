@@ -78,6 +78,9 @@ pub async fn unpack_project(app: AppHandle, path: String, id: String) -> Result<
 }
 
 fn pack(project: &Path, dest: &Path, lut_dir: &Path) -> Result<Packed, String> {
+    if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("craftora")) {
+        return Err("The packed project's name has to end in .craftora. Pick a name again.".into());
+    }
     let text = std::fs::read_to_string(project).map_err(|_| "It isn't saved yet: add something to it first.".to_string())?;
     let mut saved: Value = serde_json::from_str(&text).map_err(|_| "Its file is damaged, so it can't be packed.".to_string())?;
     // Each file once, however many media items use it.
@@ -266,6 +269,7 @@ mod tests {
         let project = d.join("old.json");
         std::fs::write(&project, saved).unwrap();
         let pack_file = d.join("Trip.craftora");
+        assert!(pack(&project, &photo, &here).is_err() && std::fs::read(&photo).unwrap() == b"made-up photo");
         let packed = pack(&project, &pack_file, &here).unwrap();
         // The photo once, though two items use it; the gone file and the gone LUT counted, not packed.
         assert_eq!((packed.files, packed.missing), (2, 2));

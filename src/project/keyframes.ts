@@ -1,4 +1,4 @@
-import type { Clip } from "./model";
+import { clipLength, type Clip } from "./model";
 import { MASKS } from "./maskShapes";
 
 /**
@@ -119,9 +119,10 @@ export const isKeyed = (clip: Clip, props: readonly KeyProp[]) => props.some((p)
 /** The key of `prop` at `u` (within `SAME_MOMENT`), if there is one. */
 export const keyAt = (clip: Clip, prop: KeyProp, u: number) => clip.keys?.[prop]?.find((k) => Math.abs(k.t - u) < SAME_MOMENT);
 
-/** Every moment with a key, in order (the diamonds on the timeline). */
+/** Every moment of the clip with a key, in order (the diamonds on the timeline); keys a cut or trim left outside it don't show. */
 export function keyMoments(clip: Clip): number[] {
-  const times = Object.values(clip.keys ?? {}).flatMap((keys) => keys?.map((k) => k.t) ?? []).sort((a, b) => a - b);
+  const end = clipLength(clip) + SAME_MOMENT;
+  const times = Object.values(clip.keys ?? {}).flatMap((keys) => keys?.map((k) => k.t) ?? []).filter((t) => t >= -SAME_MOMENT && t <= end).sort((a, b) => a - b);
   return times.filter((t, i) => i === 0 || t - times[i - 1] >= SAME_MOMENT);
 }
 
@@ -156,7 +157,7 @@ export function easeKeys(clip: Clip, u: number, ease: Ease): Keys | undefined {
   if (!clip.keys) return undefined;
   const keys: Keys = {};
   for (const [prop, list] of Object.entries(clip.keys) as [KeyProp, Key[]][]) {
-    keys[prop] = list.map((k) => (Math.abs(k.t - u) < SAME_MOMENT ? { ...k, ease: ease === "smooth" ? undefined : ease } : k));
+    keys[prop] = list?.map((k) => (Math.abs(k.t - u) < SAME_MOMENT ? { ...k, ease: ease === "smooth" ? undefined : ease } : k));
   }
   return keys;
 }
@@ -179,32 +180,27 @@ export function keyedPatch<P extends Partial<Clip>>(clip: Clip, patch: P, u: num
   return (keys ? { ...next, keys } : next) as P;
 }
 
-/** Keys moved `by` seconds later (a clip's start trimmed by -`by`). */
+/** Keys moved `by` seconds later (a clip's start trimmed by -`by`). A property may be there with no list (followPath.ts `coverUp`). */
 export function shiftKeys(keys: Keys | undefined, by: number): Keys | undefined {
   if (!keys || !by) return keys;
   const out: Keys = {};
-  for (const [prop, list] of Object.entries(keys) as [KeyProp, Key[]][]) out[prop] = list.map((k) => ({ ...k, t: Math.round((k.t + by) * 1000) / 1000 }));
+  for (const [prop, list] of Object.entries(keys) as [KeyProp, Key[] | undefined][]) out[prop] = list?.map((k) => ({ ...k, t: Math.round((k.t + by) * 1000) / 1000 }));
   return out;
 }
 
 /**
- * A clip's keys split at `at` seconds into it: the first part keeps those before, the second those after (moved to its
- * own start), each with a key at the cut holding the value there, so neither part jumps.
+ * A clip's keys split at `at` seconds into it. Both parts keep them all (those outside a part only don't show): a key at
+ * the cut would start the ease again there, and a part made longer again has the rest of its move. A property that rests
+ * at the cut does get a key there, so changing one part later starts at the cut, not from a key out of sight.
  */
 export function splitKeys(clip: Clip, at: number): [Keys | undefined, Keys | undefined] {
   if (!clip.keys) return [undefined, undefined];
-  const first: Keys = {};
-  const second: Keys = {};
-  for (const [prop, list] of Object.entries(clip.keys) as [KeyProp, Key[]][]) {
-    if (!list.length) continue;
-    const there = keyValue(list, at, 0);
-    const before = list.filter((k) => k.t < at - SAME_MOMENT);
-    const after = list.filter((k) => k.t > at + SAME_MOMENT).map((k) => ({ ...k, t: Math.round((k.t - at) * 1000) / 1000 }));
-    const ease = [...before].reverse()[0]?.ease;
-    first[prop] = [...before, { t: Math.round(at * 1000) / 1000, v: there }];
-    second[prop] = [{ t: 0, v: there, ...(ease && { ease }) }, ...after];
-  }
-  return [first, second];
+  const rests = (Object.keys(clip.keys) as KeyProp[]).filter((prop) => {
+    const list = clip.keys![prop];
+    return list?.length && (at < list[0].t - SAME_MOMENT || at > list[list.length - 1].t + SAME_MOMENT);
+  });
+  const keys = addKeys(clip, rests, at);
+  return [keys, shiftKeys(keys, -at)];
 }
 
 /**

@@ -294,6 +294,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
   color: var(--text);
 }
