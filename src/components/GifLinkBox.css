@@ -14,6 +14,16 @@
 .gif-link-box__input {
   flex: 1;
   min-width: 0;
+  /* The narrow left panel cut the hint ("Paste a sound link"). */
+  padding: 0 6px;
+}
+
+.gif-link-box__input::placeholder {
+  font-size: var(--text-xs);
+}
+
+.gif-link-box__row .btn {
+  padding: 0 var(--space-2);
 }
 
 .gif-link-box__error {

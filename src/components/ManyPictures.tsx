@@ -165,8 +165,10 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
   }, [shown?.id, settings, copied]);
 
   const run = async (onlyFailed: boolean) => {
-    const todo = pictures.filter((p) => (onlyFailed ? p.status === "failed" : p.status !== "done"));
+    // All saved: everything once more, with what's been changed since.
+    const todo = pictures.filter((p) => (onlyFailed ? p.status === "failed" : !left || p.status !== "done"));
     if (!todo.length) return;
+    setPictures((list) => list.map((p) => (todo.some((t) => t.id === p.id) ? { ...p, status: "waiting", saved: undefined, error: undefined } : p)));
     stop.current = false;
     setRunning(true);
     setProblem(null);
@@ -177,7 +179,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
       setSavedTo(dir);
       for (const p of todo) {
         if (stop.current) break;
-        update(p.id, { status: "working", error: undefined });
+        update(p.id, { status: "working" });
         try {
           const { blob, type } = await draw(p, setStatus);
           const name = batchName(p.path, pictures.indexOf(p), pictures.length, settings);
@@ -225,6 +227,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
   const saved = pictures.filter((p) => p.status === "done").length;
   const failed = pictures.filter((p) => p.status === "failed").length;
   const working = pictures.filter((p) => p.status === "working" || p.status === "done").length;
+  const moving = pictures.some((p) => p.source.animated);
   const type = shown ? batchType(shown.path, settings) : settings.type === "same" ? "png" : settings.type;
   const squeezed = type === "jpg" || type === "webp";
   const s = settings;
@@ -306,13 +309,13 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
 
         <aside className="many__side image-export" aria-label="What to do to each picture">
           <div className="many__preview">
-            {preview && shown ? <img src={preview.url} alt={`${shown.name} as it'll be saved`} /> : <span className="pc-muted">{shown ? "Making the preview…" : "The picture you click shows here, as it'll be saved."}</span>}
+            {preview && shown ? <img src={preview.url} alt={`${shown.name} as it'll be saved`} /> : <span className="pc-muted">{shown ? (previewNote ? "" : "Making the preview…") : "The picture you click shows here, as it'll be saved."}</span>}
           </div>
           <p className="image-export__hint many__preview-note">
             {previewNote ?? (preview && shown ? <span className="mono">{`${preview.width} × ${preview.height} px · ${type === "webp" ? "WebP" : type.toUpperCase()} · ${batchName(shown.path, pictures.indexOf(shown), pictures.length, s)}.${type}`}</span> : " ")}
           </p>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Size</legend>
             <div className="segmented" role="group" aria-label="Size">
               {(
@@ -336,7 +339,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
             {s.size === "percent" && <Slider id="many-percent" label="Percent" min={5} max={200} step={5} value={s.percent} format={(v) => `${v}%`} onCheckpoint={() => {}} onChange={(percent) => change({ percent })} />}
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Type</legend>
             <Select id="many-type" value={s.type} options={TYPES} onChange={(t) => change({ type: t })} />
             {squeezed ? (
@@ -344,9 +347,10 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
             ) : (
               <p className="image-export__hint">Lower the quality for smaller files: JPG and WebP.</p>
             )}
+            {moving && <p className="image-export__hint">Moving GIFs are saved as a still picture.</p>}
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Names</legend>
             <label className="option">
               <input type="checkbox" checked={s.rename} onChange={(e) => change({ rename: e.target.checked })} />
@@ -362,7 +366,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
             )}
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Watermark</legend>
             <div className="segmented" role="group" aria-label="Watermark">
               {(
@@ -409,7 +413,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
             )}
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Look and fixes</legend>
             <Select
               id="many-look"
@@ -434,7 +438,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
             </p>
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={running}>
             <legend className="section-label">Background</legend>
             <label className="option">
               <input type="checkbox" checked={s.cutOut} disabled={!inDesktopApp} onChange={(e) => change({ cutOut: e.target.checked })} />
@@ -466,15 +470,15 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
               </>
             ) : (
               <>
-                <button type="button" className="btn btn--primary" disabled={!left || !inDesktopApp} onClick={() => void run(false)}>
-                  {left ? `Save ${left} picture${left === 1 ? "" : "s"}` : pictures.length ? "All saved" : "Save"}
+                <button type="button" className="btn btn--primary" disabled={!pictures.length || !inDesktopApp} onClick={() => void run(false)}>
+                  {left ? `Save ${left} picture${left === 1 ? "" : "s"}` : pictures.length ? "Save again" : "Save"}
                 </button>
                 {failed > 0 && (
                   <button type="button" className="btn btn--secondary" onClick={() => void run(true)}>
                     Try the {failed} again
                   </button>
                 )}
-                {savedTo && saved > 0 && (
+                {savedTo && (
                   <button type="button" className="btn btn--ghost" onClick={() => void revealFile(savedTo)}>
                     <Icon name="folder" size={14} />
                     Open the folder

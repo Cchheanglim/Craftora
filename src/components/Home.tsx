@@ -154,7 +154,9 @@ export function ago(ms: number): string {
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours} h ago`;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(ms);
+  // This year's without the year: on a card the date was what got cut off.
+  const thisYear = new Date(ms).getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(undefined, thisYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" }).format(ms);
 }
 
 /** Saved projects, most recent first, to open or delete (Home and the Projects page). */

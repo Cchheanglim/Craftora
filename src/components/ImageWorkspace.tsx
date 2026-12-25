@@ -216,6 +216,8 @@ export function ImageWorkspace(props: {
   flyout: ReactNode | null;
   /** The picture (it fits its box by itself). */
   canvas: ReactNode;
+  /** What's being worked on ("Merging…"), in the picture's corner as Spot healing's note is. */
+  note?: string;
   view: ImageView;
   properties: ReactNode;
   layers: ReactNode;
@@ -230,7 +232,7 @@ export function ImageWorkspace(props: {
   /** The picture's guides, View > Guides, whether they can be moved, and a drag's result (one change). */
   guides?: { lines: GuideLines; show: boolean; locked: boolean; onChange: (lines: GuideLines) => void };
 }) {
-  const { tools, activeTool, onTool, options, doc, flyout, canvas, view, properties, layers, colours, selectionSize, rulers, grid, guides } = props;
+  const { tools, activeTool, onTool, options, doc, flyout, canvas, note, view, properties, layers, colours, selectionSize, rulers, grid, guides } = props;
 
   const [panelsVisible, setPanelsVisible] = useState(true);
   const [spaceDown, setSpaceDown] = useState(false);
@@ -536,6 +538,11 @@ export function ImageWorkspace(props: {
             {canvas}
           </div>
         </div>
+        {note && (
+          <span className="preview__healing image-ws__note" role="status">
+            {note}
+          </span>
+        )}
         {stageBox && (rulers || grid || guides?.show) && (
           <Rulers
             box={stageBox}

@@ -34,7 +34,8 @@ export function friendlyError(raw: string, model?: string, provider: Provider = 
   if ((code === 400 && /api key/i.test(raw)) || code === 401) return `${ai} didn't accept the API key. Remove it and paste it again (from ${site}).`;
   if (code === 403) return `${ai} refused the request. Check that the API key is still active in ${site}.`;
   if (code === 429 && /limit: 0/.test(raw)) return `${name}isn't included in your free plan. Pick a Flash model, or add billing in ${site}.`;
-  if (code === 429 && /quota|credit|billing/i.test(raw)) return `Your ${ai} account is out of credit. Add some in ${site}.`;
+  // Gemini speaks of "quota" and "billing" for its per-minute limits too.
+  if (code === 429 && (provider === "gemini" ? /credit/i : /quota|credit|billing/i).test(raw)) return `Your ${ai} account is out of credit. Add some in ${site}.`;
   if (code === 429) return `${name}has reached its limit for now. Try another model, or wait a little.`;
   if (code === 402 || /credit balance/i.test(raw)) return `Your ${ai} account is out of credit. Add some in ${site}.`;
   if (code === 404) return `${name}isn't available to your key.`;
@@ -43,6 +44,24 @@ export function friendlyError(raw: string, model?: string, provider: Provider = 
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * `send`, until `stop`: whatever waits then ends at once and nothing more is asked. An answer on its way is dropped (an AI
+ * program on this PC still finishes its step, unseen).
+ */
+export function stoppable(send: Generate) {
+  let over = false;
+  let stop = () => {};
+  const stopped = new Promise<never>((_, fail) => (stop = () => ((over = true), fail(new Error("Stopped. What it had already changed stays; Ctrl+Z undoes it.")))));
+  // Stopped between two requests, nobody is waiting for it.
+  stopped.catch(() => {});
+  return {
+    send: ((model, body) => (over ? stopped : Promise.race([send(model, body), stopped]))) as Generate,
+    wait: (ms: number) => Promise.race([sleep(ms), stopped]),
+    stop,
+    isOver: () => over,
+  };
+}
 
 /**
  * Wraps `send` (one request to one model) so a turn survives busy servers and unusable

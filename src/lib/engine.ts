@@ -560,9 +560,18 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   // moved, sized, turned and faded by project.rs (`pose`), which needs the drawn box's size. A text keeps its own
   // animation (`motion`), which `pose` adds; each typewriter step is drawn the same way, with its own box.
   const video = spec.output !== "image";
-  /** A text with letters FFmpeg's fonts lack. */
-  const paged = (c: RenderClip) => c.role === "text" && needsPage(c.text ?? "");
-  // An animation places a video, picture or shape by itself too; a text only when it turns, or is `paged`.
+  // What FFmpeg draws, but not quite as the preview: a see-through text (it fades the letters and their edge apart, so an
+  // outline showed through), a picked font's words beside another script's, and a box round a text that grows or shrinks.
+  const seeThrough = (c: RenderClip) => (c.opacity ?? 1) < 1;
+  const growingBox = (c: RenderClip) => c.edge === "box" && Boolean(c.motion?.scale || c.motion?.loop?.scale);
+  const alone = (c: RenderClip) => needsPage(c.text ?? "");
+  const offHere = (c: RenderClip) => c.role === "text" && !alone(c) && (seeThrough(c) || growingBox(c) || needsPage(c.text ?? "", c.font));
+  // shortcut: drawn here only when the video has few of them, as each is an input more for the export: a long video's
+  // captions stay FFmpeg's. Mix them in there as one if many are met.
+  const few = spec.clips.filter(offHere).length <= 60;
+  /** A text drawn here: with letters FFmpeg's fonts lack, or that takes more than one of them, or one of a few `offHere`. */
+  const paged = (c: RenderClip) => c.role === "text" && (alone(c) || (few && offHere(c)));
+  // An animation places a video, picture or shape by itself too; a text only when it turns or is `paged`.
   const posed = (c: RenderClip) => video && (turns(c.motion) || (c.motion && paged(c)) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
   // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
   const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
@@ -572,6 +581,10 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   const textBox = (c: RenderClip): [number, number] | undefined => {
     const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
     return width > 0 && height > 0 ? [width, height] : undefined;
+  };
+  const rise = (c: RenderClip) => {
+    const { baseline, size } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
+    return baseline / size;
   };
   const drawCentred = (c: Parameters<typeof textPng>[0]) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
   const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
@@ -605,7 +618,9 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
             ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
             : c.role === "text" && c.motion?.lit
               ? { ...c, lit: litRuns(c, c.motion.lit, c.out - c.in, spec.width, spec.height) }
-              : c,
+              : c.role === "text"
+                ? { ...c, rise: rise(c) }
+                : c,
     ),
   );
   if (clips.some((c) => c.role === "shape" && (!c.picture || c.steps?.some((s) => !s.picture)))) throw new Error("A shape or text couldn't be drawn for the export.");

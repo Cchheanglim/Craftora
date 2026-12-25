@@ -29,7 +29,7 @@ const MAX_CLIPS: usize = 5000;
 /// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
 /// long 4K timelines run out of memory.
 const PART_INPUTS: usize = 48;
-/// Seconds of a file read before and after a clip's sound and cut off again (`draw`): after a jump, a compressed file's
+/// Seconds of a file read before a clip and cut off again (`draw`), after it too for sound alone: after a jump, a compressed file's
 /// first packets come out silent (MP3) or not at all (AAC, Opus), which left a gap at every cut.
 const SOUND_MARGIN: f64 = 0.5;
 /// Text clips are only drawn on the picture: a 3-hour video's captions fit.
@@ -326,6 +326,10 @@ struct ClipSpec {
     glow: Option<f64>,
     #[serde(default)]
     glow_color: Option<String>,
+    /// Text: how far its first baseline is under its box's top, in letter heights, as the page lays it out (textPicture.ts
+    /// `textLayout`); Segoe UI Bold's when absent.
+    #[serde(default = "segoe_rise")]
+    rise: f64,
     /// Text animations (textMotion.ts `TextMotion`), drawn as the preview draws them; still text when absent.
     #[serde(default)]
     motion: Option<Motion>,
@@ -959,18 +963,23 @@ impl ClipSpec {
         format!(",volume='{}':eval=frame", gain.join("*"))
     }
 
-    /// Picture filters after the cut: mirror, reverse, crop, speed. Each starts with a comma.
+    /// Picture filters after the cut: reverse, mirror, crop, speed. Each starts with a comma.
     fn picture_edits(&self) -> String {
         let mut chain = String::new();
-        if self.mirror {
-            chain.push_str(",hflip");
-        }
+        // First: it keeps every frame in memory, and until an edit a repeated frame (`clip_frames`) is one picture.
         if self.reverse {
             chain.push_str(",reverse");
         }
+        if self.mirror {
+            chain.push_str(",hflip");
+        }
         let [l, t, r, b] = self.crop;
         if l > 0.0 || t > 0.0 || r > 0.0 || b > 0.0 {
-            chain.push_str(&format!(",crop=w=iw*{:.4}:h=ih*{:.4}:x=iw*{l:.4}:y=ih*{t:.4}", 1.0 - l - r, 1.0 - t - b));
+            // Each side to its nearest pixel: `crop` alone takes even ones, and up to 2 px of what was cut off showed.
+            let (right, bottom) = (1.0 - r, 1.0 - b);
+            chain.push_str(&format!(
+                ",crop=w='max(1,round(iw*{right:.6})-round(iw*{l:.6}))':h='max(1,round(ih*{bottom:.6})-round(ih*{t:.6}))':x='round(iw*{l:.6})':y='round(ih*{t:.6})':exact=1"
+            ));
         }
         // Turned after the crop (the crop is set on the upright picture), as the preview does.
         chain.push_str(match self.rotate {
@@ -1018,18 +1027,22 @@ impl ClipSpec {
                 let (sw, sh) = (even(raw_w), even(raw_w * a));
                 format!("scale=w={sw}:h={sh}")
             }
-            None => {
-                // Fits inside size × the frame (or covers it, with `fill`), keeping its shape.
-                let (bw, bh) = (((w as f64) * self.size).round().max(2.0), ((h as f64) * self.size).round().max(2.0));
-                let fit = if self.fill { "increase" } else { "decrease" };
-                format!("scale=w={bw}:h={bh}:force_original_aspect_ratio={fit}:force_divisible_by=2")
-            }
+            None => format!("scale={}", self.fitted(w, h)),
         };
         format!(
             "{scale},setsar=1{}{}",
             self.smooth_frames(fps),
             self.see_through()
         )
+    }
+
+    /// The size of a picture without a stretched box, as `scale`'s options: inside size × the frame (or covering it, with
+    /// `fill`), keeping its shape, to the nearest even sides: always rounded down, an 854 × 480 video left a black line
+    /// along the frame.
+    fn fitted(&self, w: u32, h: u32) -> String {
+        let (bw, bh) = (f64::from(w) * self.size, f64::from(h) * self.size);
+        let pick = if self.fill { "max" } else { "min" };
+        format!("w='max(2,2*round({pick}({bw:.2},{bh:.2}*iw/ih)/2))':h='max(2,2*round({pick}({bh:.2},{bw:.2}*ih/iw)/2))'")
     }
 
     fn see_through(&self) -> String {
@@ -1741,6 +1754,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || clip.edge_size.is_some_and(|k| !(0.5..=6.0).contains(&k))
             || clip.glow_color.as_deref().is_some_and(|c| !hex(c))
             || clip.glow.is_some_and(|g| !(0.0..=0.5).contains(&g))
+            || !(-5.0..=5.0).contains(&clip.rise)
         {
             return Err("A text on the timeline has an invalid style.".into());
         }
@@ -1812,8 +1826,8 @@ struct Source {
 }
 
 /// FFmpeg input flags before and including `-i` for one clip. `lead`: seconds of the file a snapshot leaves out at the
-/// start (as the clip plays it). `early`: read for its sound only, from that many seconds before it (`SOUND_MARGIN`).
-fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64, early: Option<f64>) -> Vec<String> {
+/// start (as the clip plays it). `drawn`: its picture is used, not only its sound.
+fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64, drawn: bool) -> Vec<String> {
     let mut args = if source.animated.is_some() {
         vec!["-ignore_loop".into(), "0".into(), "-t".into(), secs(clip.length())]
     } else if source.image {
@@ -1838,14 +1852,60 @@ fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64, early:
             vec!["-noaccurate_seek".into(), "-ss".into(), from(lead)]
         }
     } else {
-        let (early, late) = early.map_or((0.0, 0.0), |early| (early, SOUND_MARGIN));
+        let early = early(clip, source);
         let from = (clip.in_point - source.offset).max(0.0) - early;
         // No jump to 0: it loses the first packet of AAC and Opus sound.
         let jump = if from > 0.0 { vec!["-ss".into(), secs(from)] } else { Vec::new() };
-        [jump, vec!["-t".into(), secs(early + clip.out - clip.in_point + late)]].concat()
+        // A picture from the keyframe before, and no `-t`, as above: its filters stop the reading (`clip_frames`).
+        let how = if drawn { vec!["-noaccurate_seek".into()] } else { vec!["-t".into(), secs(early + clip.out - clip.in_point + SOUND_MARGIN)] };
+        [how, jump].concat()
     };
     args.extend(["-i".into(), source.path.to_string_lossy().into_owned()]);
     args
+}
+
+/// Seconds of its file read before a clip's part and left out again (`SOUND_MARGIN`).
+fn early(clip: &ClipSpec, source: &Source) -> f64 {
+    if source.image { 0.0 } else { (clip.in_point - source.offset).clamp(0.0, SOUND_MARGIN) }
+}
+
+/// The frames of input `k` that clip `i` plays, each at its time in the clip, before any edit. Screen and phone recordings
+/// save no frames while nothing moves: cut there, the frame before the cut shows until the next one comes. `late`: how far
+/// into the clip its first output frame is. They don't end with the clip: whoever draws them does (`trim=end_frame`).
+fn clip_frames(clip: &ClipSpec, source: &Source, (k, i): (usize, usize), fps: u32, late: f64) -> String {
+    if source.image {
+        return format!("[{k}:v]setpts=PTS-STARTPTS");
+    }
+    let (from, length) = (early(clip, source), clip.out - clip.in_point);
+    // A thousandth early: a cut right on a frame, rounded up, would leave that frame out.
+    let part = format!("trim=start={:.6}:end={:.6}", from - 0.001, from + length - 0.001);
+    if clip.smooth {
+        return format!("[{k}:v]{part},setpts=PTS-STARTPTS");
+    }
+    // A first frame right after the cut goes on the clip's first; one that comes later keeps its own time.
+    let own = from + if clip.reverse { 0.0 } else { clip.played(late) };
+    let timed = format!("{part},setpts='PTS-if(lt(STARTT,{:.6}),STARTPTS,{own:.6}/TB)'", from + 0.05);
+    let mut frames = if from > 0.0 {
+        // The last frame before the cut: all of them fall on one frame of a very slow `fps`, which keeps the last. It goes
+        // hours before the clip, and again hours after: the stream would end with the clip's last frame, and lose it.
+        format!(
+            "[{k}:v]split[c{i}h][c{i}f];[c{i}h]trim=end={:.6},setpts=PTS+5000/TB,fps=1/10000:round=down:eof_action=pass,loop=loop=1:size=1:start=0,setpts=2*N-1[c{i}k];[c{i}f]{timed}[c{i}l];[c{i}k][c{i}l]interleave",
+            from - 0.001
+        )
+    } else {
+        format!("[{k}:v]{timed}")
+    };
+    if clip.reverse {
+        // Evenly spaced: `reverse` turns the frames around, not how long each one shows.
+        let rate = source.info.fps.map_or(f64::from(fps), |own| own.max(f64::from(fps)));
+        frames.push_str(&format!(",fps={rate:.6}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={}", (length * rate).round().max(1.0)));
+    }
+    if from > 0.0 || clip.reverse {
+        // In millionths of a second (a speed change would cut the frames' times down to whole frames), a hair late: a time
+        // right between two output frames rounded now up, now down, and 60 fps videos moved unevenly.
+        frames.push_str(",settb=AVTB,setpts=PTS+20");
+    }
+    frames
 }
 
 /// Available physical memory in bytes, so Smooth slow-mo doesn't start more FFmpeg processes
@@ -2342,6 +2402,14 @@ fn during(from: f64, to: f64, fps: u32) -> String {
     format!("enable='between(t,{:.4},{:.4})'", edge(from), edge(to))
 }
 
+/// An overlay's place and what it does at its end: to the nearest pixel, or the nearest even one, as 4:2:0 colour needs.
+/// overlay itself always rounds up-left, which put a clip up to 2 px off and left a line along a frame it should fill.
+/// Halfway between two even ones still goes up-left.
+fn placed(x: &str, y: &str, any_pixel: bool) -> String {
+    let near = |at: &str| if any_pixel { format!("round({at})") } else { format!("2*ceil(({at})/2-0.5)") };
+    format!("x='{}':y='{}':eof_action=pass:repeatlast=0", near(x), near(y))
+}
+
 /// Whether something from `start` to `end` seconds shows in export frames `first..last`, with a frame to spare each
 /// way (one too many costs a little decoding; one too few would leave a hole).
 fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
@@ -2461,10 +2529,6 @@ fn draw<'a>(
     };
     // Half a second less for Smooth slow-mo, which needs the frames on both sides.
     let lead = |c: &ClipSpec, skip: u64| (c.played(skip as f64 / f64::from(fps)) - if c.smooth { 0.5 } else { 0.0 }).max(0.0);
-    // A clip whose picture isn't drawn (`clip_input_args`).
-    let early = |c: &ClipSpec, source: &Source| {
-        (!is_video || c.role != Role::Video || !source.info.has_video).then(|| (c.in_point - source.offset).clamp(0.0, SOUND_MARGIN))
-    };
     // A snapshot's one frame is at the playhead's own time, between two frames: clips keep their own times to the microsecond.
     let starting = |t: f64| if at.is_some() { format!("settb=AVTB,setpts=PTS+{t:.6}/TB") } else { format!("setpts=round(PTS+{:.6}/TB)", frame_at(t, fps) / f64::from(fps)) };
     let on_from = |from: f64, to: f64| if at.is_some() { format!("enable='between(t,{},{})'", secs(from), secs(to)) } else { during(from, to, fps) };
@@ -2483,7 +2547,7 @@ fn draw<'a>(
         if many {
             inputs.extend(["-threads".into(), "2".into()]);
         }
-        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source))), early(clip, source)));
+        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source))), is_video && clip.role == Role::Video && source.info.has_video));
         input_of.insert(i, (next_input, source));
         next_input += 1;
         if smoothed.contains(&i) {
@@ -2572,30 +2636,38 @@ fn draw<'a>(
                     let bare = whole.behind.as_ref().map(|_| whole.bare());
                     let clip = bare.as_ref().unwrap_or(whole);
                     let blurred = matches!(whole.behind, Some(Behind::Blur { .. }));
-                    let mut chain = match smooth_of.get(&i) {
+                    let skip = skipped(whole, Some(source));
+                    let edited = {
+                        let frames = if skip > 0 {
+                            // Its frames keep their own times in the clip; the ones before `skip` go.
+                            let from_zero = if clip.reverse || source.image { "PTS-STARTPTS" } else { "PTS" };
+                            format!("[{k}:v]setpts={from_zero}+{:.6}/TB", lead(clip, skip))
+                        } else {
+                            let late = if at.is_some() { 0.0 } else { frame_at(whole.start, fps) / f64::from(fps) - whole.start };
+                            clip_frames(clip, source, (k, i), fps, late)
+                        };
+                        let colours = colours_first(source, hdr);
+                        format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), clip.picture_edits())
+                    };
+                    let chain = match smooth_of.get(&i) {
                         Some(&s) => {
                             if blurred {
-                                graph.push(format!("[{k}:v]{}setpts=PTS-STARTPTS{}[c{i}b]", colours_first(source, hdr), clip.picture_edits()));
+                                graph.push(format!("{edited}[c{i}b]"));
                             }
                             format!("[{s}:v]setpts=PTS-STARTPTS")
                         }
-                        None if blurred => format!(
-                            "[{k}:v]{}setpts=PTS-STARTPTS{},split[c{i}a][c{i}b];[c{i}a]{}",
-                            colours_first(source, hdr),
-                            clip.picture_edits(),
-                            clip.scaled(w, h, fps)
-                        ),
-                        None => format!("[{k}:v]{}{}", colours_first(source, hdr), clip.picture_chain(w, h, fps)),
+                        None if blurred => format!("{edited},split[c{i}a][c{i}b];[c{i}a]{}", clip.scaled(w, h, fps)),
+                        None => format!("{edited},{}", clip.scaled(w, h, fps)),
                     };
-                    let skip = skipped(whole, Some(source));
-                    let mut from_there = String::new();
-                    if skip > 0 {
-                        // Its frames keep their own times in the clip; the ones before `skip` go.
-                        let from_zero = if clip.reverse || source.image { "PTS-STARTPTS" } else { "PTS" };
-                        chain = chain.replacen("PTS-STARTPTS", &format!("{from_zero}+{:.6}/TB", lead(clip, skip)), 1);
-                        // By `fps`'s own frame numbers: a time would be rounded to a frame, now and then the wrong one.
-                        from_there = format!(",trim=start_pts={skip}");
-                    }
+                    // By `fps`'s own frame numbers: a time would be rounded to a frame, now and then the wrong one.
+                    let from_there = if skip > 0 { format!(",trim=start_pts={skip}") } else { ":start_time=0".to_string() };
+                    // The last frame shows to the clip's end, also where the file's sound goes on without a picture.
+                    let held = if skip > 0 {
+                        "tpad=stop=1:stop_mode=clone".to_string()
+                    } else {
+                        // (A snapshot is taken just after a frame's time: one more.)
+                        format!("tpad=stop=-1:stop_mode=clone,trim=end_frame={}", (frame_at(whole.end(), fps) - frame_at(whole.start, fps)).max(1.0) + f64::from(u8::from(at.is_some())))
+                    };
                     // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
                     let (raise, layer) = match hdr {
                         true if !source.info.hdr => (format!(",{SDR_TO_PQ}"), "yuva420p10le"),
@@ -2639,9 +2711,9 @@ fn draw<'a>(
                     };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
-                    let slid = |x: &str, y: &str| format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", whole.slide('W'), whole.slide('H'));
+                    let slid = |x: &str, y: &str| placed(&format!("{x}{}", whole.slide('W')), &format!("{y}{}", whole.slide('H')), still || clip.blend.is_some());
                     let line = format!(
-                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},tpad=stop=1:stop_mode=clone,{}[v{i}]",
+                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},{held},{}[v{i}]",
                         clip.masking(i),
                         if bare.is_some() { "" } else { &moves },
                         starting(clip.start)
@@ -2649,17 +2721,23 @@ fn draw<'a>(
                     graph.push(counted(line, skip as f64));
                     if let Some(behind) = &whole.behind {
                         let cover = |w: u32, h: u32| format!("scale=w={w}:h={h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1");
-                        // Black shows through a see-through picture.
-                        let flat = ",format=gbrap,premultiply=inplace=1";
+                        // Black shows through a see-through picture. Marked as an ordinary one after, or FFmpeg undoes it.
+                        let flat = ",format=gbrap,premultiply=inplace=1,setparams=alpha_mode=straight";
                         let raised = if hdr { format!(",{SDR_TO_PQ}") } else { String::new() };
                         graph.push(match behind {
-                            // Blurred small, in 10 bits so its soft slopes don't band when stretched.
-                            Behind::Blur { amount } => format!(
-                                "[c{i}b]fps={fps}{from_there},tpad=stop=1:stop_mode=clone,{}{look}{},format=yuv444p10le,gblur=sigma={:.3}:steps=4{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
-                                cover(BEHIND_WIDTH, behind_height(w, h)),
-                                if source.image { flat } else { "" },
-                                BEHIND_BLUR * amount / 100.0 * f64::from(BEHIND_WIDTH)
-                            ),
+                            // Blurred small, in 10 bits so its soft slopes don't band when stretched, and with its edges going
+                            // on as far as the blur reaches (gblur's own way there tints the right and bottom ones).
+                            Behind::Blur { amount } => {
+                                let sigma = BEHIND_BLUR * amount / 100.0 * f64::from(BEHIND_WIDTH);
+                                let far = (3.0 * sigma).ceil();
+                                let both = 2.0 * far;
+                                format!(
+                                    "[c{i}b]fps={fps}{from_there},{held},{}{look}{},format=yuv444p10le,pad=iw+{both}:ih+{both}:{far}:{far},fillborders={far}:{far}:{far}:{far},\
+                                     gblur=sigma={sigma:.3}:steps=4,crop=iw-{both}:ih-{both}{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
+                                    cover(BEHIND_WIDTH, behind_height(w, h)),
+                                    if source.image { flat } else { "" }
+                                )
+                            }
                             Behind::Color { color } => {
                                 format!("color=0x{}:s={w}x{h}:r={fps}:d={},setpts=PTS+{skip}{raised},format={pixels}{made}[b{i}]", &color[1..], secs(clip.length()))
                             }
@@ -2673,7 +2751,7 @@ fn draw<'a>(
                         });
                     }
                     let (under, drawn) = if bare.is_some() { (format!("b{i}"), format!("g{i}")) } else { (picture.clone(), format!("p{i}")) };
-                    let place = if bare.is_some() { format!("x='{x}':y='{y}':eof_action=pass:repeatlast=0") } else { slid(&x, &y) };
+                    let place = if bare.is_some() { placed(&x, &y, still || clip.blend.is_some()) } else { slid(&x, &y) };
                     // On what's behind it: for all of it, the two are timed together after.
                     let on = if bare.is_some() { format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end())) } else { on_from(clip.start, clip.end()) };
                     match clip.blend {
@@ -2730,7 +2808,7 @@ fn draw<'a>(
                         starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
-                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:{}[p{i}]", on_from(clip.start, clip.end())));
+                    graph.push(format!("[{picture}][s{i}]overlay={}{mix}:{}[p{i}]", placed(&x, &y, still), on_from(clip.start, clip.end())));
                     picture = format!("p{i}");
                 }
                 Role::Text => {
@@ -2795,7 +2873,7 @@ fn draw<'a>(
         }
         let delay = (clip.start * 1000.0).round() as u64;
         let both_sides = if source.info.mono { ",pan=stereo|c0=c0|c1=c0" } else { "" };
-        let from = early(clip, source).unwrap_or(0.0);
+        let from = early(clip, source);
         // `async`, `first_pts`: silence where the file's sound starts later than its picture, so the two stay together.
         graph.push(format!(
             "[{k}:a]aresample=48000:async=1:min_comp=0:first_pts=0,atrim=start={}:end={},asetpts=PTS-STARTPTS{both_sides}{},aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=delays={delay}:all=1[s{i}]",
@@ -2983,7 +3061,9 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
     Some((
         i,
         format!(
-            "[{k}:v]setpts=PTS-STARTPTS{mirror}{turn}{speed},scale_cuda=w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=yuv420p,pad_cuda=w={w}:h={h}:x='{x}*(ow-iw)':y='{y}*(oh-ih)',setsar=1,fps={fps}[outv]",
+            "{}{mirror}{turn}{speed},scale_cuda=w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=yuv420p,pad_cuda=w={w}:h={h}:x='{x}*(ow-iw)':y='{y}*(oh-ih)',setsar=1,fps={fps}:start_time=0,trim=end_frame={}[outv]",
+            clip_frames(clip, source, (k, i), fps, 0.0),
+            export_frames(total, fps),
             mirror = if clip.mirror { ",transpose_cuda=dir=hflip" } else { "" },
             speed = if clip.speed == 1.0 { String::new() } else { format!(",setpts=PTS/{:.4}", clip.speed) },
             x = clip.x,
@@ -3072,20 +3152,24 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     // shortcut: line_spacing is whole pixels and doesn't grow with the size animation, so a growing or
     // shrinking multi-line text (pop) sits a little tighter or looser while it moves; draw each line on its
     // own if that shows.
-    let place = |paint: &str, edge: &str, off: f64| {
+    // In the preview's box, 1.15 letter heights a line, by its first baseline: `text_h` changes with the letters used.
+    // Still ones on whole pixels, as the page draws them: between two, letters come out soft.
+    let px = f64::from(size);
+    let place = |paint: &str, edge: &str, off: f64, rows: usize, boxed: bool| {
+        let tall = 1.15 * px * rows as f64;
+        let (align, rise) = if boxed { ("font", 0.0) } else { ("baseline", clip.rise * px) };
         if scale.is_empty() && dx.is_empty() && dy.is_empty() {
-            format!("fontsize={size}:fontcolor={paint}:{edge}{lines}:x='(w-text_w)*{x}':y='(h-text_h)*{y}'")
+            format!("fontsize={size}:fontcolor={paint}:{edge}{lines}:x='(w-text_w)*{x}':y='round((h-{tall:.2})*{y}+{rise:.2})':y_align={align}")
         } else {
             let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
             let dx = if dx.is_empty() { String::new() } else { format!("+({})*w", dx.join("+")) };
             let dy = if dy.is_empty() { "0".into() } else { dy.join("+") };
             let off = if off > 0.0 { format!("+{off:.2}*{s}") } else { String::new() };
-            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}{off}':y='(h-text_h/{s})*{y}+(text_h/{s}-text_h)/2+({dy})*h{off}'")
+            format!("fontsize='max(1,{size}*{s})':fontcolor={paint}:{edge}{lines}:x='(w-text_w/{s})*{x}+(text_w/{s}-text_w)/2{dx}{off}':y='(h-{tall:.2})*{y}+{:.2}+{s}*({:.2})+({dy})*h{off}':y_align={align}", tall / 2.0, rise - tall / 2.0)
         }
     };
     if let Some(lit) = &clip.lit {
         // The middle of the text's box, where the preview has it, then each piece about it.
-        let px = f64::from(size);
         let (bw, bh) = (lit.width * px, lit.height * px);
         let s = if scale.is_empty() { "1".into() } else { format!("max(0.01,{})", scale.join("*")) };
         let moved = |by: &[String], side: char| if by.is_empty() { String::new() } else { format!("+({})*{side}", by.join("+")) };
@@ -3127,12 +3211,23 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     }
     // drawtext's own shadow can't come closer while the letters are smaller, so a text whose size is animated has its
     // shadow drawn as a text under it.
-    let under = (clip.edge.is_empty() && !scale.is_empty()).then(|| format!("{}{alpha}", place(shade, "box=0", away)));
-    let own_edge = if under.is_some() { "box=0".into() } else { edge(false) };
-    let (style, glow_style) = (format!("{}{alpha}", place(&paint(color), &own_edge, 0.0)), format!("{}{alpha}", place("white", &edge(true), 0.0)));
+    let shadowed = clip.edge.is_empty() && !scale.is_empty();
+    // One that grows or shrinks keeps drawtext's own, which grows with it.
+    let boxed = clip.edge == "box" && scale.is_empty();
+    let own_edge = if shadowed || boxed { "box=0".into() } else { edge(false) };
     let part = |text: &str, from, until| {
-        let drawn = |style: &str, glow_style: &str| Part { text: text.into(), from, until, style: style.into(), glow_style: glow_style.into() };
-        under.iter().map(|u| drawn(u, "fontcolor=white@0")).chain([drawn(&style, &glow_style)]).collect::<Vec<_>>()
+        let rows = text.split('\n').count();
+        let drawn = |style: String, glow_style: String| Part { text: text.into(), from, until, style: format!("{style}{alpha}"), glow_style };
+        // The box too: drawtext's is as tall as the letters used, so it's drawn round the same words unseen, from its top.
+        let under = if shadowed {
+            Some(place(shade, "box=0", away, rows, false))
+        } else if boxed {
+            Some(place("white@0", &format!("{}:boxh={:.0}", edge(false), 1.15 * px * rows as f64), 0.0, rows, true))
+        } else {
+            None
+        };
+        let letters = drawn(place(&paint(color), &own_edge, 0.0, rows, false), format!("{}{alpha}", place("white", &edge(true), 0.0, rows, false)));
+        under.map(|u| drawn(u, "fontcolor=white@0".into())).into_iter().chain([letters]).collect::<Vec<_>>()
     };
     // Typewriter: each typed part for its time, then the whole text.
     let mut from = clip.start;
@@ -3146,6 +3241,10 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     }
     parts.extend(part(&clip.text, from, clip.end()));
     Letters { size, font, parts }
+}
+
+fn segoe_rise() -> f64 {
+    0.99
 }
 
 /// drawtext takes a colour, not a filter: an HDR export's colours are worked out here (`pq_colour`).
@@ -3292,7 +3391,7 @@ fn font_path(text: &str, font: &str) -> PathBuf {
     } else if has('\u{3040}', '\u{30FF}') || has('\u{31F0}', '\u{31FF}') || has('\u{FF66}', '\u{FF9F}') {
         cjk.rotate_left(1);
     }
-    // The chosen fonts are taken to have no Khmer or symbols: those keep the fonts above.
+    // The chosen fonts are taken to have no Khmer or symbols: those keep the fonts above. A PC font may have Khmer.
     let chosen: &[&str] = match font {
         "arial" => &["arialbd.ttf"],
         "impact" => &["impact.ttf"],
@@ -3302,7 +3401,7 @@ fn font_path(text: &str, font: &str) -> PathBuf {
     };
     let latin = !has('\u{1780}', '\u{17FF}') && !has('\u{2190}', '\u{2BFF}');
     // A font from the library (fonts.rs), downloaded when it was picked, or a PC font: `validate` refuses the export without it.
-    let own = crate::fonts::installed(font).or_else(|| crate::fonts::pc_file(font)).filter(|_| latin);
+    let own = crate::fonts::installed(font).filter(|_| latin).or_else(|| crate::fonts::pc_file(font).filter(|_| !has('\u{2190}', '\u{2BFF}')));
     let windows = chosen.iter().filter(|_| latin).chain(names).chain(cjk.as_flattened()).map(|name| fonts.join(name)).filter(|p| p.exists());
     // Every font has the Latin letters and common marks, and invisible signs aren't drawn: only the rest is looked for.
     let rest = text.chars().filter(|c| *c > '\u{FF}' && !c.is_whitespace() && !matches!(c, '\u{2000}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'));
@@ -3897,12 +3996,12 @@ mod tests {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
         let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
-        let gif_args = clip_input_args(&clip, &gif, 30, 0.0, None);
+        let gif_args = clip_input_args(&clip, &gif, 30, 0.0, true);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
         assert!(!gif_args.contains(&"-loop".to_string()));
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
-        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0, None), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0, true), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
     }
 
     #[test]
@@ -3954,8 +4053,8 @@ mod tests {
         let one = HashMap::from([(0, (0, &plain))]);
         let (i, chain) = gpu_picture(&spec(video), &one, 10.0).unwrap();
         assert_eq!(i, 0);
-        assert!(chain.starts_with("[0:v]setpts=PTS-STARTPTS,transpose_cuda=dir=hflip,scale_cuda=w=1920:h=1080:"));
-        assert!(chain.ends_with(",fps=30[outv]"));
+        assert!(chain.starts_with("[0:v]trim=start=-0.001000:end=9.999000,setpts='PTS-if(lt(STARTT,0.050000),STARTPTS,0.000000/TB)',transpose_cuda=dir=hflip,scale_cuda=w=1920:h=1080:"));
+        assert!(chain.ends_with(",fps=30:start_time=0,trim=end_frame=300[outv]"));
         // Turned phone video, black after it, or text over it: drawn on the processor.
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &phone))]), 10.0).is_none());
         // HDR: its colours converted first, on the processor.
@@ -3977,16 +4076,16 @@ mod tests {
     #[test]
     fn scales_to_stretched_box_only_when_aspect_is_set() {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
-        // Absent aspect: exact same filter string as before.
+        // Absent aspect: inside size × the frame, or covering it, to the nearest even sides.
         assert_eq!(
             clip(r#""size":0.5"#).picture_chain(1920, 1080, 30),
-            "setpts=PTS-STARTPTS,scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
+            "setpts=PTS-STARTPTS,scale=w='max(2,2*round(min(960.00,540.00*iw/ih)/2))':h='max(2,2*round(min(540.00,960.00*ih/iw)/2))',setsar=1"
         );
         assert_eq!(
             clip(r#""size":0.5,"fill":true"#).picture_chain(1920, 1080, 30),
-            "setpts=PTS-STARTPTS,scale=w=960:h=540:force_original_aspect_ratio=increase:force_divisible_by=2,setsar=1"
+            "setpts=PTS-STARTPTS,scale=w='max(2,2*round(max(960.00,540.00*iw/ih)/2))':h='max(2,2*round(max(540.00,960.00*ih/iw)/2))',setsar=1"
         );
-        // Set aspect: exact stretched box, no force_original_aspect_ratio.
+        // Set aspect: exact stretched box.
         assert_eq!(clip(r#""size":0.5,"aspect":0.5"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=960:h=480,setsar=1");
         assert_eq!(clip(r#""size":0.5,"aspect":1.5"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=360:h=540,setsar=1");
         assert_eq!(clip(r#""size":0.5,"aspect":0.5,"fill":true"#).picture_chain(1920, 1080, 30), "setpts=PTS-STARTPTS,scale=w=1080:h=540,setsar=1");
@@ -4289,6 +4388,54 @@ mod tests {
             let begins = late.iter().position(|s| s.abs() > 0.01).unwrap() as f64 / 48000.0;
             println!("late sound, {output}: begins at {begins:.3} s, lasts {:.3} s", late.len() as f64 / 48000.0);
             assert!((begins - 0.4).abs() < 0.03 && late.len() == 3 * 48000, "{output}: {begins}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A recording that saves no frames while nothing moves, cut in such a stretch: the frame before the cut shows until the
+    /// next one comes, forwards and backwards, right to the clip's end, and the sound stays where it was.
+    /// `cargo test --lib cut_where_a_recording -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn a_cut_where_a_recording_holds_still_keeps_picture_and_sound_together() {
+        let dir = std::env::temp_dir().join(format!("craftora-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        // Ten frames a second, each a little brighter, none between 2 and 4.5 s; a tone from 5 s on.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=64x36:r=10:d=8,format=yuv420p,geq=lum='40+2*N':cb=128:cr=128,select='not(between(t,2.05,4.45))' -f lavfi -i sine=f=440:sample_rate=48000:d=8,volume=0:enable='lt(t,5)' -fps_mode passthrough -pix_fmt yuv420p -c:v libx264 -qp 1 -c:a aac still.mp4"), &dir);
+        // The file's frame (tenths of a second) showing `u` seconds into the clip.
+        let shows = |file: f64| if (2.0..4.5).contains(&file) { 20.0 } else { (file * 10.0 + 1e-6).floor() };
+        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, size: Some((64, 36)), mono: true };
+        let sources = HashMap::from([("a", Source { path: dir.join("still.mp4"), image: false, animated: None, offset: 0.0, info })]);
+        // Into the stretch, all in it, out of it, backwards, sped up.
+        for (from, to, how, speed) in [(3.0, 6.0, "", 1.0), (2.6, 4.1, "", 1.0), (1.0, 3.5, "", 1.0), (0.0, 3.5, "", 1.0), (3.0, 6.0, r#","reverse":true"#, 1.0), (3.0, 7.0, r#","speed":2"#, 2.0)] {
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","start":0,"in":{from},"out":{to}{how}}}],"width":64,"height":36,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
+            ))
+            .unwrap();
+            let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+            let mut pass = args("-y -v error");
+            pass.extend(drawn.inputs);
+            pass.extend(args(&format!("-/filter_complex graph.txt -map [outv] -f rawvideo out.yuv -map [{}] -ac 1 -f f32le out.raw", drawn.sound.unwrap())));
+            run_bundled("ffmpeg", &pass, &dir);
+            let picture = std::fs::read(dir.join("out.yuv")).unwrap();
+            let frames: Vec<f64> = picture.chunks_exact(64 * 36 * 3 / 2).map(|f| (f[..64 * 36].iter().map(|&v| f64::from(v)).sum::<f64>() / 2304.0 - 40.0) / 2.0).collect();
+            let seconds = (to - from) / speed;
+            assert_eq!(frames.len(), (seconds * 30.0f64).round() as usize, "{from}-{to}{how}");
+            for (n, frame) in frames.iter().enumerate() {
+                let u = n as f64 / 30.0 * speed;
+                // Within an output frame either way (backwards, a frame shows until the one before it in the file).
+                let near = [-0.034, 0.0, 0.034].map(|d| shows((if how.contains("reverse") { to - u - 0.001 } else { from + u } + d).clamp(from, to - 0.001)));
+                assert!(near.iter().any(|w| (w - frame).abs() < 0.6), "{from}-{to}{how} frame {n}: {frame:.1}, not {near:?}");
+            }
+            if from < 5.0 && to > 5.0 {
+                let sound: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+                let loud = |s: &f32| s.abs() > 0.02;
+                let (heard, wanted) = if how.contains("reverse") { (sound.iter().rposition(loud).unwrap(), to - 5.0) } else { (sound.iter().position(loud).unwrap(), (5.0 - from) / speed) };
+                eprintln!("{from}-{to}{how}: the tone {:.1} ms from its place", (heard as f64 / 48000.0 - wanted) * 1000.0);
+                assert!((heard as f64 / 48000.0 - wanted).abs() < 0.02, "{from}-{to}{how}");
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4622,12 +4769,12 @@ mod tests {
         assert_eq!(graph("").len(), 4);
         // Blurred: 5% of 240 px at 100, from the clip's own picture before it's sized; the fade is on the two together.
         let blur = graph(r#","size":0.5,"fadeIn":0.5,"opacity":0.5,"look":[["saturate",0.3]],"behind":{"kind":"blur","amount":50}"#);
-        assert!(blur[1].contains(",split[c0a][c0b];[c0a]scale=w=540:h=960") && !blur[1].contains("fade=") && !blur[1].contains("aa=0.500"), "{}", blur[1]);
-        assert!(blur[2].starts_with("[c0b]fps=30,tpad=stop=1:stop_mode=clone,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
-        assert!(blur[2].contains(",gblur=sigma=6.000:steps=4,scale=1080:1920,"));
+        assert!(blur[1].contains(",split[c0a][c0b];[c0a]scale=w='max(2,2*round(min(540.00,960.00*iw/ih)/2))':") && !blur[1].contains("fade=") && !blur[1].contains("aa=0.500"), "{}", blur[1]);
+        assert!(blur[2].starts_with("[c0b]fps=30:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=60,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
+        assert!(blur[2].contains(",pad=iw+36:ih+36:18:18,fillborders=18:18:18:18,gblur=sigma=6.000:steps=4,crop=iw-36:ih-36,scale=1080:1920,"), "{}", blur[2]);
         assert!(blur[3].starts_with("[b0][v0]overlay=") && blur[3].ends_with("enable='between(t,0.000,2.000)'[g0]"));
         assert_eq!(blur[4], "[g0]format=yuva420p,fade=t=in:st=0.000:d=0.500:alpha=1,format=rgba,colorchannelmixer=aa=0.500,setpts=round(PTS+1.000000/TB)[o0]");
-        assert_eq!(blur[5], "[base][o0]overlay=x='0':y='0':eof_action=pass:repeatlast=0:enable='between(t,0.9833,2.9833)'[p0]");
+        assert_eq!(blur[5], "[base][o0]overlay=x='2*ceil((0)/2-0.5)':y='2*ceil((0)/2-0.5)':eof_action=pass:repeatlast=0:enable='between(t,0.9833,2.9833)'[p0]");
         // An animation's own fade stays on the clip, keyframed opacity goes on the two: each its own commands.
         let both = graph(r##","behind":{"kind":"color","color":"#3366cc"},"motion":{"alpha":[[0,0],[1,1]]},"keys":{"opacity":[[0,1],[2,0]]}"##).join(";");
         assert!(both.contains("sendcmd=f=alpha0.cmd,colorchannelmixer@a0=aa=0.000") && both.contains("sendcmd=f=alpha0b.cmd,colorchannelmixer@a0b=aa=1.000"), "{both}");
@@ -4635,8 +4782,8 @@ mod tests {
         assert!(graph(r#","behind":{"kind":"picture","mediaId":"p"}"#)[2].starts_with("[1:v]trim=end_frame=1,scale=w=1080:h=1920:force_original_aspect_ratio=increase,"));
         // Smooth slow-mo's in-between frames are made at the clip's size: what's behind comes from the file itself.
         let smooth = draw(&spec(r#","speed":0.5,"smooth":true,"behind":{"kind":"blur","amount":100}"#), &sources, &HashSet::from([0]), &work, None, None, None).unwrap().graph;
-        assert_eq!(smooth[1], "[0:v]setpts=PTS-STARTPTS,setpts=PTS/0.5000[c0b]");
-        assert!(smooth[2].starts_with("[1:v]setpts=PTS-STARTPTS,fps=30,") && smooth[3].contains("[c0b]fps=30,"));
+        assert_eq!(smooth[1], "[0:v]trim=start=-0.001000:end=1.999000,setpts=PTS-STARTPTS,setpts=PTS/0.5000[c0b]");
+        assert!(smooth[2].starts_with("[1:v]setpts=PTS-STARTPTS,fps=30:start_time=0,") && smooth[3].contains("[c0b]fps=30:start_time=0,"));
         // They go into the filter graph.
         let valid = |clip: &str| {
             let spec = spec(clip);
@@ -4646,6 +4793,44 @@ mod tests {
         assert!(!valid(r#","behind":{"kind":"blur","amount":101}"#) && !valid(r##","behind":{"kind":"color","color":"#3366c;"}"##));
         // A video can't be the picture, nor can media the spec doesn't have.
         assert!(!valid(r#","behind":{"kind":"picture","mediaId":"v"}"#) && !valid(r#","behind":{"kind":"picture","mediaId":"q"}"#));
+    }
+
+    /// Pictures land where the preview puts them: an 854 × 480 one fills a 1080p frame, a crop shows nothing of what it cut
+    /// off, and a see-through one, blurred behind itself, fades into black. `cargo test --lib pictures_land -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn pictures_land_where_the_preview_puts_them() {
+        let dir = std::env::temp_dir().join(format!("craftora-land-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=854x480:r=30:d=1 -c:v libx264 -pix_fmt yuv420p wide.mp4"), &dir);
+        // White with a black band 145 px high on top, to be cut off.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=1280x720:r=30:d=1,drawbox=h=145:c=black:t=fill -c:v libx264 -qp 1 -pix_fmt yuv420p band.mp4"), &dir);
+        // White, seen through more and more towards the left.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=320x180,format=rgba,geq=r=255:g=255:b=255:a=255*X/W -frames:v 1 fades.png"), &dir);
+        let grey = |file: &str, size: (u32, u32), clip: &str| -> Vec<u8> {
+            let image = file.ends_with("png");
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some(size), mono: false };
+            let sources = HashMap::from([("a", Source { path: dir.join(file), image, animated: None, offset: 0.0, info })]);
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","x":0.5,"y":0.5,"start":0,"in":0,"out":0.5{clip}}}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
+            ))
+            .unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+            let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [outv] -frames:v 1 -pix_fmt gray -f rawvideo out.raw")].concat();
+            run_bundled("ffmpeg", &pass, &dir);
+            std::fs::read(dir.join("out.raw")).unwrap()
+        };
+        let at = |raw: &[u8], x: usize, y: usize| raw[y * 1920 + x];
+        let wide = grey("wide.mp4", (854, 480), "");
+        assert!(at(&wide, 960, 0) > 200 && at(&wide, 960, 1079) > 200, "a line along the frame: {} {}", at(&wide, 960, 0), at(&wide, 960, 1079));
+        let band = grey("band.mp4", (1280, 720), &format!(r#","fill":true,"crop":[0,{:.6},0,0]"#, 145.0 / 720.0));
+        assert!(at(&band, 960, 0) > 200, "what was cut off shows: {}", at(&band, 960, 0));
+        // The clip itself is small, in the middle: the blurred one is as see-through as it is.
+        let fades = grey("fades.png", (320, 180), r#","size":0.1,"behind":{"kind":"blur","amount":10}"#);
+        assert!((90..150).contains(&at(&fades, 960, 60)) && at(&fades, 200, 60) < 60, "{} {}", at(&fades, 960, 60), at(&fades, 200, 60));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What's behind a clip, really exported: as long as the clip, in step with it, full to the frame's edges, faded with
@@ -4792,6 +4977,21 @@ mod tests {
         assert_eq!(parts(1080, r#","edge":"outline","motion":{"scale":[[0,0.2],[0.5,1]]}"#).len(), 1);
     }
 
+    #[test]
+    fn a_line_and_its_box_stay_where_they_are_whatever_the_letters() {
+        let parts = |text: &str, more: &str| super::letters(&serde_json::from_str::<ClipSpec>(&format!(r##"{{"role":"text","layer":1,"start":1,"in":0,"out":2,"color":"#ffffff","size":0.05,"text":"{text}","x":0.5,"y":0.9,"rise":1{more}}}"##)).unwrap(), 1080, false).parts;
+        // 1.15 × 54 px a line; the baseline 54 px under the box's top.
+        for text in ["we saw", "HELLO", "July (Big)", "កាលពីមុន"] {
+            assert!(parts(text, "")[0].style.ends_with(":y='round((h-62.10)*0.9+54.00)':y_align=baseline"), "{}", parts(text, "")[0].style);
+        }
+        let boxed = parts(r"one\nyou", r#","edge":"box","fadeIn":0.5"#);
+        assert_eq!(boxed.len(), 2);
+        let growing = parts("one", r#","edge":"box","motion":{"scale":[[0,0.2],[0.5,1]]}"#);
+        assert!(growing.len() == 1 && growing[0].style.contains(":box=1:") && !growing[0].style.contains("boxh"), "{}", growing[0].style);
+        assert!(boxed[0].style.contains("fontcolor=white@0:box=1:boxcolor=black@0.6:boxborderw=11:boxh=124:") && boxed[0].style.contains(":y='round((h-124.20)*0.9+0.00)':y_align=font:alpha="), "{}", boxed[0].style);
+        assert!(boxed[1].style.contains(":box=0:") && boxed[1].style.contains(":y='round((h-124.20)*0.9+54.00)':y_align=baseline:alpha="), "{}", boxed[1].style);
+    }
+
     /// Only the fonts this PC has are asked for.
     #[cfg(windows)]
     #[test]
@@ -4817,6 +5017,8 @@ mod tests {
             ("Hi 😀", "impact", "impact.ttf"),
             // A PC font that has the letters stays.
             ("你好", "pc:700:Yu Gothic", "YuGothB.ttc"),
+            ("សួស្តី Hello", "pc:700:Leelawadee UI", "LeelaUIb.ttf"),
+            ("សួស្តី", "pc:700:Verdana", "KhmerUIb.ttf"),
         ] {
             let path = super::font_path(text, font);
             assert!(!fonts.join(file).exists() || path.as_os_str().eq_ignore_ascii_case(fonts.join(file)), "{text}: {}", path.display());

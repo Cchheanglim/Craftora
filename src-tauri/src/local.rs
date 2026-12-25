@@ -1036,9 +1036,11 @@ pub async fn reverse_preview(
         return Err("Nothing to reverse.".into());
     }
     let voice = crate::project::voice_filter(&voice, pitch, denoise.unwrap_or(false));
+    // Its own frame rate, unless that's an average of a recording that skips frames.
+    let rate = probe.streams.iter().find(|s| s.is_video()).and_then(|v| v.avg_frame_rate.as_deref()).and_then(frame_rate).filter(|fps| *fps >= 23.0).map_or(30.0, |fps| fps.min(60.0));
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut hasher = DefaultHasher::new();
-    (&path, modified, format!("{start:.3}-{end:.3}"), &voice, hdr.then_some(HDR_TO_SDR)).hash(&mut hasher);
+    (&path, modified, format!("{start:.3}-{end:.3}"), &voice, hdr.then_some(HDR_TO_SDR), format!("{rate:.3}")).hash(&mut hasher);
     // Copies made before mono sound went to both sides at full level are made again.
     if mono {
         BOTH_SIDES.hash(&mut hasher);
@@ -1053,7 +1055,7 @@ pub async fn reverse_preview(
         let list = dir.join(format!("{name}.list.txt"));
         // shortcut: un-reversing or trimming the clip meanwhile doesn't stop this (the copy is kept for next time); stop
         // it if long reversed clips turn out to be edited often.
-        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video.then_some(hdr), has_audio.then_some(mono), &voice).await;
+        let made = make_reversed(&app, &path, &pieces, &parts, &list, &out, has_video.then_some((hdr, rate)), has_audio.then_some(mono), &voice).await;
         for file in parts.iter().chain([&list]) {
             let _ = std::fs::remove_file(file);
         }
@@ -1063,6 +1065,15 @@ pub async fn reverse_preview(
     allow_preview(&app, &out)?;
     opened.allow(out.clone());
     Ok(out.to_string_lossy().into_owned())
+}
+
+/// The filters that turn `seconds` of a picture around (`video`: HDR, frame rate). Evenly spaced first: `reverse` turns the
+/// frames around, not how long each one shows, and a recording that skips frames played far too long.
+fn reversed_picture(seconds: f64, (hdr, rate): (bool, f64)) -> String {
+    format!(
+        "trim=end={seconds:.3},fps={rate:.3}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end={seconds:.3},{}scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse",
+        if hdr { format!("{HDR_TO_SDR},") } else { String::new() }
+    )
 }
 
 /// Each piece cut and turned around into its part (sound as plain samples, so the joins have no gaps), then the parts
@@ -1075,8 +1086,8 @@ async fn make_reversed(
     parts: &[PathBuf],
     list: &Path,
     out: &Path,
-    // With a picture: whether it's HDR (`HDR_TO_SDR`). With sound: whether it's mono.
-    video: Option<bool>,
+    // With a picture: whether it's HDR (`HDR_TO_SDR`), and its frame rate. With sound: whether it's mono.
+    video: Option<(bool, f64)>,
     audio: Option<bool>,
     voice: &str,
 ) -> Result<(), String> {
@@ -1085,12 +1096,13 @@ async fn make_reversed(
         format!("Couldn't make the reversed preview: {}", stderr.lines().last().unwrap_or("FFmpeg stopped unexpectedly."))
     };
     let input = path.to_string_lossy();
-    let reversed_mono = format!("areverse,{BOTH_SIDES}");
     let mut joined = String::new();
     for (&(from, to), part) in pieces.iter().zip(parts) {
-        let (ss, t, part_text) = (format!("{from:.3}"), format!("{:.3}", to - from), part.to_string_lossy());
-        let mut args = vec!["-y", "-hide_banner", "-v", "error", "-ss", &ss, "-t", &t, "-i", &input, "-sn", "-dn"];
-        let vf = format!("{}scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse", if video == Some(true) { format!("{HDR_TO_SDR},") } else { String::new() });
+        let (ss, part_text) = (format!("{from:.3}"), part.to_string_lossy());
+        // From the keyframe before, ended by the filters: the frame showing at `from` can be long before it (`clip_frames`).
+        let mut args = vec!["-y", "-hide_banner", "-v", "error", "-noaccurate_seek", "-ss", &ss, "-i", &input, "-sn", "-dn"];
+        let vf = reversed_picture(to - from, video.unwrap_or((false, 30.0)));
+        let af = format!("atrim=0:{:.3},areverse{}", to - from, if audio == Some(true) { format!(",{BOTH_SIDES}") } else { String::new() });
         if video.is_some() {
             args.extend([
                 "-map", "0:v:0",
@@ -1099,8 +1111,8 @@ async fn make_reversed(
             ]);
         }
         match audio {
-            Some(true) => args.extend(["-map", "0:a:0", "-af", &reversed_mono, "-c:a", "pcm_s16le"]),
-            Some(false) => args.extend(["-map", "0:a:0", "-af", "areverse", "-c:a", "pcm_s16le", "-ac", "2"]),
+            Some(true) => args.extend(["-map", "0:a:0", "-af", &af, "-c:a", "pcm_s16le"]),
+            Some(false) => args.extend(["-map", "0:a:0", "-af", &af, "-c:a", "pcm_s16le", "-ac", "2"]),
             None => {}
         }
         args.extend(["-f", "matroska", &part_text]);
@@ -1180,34 +1192,33 @@ pub async fn detect_silences(
     let e = end.max(s + 0.2);
     let ss = format!("{s:.3}");
     let to = format!("{e:.3}");
-    let input = path.to_string_lossy();
-    let output = run_to_end(
-        &app,
-        FFMPEG,
-        &[
-            "-hide_banner",
-            "-nostats",
-            "-ss",
-            &ss,
-            "-to",
-            &to,
-            "-i",
-            &input,
-            "-vn",
-            "-af",
-            "aresample=first_pts=0,silencedetect=n=-35dB:d=0.4",
-            "-f",
-            "null",
-            "-",
-        ],
-    )
-    .await?;
-    Ok(parse_silences(&String::from_utf8_lossy(&output.stderr), s, e))
+    find_silences(&app, &["-ss", &ss, "-to", &to, "-i", &path.to_string_lossy()], s, e).await
+}
+
+/// The quiet stretches of 0.4 s or more in the sound `input` (FFmpeg's arguments for it) reads, `offset` seconds later.
+pub(crate) async fn find_silences(app: &AppHandle, input: &[&str], offset: f64, max_end: f64) -> Result<Vec<(f64, f64)>, String> {
+    let run = async |filter: &str| {
+        let args = [&["-hide_banner", "-nostats"], input, &["-vn", "-af", filter, "-f", "null", "-"]].concat();
+        run_to_end(app, FFMPEG, &args).await.map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let quiet = quiet_level(&run("astats=measure_perchannel=none:measure_overall=Peak_level+RMS_trough").await?);
+    Ok(parse_silences(&run(&format!("aresample=first_pts=0,silencedetect=n={quiet:.1}dB:d=0.4")).await?, offset, max_end))
+}
+
+/// How loud quiet may be (dB), from FFmpeg's `astats` of the sound: -35, or 25 below the loudest moment of a quiet recording
+/// (at -35 half the words went from one whose loudest was -30), but above its room's noise: sound peaks about 14 over its
+/// average.
+fn quiet_level(stats: &str) -> f64 {
+    const USUAL: f64 = -35.0;
+    let number = |name: &str| stats.lines().rev().find_map(|l| l.split_once(name)?.1.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+    // Spelled so by FFmpeg.
+    let room = number("RMS through dB:").map_or(f64::MIN, |rms| rms + 14.0);
+    number("Peak level dB:").map_or(USUAL, |loudest| (loudest - 25.0).max(room).min(USUAL))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, quiet_level, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
 
     /// Stabilize's part of the file: the clip's part with 2 s either side in 5 s steps, kept inside the file; the whole
     /// file when it's short (most phone clips) or the part is over half of it.
@@ -1284,6 +1295,24 @@ mod tests {
         assert_eq!(rounded(0.0, 3.0), vec![(0.0, 3.0)]);
     }
 
+    /// `cargo test --lib reversed_recording -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn a_reversed_recording_that_skips_frames_lasts_as_long_as_it_did() {
+        // Ten frames a second, each a little brighter, none between 2 and 7 s.
+        let recording = "color=black:s=64x36:r=10:d=8,format=yuv420p,geq=lum='40+2*N':cb=128:cr=128,select='not(between(t,2.05,6.95))'";
+        let out = std::process::Command::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bin/ffmpeg/ffmpeg.exe"))
+            .args(["-v", "error", "-f", "lavfi", "-i", recording, "-vf", &super::reversed_picture(8.0, (false, 30.0)), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+            .output()
+            .unwrap();
+        let frames: Vec<u8> = out.stdout.chunks_exact(64 * 36 * 3 / 2).map(|f| f[1000]).collect();
+        assert_eq!(frames.len(), 240, "{}", String::from_utf8_lossy(&out.stderr));
+        // The last picture first, the one that held still in the middle, the first one last.
+        for (at, brightness) in [(1, 40 + 2 * 79), (120, 40 + 2 * 20), (238, 40)] {
+            assert!(frames[at].abs_diff(brightness) <= 2, "{at}: {}", frames[at]);
+        }
+    }
+
     #[test]
     fn encodes_bytes_to_base64() {
         assert_eq!(base64_encode(b"Craftora"), "Q3JhZnRvcmE=");
@@ -1308,5 +1337,8 @@ mod tests {
     fn parses_ffmpeg_silencedetect_lines() {
         let log = "[silencedetect @ 00] silence_start: 1.25\n[silencedetect @ 00] silence_end: 2.75 | silence_duration: 1.50\n[silencedetect @ 00] silence_start: 4.00\n";
         assert_eq!(parse_silences(log, 10.0, 15.0), vec![(11.25, 12.75), (14.0, 15.0)]);
+        // Quiet: -35 dB, less in a quiet recording, never under the noise of its room.
+        let quiet = |loudest: &str, room: &str| quiet_level(&format!("[astats @ 1] Overall\n[astats @ 1] Peak level dB: {loudest}\n[astats @ 1] RMS through dB: {room}\n"));
+        assert_eq!([quiet("-3.0", "-77.7"), quiet("-30.0", "-72.6"), quiet("-30.0", "-60.0"), quiet("-12.0", "-inf"), quiet("-inf", "-inf"), quiet_level("")], [-35.0, -55.0, -46.0, -37.0, -35.0, -35.0]);
     }
 }

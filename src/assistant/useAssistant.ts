@@ -10,7 +10,7 @@ import type { Project } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import { ShortIds } from "./tools";
 import { runTurn, type Answer, type Content } from "./conversation";
-import { friendlyError, reliable } from "./reliable";
+import { friendlyError, reliable, stoppable } from "./reliable";
 import { fromAnthropic, fromOpenAI, toAnthropic, toOpenAI, type Provider, type Request } from "./providers";
 import { isKeyed, OWN_MODEL, targetOf, type Found, type Source } from "./agents";
 import { fromAgentText, toAgentPrompt } from "./agentText";
@@ -88,7 +88,7 @@ export function recommendedModels(models: ModelInfo[], provider: Provider = "gem
   return picks;
 }
 
-/** Claude: Opus first (smartest), then quicker Sonnet and Haiku. OpenAI: the newest full and mini GPT. */
+/** Claude (it lists its newest models first): Opus (smartest), then quicker Sonnet and Haiku. OpenAI: the newest full and mini GPT. */
 function otherRecommendations(models: ModelInfo[], provider: Provider): Recommendation[] {
   const pick = (id: RegExp | ((m: ModelInfo) => boolean), why: string) => {
     const m = models.find((x) => (typeof id === "function" ? id(x) : id.test(x.id)));
@@ -96,7 +96,7 @@ function otherRecommendations(models: ModelInfo[], provider: Provider): Recommen
   };
   const picks =
     provider === "anthropic"
-      ? [...pick(/^claude-opus-5$/, "smartest, recommended"), ...pick(/^claude-sonnet-5$/, "faster, cheaper"), ...pick(/^claude-haiku-4-5$/, "quickest and cheapest")]
+      ? [...pick(/^claude-opus-/, "smartest, recommended"), ...pick(/^claude-sonnet-/, "faster, cheaper"), ...pick(/^claude-haiku-/, "quickest and cheapest")]
       : [
           ...pick((m) => /^gpt-\d/.test(m.id) && !/mini|nano|\d{4}-\d{2}/.test(m.id), "smartest, recommended"),
           ...pick((m) => /^gpt-\d.*mini$/.test(m.id), "faster, cheaper"),
@@ -137,26 +137,30 @@ export function useAssistant({ api, current, playhead, seek, provider, model, fa
   /** The whole conversation (in Gemini's shape); the AI's own turns are kept exactly as received. */
   const history = useRef<Content[]>([]);
   const ids = useRef(new ShortIds());
-
-  const add = (entry: ChatEntry) => setEntries((list) => [...list, entry]);
+  const stopRef = useRef(() => {});
 
   const send = useCallback(
     async (text: string) => {
       const prompt = text.trim();
       if (!prompt || busy || !model) return;
+      // What a chat started over still had to say is dropped.
+      const chat = history.current;
+      const add = (entry: ChatEntry) => history.current === chat && setEntries((list) => [...list, entry]);
       add({ kind: "user", text: prompt });
       setBusy(true);
+      const ai = stoppable(generateWith(provider));
+      stopRef.current = ai.stop;
       try {
         const reply = await runTurn({
           model,
           prompt,
-          history: history.current,
+          history: chat,
           ids: ids.current,
           generate: reliable(
-            generateWith(provider),
+            ai.send,
             fallbacks,
             (from, to, why) => add({ kind: "action", text: `${to} answered instead of ${from}. ${why}` }),
-            undefined,
+            ai.wait,
             // Agents and local servers word their own errors (no HTTP codes), so it's unused there.
             isKeyed(provider) ? provider : undefined,
           ),
@@ -169,7 +173,7 @@ export function useAssistant({ api, current, playhead, seek, provider, model, fa
         });
         add({ kind: "assistant", text: reply });
       } catch (err) {
-        add({ kind: "error", text: message(err) });
+        add({ kind: ai.isOver() ? "assistant" : "error", text: message(err) });
       } finally {
         setBusy(false);
       }
@@ -177,11 +181,12 @@ export function useAssistant({ api, current, playhead, seek, provider, model, fa
     [api, busy, current, provider, model, fallbacks, playhead, seek],
   );
 
-  /** Starts over: the AI forgets the conversation. */
+  /** Starts over: the AI forgets the conversation, and an answer it was working on is dropped. */
   const reset = useCallback(() => {
+    stopRef.current();
     history.current = [];
     setEntries([]);
   }, []);
 
-  return { entries, busy, send, reset };
+  return { entries, busy, send, stop: () => stopRef.current(), reset };
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
-import { emptyProject, mediaFromSource, upgradeProject, type Project } from "../src/project/model";
+import { emptyProject, layersOf, mediaFromSource, newImageProject, upgradeProject, type Project } from "../src/project/model";
 import { planExport } from "../src/project/exportPlan";
 import { EXPORT_PRESETS, applyLook, lookOf, sameLook } from "../src/lib/exportPresets";
 import type { ExportSettings, MediaSource } from "../src/types";
@@ -140,4 +140,14 @@ test("painting a layer swaps its photo and keeps the cut-out's original; a share
   p = applyEdit(p, { type: "paint", clipId: "photo", source: { ...picture, url: "C:/again.png" }, newMediaId: "unused" });
   expect(p.media.find((m) => m.id === "mine")!.source.url).toBe("C:/again.png");
   expect(p.media.some((m) => m.id === "unused")).toBe(false);
+});
+
+test("a new layer goes on top, not where a deleted one was", () => {
+  let p = newImageProject(400, 300);
+  for (const clipId of ["a", "b", "c"]) p = applyEdit(p, { type: "addText", clipId, at: 0, text: clipId });
+  p = applyEdit(p, { type: "deleteClip", clipId: "b" });
+  const item = mediaFromSource(picture);
+  p = applyEdit(applyEdit(p, { type: "importMedia", item }), { type: "addClip", clipId: "photo", mediaId: item.id, at: 0 });
+  p = applyEdit(p, { type: "addText", clipId: "d", at: 0, text: "d" });
+  expect(layersOf(p).map((l) => l.clip.id)).toEqual(["d", "photo", "c", "a"]);
 });

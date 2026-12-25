@@ -7,6 +7,7 @@ import { erase, fillInside, lookRound } from "../lib/erase";
 import { blendIn, healLater } from "../lib/heal";
 import { colourDab, liquifyDab, pixelDab, smoothDab } from "../lib/portrait";
 import { ROUND, apply, copies, mends, dabsAlong, ellipsePath, floodMask, hexOf, mirrorsOf, photoToImage, snapLine, tidyShape, invert, multiply, retouches, roomFor, withRoom, rgbOf, scaleOf, strokes, type Affine, type Mirror, type PaintColours, type PaintSettings, type PaintTool, type RetouchTool, type StrokeSaves, type StrokeTool, type SymmetrySettings, type Room } from "../lib/paint";
+import { pressed } from "../lib/shortcuts";
 import { grainOf, reachOf, shapeOf, spacingOf, stamp, tipCanvas, wetFilter, type Shape } from "../lib/brushes";
 import { PATTERNS, TEXTURES, patternFill, texturePattern, type PatternId, type TextureId } from "../lib/brushTextures";
 import { keepTo, selectionInLayer, type Selection } from "../lib/selection";
@@ -1236,7 +1237,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (o.session) finish(o);
   };
 
-  /** Esc: the stroke or gradient being drawn is dropped, the layer as it was before it. */
+  /** Esc or Undo: the stroke or gradient being drawn is dropped, the layer as it was before it. */
   const drop = (o: Op) => {
     window.clearInterval(o.timer);
     window.clearTimeout(o.hold);
@@ -1260,10 +1261,12 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const o = op.current;
-      if (e.key !== "Escape" || !o || o.ended) return;
+      // Undo and Redo too: letting go would bring back what they took away, on the layer as it was when it was pressed.
+      const redo = pressed(e, "redo");
+      if ((e.key !== "Escape" && !pressed(e, "undo") && !redo) || !o || o.ended) return;
       e.preventDefault();
       e.stopPropagation();
-      drop(o);
+      if (!redo) drop(o);
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);

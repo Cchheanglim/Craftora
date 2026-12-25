@@ -294,6 +294,18 @@
   color: #b5122f;
 }
 
+/* The word being said: the accent on two layers of its own wash was too faint. */
+:root[data-colour="light"] .transcript__text .is-said {
+  color: #a80f2a;
+}
+
+/* A speaker's name in their caption colour (white, yellow…), made for dark: it gets a dark ground. */
+:root[data-colour="light"] .transcript__speaker {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #2c2c30;
+}
+
 /* The glow behind the glass: blurred colours of the video playing, easing to each new one. */
 .ambient {
   display: none;

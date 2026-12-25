@@ -373,10 +373,7 @@ async fn listen(app: &AppHandle, id: &str, (file, link): (Option<PathBuf>, &str)
     }
 
     // Where it's quiet, to fit each line to its words (`fit_to_speech`). Quick, even for hours of sound.
-    let silences = run_to_end(app, FFMPEG, &["-hide_banner", "-nostats", "-i", &wav_text, "-af", "silencedetect=n=-35dB:d=0.4", "-f", "null", "-"])
-        .await
-        .map(|o| crate::local::parse_silences(&String::from_utf8_lossy(&o.stderr), 0.0, f64::MAX))
-        .unwrap_or_default();
+    let silences = crate::local::find_silences(app, &["-i", &wav_text], 0.0, f64::MAX).await.unwrap_or_default();
 
     report(app, id, "listening", 0.0);
     // whisper reads 16 kHz, 16-bit mono: 32,000 bytes a second after the 44-byte header.
@@ -762,7 +759,8 @@ struct WhisperToken {
 
 /// whisper's full JSON (`-ojf` with `-dtw`) as caption lines, each timed by when its own words are said. A whisper
 /// segment can hold several sentences (measured: up to 25 s); shown whole, the editor cut it by letter count and its
-/// later sentences showed seconds early. So a line ends at a sentence's end, a pause, or 80 letters.
+/// later sentences showed seconds early. So a line ends at a sentence's end or a pause, and one over 80 letters is cut
+/// (`cut_long`).
 fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     // Measured: a word is timed 0.1–0.25 s after it starts; a drawn-out one ("Soooo") about halfway through.
     const LEAD: f64 = 0.2;
@@ -777,13 +775,17 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     const MOST: usize = 80;
     let parsed: WhisperJson = serde_json::from_str(json).map_err(|_| "whisper's captions couldn't be read.".to_string())?;
     let mut lines = Vec::new();
-    for segment in parsed.transcription {
-        lines.extend(sound_notes(&segment.text, segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0));
-        // Its words and punctuation, without special tokens ([_BEG_]) and sound tags. Only words are timed:
-        // punctuation is timed seconds late.
-        let mut tagged = false;
-        let mut groups: Vec<Vec<(&str, Option<f64>)>> = Vec::new();
-        let mut last_at: Option<f64> = None;
+    // Each line's words and punctuation, without special tokens ([_BEG_]) and sound tags. Only words are timed: punctuation
+    // is timed seconds late. With its segment's own times, for one without any.
+    let mut groups: Vec<(Vec<(&str, Option<f64>)>, (f64, f64))> = Vec::new();
+    let mut last_at: Option<f64> = None;
+    for segment in &parsed.transcription {
+        let (from, to) = (segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0);
+        let notes = sound_notes(&segment.text, from, to);
+        // Segments end mid-sentence: the line goes on into one that starts in small letters.
+        let mut goes_on = notes.is_empty() && segment.text.trim_start().starts_with(char::is_lowercase);
+        lines.extend(notes);
+        let (mut tagged, mut first) = (false, true);
         for token in segment.tokens.iter().filter(|t| !t.text.starts_with("[_")) {
             let inside = tagged || token.text.contains(['[', '(']);
             tagged = inside && !token.text.contains([']', ')']);
@@ -791,35 +793,40 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
                 continue;
             }
             let at = (token.t_dtw >= 0 && token.text.chars().any(char::is_alphanumeric)).then_some(token.t_dtw as f64 / 100.0);
+            goes_on &= !first || at.zip(last_at).is_some_and(|(at, last)| at >= last);
             let new_line = match (groups.last(), at) {
                 (None, _) => true,
-                (Some(line), Some(at)) if starts_word(&token.text) => {
+                _ if first && !goes_on => true,
+                (Some((line, _)), Some(at)) if starts_word(&token.text) => {
                     let so_far: String = line.iter().map(|p| p.0).collect();
                     let so_far = so_far.trim();
                     let gap = last_at.map_or(0.0, |last| at - last);
                     ends_sentence(so_far)
                         || gap > PAUSE
-                        || (so_far.ends_with([',', '，', '、']) && gap >= COMMA_PAUSE && so_far.chars().count() >= COMMA_LINE)
-                        || so_far.chars().count() + token.text.chars().count() > MOST
+                        || (so_far.ends_with(COMMAS) && gap >= COMMA_PAUSE && so_far.chars().count() >= COMMA_LINE)
                 }
                 _ => false,
             };
             if new_line {
-                groups.push(Vec::new());
+                groups.push((Vec::new(), (from, to)));
             }
-            groups.last_mut().expect("a line was just started").push((&token.text, at));
+            groups.last_mut().expect("a line was just started").0.push((&token.text, at));
             last_at = at.or(last_at);
+            first = false;
         }
-        for (i, line) in groups.iter().enumerate() {
+    }
+    for (line, segment) in groups {
+        let parts = cut_long(line, MOST);
+        for (i, line) in parts.iter().enumerate() {
             let text = without_sound_tags(&line.iter().map(|p| p.0).collect::<String>());
             if !text.chars().any(char::is_alphanumeric) {
                 continue;
             }
             let times: Vec<f64> = line.iter().filter_map(|p| p.1).collect();
-            let next = groups.get(i + 1).and_then(|g| g.iter().find_map(|p| p.1));
+            let next = parts.get(i + 1).and_then(|g| g.iter().find_map(|p| p.1));
             let (start, end) = match (times.first(), times.last()) {
                 (Some(first), Some(last)) => ((first - LEAD).max(0.0), next.map_or(last + TAIL, |n| (last + TAIL).min(n - LEAD))),
-                _ => (segment.offsets.from as f64 / 1000.0, segment.offsets.to as f64 / 1000.0),
+                _ => segment,
             };
             let words = line_words(line, &text, start, LEAD);
             lines.push(Caption { start, end: end.max(start + 0.3), text, words });
@@ -863,6 +870,42 @@ fn from_whisper_json(json: &str) -> Result<Vec<Caption>, String> {
     Ok(joined)
 }
 
+/// A line of whisper's pieces cut where it's over `most` letters: into parts about as long as each other (filled up one by
+/// one, the last was often two words: "the river."), rather after a comma or where the speaker takes longer.
+fn cut_long<'a>(mut line: Vec<(&'a str, Option<f64>)>, most: usize) -> Vec<Vec<(&'a str, Option<f64>)>> {
+    let mut out = Vec::new();
+    loop {
+        let letters = line.iter().map(|p| p.0).collect::<String>().trim().chars().count();
+        let parts = letters.div_ceil(most).max(1);
+        let mut best: Option<(f64, usize)> = None;
+        let (mut so_far, mut last_at) = (String::new(), None);
+        for (i, &(piece, at)) in line.iter().enumerate() {
+            let long = so_far.trim().chars().count();
+            if parts == 1 || long > most {
+                break;
+            }
+            if let (true, Some(now), Some(before)) = (starts_word(piece), at, last_at) {
+                let off = (long as f64 - letters as f64 / parts as f64).abs() / most as f64;
+                let comma = if so_far.trim_end().ends_with(COMMAS) { 0.25 } else { 0.0 };
+                // What's left must fit the other parts, or there would be one more.
+                let over = if letters - long > most * (parts - 1) { 1.0 } else { 0.0 };
+                let score = off + over - comma - 0.2 * f64::min(now - before, 1.0);
+                if best.is_none_or(|b| score < b.0) {
+                    best = Some((score, i));
+                }
+            }
+            so_far.push_str(piece);
+            last_at = at.or(last_at);
+        }
+        let Some((_, i)) = best else {
+            out.push(line);
+            return out;
+        };
+        let rest = line.split_off(i);
+        out.push(std::mem::replace(&mut line, rest));
+    }
+}
+
 /// When each word of a line's `text` (split at spaces, as the editor splits it) starts: its first timed piece's time,
 /// `lead` earlier, never before `start` or the word before; an untimed word takes the one before's. None when whisper's
 /// pieces don't spell out `text` word for word (a sound tag left inside), so the editor estimates them.
@@ -891,8 +934,13 @@ fn line_words(pieces: &[(&str, Option<f64>)], text: &str, start: f64, lead: f64)
     )
 }
 
+const COMMAS: [char; 3] = [',', '，', '、'];
+
 fn ends_sentence(text: &str) -> bool {
-    text.trim_end().ends_with(['.', '?', '!', '…', '。', '？', '！', '។'])
+    let text = text.trim_end();
+    // "Dr. Finch": a title's dot ends nothing.
+    let title = ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "St."].contains(&text.rsplit(char::is_whitespace).next().unwrap_or_default());
+    text.ends_with(['.', '?', '!', '…', '。', '？', '！', '។']) && !title
 }
 
 /// A letter of a script written without spaces: Thai, Lao, Myanmar, Khmer, Japanese, Chinese.
@@ -939,9 +987,11 @@ fn sound_notes(text: &str, from: f64, to: f64) -> Vec<Caption> {
 }
 
 /// Whether a caption line may start at this piece of whisper's text: a new word (after a space), or any letter of a
-/// script written without spaces (`unspaced`), never the middle of a word ("So" + "ooo").
+/// script written without spaces (`unspaced`), never the middle of a word ("So" + "ooo") or a Khmer sign, which belongs to
+/// the letter before it.
 fn starts_word(text: &str) -> bool {
-    (text.starts_with(char::is_whitespace) && text.chars().any(char::is_alphanumeric)) || text.chars().next().is_some_and(unspaced)
+    let letter = |c| unspaced(c) && !matches!(c, '\u{17B4}'..='\u{17D3}' | '\u{17DD}');
+    (text.starts_with(char::is_whitespace) && text.chars().any(char::is_alphanumeric)) || text.chars().next().is_some_and(letter)
 }
 
 /// Text without whisper's sound tags ("[Music]", "(laughs)", "*Gasp*", "♪"): the small model calls cries and groans music.
@@ -1012,7 +1062,8 @@ fn without_made_up(lines: Vec<Caption>, speech: &[(f64, f64)], before: Option<&s
 /// silence after (measured: speech at 3.1–6.1 s was captioned 0–11 s). Under music nothing is quiet,
 /// and the line keeps its words' times (`from_whisper_json`).
 fn fit_to_speech(caption: &mut Caption, silences: &[(f64, f64)]) {
-    // Sound shorter than this at a line's edge is the neighbouring line's word, not this one's.
+    // Sound shorter than this at a line's edge is the neighbouring line's word, unless whisper's word times say it's
+    // this line's ("Yes, … really." showed 0.8 s late, at "really").
     const SHORTEST: f64 = 0.3;
     // Stays up a moment after the last word, as subtitles do.
     const LINGER: f64 = 0.3;
@@ -1027,8 +1078,15 @@ fn fit_to_speech(caption: &mut Caption, silences: &[(f64, f64)]) {
     if caption.end > at {
         sounds.push((at, caption.end));
     }
-    sounds.retain(|(a, b)| b - a >= SHORTEST);
-    if let (Some(first), Some(last)) = (sounds.first(), sounds.last()) {
+    // Shorter than this it's a click, never a word.
+    const WORD: f64 = 0.1;
+    sounds.retain(|(a, b)| b - a >= WORD);
+    let long = |(a, b): &(f64, f64)| b - a >= SHORTEST;
+    if let (Some(from), Some(to)) = (sounds.iter().position(long), sounds.iter().rposition(long)) {
+        let words = caption.words.as_deref().unwrap_or_default();
+        // Its second word is said as soon as the quiet ends: the first came before it.
+        let first = sounds[if from > 0 && words.get(1).is_some_and(|w| *w < sounds[from].0 + 0.1) { from - 1 } else { from }];
+        let last = sounds[to + 1..].iter().rfind(|s| words.last().is_some_and(|w| *w > s.0 - 0.2)).copied().unwrap_or(sounds[to]);
         caption.end = (last.1 + LINGER).min(caption.end);
         caption.start = first.0;
     }
@@ -1486,6 +1544,43 @@ mod tests {
         let mut c = Caption { start: 1.0, end: 2.0, text: "x".into(), words: None };
         fit_to_speech(&mut c, &[(0.0, 5.0)]);
         assert_eq!((c.start, c.end), (1.0, 2.0));
+        // Measured on "Yes, … really.": a first word shorter than 0.3 s is still this line's when the second one is said as
+        // the quiet ends. Without word times, or when the second comes later, it's the line before's.
+        let fit = |words: Option<Vec<f64>>| {
+            let mut c = Caption { start: 21.5, end: 23.1, text: "Yes, really.".into(), words };
+            fit_to_speech(&mut c, &[(20.88, 21.4), (21.66, 22.2), (22.55, 26.57)]);
+            (c.start, (c.end * 100.0).round() / 100.0)
+        };
+        assert_eq!([fit(Some(vec![21.5, 22.18])), fit(None), fit(Some(vec![21.5, 22.6]))], [(21.5, 22.85), (22.2, 22.85), (22.2, 22.85)]);
+    }
+
+    #[test]
+    fn breaks_lines_between_phrases() {
+        let texts = |segments: &[&str]| -> Vec<String> {
+            let mut at = 0;
+            let segments: Vec<String> = segments
+                .iter()
+                .map(|text| {
+                    let from = at;
+                    let tokens: Vec<String> = text.split_inclusive(' ').map(|word| {
+                        at += 30;
+                        format!(r#"{{"text":" {}","t_dtw":{at}}}"#, word.trim())
+                    }).collect();
+                    format!(r#"{{"offsets":{{"from":{},"to":{}}},"text":" {text}","tokens":[{}]}}"#, from * 10, at * 10, tokens.join(","))
+                })
+                .collect();
+            from_whisper_json(&format!(r#"{{"transcription":[{}]}}"#, segments.join(","))).unwrap().into_iter().map(|c| c.text).collect()
+        };
+        // Over 80 letters: two even lines, not a full one and "the river."
+        assert_eq!(texts(&["The names of the families who worked on it are still carved into the wall beside the river."]), ["The names of the families who worked on it are", "still carved into the wall beside the river."]);
+        // A comma is the better place.
+        assert_eq!(texts(&["Nobody told me that the wheelbarrow had a flat tire, so I carried every single stone across the yard by hand."]), ["Nobody told me that the wheelbarrow had a flat tire,", "so I carried every single stone across the yard by hand."]);
+        // whisper's segments end mid-sentence: cut as one.
+        assert_eq!(texts(&["We can finish the whole fence before lunch and still have time to paint", "the gate and feed all of the chickens."]), ["We can finish the whole fence before lunch and still have", "time to paint the gate and feed all of the chickens."]);
+        // A title's dot doesn't end a sentence.
+        assert_eq!(texts(&["Dr. Finch said so. Then he left."]), ["Dr. Finch said so.", "Then he left."]);
+        // Never before a Khmer sign: it belongs to the letter before it.
+        assert!(starts_word("ខ") && !starts_word("ុ") && !starts_word("្ញ") && !starts_word("ំ"));
     }
 
     #[test]

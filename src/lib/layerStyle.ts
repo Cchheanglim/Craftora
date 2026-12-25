@@ -12,9 +12,13 @@ const num = (v: number) => (Number.isFinite(v) ? Number(v.toFixed(3)) : 0);
  * the way the light says.
  */
 export function styleFilter(id: string, style: LayerStyle, px: number, fill = 1, region?: { x: number; y: number; width: number; height: number }, turn = 0): string {
+  // How far the style reaches past the layer, in shares of the image height (a blur: 3 of its standard deviations).
+  const reach = (style.stroke?.size ?? 0) + Math.max(style.shadow ? style.shadow.distance + 1.5 * style.shadow.size : 0, style.glow ? 1.5 * style.glow.size : 0);
+  // The layer's box each way, or enough boxes for that reach round a layer as small as a hundredth of the image.
+  const room = Math.max(100, Math.ceil(reach * 10_000));
   const area = region
     ? `filterUnits="userSpaceOnUse" x="${num(region.x)}" y="${num(region.y)}" width="${num(region.width)}" height="${num(region.height)}"`
-    : `x="-100%" y="-100%" width="300%" height="300%"`;
+    : `x="-${room}%" y="-${room}%" width="${2 * room + 100}%" height="${2 * room + 100}%"`;
   const parts: string[] = [];
   const merge: string[] = [];
   // The stroke grows the shape the shadow and glow are cast from.

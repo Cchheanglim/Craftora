@@ -55,4 +55,12 @@ test("Esc during a drag leaves no step, unless something else became one meanwhi
   expect([dropped.project, dropped.name, dropped.past.length]).toEqual([start.project, start.name, start.past.length]);
   const painted = reducer(dragged, { type: "edit", edit: { type: "updateClip", clipId: "t", patch: { opacity: 0.5 } }, transient: false });
   expect(reducer(painted, { type: "drop", clips: start.project.clips })).toBe(painted);
+  // What could be redone before the drag still can, unless the drag went through.
+  const undone = reducer(painted, { type: "undo" });
+  const again = reducer(reducer(undone, { type: "checkpoint" }), { type: "edit", edit: move, transient: true });
+  expect(again.future).toEqual([]);
+  const back = reducer(reducer(again, { type: "drop", clips: undone.project.clips }), { type: "redo" });
+  expect([back.project, listed(back)]).toEqual([painted.project, listed(painted)]);
+  // Pressed without moving: nothing is lost either.
+  expect(reducer(reducer(undone, { type: "checkpoint" }), { type: "redo" }).project).toBe(painted.project);
 });

@@ -16,8 +16,11 @@ test("a PC font's id keeps its family and face weight, and the page draws that f
 });
 
 test("a text goes to the page's fonts only when no Windows font has all its letters", () => {
-  expect(["Hello 2026 ©", "សួស្តី Hello", "♪ Hello", "你好 Hello", "안녕 Hello", "日本語です"].filter(needsPage)).toEqual([]);
+  expect(["Hello 2026 ©", "សួស្តី Hello", "♪ Hello", "你好 Hello", "안녕 Hello", "日本語です"].filter((t) => needsPage(t))).toEqual([]);
   expect(["Wow 😀", "I ❤️ it", "សួស្តី ♪", "សួស្តី 你好", "안녕 你好"].filter((t) => !needsPage(t))).toEqual([]);
+  // A picked font draws the Latin words beside letters it hasn't got; one of the PC's may have them all.
+  expect(["សួស្តី Hello", "សួស្តី 2026", "Step 1 → 2"].filter((t) => !needsPage(t, "impact"))).toEqual([]);
+  expect([needsPage("Hello", "impact"), needsPage("សួស្តី", "impact"), needsPage("សួស្តី Hello", "pc:700:Khmer UI")]).toEqual([false, false, false]);
 });
 
 test("a lit caption is measured in the font the export takes for letters the picked one lacks", () => {
@@ -27,5 +30,5 @@ test("a lit caption is measured in the font the export takes for letters the pic
   expect([font("Hello 你好", "impact"), font("♪ 你好"), font("Wow！")]).toEqual(Array(3).fill("pc:700:Microsoft YaHei"));
   expect([font("日本語です"), font("Hello 안녕 世界")]).toEqual(["pc:700:Yu Gothic", "pc:700:Malgun Gothic"]);
   // A PC font is picked for its letters.
-  expect(font("你好", "pc:700:DengXian")).toBe("pc:700:DengXian");
+  expect([font("你好", "pc:700:DengXian"), font("សួស្តី", "pc:700:DengXian")]).toEqual(["pc:700:DengXian", "pc:700:DengXian"]);
 });

@@ -4,7 +4,7 @@ import { applyEdit } from "../src/project/actions";
 
 // engine.ts looks at `window` when it loads (desktop app or browser preview).
 (globalThis as { window?: object }).window ??= {};
-const { matchLook, mergePlan } = await import("../src/lib/merge");
+const { coverLook, matchLook, mergePlan } = await import("../src/lib/merge");
 
 /** Layers "a", "b", "c"… from the bottom up, changed by `patches`. */
 function picture(patches: (Partial<Clip> & { track?: Partial<Track> })[]): Project {
@@ -23,7 +23,13 @@ const ids = (p: Project, picked: string[]) => mergePlan(p, picked)?.layers.map((
 test("any number of picked layers merge, and only those", () => {
   const p = picture([{}, { blend: "multiply" }, {}, {}]);
   expect(ids(p, ["a", "b", "d"])).toBe("dba");
-  expect(mergePlan(p, ["b", "d"])!.blend).toBe("multiply");
+});
+
+test("layers of one blend mode stay in it; mixed ones become a Normal layer, which can show any colour", () => {
+  const p = picture([{}, { blend: "multiply" }, { blend: "multiply" }, {}]);
+  expect(mergePlan(p, ["b", "c"])!.blend).toBe("multiply");
+  expect(mergePlan(p, ["b", "d"])!.blend).toBeUndefined();
+  expect(mergePlan(p, ["a", "b"])!.blend).toBeUndefined();
 });
 
 test("hidden layers don't merge", () => {
@@ -42,6 +48,9 @@ test("clipped layers stay in their base's shape", () => {
   // Into their base: it keeps its shape, so another one clipped above it stays.
   const p = picture([{}, { clipped: true }, { clipped: true }, {}]);
   expect(ids(p, ["a", "b"])).toBe("ba");
+  expect(mergePlan(p, ["a", "b"])!.holds).toBe(true);
+  // A half see-through base gets more solid with one in it: the others would show more than before, so they go along.
+  expect(ids(picture([{ opacity: 0.5 }, { clipped: true }, { clipped: true }, {}]), ["a", "b"])).toBe("cba");
   // Two clipped to the same base: still clipped to it afterwards.
   expect(mergePlan(p, ["b", "c"])!.base?.id).toBe("a");
   // A base that goes takes the ones clipped to it along.
@@ -66,4 +75,23 @@ test("a colour the mode can't make becomes the nearest it can; one that's right 
   matchLook(own, { cover: own.slice(), below, shown: new Uint8ClampedArray([4, 4, 4, 255, ...same]), want: new Uint8ClampedArray([240, 240, 240, 255, ...same]) }, multiply);
   expect([0, 1, 2].map((k) => multiply[(100 << 8) | own[k]])).toEqual([100, 100, 100]);
   expect([...own.slice(4)]).toEqual([7, 8, 9, 255]);
+});
+
+/** `own` laid over `below` as a Normal layer. */
+const over = (own: Uint8ClampedArray, below: number[]) => [0, 1, 2].map((k) => (own[k] * own[3] + (below[k] * (255 - own[3]) * below[3]) / 255) / 255);
+
+test("a merged Normal layer is only as solid as its look needs", () => {
+  const below = [200, 100, 50, 255];
+  // A grey shade (Multiply, nothing plain there): black, half see-through, whatever is below it.
+  const shade = new Uint8ClampedArray([0, 0, 0, 0]);
+  coverLook(shade, { below: new Uint8ClampedArray(below), want: new Uint8ClampedArray([100, 50, 25, 255]) });
+  expect(Math.abs(shade[3] - 128)).toBeLessThan(2);
+  over(shade, below).forEach((v, k) => expect(Math.abs(v - below[k] / 2)).toBeLessThan(1.5));
+  // Half plain already, then brightened: more solid, as half can't be that bright.
+  const glow = new Uint8ClampedArray([255, 255, 255, 128]);
+  coverLook(glow, { below: new Uint8ClampedArray([0, 0, 0, 255]), want: new Uint8ClampedArray([240, 200, 180, 255]) });
+  over(glow, [0, 0, 0, 255]).forEach((v, k) => expect(Math.abs(v - [240, 200, 180][k])).toBeLessThan(1.5));
+  // Right already: untouched.
+  const same = new Uint8ClampedArray([10, 20, 30, 255]);
+  expect(coverLook(same, { below: new Uint8ClampedArray(below), want: new Uint8ClampedArray([10, 20, 30, 255]) })).toBe(false);
 });
