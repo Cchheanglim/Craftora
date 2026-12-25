@@ -4,6 +4,7 @@ import { folded, resumable, shownAs, type Queue } from "../state/useQueue";
 import { formatSize } from "../project/exportPlan";
 import { factsOf, progressText, statusText } from "../state/jobWords";
 import { playableFile, revealFile, stopRecording } from "../lib/engine";
+import { backFromName } from "../lib/nameBox";
 import { PlayFile } from "./PlayFile";
 import { Thumb } from "./Thumb";
 import { Icon } from "./Icon";
@@ -213,7 +214,11 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
                 autoFocus
                 onFocus={(e) => e.currentTarget.select()}
                 onBlur={(e) => e.currentTarget.form?.requestSubmit()}
-                onKeyDown={(e) => e.key === "Escape" && setNaming(false)}
+                onKeyDown={(e) => {
+                  const row = e.currentTarget.closest("li");
+                  if (e.key === "Enter" || e.key === "Escape") backFromName(() => row?.querySelector<HTMLElement>('button[aria-label^="Rename"]'));
+                  if (e.key === "Escape") setNaming(false);
+                }}
                 onInput={(e) => (e.currentTarget.value = e.currentTarget.value.replace(/[\\/:*?"<>|%\u0000-\u001f]/g, ""))}
               />
             </form>

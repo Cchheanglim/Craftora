@@ -81,7 +81,22 @@ function checkFilters(filter: string) {
  * A photo opened in Craftora, read through Rust (cutout.rs `cutout_source`): drawn from its preview address it would
  * mark the canvas as another site's, which then can't be saved.
  */
-export async function photo(path: string): Promise<HTMLImageElement> {
+export function photo(path: string): Promise<HTMLImageElement> {
+  const opened = kept?.get(path) ?? openPhoto(path);
+  kept?.set(path, opened);
+  return opened;
+}
+let kept: Map<string, Promise<HTMLImageElement>> | undefined;
+/** Does `work` with each photo it draws opened once: a merge draws the same big ones several times. */
+export async function photosOnce<T>(work: () => Promise<T>): Promise<T> {
+  kept = new Map();
+  try {
+    return await work();
+  } finally {
+    kept = undefined;
+  }
+}
+async function openPhoto(path: string): Promise<HTMLImageElement> {
   // A project reopened after a restart hasn't let this file be read yet.
   await allowLocal(path);
   const src = URL.createObjectURL(new Blob([await invoke<ArrayBuffer>("cutout_source", { path })]));
@@ -306,6 +321,7 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
   lctx.rotate((rotate * Math.PI) / 180);
   lctx.drawImage(inner, -inner.width / 2, -inner.height / 2);
   lctx.setTransform(1, 0, 0, 1, 0, 0);
+  inner.width = 0;
   for (const fxLayer of own?.layers ?? []) {
     if (clip.effect !== "vignette") continue;
     // Vignette's radial-gradient(circle farthest-corner at 50% 50%, …).
@@ -324,7 +340,11 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
   // Its mask over the box, before its turn and style (the preview masks the box's pixels inside `.preview__picture`).
   await masked(lctx, clip, { left: 0, top: 0, width: bw, height: bh });
   const [x, y] = [Math.round(box.left), Math.round(box.top)];
-  if (!clip.angle) return mixed(out, tag, clip, clip.opacity ?? 1, () => out.drawImage(layer, x, y));
+  if (!clip.angle) {
+    mixed(out, tag, clip, clip.opacity ?? 1, () => out.drawImage(layer, x, y));
+    layer.width = 0;
+    return;
+  }
   // Turned about its middle after its style, as the preview's CSS `rotate` comes after its filter: the style drawn on the
   // upright layer with room round it (its filter knows the turn, so the shadow still falls the way the light says).
   // Rule: never draw with a canvas `filter` under a rotation (Chromium filters in the turned space: the stroke came out
@@ -353,6 +373,7 @@ async function drawPicture(out: CanvasRenderingContext2D, tag: string, clip: Cli
     },
     true,
   );
+  layer.width = turned.width = 0;
 }
 
 /** Draws the picture: the background colour (unless see-through), then every layer from the bottom of the Layers list up. */
@@ -505,6 +526,7 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       const opacity = (clip.opacity ?? 1) * (clip.fillOpacity ?? 1);
       if (clip.blend && clip.blend !== "normal") {
         mixed(ctx, tag, clip, clip.opacity ?? 1, () => ctx.drawImage(adjusted, 0, 0));
+        adjusted.width = 0;
         continue;
       }
       // Normal: a blend from the old colours to the new by mask × opacity that keeps how see-through each pixel was
@@ -522,6 +544,7 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       ctx.drawImage(adjusted, 0, 0);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
+      adjusted.width = share.width = 0;
       continue;
     }
     if (base) {
@@ -532,10 +555,13 @@ async function drawLayers(project: Project, ctx: CanvasRenderingContext2D, tag: 
       ctx.globalCompositeOperation = canvasBlend(clip.blend);
       ctx.drawImage(own, 0, 0);
       ctx.globalCompositeOperation = "source-over";
+      own.width = 0;
       continue;
     }
     await drawLayer(project, ctx, tag, clip, W, H);
   }
+  // Let go now, not when the page next cleans up: a big picture's are ~100 MB each.
+  for (const alpha of alphas.values()) (await alpha).width = 0;
 }
 
 /** Keeps `ctx`'s pixels only where `alpha` has them (a clipping mask). */

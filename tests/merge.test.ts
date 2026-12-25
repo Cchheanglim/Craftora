@@ -4,7 +4,7 @@ import { applyEdit } from "../src/project/actions";
 
 // engine.ts looks at `window` when it loads (desktop app or browser preview).
 (globalThis as { window?: object }).window ??= {};
-const { coverLook, matchLook, mergePlan } = await import("../src/lib/merge");
+const { coverLook, givesLook, hardEdged, matchLook, mergePlan } = await import("../src/lib/merge");
 
 /** Layers "a", "b", "c"… from the bottom up, changed by `patches`. */
 function picture(patches: (Partial<Clip> & { track?: Partial<Track> })[]): Project {
@@ -59,6 +59,16 @@ test("clipped layers stay in their base's shape", () => {
   expect(mergePlan(q, ["a", "b"])!.base).toBeUndefined();
 });
 
+test("where one soft edge can't be shared, the ones clipped above go along", () => {
+  const p = picture([{}, { clipped: true }, { clipped: true }, { clipped: true }, {}]);
+  const plan = (picked: string[]) => mergePlan(p, picked, true)!;
+  // Into the base: all it holds.
+  expect(plan(["a", "b"]).layers.map((l) => l.clip.id).join("")).toBe("dcba");
+  // Two inside the base, which stays: the one above them would be clipped to the merged layer, which has its own edge now.
+  expect(plan(["b", "c"]).layers.map((l) => l.clip.id).join("")).toBe("dcb");
+  expect(plan(["b", "c"]).base).toBeUndefined();
+});
+
 const multiply = Uint8Array.from({ length: 65536 }, (_, i) => Math.round(((i >> 8) * (i & 255)) / 255));
 
 test("a layer merged into a Multiply one gets the colours that keep the look", () => {
@@ -94,4 +104,27 @@ test("a merged Normal layer is only as solid as its look needs", () => {
   // Right already: untouched.
   const same = new Uint8ClampedArray([10, 20, 30, 255]);
   expect(coverLook(same, { below: new Uint8ClampedArray(below), want: new Uint8ClampedArray([10, 20, 30, 255]) })).toBe(false);
+});
+
+test("a layer others stay clipped to keeps its edge; only a hard edge's thin rim may differ", () => {
+  // White below, black at half: 159 needs a colour above black's, 40 one below 0.
+  const [side, below] = [6, new Uint8ClampedArray(6 * 6 * 4).fill(255)];
+  const half = (grey: number, where: (x: number, y: number) => boolean) => {
+    const own = new Uint8ClampedArray(side * side * 4);
+    const want = below.slice();
+    for (let i = 0; i < side * side; i++) if (where(i % side, Math.floor(i / side))) (own[i * 4 + 3] = 128), want.fill(grey, i * 4, i * 4 + 3);
+    coverLook(own, { below, want }, true);
+    expect(own.every((v, i) => i % 4 < 3 || v === 0 || v === 128)).toBe(true);
+    return givesLook(own, { below, want }, side);
+  };
+  expect(half(159, () => true)).toBe(true);
+  expect(half(40, () => true)).toBe(false);
+  expect(half(40, (x) => x < 2)).toBe(true);
+  expect(half(40, (_, y) => y < 2)).toBe(true);
+});
+
+test("a hard edge's half-covered rim is no soft edge", () => {
+  const shape = (alpha: (x: number) => number) => Uint8ClampedArray.from({ length: 8 * 8 * 4 }, (_, i) => (i % 4 === 3 ? alpha((i >> 2) % 8) : 0));
+  expect(hardEdged(shape((x) => (x < 4 ? 255 : x === 4 ? 120 : 0)), 8)).toBe(true);
+  expect(hardEdged(shape((x) => 255 - x * 30), 8)).toBe(false);
 });

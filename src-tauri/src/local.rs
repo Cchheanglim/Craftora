@@ -131,6 +131,14 @@ impl ProbeStream {
     fn assumed_hd(&self) -> bool {
         matches!(self.color_space.as_deref(), None | Some("unknown")) && self.height.is_some_and(|h| h >= 720) && self.pix_fmt.as_deref().is_some_and(|p| p.starts_with("yuv"))
     }
+    /// `ProbeInfo.sd`.
+    fn is_sd(&self) -> bool {
+        matches!(self.color_space.as_deref(), None | Some("unknown" | "smpte170m" | "bt470bg"))
+            && !self.assumed_hd()
+            && !self.is_hdr()
+            && self.pix_fmt.as_deref().is_some_and(|p| p.starts_with("yuv420p") || p.starts_with("yuv422p"))
+            && [self.width, self.height].iter().all(|side| side.is_some_and(|s| s % 2 == 0))
+    }
 }
 
 /// FFmpeg filters that turn an HDR picture (PQ or HLG, BT.2020) into ordinary colours (SDR, BT.709): its usual white
@@ -165,6 +173,9 @@ pub struct ProbeInfo {
     /// The video doesn't say how its colours are stored and is 720 or taller: the player reads those as HD colour
     /// (BT.709), FFmpeg as SD's, so the export labels them (project.rs `as_played`).
     pub assumed_hd: bool,
+    /// A video with SD's colours (BT.601), of a kind `colorspace` takes (4:2:0 or 4:2:2, even sides): scaling turns those
+    /// into HD's up to 3 levels too low, so the export does it before (project.rs `as_played`).
+    pub sd: bool,
     /// The picture's size as it's shown (a video stored on its side turned, its pixels square), when known: where a keyframed clip's box
     /// sits in the export (project.rs `reference_box`).
     pub size: Option<(u32, u32)>,
@@ -193,6 +204,7 @@ pub async fn probe(app: &AppHandle, path: &Path, image: bool) -> Result<ProbeInf
         oblong: !image && video.is_some_and(|v| v.pixel_shape() != 1.0),
         hdr: video.is_some_and(ProbeStream::is_hdr),
         assumed_hd: video.is_some_and(ProbeStream::assumed_hd),
+        sd: !image && video.is_some_and(ProbeStream::is_sd),
         size: video.and_then(|v| {
             let (w, h) = (v.width?, v.height?);
             // The side that's short grows, as in the player.

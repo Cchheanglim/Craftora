@@ -496,8 +496,11 @@ async fn voice_alone(app: &AppHandle, id: &str, input: &str, wav: &Path, work: &
     let running = std::sync::Arc::new(());
     let watched = std::sync::Arc::downgrade(&running);
     let going_on = move |p| {
-        report(&app2, &id2, "voice", p);
-        watched.strong_count() > 0
+        let wanted = watched.strong_count() > 0;
+        if wanted {
+            report(&app2, &id2, "voice", p);
+        }
+        wanted
     };
     tauri::async_runtime::spawn_blocking(move || crate::vocals::voice_only(&model, &song, going_on)).await.map_err(|e| e.to_string())??;
     drop(running);

@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import { backFromName } from "../lib/nameBox";
 import { Icon, type IconName } from "./Icon";
 import "./PictureCard.css";
 
@@ -77,6 +78,8 @@ export function PictureCard({
             onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              const card = e.currentTarget.closest("li");
+              if (e.key === "Enter" || e.key === "Escape") backFromName(() => card?.querySelector<HTMLElement>("button.pcard__main"));
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") {
                 e.currentTarget.dataset.cancel = "1";

@@ -4,6 +4,7 @@ import { BLEND_MODES, clipBase, layersOf, type BlendMode, type Clip, type Projec
 import type { ProjectApi } from "../project/useProject";
 import { ADJUSTMENT_KINDS, type AdjustmentKind } from "../project/adjustments";
 import { SHAPES, colourName, shapeLabel } from "../project/shapes";
+import { backFromName } from "../lib/nameBox";
 import { ContextMenu, keepInside, type MenuItem as PopItem } from "./ContextMenu";
 import { Icon } from "./Icon";
 import type { MenuItem } from "./MenuBar";
@@ -238,6 +239,11 @@ export function LayersPanel({
       window.removeEventListener("blur", close);
     };
   }, [ctxMenu]);
+
+  const backToRow = (box: Element) => {
+    const row = box.closest<HTMLElement>(".layers-panel__row");
+    backFromName(() => row);
+  };
 
   const startRename = (clip: Clip) => {
     editingCancelledRef.current = false;
@@ -861,9 +867,11 @@ export function LayersPanel({
                       if (e.key === "Enter") {
                         e.preventDefault();
                         saveName(`group:${group.id}`, editingName);
+                        backToRow(e.currentTarget);
                       } else if (e.key === "Escape") {
                         e.preventDefault();
                         cancelName();
+                        backToRow(e.currentTarget);
                       }
                     }}
                     onBlur={() => saveName(`group:${group.id}`, editingName)}
@@ -1042,9 +1050,11 @@ export function LayersPanel({
                       if (e.key === "Enter") {
                         e.preventDefault();
                         saveName(clip.id, editingName);
+                        backToRow(e.currentTarget);
                       } else if (e.key === "Escape") {
                         e.preventDefault();
                         cancelName();
+                        backToRow(e.currentTarget);
                       }
                     }}
                     onBlur={() => saveName(clip.id, editingName)}

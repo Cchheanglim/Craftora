@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
 import { cellCrop, layoutsFor } from "../src/lib/collage";
 import { layerBox } from "../src/project/layerBox";
-import { SPLIT_LAYOUTS, addToBox, laySplit, showingAt, splitAt, splitBoxes, swapBoxes, takeOut, usedBoxes, withLayout } from "../src/lib/splitScreen";
+import { SPLIT_LAYOUTS, addToBox, laySplit, showingAt, splitAt, overEdges, splitBoxes, swapBoxes, takeOut, usedBoxes, withLayout } from "../src/lib/splitScreen";
 import { clipEnd, type Clip, type MediaItem, type Project } from "../src/project/model";
 
 const video = (id: string, duration: number) => ({ id, name: id, hasVideo: true, hasAudio: true, source: { url: `C:/made-up/${id}.mp4`, duration, local: true } }) as unknown as MediaItem;
@@ -138,4 +138,9 @@ test("every box of every layout is one the export takes, whatever the frame, the
             expect(Math.max(c.crop.left + c.crop.right, c.crop.top + c.crop.bottom)).toBeLessThanOrEqual(0.95);
             expect((shape * (1 - c.crop.left - c.crop.right)) / (1 - c.crop.top - c.crop.bottom) / (1 / c.aspect!)).toBeCloseTo(1, 2);
           }
+});
+
+test("the preview's boxes reach half a pixel past each side, on top of an animation's scale", () => {
+  expect(overEdges(100, 200)).toBe("1.01 1.005");
+  expect(overEdges(100, 200, 2)).toBe("2.02 2.01");
 });

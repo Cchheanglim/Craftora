@@ -25,6 +25,12 @@ export function splitBoxes(layout: string, W: number, H: number, gap: number): P
   });
 }
 
+/**
+ * The preview's CSS `scale` for a box `width` × `height` px: half a pixel more each side (the stage cuts it off at the
+ * frame). Chrome draws a picture's edge that falls between pixels half dark, a line the saved video doesn't have.
+ */
+export const overEdges = (width: number, height: number, scale = 1) => `${(scale * (width + 1)) / width} ${(scale * (height + 1)) / height}`;
+
 /** What a clip's place in its box depends on besides the box: when it changes, `laySplit` runs again. */
 export const fitsOf = (clip: Pick<Clip, "mediaId" | "rotate">, W: number, H: number) => `${Math.round((1000 * W) / H)} ${clip.mediaId} ${clip.rotate ?? 0}`;
 

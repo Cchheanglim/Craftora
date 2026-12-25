@@ -23,6 +23,7 @@ import { formatTimecode } from "../lib/timecode";
 import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, splitDefs, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
 import { CRAFTORA_MEDIA, setWindowFullscreen } from "../lib/engine";
+import { overEdges } from "../lib/splitScreen";
 import { inkOn, layerText, litBox, litBoxWidth, textLayout, textShadowFilter } from "../lib/textPicture";
 import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
@@ -2361,7 +2362,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
     left: cssAt(clip.x, (pose?.dx ?? 0) + (clip.pastX ?? 0), "cqw"),
     top: cssAt(clip.y, (pose?.dy ?? 0) + (clip.pastY ?? 0), "cqh"),
     translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
-    scale: pose && pose.scale !== 1 ? pose.scale : undefined,
+    scale: clip.cell && !clip.cell.gap && boxWidth > 0 ? overEdges(boxWidth, boxWidth / aspect, pose?.scale) : pose && pose.scale !== 1 ? pose.scale : undefined,
     transform: shift !== 0 || lift !== 0 ? `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)` : undefined,
     ...revealStyle(reveal),
   };
