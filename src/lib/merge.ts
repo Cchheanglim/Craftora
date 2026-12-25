@@ -5,6 +5,8 @@
 import { clipBase, isAdjustment, layersOf, type Clip, type Project } from "../project/model";
 import { canvasBlend, composeCanvas, layerAlpha } from "./compose";
 
+const blended = (c: Clip) => Boolean(c.blend && c.blend !== "normal");
+
 /** The layers `ids` as they can merge; null when that leaves fewer than two. */
 export function mergePlan(p: Project, ids: readonly string[]) {
   // Hidden layers stay where they are, still hidden.
@@ -17,7 +19,9 @@ export function mergePlan(p: Project, ids: readonly string[]) {
   const going = new Set(picked.map((l) => l.clip.id));
   const lowest = picked[picked.length - 1];
   // All of it inside the lowest one's shape: the merged layer has that shape, so the layers clipped to it above stay.
-  const sameShape = picked.every((l) => l === lowest || baseOf(l) === lowest.clip.id);
+  // Not when it's half see-through: with the others in it, it's more solid.
+  const solid = (lowest.clip.opacity ?? 1) * (lowest.clip.fillOpacity ?? 1) === 1;
+  const sameShape = solid && picked.every((l) => l === lowest || baseOf(l) === lowest.clip.id);
   const top = shown.indexOf(picked[0]);
   // Otherwise a layer clipped to one that goes would lose its shape: it goes along.
   const layers = shown.filter((l, i) => going.has(l.clip.id) || (going.has(baseOf(l) ?? "") && !(sameShape && i < top)));
@@ -25,69 +29,146 @@ export function mergePlan(p: Project, ids: readonly string[]) {
   return {
     /** Top first. */
     layers,
-    /** The lowest layer's, kept. */
-    blend: lowest.clip.blend,
+    /** The blend mode all of them have, kept. Different ones merge into a Normal layer: no other mode gives any colour. */
+    blend: blended(lowest.clip) && layers.every((l) => !isAdjustment(l.clip) && l.clip.blend === lowest.clip.blend) ? lowest.clip.blend : undefined,
     /** The layer under them that all of them show only inside: the merged one does too. */
     base: base && layers.every((l) => baseOf(l) === base.id) ? base : undefined,
+    /** Layers that stay show only inside the merged one: it covers all the lowest one did. */
+    holds: sameShape && shown.some((l, i) => i < top && baseOf(l) === lowest.clip.id),
   };
 }
 
 const BAND = 256;
 
 /**
- * The layers of `plan` as one see-through picture. With blend modes in it, its colours are the ones that give what's on
- * screen now when it's laid over the layers below in its own blend mode; where that mode can't (nothing is lighter than
- * what's below in Multiply), the nearest it can give.
+ * The layers of `plan` as one see-through picture, and the blend mode it goes in. With blend modes in it, its colours are
+ * the ones that give what's on screen now when it's laid over the layers below.
  */
-export async function mergedPicture(p: Project, plan: NonNullable<ReturnType<typeof mergePlan>>): Promise<HTMLCanvasElement> {
-  const { width, height } = p.image!;
-  const only = new Set(plan.layers.map((l) => l.clip.id));
+export async function mergedPicture(p: Project, plan: NonNullable<ReturnType<typeof mergePlan>>): Promise<{ picture: HTMLCanvasElement; blend: Clip["blend"] }> {
+  const { width, height, background } = p.image!;
+  const going = plan.layers.map((l) => l.clip);
+  const ids = new Set(going.map((c) => c.id));
   // Clipped as a whole after the merge, so not each on its own as well.
-  const free = plan.base ? { ...p, clips: p.clips.map((c) => (only.has(c.id) ? { ...c, clipped: undefined } : c)) } : p;
-  const merged = await composeCanvas(free, { width, height, transparent: true, only });
-  const shown = layersOf(p).filter((l) => !l.track.hidden);
-  const under = new Set(shown.slice(shown.findIndex((l) => l.clip.id === plan.layers[0].clip.id)).flatMap((l) => (only.has(l.clip.id) ? [] : [l.clip.id])));
-  // Adjustment layers with only the background colour under them change that too: it goes in with them.
-  const solid = !under.size && Boolean(p.image!.background) && plan.layers.some((l) => isAdjustment(l.clip));
-  if (!solid && plan.layers.every((l) => !l.clip.blend || l.clip.blend === "normal")) return merged;
+  const free = plan.base ? { ...p, clips: p.clips.map((c) => (ids.has(c.id) ? { ...c, clipped: undefined } : c)) } : p;
+  const pause = () => new Promise((resolve) => setTimeout(resolve));
+  const draw = async (clips: Clip[], from = free, transparent = true) => {
+    const canvas = await composeCanvas(from, { width, height, transparent, only: new Set(clips.map((c) => c.id)) });
+    // The drawing is really done at the first look at it: one picture at a time, the window answers in between.
+    canvas.getContext("2d")!.getImageData(0, 0, 1, 1);
+    await pause();
+    return canvas;
+  };
+  const shown = layersOf(p).filter((l) => !l.track.hidden).map((l) => l.clip);
+  const upTo = shown.slice(shown.indexOf(going[0]));
+  const under = upTo.filter((c) => !ids.has(c.id));
+  const plain = going.filter((c) => !isAdjustment(c) && !blended(c));
+  // Nothing below for them to mix with, or no mixing (nor a layer that stays between them): as they are.
+  const alone = !under.length && !background;
+  if (alone || (plain.length === going.length && upTo.indexOf(going[going.length - 1]) < going.length)) return { picture: await draw(going), blend: plan.blend };
 
-  const below = await composeCanvas(p, { width, height, only: under });
-  const want = await composeCanvas(p, { width, height, only, onto: below });
+  const below = await draw(under, p, false);
+  const want = await draw(upTo, p, false);
   const shape = plan.base && (await layerAlpha(p, plan.base, width, height));
-  const blend = canvasBlend(plan.blend);
-  const mixes = blendTable(blend);
-  // In bands: whole pictures' pixels at once are hundreds of MB on a big one.
-  const [cover, cctx] = sheet(width, BAND);
-  const [laid, lctx] = sheet(width, BAND);
-  const mctx = merged.getContext("2d")!;
-  for (let y = 0; y < height; y += BAND) {
-    const h = Math.min(BAND, height - y);
-    for (const ctx of [cctx, lctx]) ctx.clearRect(0, 0, width, BAND);
-    cctx.drawImage(merged, 0, -y);
-    const own = cctx.getImageData(0, 0, width, h);
-    if (!solid && !own.data.some((v, i) => i % 4 === 3 && v)) continue;
-    // The window answers in between.
-    await new Promise((resolve) => setTimeout(resolve));
-    if (shape) {
-      cctx.globalCompositeOperation = "destination-in";
-      cctx.drawImage(shape, 0, -y);
-      cctx.globalCompositeOperation = "source-over";
+  const look = (canvas: HTMLCanvasElement, y: number) => canvas.getContext("2d")!.getImageData(0, y, width, Math.min(BAND, height - y));
+  // The first look at a big picture takes a while: the window answers after each.
+  const read = async (canvas: HTMLCanvasElement, y: number) => {
+    const { data } = look(canvas, y);
+    await pause();
+    return data;
+  };
+  /** `change` made to `picture`'s pixels, a band at a time (whole big pictures' are hundreds of MB). */
+  const fit = async (picture: HTMLCanvasElement, change: (own: Uint8ClampedArray, y: number) => Promise<boolean>, changed?: (y: number) => Promise<boolean>) => {
+    const ctx = picture.getContext("2d")!;
+    for (let y = 0; y < height; y += BAND) {
+      await pause();
+      const own = look(picture, y);
+      if (!(await change(own.data, y))) continue;
+      ctx.putImageData(own, 0, y);
+      if (changed && !(await changed(y))) return false;
     }
-    lctx.drawImage(below, 0, -y);
-    lctx.globalCompositeOperation = blend;
-    lctx.drawImage(cover, 0, 0);
-    lctx.globalCompositeOperation = "source-over";
-    const read = (canvas: HTMLCanvasElement, top: number) => canvas.getContext("2d")!.getImageData(0, top, width, h).data;
-    if (matchLook(own.data, { cover: read(cover, 0), below: read(below, y), shown: read(laid, 0), want: read(want, y) }, mixes, solid)) mctx.putImageData(own, 0, y);
+    return true;
+  };
+  const done = (picture: HTMLCanvasElement, blend?: Clip["blend"]) => {
+    for (const canvas of [below, want, shape]) if (canvas) canvas.width = 0;
+    return { picture, blend };
+  };
+
+  if (plan.blend) {
+    // In the mode they all have, where that can give the look: tried, and looked at.
+    const picture = await draw(going);
+    const blend = canvasBlend(plan.blend);
+    const mixes = blendTable(blend);
+    const [cover, cctx] = sheet(width, BAND);
+    const [laid, lctx] = sheet(width, BAND);
+    const lay = (y: number) => {
+      for (const ctx of [cctx, lctx]) ctx.clearRect(0, 0, width, BAND);
+      cctx.drawImage(picture, 0, -y);
+      cctx.globalCompositeOperation = "destination-in";
+      if (shape) cctx.drawImage(shape, 0, -y);
+      cctx.globalCompositeOperation = "source-over";
+      lctx.drawImage(below, 0, -y);
+      lctx.globalCompositeOperation = blend;
+      lctx.drawImage(cover, 0, 0);
+      lctx.globalCompositeOperation = "source-over";
+      return look(laid, 0).data;
+    };
+    let off = 0;
+    const fits = await fit(
+      picture,
+      async (own, y) => matchLook(own, { cover: shape ? (lay(y), look(cover, 0).data) : own.slice(), below: await read(below, y), shown: lay(y), want: await read(want, y) }, mixes),
+      async (y) => {
+        const [now, was] = [lay(y), await read(want, y)];
+        for (let i = 0; i < was.length; i += 4) if (Math.max(Math.abs(now[i] - was[i]), Math.abs(now[i + 1] - was[i + 1]), Math.abs(now[i + 2] - was[i + 2])) > 12) off++;
+        return off < (width * height) / 2000;
+      },
+    );
+    if (fits) return done(picture, plan.blend);
   }
-  for (const canvas of [below, want, shape]) if (canvas) canvas.width = 0;
-  return merged;
+  const picture = await draw(plan.holds ? going : plain);
+  await fit(picture, async (own, y) => coverLook(own, { below: await read(below, y), want: await read(want, y), shape: shape && (await read(shape, y)) }));
+  return done(picture);
 }
 
 function sheet(width: number, height: number) {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [width, height];
   return [canvas, canvas.getContext("2d", { willReadFrequently: true })!] as const;
+}
+
+/**
+ * Changes a merged Normal layer's pixels `own` (RGBA, as every list here) where the picture with it over `below` isn't
+ * what it was (`want`): to the colour that gives it, no more solid than that needs, so what's below still shows through a
+ * shade or a glow. `shape`: only its alpha's share of the layer shows (it's clipped to that). False when nothing had to change.
+ */
+export function coverLook(own: Uint8ClampedArray, { below, want, shape }: { below: Uint8ClampedArray; want: Uint8ClampedArray; shape?: Uint8ClampedArray }): boolean {
+  let changed = false;
+  const [own32, below32, want32] = [own, below, want].map((list) => new Uint32Array(list.buffer, list.byteOffset, list.length / 4));
+  for (let i = 0; i < own.length; i += 4) {
+    // Most of a picture: nothing of the layer there, or it covers all.
+    const whole = own[i + 3] ? own[i + 3] === 255 && !shape && own32[i >> 2] : below32[i >> 2];
+    if (whole === want32[i >> 2]) continue;
+    const part = shape ? shape[i + 3] / 255 : 1;
+    if (!part) continue;
+    // No lists in here: 24 million of them took seconds.
+    const u = below[i + 3] / 255;
+    const w = want[i + 3] / 255;
+    const a = (own[i + 3] / 255) * part;
+    let differs = Math.abs(a + (1 - a) * u - w) * 255 > 1.5;
+    // How solid it has to be: as the picture is there, and enough for a colour of 0 to 255 to make up the difference.
+    let need = Math.max(a, u < 1 ? (w - u) / (1 - u) : 0);
+    for (let k = i; k < i + 3; k++) {
+      const from = below[k] * u;
+      const to = want[k] * w;
+      if (Math.abs(a * own[k] + (1 - a) * from - to) > 1.5) differs = true;
+      need = Math.max(need, to > from ? (to - from) / (255 - from) : (from - to) / from || 0);
+    }
+    if (!differs) continue;
+    changed = true;
+    own[i + 3] = Math.ceil(Math.min(1, need / part) * 255 - 1e-6);
+    const is = (own[i + 3] / 255) * part;
+    for (let k = i; k < i + 3; k++) own[k] = Math.round((want[k] * w - (1 - is) * below[k] * u) / is);
+  }
+  return changed;
 }
 
 /**
@@ -112,14 +193,13 @@ function blendTable(blend: GlobalCompositeOperation) {
 
 /**
  * Changes a merged layer's pixels `own` (RGBA, as every list here) where the picture with it (`shown`) isn't what it was
- * (`want`): to the colour that gives it over `below` where it covers by `cover`'s alpha. `mixes`: `blendTable`'s.
- * `solid`: it may also cover what it left see-through. False when nothing had to change.
+ * (`want`): to the colour that gives it over `below` in its own blend mode, where it covers by `cover`'s alpha. `mixes`:
+ * `blendTable`'s. False when nothing had to change.
  */
 export function matchLook(
   own: Uint8ClampedArray,
   { cover, below, shown, want }: Record<"cover" | "below" | "shown" | "want", Uint8ClampedArray>,
   mixes: Uint8Array | null,
-  solid = false,
 ): boolean {
   /** The colour that, laid on `b`, comes nearest to `to`, where what's below is `alpha` solid. */
   const nearest = (b: number, to: number, alpha: number) => {
@@ -133,16 +213,16 @@ export function matchLook(
   const solved = new Int16Array(mixes ? 65536 : 0).fill(-1);
   let changed = false;
   for (let i = 0; i < own.length; i += 4) {
-    const [was, is, under] = [want[i + 3] / 255, shown[i + 3] / 255, below[i + 3] / 255];
+    const was = want[i + 3] / 255;
+    const is = shown[i + 3] / 255;
     const differs = (k: number) => Math.abs(want[i + k] * was - shown[i + k] * is) > 1.5;
     if (!differs(0) && !differs(1) && !differs(2)) continue;
-    let a = cover[i + 3] / 255;
-    const filled = solid && a < 1;
-    if (filled) own[i + 3] = 255 * (a = 1);
+    const under = below[i + 3] / 255;
+    const a = cover[i + 3] / 255;
     if (!a) continue;
     changed = true;
     for (let k = 0; k < 3; k++) {
-      if (mixes && !filled && !differs(k)) continue;
+      if (mixes && !differs(k)) continue;
       const b = below[i + k];
       const to = Math.round(Math.min(255, Math.max(0, (want[i + k] * was - (1 - a) * under * b) / a)));
       if (!mixes) own[i + k] = to;

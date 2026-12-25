@@ -295,6 +295,8 @@ export interface RenderClip {
   keys?: Partial<Record<import("./project/keyframes").KeyProp, [number, number][]>>;
   /** A keyframed shape or text drawn centred at its largest size, upright (`startRender`): that box, pixels. */
   reference?: [number, number];
+  /** Text FFmpeg draws: how far its first baseline is under its box's top, in letter heights (`startRender` measures it). */
+  rise?: number;
   /** Text animations (textMotion.ts), drawn by project.rs as the preview draws them. */
   motion?: TextMotion;
   /** Captions with the word being said lit up (`motion.lit`), measured by `startRender` (textPicture.ts `litRuns`). */

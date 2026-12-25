@@ -23,3 +23,10 @@ test("a turned layer's shadow still falls the way the light says", () => {
   expect(hasStyle({})).toBe(false);
   expect(hasStyle({ stroke: { color: "#000000", size: 0 } })).toBe(false);
 });
+
+test("a small layer's far shadow isn't cut off on screen", () => {
+  const room = (distance: number) => Number(/ x="-(\d+)%"/.exec(styleFilter("s", { shadow: { color: "#000000", opacity: 1, angle: 90, distance, size: 0.01 } }, 800))![1]);
+  // A layer a fiftieth of the image tall: its box is 2%, so a shadow 5% away needs more than 2.5 boxes.
+  expect(room(0.05) / 100).toBeGreaterThan(0.065 / 0.02);
+  expect(room(0)).toBe(150);
+});

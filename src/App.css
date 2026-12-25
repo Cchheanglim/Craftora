@@ -121,7 +121,8 @@
   background: var(--bg-panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  overflow: hidden;
+  /* Not hidden: the Transcript scrolling to the line being said scrolled the tabs out of sight for good. */
+  overflow: clip;
   transition: margin-right var(--dur) var(--ease-out);
 }
 

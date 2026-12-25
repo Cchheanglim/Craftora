@@ -110,7 +110,7 @@ export function AssistantPanel({ api, current, playhead, seek, request, onReques
   const logRef = useRef<HTMLDivElement>(null);
   // Falling back to another model is for Gemini's free plan; other AIs use the model picked.
   const fallbacks = useMemo(() => (models && provider === "gemini" ? fallbackModels(models) : []), [models, provider]);
-  const { entries, busy, send, reset } = useAssistant({ api, current, playhead, seek, provider, model, fallbacks });
+  const { entries, busy, send, stop, reset } = useAssistant({ api, current, playhead, seek, provider, model, fallbacks });
   useEffect(() => {
     if (!request || !ready || !model || busy) return;
     onRequested?.();
@@ -427,10 +427,17 @@ export function AssistantPanel({ api, current, playhead, seek, request, onReques
               Report a reply
             </button>
           </span>
-          <button type="submit" className="btn btn--secondary" disabled={busy || !draft.trim() || !model}>
-            Send
-            <kbd>↵</kbd>
-          </button>
+          {busy ? (
+            <button type="button" className="btn btn--secondary" onClick={stop}>
+              <Icon name="stop" size={12} />
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="btn btn--secondary" disabled={!draft.trim() || !model}>
+              Send
+              <kbd>↵</kbd>
+            </button>
+          )}
         </div>
       </form>
     </section>

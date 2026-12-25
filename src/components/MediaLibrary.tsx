@@ -38,6 +38,7 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { GifImage } from "./GifPanel";
 import { GifLinkBox } from "./GifLinkBox";
 import { HiddenFold, useHidden } from "./Hidden";
+import { ago } from "./Home";
 import { HoverPreview } from "./HoverPreview";
 import { SoundWave } from "./SoundWave";
 import { useSoundPreview } from "../lib/soundPreview";
@@ -118,8 +119,6 @@ const KIND_LABEL: Record<LibraryEntry["kind"], string> = {
   image: "Picture",
   audio: "Audio",
 };
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 /** A folder's key among the selected cards (files use their path). */
 const folderKey = (id: string) => `folder:${id}`;
@@ -847,7 +846,7 @@ export function MediaLibrary({ entries, said = [], onUsePart, onAdd, onSave, onT
         tag={entry.animated ? "GIF" : entry.sfx ? "Sound FX" : KIND_LABEL[entry.kind]}
         badge={entry.kind !== "image" && entry.duration > 0 ? formatClock(entry.duration) : undefined}
         name={shownName}
-        meta={`Imported ${dateFormat.format(entry.addedAt)}`}
+        meta={ago(entry.addedAt)}
         onOpen={isHidden ? () => void confirmAdd(entry) : (e) => pickCard(entry.path, e)}
         onDoubleOpen={isHidden ? undefined : () => void confirmAdd(entry)}
         onMenu={(e) =>

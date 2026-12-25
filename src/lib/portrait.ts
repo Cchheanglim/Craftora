@@ -361,6 +361,17 @@ function hairColour(g: CanvasRenderingContext2D, parts: HTMLCanvasElement, colou
   [mask.width, mask.height] = [0, 0];
 }
 
+/** Which way `face` sits in the drawing: `along` from its cheek at point 234 to the one at 454, `down` from its forehead to
+ *  its chin (unit steps), so a mirrored, turned or tilted face is changed as an upright one is. */
+function facing(face: FacePoints) {
+  const step = (a: number, b: number): [number, number] => {
+    const [x, y] = [face[b][0] - face[a][0], face[b][1] - face[a][1]];
+    const d = Math.hypot(x, y) || 1;
+    return [x / d, y / d];
+  };
+  return { along: step(234, 454), down: step(10, 152) };
+}
+
 /** A warp's pull: inside radius `r` of `x`, `y`, pixels move by `dx`, `dy` (or, with `grow`, away from the middle by that
  *  share of their distance; less toward the edge), as Liquify's Push, Grow and Shrink. */
 interface Pull {
@@ -392,7 +403,11 @@ function warpPixels(src: Uint8ClampedArray, dst: Uint8ClampedArray, w: number, h
       const [x1, y1] = [Math.min(w - 1, x0 + 1), Math.min(h - 1, y0 + 1)];
       const [fx, fy] = [Math.max(0, Math.min(1, sx - x0)), Math.max(0, Math.min(1, sy - y0))];
       const [a, b, c, d] = [(y0 * w + x0) * 4, (y0 * w + x1) * 4, (y1 * w + x0) * 4, (y1 * w + x1) * 4];
-      for (let k = 0; k < 4; k++) dst[i + k] = (src[a + k] * (1 - fx) + src[b + k] * fx) * (1 - fy) + (src[c + k] * (1 - fx) + src[d + k] * fx) * fy;
+      // Each by how solid it is: a see-through pixel's black doesn't darken the edge.
+      const [wa, wb, wc, wd] = [(1 - fx) * (1 - fy) * src[a + 3], fx * (1 - fy) * src[b + 3], (1 - fx) * fy * src[c + 3], fx * fy * src[d + 3]];
+      const alpha = wa + wb + wc + wd;
+      if (alpha > 0) for (let k = 0; k < 3; k++) dst[i + k] = (src[a + k] * wa + src[b + k] * wb + src[c + k] * wc + src[d + k] * wd) / alpha;
+      dst[i + 3] = alpha;
     }
 }
 
@@ -405,17 +420,17 @@ function warpIn(g: CanvasRenderingContext2D, box: { left: number; top: number; w
   g.putImageData(to, box.left, box.top);
 }
 
-/** Face shape at `amount` (0..1): a slimmer jaw and cheeks, bigger eyes, or the mouth's corners lifted into a smile. */
-function reshape(g: CanvasRenderingContext2D, face: FacePoints, kind: "slim" | "bigeyes" | "smile", amount: number) {
-  const { width: W, height: H } = g.canvas;
-  const size = faceSize(face, W, H);
+/** Face shape at `amount` (0..1) for a `face` `size` px big: a slimmer jaw and cheeks, bigger eyes, or the mouth's corners
+ *  lifted into a smile, as the pulls that do it. */
+export function shapePulls(face: FacePoints, kind: "slim" | "bigeyes" | "smile", amount: number, size: number): Pull[] {
   const pulls: Pull[] = [];
+  const { along, down } = facing(face);
   if (kind === "slim") {
-    const middle = face[1][0];
     // The cheeks and the jaw down to the chin, each side toward the face's middle.
     for (const i of [234, 93, 132, 58, 172, 136, 150, 454, 323, 361, 288, 397, 365, 379]) {
       const [x, y] = face[i];
-      pulls.push({ x, y, r: size * 0.16, dx: Math.sign(middle - x) * size * 0.022 * amount, dy: 0 });
+      const by = Math.sign((face[1][0] - x) * along[0] + (face[1][1] - y) * along[1]) * size * 0.022 * amount;
+      pulls.push({ x, y, r: size * 0.16, dx: along[0] * by, dy: along[1] * by });
     }
   } else if (kind === "bigeyes") {
     for (const [iris, inner, outer] of [[468, 133, 33], [473, 362, 263]] as const) {
@@ -426,9 +441,17 @@ function reshape(g: CanvasRenderingContext2D, face: FacePoints, kind: "slim" | "
     // Each corner up and a little outward.
     for (const [corner, dir] of [[61, -1], [291, 1]] as const) {
       const [x, y] = face[corner];
-      pulls.push({ x, y, r: size * 0.1, dx: dir * size * 0.008 * amount, dy: -size * 0.022 * amount });
+      const [out, up] = [dir * size * 0.008 * amount, size * 0.022 * amount];
+      pulls.push({ x, y, r: size * 0.1, dx: along[0] * out - down[0] * up, dy: along[1] * out - down[1] * up });
     }
   }
+  return pulls;
+}
+
+/** `shapePulls` applied to `face`'s pixels on `g`. */
+function reshape(g: CanvasRenderingContext2D, face: FacePoints, kind: "slim" | "bigeyes" | "smile", amount: number) {
+  const { width: W, height: H } = g.canvas;
+  const pulls = shapePulls(face, kind, amount, faceSize(face, W, H));
   const reach = Math.max(...pulls.map((p) => p.r));
   warpIn(g, bounds(pulls.map((p): [number, number] => [p.x, p.y]), reach, W, H), pulls);
 }
@@ -513,13 +536,19 @@ function skinTone(g: CanvasRenderingContext2D, input: HTMLCanvasElement, face: F
 function underEyes(g: CanvasRenderingContext2D, face: FacePoints) {
   const { width: W, height: H } = g.canvas;
   const size = faceSize(face, W, H);
+  const { along, down } = facing(face);
   for (const [inner, outer, low] of [[133, 33, 145], [362, 263, 374]] as const) {
     const width = Math.hypot(face[inner][0] - face[outer][0], face[inner][1] - face[outer][1]);
-    const [x, y] = [(face[inner][0] + face[outer][0]) / 2, face[low][1] + size * 0.045];
+    // Under the eye's middle, a little past its lower lid.
+    const [mx, my] = [(face[inner][0] + face[outer][0]) / 2, (face[inner][1] + face[outer][1]) / 2];
+    const under = (face[low][0] - mx) * down[0] + (face[low][1] - my) * down[1] + size * 0.045;
+    const [x, y] = [mx + down[0] * under, my + down[1] * under];
     const [rx, ry] = [width * 0.6, size * 0.04];
-    const box = bounds([[x - rx, y - ry], [x + rx, y + ry]], 1, W, H);
+    const box = bounds([[x, y]], Math.max(rx, ry) + 1, W, H);
+    if (box.width < 2 || box.height < 2) continue;
     const [spot, sg] = sheet(box.width, box.height);
     sg.translate(x - box.left, y - box.top);
+    sg.rotate(Math.atan2(along[1], along[0]));
     sg.scale(rx / ry, 1);
     const soft = sg.createRadialGradient(0, 0, 0, 0, 0, ry);
     soft.addColorStop(0, "#fff");
@@ -572,6 +601,7 @@ function darkerBrows(g: CanvasRenderingContext2D, face: FacePoints) {
 function lidLine(g: CanvasRenderingContext2D, face: FacePoints, kind: "lashes" | "liner", colour: string) {
   const { width: W, height: H } = g.canvas;
   const size = faceSize(face, W, H);
+  const { down } = facing(face);
   g.save();
   g.lineCap = g.lineJoin = "round";
   g.strokeStyle = colour;
@@ -590,7 +620,7 @@ function lidLine(g: CanvasRenderingContext2D, face: FacePoints, kind: "lashes" |
       const [[ox, oy], [nx, ny]] = [pts[0], pts[1]];
       const d = Math.hypot(ox - nx, oy - ny) || 1;
       g.moveTo(ox, oy);
-      g.lineTo(ox + ((ox - nx) / d) * size * 0.035, oy + ((oy - ny) / d) * size * 0.035 - size * 0.015);
+      g.lineTo(ox + ((ox - nx) / d) * size * 0.035 - down[0] * size * 0.015, oy + ((oy - ny) / d) * size * 0.035 - down[1] * size * 0.015);
     }
     g.stroke();
   }

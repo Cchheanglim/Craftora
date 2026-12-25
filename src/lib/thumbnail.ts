@@ -391,7 +391,7 @@ function frameAt(video: HTMLVideoElement, time: number, playOn: number): Promise
       if (gone) return;
       gone = true;
       window.clearTimeout(timer);
-      video.onseeked = video.onerror = null;
+      video.onseeked = video.onerror = video.onended = null;
       resolve(canvas);
     };
     const grab = () => {
@@ -413,10 +413,17 @@ function frameAt(video: HTMLVideoElement, time: number, playOn: number): Promise
     if (ahead >= 0 && ahead <= playOn && !video.ended) {
       const watch = (_now: number, frame: VideoFrameCallbackMetadata) => {
         if (gone) return;
-        if (frame.mediaTime >= target - 0.02 || video.ended) grab();
+        // Far past it (playing on overshoots 0.13 s at most, measured): a recording that saves no frames while nothing moves.
+        // The one before this is what shows at `target`.
+        if (frame.mediaTime > target + 0.3) {
+          video.pause();
+          jumpTo(video, target, grab);
+        } else if (frame.mediaTime >= target - 0.02 || video.ended) grab();
         else video.requestVideoFrameCallback(watch);
       };
       video.requestVideoFrameCallback(watch);
+      // Still to its end: no other frame comes.
+      video.onended = grab;
       video.playbackRate = 16;
       void video.play().catch(() => done());
     } else {

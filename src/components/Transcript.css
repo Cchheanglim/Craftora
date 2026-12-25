@@ -4,6 +4,16 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  container-type: size;
+}
+
+/* A short panel (the smallest window): the buttons took all of it and no line was left, so the whole tab scrolls. */
+@container (max-height: 380px) {
+  .transcript .transcript__lines {
+    flex: none;
+    overflow-y: visible;
+  }
 }
 
 .transcript__tools {
@@ -160,7 +170,8 @@
 /* Word being said at the playhead: colour and wash only (bold would shift the line). */
 .transcript__text .is-said {
   background: var(--accent-wash);
-  color: var(--accent);
+  /* Lighter than the accent, which was too faint on its own wash (Light has its own: themes.css). */
+  color: #ff7a8a;
 }
 
 .transcript__text .is-unsaid {

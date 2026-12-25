@@ -210,13 +210,14 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement | HTMLCanvasEl
  * see-through edge stays as see-through.
  */
 export function drawnFx(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[] = [], parts?: HTMLCanvasElement): HTMLCanvasElement {
+  // A reshape moves the see-through edge too (a cut-out's jaw): neither laid over the original nor kept to its shape.
+  if (isWarp(f.kind)) return portraitLook(input, f, faces, parts);
   const { width: w, height: h } = input;
   let look: HTMLCanvasElement;
   if (isArt(f.kind) || isPortrait(f.kind)) {
     const [mix, mctx] = sheet(w, h);
     mctx.drawImage(input, 0, 0);
-    // A moved copy mixed over the original would show both: a reshape is laid on whole, its Amount being how far.
-    mctx.globalAlpha = isWarp(f.kind) ? 1 : f.amount;
+    mctx.globalAlpha = f.amount;
     const art = isPortrait(f.kind) ? portraitLook(input, f, faces, parts) : artPicture(input, f);
     mctx.drawImage(art, 0, 0);
     [art.width, art.height] = [0, 0];
@@ -421,13 +422,12 @@ function fitTo(picture: HTMLCanvasElement, width: number, height: number): HTMLC
 /**
  * The picture drawn on a canvas (`composeImage` before it's a file; the eyedropper reads it). `below`: only the layers
  * under that layer's clip (an adjustment layer's histogram). `only`: just these layers, still cut to the shape of the
- * ones they're clipped to. `onto`: drawn over this picture instead of the background colour.
+ * ones they're clipped to.
  */
-export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent"> & { below?: string; only?: ReadonlySet<string>; onto?: HTMLCanvasElement }): Promise<HTMLCanvasElement> {
+export async function composeCanvas(project: Project, options: Pick<ComposeOptions, "width" | "height" | "transparent"> & { below?: string; only?: ReadonlySet<string> }): Promise<HTMLCanvasElement> {
   const { width: W, height: H } = options;
   const [canvas, ctx] = sheet(W, H);
-  if (options.onto) ctx.drawImage(options.onto, 0, 0);
-  else if (!options.transparent && project.image?.background) {
+  if (!options.transparent && project.image?.background) {
     ctx.fillStyle = project.image.background;
     ctx.fillRect(0, 0, W, H);
   }

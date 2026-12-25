@@ -79,6 +79,11 @@
   overflow: hidden;
 }
 
+/* Nothing to show yet: the hint sits on a plain ground, it can't be read on the checks. */
+.many__preview:not(:has(img)) {
+  background: var(--bg-input);
+}
+
 .many__preview img {
   max-width: 100%;
   max-height: 100%;

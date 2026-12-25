@@ -6,7 +6,7 @@ import { formatSize } from "../project/exportPlan";
 import { Icon } from "./Icon";
 import { QueueRow } from "./QueueDock";
 import { FileThumb } from "./Thumb";
-import { formatWhen } from "../lib/timecode";
+import { ago } from "./Home";
 import { HiddenFold, useHidden } from "./Hidden";
 import { useConfirm } from "./ConfirmDialog";
 import { PictureAction, PictureCard } from "./PictureCard";
@@ -80,7 +80,7 @@ export function Downloads({ queue, folderPath, onChooseFolder, onAdd }: Download
         tag={sound ? "Sound" : "Video"}
         badge={formatSize(file.sizeBytes / 1_000_000)}
         name={file.name}
-        meta={playProblems[file.path] ?? `Downloaded ${formatWhen(file.modifiedMs)}`}
+        meta={playProblems[file.path] ?? ago(file.modifiedMs)}
         onOpen={() => onAdd(file.path)}
         actions={
           <>

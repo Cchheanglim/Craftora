@@ -349,13 +349,14 @@ const soundOnly = (p: Project, c: Clip) => Boolean(c.mediaId) && !showsPicture(p
 
 /**
  * A track without the magnet where `probe` (or every one of them) fits without overlapping: `preferred` if it's free
- * there, else the nearest one above the main track (below it for sound), else a new one.
+ * there, else the nearest one above the main track (below it for sound), else a new one. An image's new layer goes on
+ * top: the track a deleted one left can be under others.
  */
 function freeTrack(p: Project, probe: Clip | Clip[], preferred?: string, sound = [probe].flat().every((c) => soundOnly(p, c))): { project: Project; trackId: string } {
   const probes = [probe].flat();
   const main = mainTrack(p);
   const at = main ? p.tracks.indexOf(main) : p.tracks.length;
-  const side = sound ? p.tracks.slice(at + 1) : p.tracks.slice(0, at).reverse();
+  const side = p.image && p.clips.length ? [] : sound ? p.tracks.slice(at + 1) : p.tracks.slice(0, at).reverse();
   const candidates = [...p.tracks.filter((t) => t.id === preferred), ...side].filter((t) => !t.magnetic && !t.locked);
   for (const track of candidates) {
     const busy = p.clips.some((c) => c.trackId === track.id && probes.some((x) => overlaps(x, c)));
@@ -848,7 +849,7 @@ function edit(p: Project, action: EditAction): Project {
     case "addClip": {
       const media = p.media.find((m) => m.id === action.mediaId);
       if (!media) return p;
-      const track = p.tracks.find((t) => t.id === action.trackId) ?? (media.hasVideo && !action.above ? mainTrack(p) : undefined);
+      const track = p.tracks.find((t) => t.id === action.trackId) ?? (media.hasVideo && !action.above && !(p.image && p.clips.length) ? mainTrack(p) : undefined);
       const length = media.source.image ? (action.length ?? media.source.animated ?? DEFAULT_IMAGE_LENGTH) : media.source.duration;
       const [from, to] = action.part && !media.source.image ? [clamp(action.part[0], 0, length), clamp(action.part[1], 0, length)] : [0, length];
       const clip = newClip({ id: action.clipId, trackId: track?.id ?? "", mediaId: media.id, start: 0, in: from, out: Math.max(to, from + MIN_CLIP) });

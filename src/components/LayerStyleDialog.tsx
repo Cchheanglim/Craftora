@@ -129,7 +129,7 @@ export function LayerStyleDialog(props: {
             {picked === "shadow" && (
               <>
                 <ColorField
-                  label="Color"
+                  label="Colour"
                   color={shadow.color}
                   onCheckpoint={onCheckpoint}
                   onChange={(color, live) =>
@@ -194,7 +194,7 @@ export function LayerStyleDialog(props: {
             {picked === "glow" && (
               <>
                 <ColorField
-                  label="Color"
+                  label="Colour"
                   color={glow.color}
                   onCheckpoint={onCheckpoint}
                   onChange={(color, live) =>
@@ -233,7 +233,7 @@ export function LayerStyleDialog(props: {
             {picked === "stroke" && (
               <>
                 <ColorField
-                  label="Color"
+                  label="Colour"
                   color={stroke.color}
                   onCheckpoint={onCheckpoint}
                   onChange={(color, live) =>

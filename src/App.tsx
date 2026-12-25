@@ -578,6 +578,7 @@ export default function App() {
   const selectSettingsRef = useRef(selectSettings);
   selectSettingsRef.current = selectSettings;
   const [selectNote, setSelectNote] = useState("");
+  const [merging, setMerging] = useState(false);
   /** The do-anything box asked to remove this layer's background: its Cut out tab starts it. */
   const [cutRequest, setCutRequest] = useState<string | null>(null);
   // Image editor → Select → Colour range…: Remove a colour in its own panel, apart from Remove background (owner: like Photoshop).
@@ -1641,8 +1642,13 @@ export default function App() {
             done();
             // The finished file replaces the lines shown along the way.
             if (lines.length) api.refreshMedia(m.id, { captions: { label: SPOKEN, lines, bySentence: true } });
+            else setError(`No words were heard in “${s.title}”, so it has no captions.`);
           })
-          .catch(() => (stoppedCaptions.current.has(m.id) ? done() : done("couldn't make captions")));
+          .catch((err) => {
+            if (stoppedCaptions.current.has(m.id)) return done();
+            done("couldn't make captions");
+            setError(`Couldn't make captions for “${s.title}”. ${errorText(err)}`);
+          });
       });
     }
   };
@@ -2949,10 +2955,12 @@ export default function App() {
       api.edit({ type: "setTransition", clipId: transitionClip.id, transition: null });
       return setSelectedTransition(null);
     }
-    // Several layers or clips picked: all of them, one undo step.
-    if (picks.length) api.commit(picks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), project), false);
-    else api.edit({ type: "deleteClip", clipId: selectedId });
-    setSelectedId(null);
+    // Several layers or clips picked: all of them, one undo step. After the strokes being saved, so Undo brings those back too.
+    saves.step(() => {
+      if (picks.length) api.commit(picks.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId }), projectRef.current), false);
+      else api.edit({ type: "deleteClip", clipId: selectedId });
+      setSelectedId(null);
+    });
   };
   /**
    * Image editor: an empty (see-through) layer the picture's size, picked; its clip id. One undo step. `made`: with the
@@ -2990,35 +2998,41 @@ export default function App() {
   const addPaintLayer = () => void newPaintLayer().catch((err) => setError(`Couldn't add a layer: ${errorText(err)}`));
   /**
    * Merge down / Merge layers / Merge visible / Flatten image: the layers `ids` drawn as the picture draws them (masks,
-   * styles and adjustment layers baked in, see-through around them unless `flatten`; lib/merge.ts) into one photo layer
+   * styles and adjustment layers baked in, see-through around them unless it's Flatten; lib/merge.ts) into one photo layer
    * named `name`, in the lowest one's place and group (several picked: the top one's); the others go. One undo step. Text
    * and shapes become pixels.
    */
-  const mergeLayers = async (ids: string[], name: string, step: string) => {
+  const mergeLayers = async (ids: string[], name: string, step: string): Promise<void> => {
     const p = projectRef.current;
     const image = p.image;
-    const plan = step === "Flatten image" ? { layers: layersOf(p), blend: undefined, base: undefined } : mergePlan(p, ids);
+    const plan = step === "Flatten image" ? { layers: layersOf(p), base: undefined } : mergePlan(p, ids);
     if (!image || !plan?.layers.length) return;
-    const canvas = step === "Flatten image" ? await composeCanvas(p, image) : await mergedPicture(p, plan);
-    // Not the page canvas's `toBlob` (it waits for an idle page): an offscreen copy.
-    const copy = new OffscreenCanvas(canvas.width, canvas.height);
-    copy.getContext("2d")!.drawImage(canvas, 0, 0);
-    const source = await openLocal(await savePicture(await copy.convertToBlob({ type: "image/png" })));
+    const { picture, blend } = "blend" in plan ? await mergedPicture(p, plan) : { picture: await composeCanvas(p, image), blend: undefined };
+    const { source } = await saveLayerSource(await pngOf(picture));
+    picture.width = 0;
+    // Something was changed meanwhile: again, with that in it.
+    const now = projectRef.current;
+    if (now.clips !== p.clips || now.tracks !== p.tracks || now.image !== image) return mergeLayers(ids, name, step);
     const { track } = plan.layers[step === "Merge layers" ? 0 : plan.layers.length - 1];
     const item = { ...mediaFromSource(source), name };
     const clipId = crypto.randomUUID();
-    let next = applyEdit(projectRef.current, { type: "importMedia", item });
+    let next = applyEdit(now, { type: "importMedia", item });
     for (const { clip } of plan.layers) next = applyEdit(next, { type: "deleteClip", clipId: clip.id });
     next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, trackId: track.id, at: 0 });
     // On that track even when it's locked (`addClip` would pick another).
-    const merged: Partial<Clip> = { name, trackId: track.id, blend: plan.blend, clipped: plan.base && true };
+    const merged: Partial<Clip> = { name, trackId: track.id, blend, clipped: plan.base && true };
     next = { ...next, clips: next.clips.map((c) => (c.id === clipId ? { ...c, ...merged } : c)) };
     flushSync(() => {
       api.commit(next, false, step);
       setSelectedId(clipId);
     });
   };
-  const runMerge = (ids: string[], name: string, step: string) => saves.step(() => mergeLayers(ids, name, step).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`)));
+  const runMerge = (ids: string[], name: string, step: string) =>
+    saves.step(async () => {
+      setMerging(true);
+      await mergeLayers(ids, name, step).catch((err) => setError(`Couldn't merge the layers: ${errorText(err)}`));
+      setMerging(false);
+    });
   /** Saves a layer PNG to disk, opens it as a local source, and pre-decodes it before swapping. */
   const saveLayerSource = async (png: Blob) => openLayerSource(await savePicture(png));
   const openLayerSource = async (path: string) => {
@@ -3457,7 +3471,6 @@ export default function App() {
     const { source } = await saveLayerSource(await pngOf(canvas));
     api.edit({ type: "applyMask", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
   };
-  const maskQueue = useRef(Promise.resolve());
   /** Updates a photo layer's `mirror` / `rotate` (a video clip's `crop`) and redraws its mask in the same undo step when it has one. */
   const updatePhotoClip = (clip: Clip, patchFor: (c: Clip) => ClipPatch) => {
     const imgSize = projectRef.current.image;
@@ -3465,31 +3478,33 @@ export default function App() {
       api.edit({ type: "updateClip", clipId: clip.id, patch: patchFor(clip) });
       return;
     }
-    maskQueue.current = maskQueue.current
-      .then(async () => {
-        const current = projectRef.current.clips.find((c) => c.id === clip.id);
-        const nowSize = projectRef.current.image;
-        if (!current || !nowSize) return;
-        const patch = patchFor(current);
-        if (!current.mask || !current.mediaId) {
-          api.edit({ type: "updateClip", clipId: current.id, patch });
-          return;
-        }
-        const natural = await photoSizeOf(current, nowSize.width, nowSize.height);
-        const mask = await remapMask(current, { ...current, ...patch }, current.mask, natural, nowSize.width, nowSize.height);
+    const run = async () => {
+      const current = projectRef.current.clips.find((c) => c.id === clip.id);
+      const nowSize = projectRef.current.image;
+      if (!current || !nowSize) return;
+      const patch = patchFor(current);
+      if (!current.mask || !current.mediaId) {
+        api.edit({ type: "updateClip", clipId: current.id, patch });
+        return;
+      }
+      const natural = await photoSizeOf(current, nowSize.width, nowSize.height);
+      const mask = await remapMask(current, { ...current, ...patch }, current.mask, natural, nowSize.width, nowSize.height);
+      flushSync(() => {
         api.checkpoint();
         api.editLive({ type: "updateClip", clipId: current.id, patch });
         api.editLive({ type: "setMask", clipId: current.id, mask });
-      })
-      .catch((err) => setError(`Couldn't update the layer mask: ${errorText(err)}`));
+      });
+    };
+    // After the strokes being saved, or theirs and this one would undo each other.
+    saves.step(() => run().catch((err) => setError(`Couldn't update the layer mask: ${errorText(err)}`)));
   };
   /**
    * The crop window's Done in the Image editor: what's left of the photo stays where it was, its mask on the same pixels,
    * then cut to `shape` (an SVG path). A photo that covered the picture takes the picture with it. One undo step.
    */
   const cropLayer = (clipId: string, aspect: number, crop: Crop, straighten?: number, shape?: string) => {
-    maskQueue.current = maskQueue.current
-      .then(async () => {
+    saves.step(() =>
+      (async () => {
         const p = projectRef.current;
         const clip = p.clips.find((c) => c.id === clipId);
         if (!clip || !p.image) return;
@@ -3508,9 +3523,9 @@ export default function App() {
           const box = clipMaskBox(now(), W, H, aspect);
           next = applyEdit(next, { type: "setMask", clipId, mask: await shapeMask(shape, box.width, box.height, now().mask) });
         }
-        api.commit(next, false, "Crop");
-      })
-      .catch((err) => setError(`Couldn't crop it: ${errorText(err)}`));
+        flushSync(() => api.commit(next, false, "Crop"));
+      })().catch((err) => setError(`Couldn't crop it: ${errorText(err)}`)),
+    );
   };
   const resizeBrush = (grow: boolean) => {
     const tool = paintTool && strokes(paintTool) ? paintTool : "brush";
@@ -3688,6 +3703,12 @@ export default function App() {
     copiedPixels.current = null;
     clipboard.current = withPicks(clip);
     setCanPaste(true);
+    // A layer: with the strokes still being saved in it.
+    if (imageMode)
+      saves.step(() => {
+        const now = projectRef.current.clips.find((c) => c.id === clip.id);
+        if (now) clipboard.current = [now];
+      });
   };
   /** Copy effects / Paste effects (clip right-click menu): a clip's filter, effect and Adjust. */
   const copiedEffects = useRef<ClipPatch | null>(null);
@@ -3713,10 +3734,10 @@ export default function App() {
       return saves.step(async () => {
         if (pixels.path) await newPaintLayer({ path: pixels.path, step: "Paste", above: selected ?? undefined }).catch((err) => setError(`Couldn't paste: ${errorText(err)}`));
       });
-    const clip = clipboard.current[0];
-    if (!clip) return;
     if (clipboard.current.length > 1) return pasteAll(clipboard.current, playback.time);
     saves.step(() => {
+      const clip = clipboard.current[0];
+      if (!clip) return;
       const newClipId = crypto.randomUUID();
       api.edit({ type: "pasteClip", clip, newClipId, at: playback.time });
       setSelectedId(newClipId);
@@ -3966,8 +3987,9 @@ export default function App() {
     let swapped = applyEdit(p, { type: "paint", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
     swapped = applyEdit(swapped, { type: "updateClip", clipId: clip.id, patch: { name: source.title } });
     const aspects = { ...(await collageAspects(p, c.cells)), [clip.id]: img.naturalWidth / img.naturalHeight };
-    // Centred in its cell (the old photo's place in it means nothing for the new one).
-    const fresh = { ...swapped, clips: swapped.clips.map((x) => (x.id === clip.id ? { ...x, crop: NO_CROP } : x)) };
+    // Centred in its cell, without the old photo's faces and what was done to them (they mean nothing for the new one).
+    const anew = (x: Clip): Clip => ({ ...x, crop: NO_CROP, faces: undefined, parts: undefined, fx: x.fx?.filter((f) => !isPortrait(f.kind)) });
+    const fresh = { ...swapped, clips: swapped.clips.map((x) => (x.id === clip.id ? anew(x) : x)) };
     api.commit(layCollage(fresh, c, aspects, c), false, "Replace photo");
   };
   /** A grid photo dropped on another cell: the two change places, each centred in its new cell (in the drag's undo step). */
@@ -4121,9 +4143,11 @@ export default function App() {
     if (command.startsWith("speed-")) return api.edit({ type: "setSpeed", clipId: clip.id, speed: Number(command.slice(6)) });
     const erase = (closeGap?: boolean) => {
       const ids = withPicks(clip).map((c) => c.id);
-      if (ids.length === 1) api.edit({ type: "deleteClip", clipId: clip.id, closeGap });
-      else api.commit(ids.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId, closeGap }), project), false);
-      setSelectedId(null);
+      saves.step(() => {
+        if (ids.length === 1) api.edit({ type: "deleteClip", clipId: clip.id, closeGap });
+        else api.commit(ids.reduce((p, clipId) => applyEdit(p, { type: "deleteClip", clipId, closeGap }), projectRef.current), false);
+        setSelectedId(null);
+      });
     };
     const actions: Record<Exclude<ClipCommand, `speed-${number}`>, () => void> = {
       copy: () => (imageMode && selection ? runSelectionEdit("copy") : copyClip(clip)),
@@ -5795,6 +5819,7 @@ export default function App() {
               onChange: (lines) => api.edit({ type: "setImage", patch: { guides: lines } }),
             }}
             canvas={preview}
+            note={merging ? "Merging…" : undefined}
             view={imageView}
             properties={panelBody}
             layers={

@@ -3,6 +3,7 @@
 //! run through ONNX Runtime (`cutout.rs` loads it) on DirectML, else the processor. Measured on two songs, words wrong:
 //! Large v3 Turbo 41% -> 39% and 14% -> 12%, Medium 50% -> 36% and 13% -> 11%.
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use ort::ep::{directml::PerformancePreference, DirectML, CPU};
@@ -21,27 +22,17 @@ const CHUNK: usize = HOP * (DIM_T - 1);
 const TRIM: usize = N_FFT / 2;
 const KEPT: usize = CHUNK - 2 * TRIM;
 
-/// The voice of `mix` (44.1 kHz stereo, interleaved), the same way; `progress` hears 0–100.
-pub(crate) fn voice_only(model: &Path, mix: &[f32], progress: impl Fn(f64)) -> Result<Vec<f32>, String> {
+/// Puts the voice of the song in `song` (44.1 kHz stereo, interleaved f32) in its place; `progress` hears 0–100 and says
+/// whether to go on.
+pub(crate) fn voice_only(model: &Path, song: &Path, progress: impl Fn(f64) -> bool) -> Result<(), String> {
     let env = crate::cutout::ORT_ENV.get().ok_or("Couldn't load the voice model: ONNX Runtime isn't loaded.")?;
     let mut session = session(env, model)?;
-    let n = mix.len() / 2;
-    let pad = KEPT - n % KEPT;
-    let channels: Vec<Vec<f32>> = (0..2)
-        .map(|c| {
-            let mut padded = vec![0.0; TRIM];
-            padded.extend(mix.iter().skip(c).step_by(2));
-            padded.resize(TRIM + n + pad + TRIM, 0.0);
-            padded
-        })
-        .collect();
     let mut spectra = Spectra::new();
-    let mut voice = [Vec::with_capacity(n + pad), Vec::with_capacity(n + pad)];
-    let pieces = (n + pad) / KEPT;
-    for (k, at) in (0..n + pad).step_by(KEPT).enumerate() {
+    let file = std::fs::File::options().read(true).write(true).open(song).map_err(|e| format!("Couldn't read the song: {e}"))?;
+    in_pieces(file, progress, |channels| {
         let mut input = vec![0.0_f32; 4 * DIM_F * DIM_T];
         for (c, channel) in channels.iter().enumerate() {
-            let frames = spectra.forward(&channel[at..at + CHUNK]);
+            let frames = spectra.forward(channel);
             for (t, frame) in frames.iter().enumerate() {
                 for (f, bin) in frame[..DIM_F].iter().enumerate() {
                     input[((2 * c) * DIM_F + f) * DIM_T + t] = bin.re;
@@ -52,7 +43,7 @@ pub(crate) fn voice_only(model: &Path, mix: &[f32], progress: impl Fn(f64)) -> R
         let tensor = Tensor::from_array(([1usize, 4, DIM_F, DIM_T], input)).map_err(|e| format!("Couldn't hear the voice: {e}"))?;
         let outputs = session.run(ort::inputs![tensor]).map_err(|e| format!("Couldn't hear the voice: {e}"))?;
         let (_, out) = outputs[0].try_extract_tensor::<f32>().map_err(|e| format!("Couldn't hear the voice: {e}"))?;
-        for (c, kept) in voice.iter_mut().enumerate() {
+        Ok([0, 1].map(|c| {
             let frames: Vec<Vec<Complex<f32>>> = (0..DIM_T)
                 .map(|t| {
                     let mut frame = vec![Complex::new(0.0, 0.0); N_FFT / 2 + 1];
@@ -62,11 +53,43 @@ pub(crate) fn voice_only(model: &Path, mix: &[f32], progress: impl Fn(f64)) -> R
                     frame
                 })
                 .collect();
-            kept.extend_from_slice(&spectra.inverse(frames)[TRIM..CHUNK - TRIM]);
+            spectra.inverse(frames)
+        }))
+    })
+}
+
+/// Runs `voice` on each `CHUNK` samples of the song's two channels and writes its middle over the song, one piece in memory
+/// at a time (whole, a 2-hour song took about 10 GB). Before the song and after it is silence.
+fn in_pieces(mut song: impl Read + Write + Seek, progress: impl Fn(f64) -> bool, mut voice: impl FnMut(&[Vec<f32>; 2]) -> Result<[Vec<f32>; 2], String>) -> Result<(), String> {
+    /// Two channels of f32.
+    const FRAME: usize = 8;
+    let failed = |e: std::io::Error| format!("Couldn't take the music out of the song: {e}");
+    let n = song.seek(SeekFrom::End(0)).map_err(failed)? as usize / FRAME;
+    let pieces = n.div_ceil(KEPT);
+    let mut channels = [vec![0.0_f32; TRIM], vec![0.0_f32; TRIM]];
+    let mut read = 0;
+    for k in 0..pieces {
+        // What the piece before didn't have: this one starts with its last 2 × TRIM samples.
+        let more = (CHUNK - channels[0].len()).min(n - read);
+        let mut bytes = vec![0u8; more * FRAME];
+        song.seek(SeekFrom::Start((read * FRAME) as u64)).and_then(|_| song.read_exact(&mut bytes)).map_err(failed)?;
+        read += more;
+        let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
+        for (c, channel) in channels.iter_mut().enumerate() {
+            channel.extend(samples.iter().skip(c).step_by(2));
+            channel.resize(CHUNK, 0.0);
         }
-        progress((k + 1) as f64 / pieces as f64 * 100.0);
+        let [left, right] = voice(&channels)?;
+        let kept = TRIM..TRIM + KEPT.min(n - k * KEPT);
+        let bytes: Vec<u8> = left[kept.clone()].iter().zip(&right[kept]).flat_map(|(l, r)| [l.to_le_bytes(), r.to_le_bytes()]).flatten().collect();
+        // Already read this far, and TRIM further.
+        song.seek(SeekFrom::Start((k * KEPT * FRAME) as u64)).and_then(|_| song.write_all(&bytes)).map_err(failed)?;
+        channels.iter_mut().for_each(|channel| drop(channel.drain(..KEPT)));
+        if !progress((k + 1) as f64 / pieces as f64 * 100.0) {
+            return Err("Cancelled".into());
+        }
     }
-    Ok((0..n).flat_map(|i| [voice[0][i], voice[1][i]]).collect())
+    song.flush().map_err(failed)
 }
 
 /// On DirectML when it loads (the model is plain convolutions), else the processor.
@@ -142,6 +165,42 @@ impl Spectra {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The song piece by piece from its file, against the whole song in memory as it was done before: the same samples. In
+    /// place of the model, something that depends on each sample's neighbours as far as TRIM away.
+    #[test]
+    fn a_song_in_pieces_is_the_whole_song() {
+        let echo = |channel: &[f32]| -> Vec<f32> { (0..CHUNK).map(|i| channel[i] + 0.5 * if i >= TRIM { channel[i - TRIM] } else { 9.0 } - 0.25 * channel.get(i + TRIM).unwrap_or(&9.0)).collect() };
+        for n in [0, 1, TRIM, KEPT - 1, KEPT, KEPT + 1, CHUNK, 2 * KEPT - TRIM, 3 * KEPT + 12_345] {
+            let mix: Vec<f32> = (0..2 * n).map(|i| (i as f32 * 0.013).sin() + if i % 2 == 0 { 0.1 } else { -0.2 }).collect();
+            let pad = KEPT - n % KEPT;
+            let whole: Vec<Vec<f32>> = (0..2)
+                .map(|c| {
+                    let mut padded = vec![0.0; TRIM];
+                    padded.extend(mix.iter().skip(c).step_by(2));
+                    padded.resize(TRIM + n + pad + TRIM, 0.0);
+                    (0..n + pad).step_by(KEPT).flat_map(|at| echo(&padded[at..at + CHUNK])[TRIM..CHUNK - TRIM].to_vec()).collect()
+                })
+                .collect();
+            let expected: Vec<u8> = (0..n).flat_map(|i| [whole[0][i], whole[1][i]]).flat_map(f32::to_le_bytes).collect();
+            let mut song: Vec<u8> = mix.iter().flat_map(|x| x.to_le_bytes()).collect();
+            let shown = std::cell::RefCell::new(Vec::new());
+            let progress = |p| {
+                shown.borrow_mut().push(p);
+                true
+            };
+            in_pieces(std::io::Cursor::new(&mut song), progress, |channels| Ok([echo(&channels[0]), echo(&channels[1])])).unwrap();
+            assert!(song == expected, "{n} samples");
+            assert_eq!(shown.borrow().last().copied(), (n > 0).then_some(100.0));
+        }
+        // Cancelled: it stops after the piece it's at.
+        let heard = std::cell::Cell::new(0);
+        let stopped = in_pieces(std::io::Cursor::new(vec![0u8; 5 * KEPT * 8]), |_| heard.get() < 2, |channels| {
+            heard.set(heard.get() + 1);
+            Ok(channels.clone())
+        });
+        assert_eq!((stopped, heard.get()), (Err("Cancelled".into()), 2));
+    }
 
     #[test]
     fn spectra_give_the_sound_back() {

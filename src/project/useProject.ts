@@ -20,6 +20,8 @@ interface State {
   name?: string;
   pastNames?: string[];
   futureNames?: string[];
+  /** A drag's step: what could be redone before it, for when it changed nothing or Esc drops it. */
+  redo?: Pick<State, "future" | "futureSelections" | "futureNames">;
 }
 
 /** The first step's name: the picture or project as it was opened. */
@@ -54,6 +56,8 @@ const settled = (state: State): State => {
   if (state.name !== "" || n < 0 || state.project !== state.past[n]) return state;
   return {
     ...state,
+    ...state.redo,
+    redo: undefined,
     past: state.past.slice(0, -1),
     pastSelections: state.pastSelections?.slice(0, -1),
     name: namesOf(state.pastNames, state.past.length)[n],
@@ -89,8 +93,10 @@ export function reducer(state: State, action: Action): State {
       if (action.transient) return { ...state, project, name: state.name === "" ? stepName(action.edit) : state.name };
       return pushed(state, project, stepName(action.edit));
     }
-    case "checkpoint":
-      return pushed(state, state.project, "");
+    case "checkpoint": {
+      const { future, futureSelections, futureNames } = settled(state);
+      return { ...pushed(state, state.project, ""), redo: { future, futureSelections, futureNames } };
+    }
     case "undo": {
       if (settled(state) !== state) return reducer(settled(state), action);
       const previous = state.past[state.past.length - 1];
@@ -109,6 +115,7 @@ export function reducer(state: State, action: Action): State {
       };
     }
     case "redo": {
+      if (settled(state) !== state) return reducer(settled(state), action);
       const next = state.future[0];
       if (!next) return state;
       const selections = state.futureSelections ?? [];
@@ -150,7 +157,7 @@ export function reducer(state: State, action: Action): State {
         media: p.media.map((m) => (m.id === action.mediaId ? { ...m, ...rest, ...(source && m.source.url === url && { source }) } : m)),
       });
       // The rest (step names, selections) stays: History listed every older step as "Change" after one of these.
-      return { ...state, project: fix(state.project), past: state.past.map(fix), future: state.future.map(fix) };
+      return { ...state, project: fix(state.project), past: state.past.map(fix), future: state.future.map(fix), redo: state.redo && { ...state.redo, future: state.redo.future.map(fix) } };
     }
   }
 }
@@ -188,7 +195,7 @@ export function useProject(initial: () => Project) {
       project: state.project,
       selection: state.selection ?? null,
       canUndo: shown.past.length > 0,
-      canRedo: state.future.length > 0,
+      canRedo: shown.future.length > 0,
       /** The History panel: every step's name, oldest first, and which one is now (later ones can be redone). */
       history: { names: [...namesOf(shown.pastNames, shown.past.length), shown.name || OPENED, ...namesOf(shown.futureNames, shown.future.length)], at: shown.past.length },
       edit,

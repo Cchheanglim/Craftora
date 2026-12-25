@@ -178,7 +178,12 @@
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
-  overflow: hidden;
+  /* A brush has more settings than the smallest window is wide: Tab, or a sideways scroll, brings the rest. */
+  overflow: auto hidden;
+}
+
+.image-ws__options::-webkit-scrollbar {
+  display: none;
 }
 
 .image-ws__opt-tool {
@@ -204,8 +209,14 @@
   color: var(--text-2);
 }
 
+/* Undo, Redo and the zoom stay in sight, whatever the tool puts before them. */
 .image-ws__opt-end {
-  margin-left: auto;
+  position: sticky;
+  right: -8px;
+  z-index: 1;
+  margin: 0 -8px 0 auto;
+  padding: 0 8px 0 6px;
+  background: var(--bg-panel);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -370,6 +381,12 @@
   background: #3a3a3f;
   user-select: none;
   touch-action: none;
+}
+
+.image-ws__note {
+  left: calc(var(--ruler, 0px) + 8px);
+  top: calc(var(--ruler, 0px) + 8px);
+  z-index: 2;
 }
 
 .image-ws__work.is-grab {

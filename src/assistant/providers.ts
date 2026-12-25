@@ -96,7 +96,7 @@ export function fromOpenAI(answer: OpenAIAnswer): Answer {
 // ---- Anthropic: Messages -------------------------------------------------------------------
 
 /** The newest Claude models: a declined request is re-run on another Claude model by Anthropic. */
-const FALLBACK_MODELS = /^claude-(opus-5|opus-5-5|fable-5-1)$/;
+const FALLBACK_MODELS = /^claude-(opus-5(-[56])?|sonnet-5-[56]|fable-5(-[12])?)$/;
 
 type Block = { type: string; [key: string]: unknown };
 

@@ -4,6 +4,8 @@
 
 **New**
 
+- **A new logo**: a clapperboard with a cat's ears and face, in 3D, with a simpler one at small sizes so it stays clear on the
+  taskbar.
 - **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
   blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
@@ -410,6 +412,45 @@
 
 **Fixed**
 
+- **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
+  frames (screen recordings).
+- **Videos from DVDs and some older camcorders** keep their shape when saved. They came out squeezed or stretched, though the
+  preview showed them right.
+- **Working with the keyboard**: closing a window or a menu with Esc takes you back to the button you came from. Esc on the
+  Save to menu in Export closes only that menu.
+- **Easier to read in Light**: three labels that were too faint in Settings, Export and Image size.
+- **A masked clip with a Zoom, Spin or Squeeze transition** keeps its mask still in the saved video, as in the preview. The
+  mask used to grow or flatten with the picture.
+- **Titles that fade in or out** no longer get dark blotches in the saved video when they have an outline or a shadow. This
+  works for up to 10 fading texts, 10 seconds of them together.
+- **Make lyrics on long files** needs far less memory: about 0.4 GB however long the song is, instead of several GB for an hour
+  or two. Cancel now stops it right away while it takes the music out, and its working files are removed.
+- **Saved videos match the preview more closely**: recordings that skip frames (screen recordings, phone videos) no longer jump
+  ahead of their sound at a cut, a cut has no short gap of silence, and a video whose sound is longer doesn't end in black. Played backwards, such a
+  recording lasts as long in the preview as it should.
+  Pictures, crops and small clips land where the preview puts them, and blurred bars have no tint along the edge.
+- **Merging layers in the Image editor keeps the picture's colours**, whatever blend modes the layers have. It says "Merging…"
+  while it works. Layers with different blend modes become a Normal layer.
+- **Brush strokes don't get lost**: Delete, Cut, Copy, Crop and Mirror right after a stroke wait for it, and Undo while you're still
+  drawing drops that stroke. Redo is still there after a drag you dropped with Esc, and a new layer always lands on top.
+- **Small windows**: Transcript no longer pushes the right panel's tabs out of sight, and Undo, Redo and the zoom stay in sight
+  with the Brush. Dates on cards aren't cut off.
+- **Text in saved videos sits where the preview shows it**: captions no longer jump up and down a few pixels from line to line, the
+  box behind a text is as tall as in the preview and stays the same height, and a see-through text with an outline or a shadow
+  isn't grey and blotchy. A text that mixes Khmer and English keeps the font you picked for the English words.
+- **Cut silences leaves quiet talking in**: in a quiet recording it took softly spoken words for silence and cut them out, up to
+  everything that was said. It now goes by how loud the recording itself is.
+- **Captions made from the sound** start on time when a line begins with a short word and a pause ("Yes, ..."), and break where a
+  sentence pauses instead of leaving two words alone on the last line. "Dr." and "Mr." no longer end a line.
+  When they can't be made, or nobody speaks in the video, Craftora says so and why.
+- **Many pictures**: save them all again after changing the size, type or look (the button used to say "All saved" and do
+  nothing), the settings can't change halfway through a save, and it tells you that a moving GIF is saved as a still picture.
+- **The assistant**: a Stop button ends an answer you don't want to wait for. It leaves locked tracks alone, a clip it makes longer
+  pushes the next one along instead of lying over it, and Gemini's "wait a minute" no longer reads as an empty account.
+- **Portrait tools on turned and mirrored photos**: Smile, Slimmer face, Lighter under-eyes and Eyeliner follow the face instead of
+  the picture. Slimmer face also slims a person whose background is removed, without a dark line along the jaw.
+- The shadow and glow of a small layer or a small text show in full in the Image editor, as in the saved picture.
+- A new photo in a collage doesn't keep the old photo's face changes.
 - **No more black flashes at cuts**: a saved video could show one black frame where two clips meet. The preview never did.
 - **Saved videos match the preview better**: the Diagonal wipe, Squeeze, Wind, Radial, Dissolve, Smooth and blur transitions, and
   the Kaleidoscope, Soft glow, Bokeh, Old film, Neon, Grain, VHS, Glitch, Vignette, Lens distort and Sharpen effects. Motion

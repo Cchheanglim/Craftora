@@ -37,7 +37,7 @@ export function KeyDiamond({ group }: { group: KeyGroup }) {
       type="button"
       className={`key-diamond${on ? " is-on" : has ? " is-keyed" : ""}`}
       aria-pressed={on}
-      aria-label={`${on ? "Remove" : "Add"} a ${LABELS[group]} keyframe at the playhead`}
+      aria-label={`${on ? "Remove" : "Add"} ${group === "opacity" ? "an" : "a"} ${LABELS[group]} keyframe at the playhead`}
       disabled={!toggle}
       onClick={toggle}
     />

@@ -176,11 +176,11 @@ export interface LitRuns {
 }
 
 /** The fonts the export takes for letters the picked one lacks (project.rs `font_path`), to measure with the same.
- * shortcut: a PC font is taken to have the Chinese, Japanese or Korean letters it's picked for; when it hasn't, words
+ * shortcut: a PC font is taken to have the Khmer, Chinese, Japanese or Korean letters it's picked for; when it hasn't, words
  * beside them measure a little off, so ask the PC (project.rs `lacking`) if a lit word shows out of place. */
 export const exportFont = ({ text, font }: Pick<TextLook, "text" | "font">): TextLook["font"] => {
-  if (/[\u1780-\u17FF]/.test(text)) return "pc:700:Khmer UI";
   if (!font?.startsWith("pc:")) {
+    if (/[\u1780-\u17FF]/.test(text)) return "pc:700:Khmer UI";
     if (/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/.test(text)) return "pc:700:Malgun Gothic";
     if (/[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/.test(text)) return "pc:700:Yu Gothic";
     if (/[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u{20000}-\u{3FFFF}]/u.test(text)) return "pc:700:Microsoft YaHei";
@@ -190,8 +190,16 @@ export const exportFont = ({ text, font }: Pick<TextLook, "text" | "font">): Tex
 
 /** Letters no one Windows font has together: the export draws a text in one font (project.rs `font_path`), without emoji. */
 const ALONE = [/[\u1780-\u17FF]/, /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/, /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/, /[\u2190-\u2BFF]/];
-/** Whether only the page can draw all of `text`, in as many fonts as it takes (engine.ts `drawnByPage`). */
-export const needsPage = (text: string) => /\p{Emoji_Presentation}|\uFE0F/u.test(text) || ALONE.filter((letters) => letters.test(text)).length > 1;
+/** Whether only the page can draw all of `text`, in as many fonts as it takes (engine.ts `drawnByPage`): the picked one for
+ * its Latin words too, when it has none of the other letters.
+ * shortcut: a PC font isn't asked which it has, so Latin words beside letters it lacks are drawn in those letters' font. */
+export const needsPage = (text: string, font?: string) => {
+  const alone = ALONE.filter((letters) => letters.test(text)).length;
+  return /\p{Emoji_Presentation}|\uFE0F/u.test(text) || alone > 1 || Boolean(alone && font && !font.startsWith("pc:") && /[\p{Script=Latin}\d]/u.test(text));
+};
+
+/** Whether a text is see-through for a while: it fades in or out, or its animation does. */
+export const fades = (c: Pick<RenderClip, "fadeIn" | "fadeOut" | "motion">) => c.fadeIn > 0 || c.fadeOut > 0 || Boolean(c.motion?.alpha);
 
 /** `lit` (textMotion.ts) as the pieces the export draws over a clip of `length` seconds: a line's own words change only
  * while one of them is lit, so it's whole the rest of the time. FFmpeg draws a text in one colour. */

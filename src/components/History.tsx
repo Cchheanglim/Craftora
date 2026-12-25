@@ -3,7 +3,7 @@ import type { FetchEntry } from "../lib/storage";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 import { hoverVideo, inDesktopApp } from "../lib/engine";
-import { formatWhen } from "../lib/timecode";
+import { ago } from "./Home";
 import { useConfirm } from "./ConfirmDialog";
 import { HiddenFold, useHidden } from "./Hidden";
 import { PageSearch, PictureAction, PictureCard } from "./PictureCard";
@@ -76,7 +76,7 @@ export function History({ history, onFetchAgain, onRemove }: HistoryProps) {
       thumb={<Thumb src={entry.thumbnail} icon="link" play={inDesktopApp ? () => hoverVideo(entry.url) : undefined} />}
       tag={site(entry.url)}
       name={entry.title}
-      meta={copied === entry.url ? "Link copied" : `Fetched ${formatWhen(entry.fetchedAt)}`}
+      meta={copied === entry.url ? "Link copied" : ago(entry.fetchedAt)}
       onOpen={() => onFetchAgain(entry.url)}
       picked={!isHidden && picked ? picked.has(entry.url) : undefined}
       onPick={!isHidden && picked ? () => toggle(entry.url) : undefined}

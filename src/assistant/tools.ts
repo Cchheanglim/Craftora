@@ -96,6 +96,7 @@ export function describe(p: Project, playhead: number, ids: ShortIds): string {
       name: trackLabel(p, t),
       ...(t.magnetic ? { magnetic: true } : {}),
       ...(t.muted ? { muted: true } : {}),
+      ...(t.locked ? { locked: true } : {}),
     })),
     clips,
   });
@@ -151,7 +152,7 @@ export const TOOLS = [
   {
     type: "function",
     name: "trim_clip",
-    description: "Move the start or end edge of a clip to a timeline time in seconds (keeps the rest in place).",
+    description: "Move the start or end edge of a clip to a timeline time in seconds. Made longer, it pushes the clips it runs into along.",
     parameters: {
       type: "object",
       properties: { clip_id: { type: "string" }, edge: { type: "string", enum: ["start", "end"] }, time: num },
@@ -236,7 +237,7 @@ export const TOOLS = [
   {
     type: "function",
     name: "set_transition",
-    description: "Transition from the previous clip on the same magnetic track into this one. The clips overlap by the duration. Turn the track's magnet on first if needed.",
+    description: "Transition from the previous clip on the same track into this one, which has to start where that one ends. The clips overlap by the duration.",
     parameters: {
       type: "object",
       properties: {
@@ -310,6 +311,9 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
     return { project: next, result: { ok: true, ...extra }, summary };
   };
 
+  const locked = p.tracks.find((t) => t.locked && (t.id === clip?.trackId || t.id === ids.long(args.track_id)));
+  if (locked) return fail(p, `${trackLabel(p, locked)} is locked, so it can't be changed. Tell the user; only they can unlock it.`);
+
   switch (name) {
     case "add_clip": {
       const mediaId = ids.long(args.media_id);
@@ -328,7 +332,7 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       if (isNum(args.size)) patch.size = Math.min(0.3, Math.max(0.02, args.size));
       if (typeof args.color === "string" && /^#[0-9a-f]{6}$/i.test(args.color)) patch.color = args.color.toLowerCase();
       if (Object.keys(patch).length) actions.push({ type: "updateClip", clipId: id, patch });
-      if (isNum(args.duration) && args.duration > 0) actions.push({ type: "trimClip", clipId: id, edge: "end", time: Math.max(0, args.at) + args.duration });
+      if (isNum(args.duration) && args.duration > 0) actions.push({ type: "trimClip", clipId: id, edge: "end", time: Math.max(0, args.at) + args.duration, settle: true });
       const outcome = edits(actions, `Added the text “${args.text.slice(0, 40)}”`);
       return outcome.result.ok ? { ...outcome, result: { ok: true, clip_id: ids.short(id, "c") } } : outcome;
     }
@@ -337,7 +341,7 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       return needClip() ?? edits([{ type: "moveClip", clipId: clip!.id, start: args.start, trackId: ids.long(args.track_id) }], `Moved ${String(args.clip_id)}`);
     case "trim_clip":
       if ((args.edge !== "start" && args.edge !== "end") || !isNum(args.time)) return fail(p, "trim_clip needs edge and time.");
-      return needClip() ?? edits([{ type: "trimClip", clipId: clip!.id, edge: args.edge, time: args.time }], `Trimmed the ${args.edge} of ${String(args.clip_id)}`);
+      return needClip() ?? edits([{ type: "trimClip", clipId: clip!.id, edge: args.edge, time: args.time, settle: true }], `Trimmed the ${args.edge} of ${String(args.clip_id)}`);
     case "split_clip": {
       if (!isNum(args.at)) return fail(p, "split_clip needs at.");
       const missing = needClip();
@@ -455,8 +459,8 @@ The user describes edits in plain words; you make them with the tools, then repl
 How the timeline works:
 - Times are in seconds. Each message ends with the current timeline as JSON (ids like c1 = clip, m1 = media, t1 = track).
 - Tracks are listed top to bottom. All tracks work the same way and take videos, pictures, sound and text; higher ones are drawn over lower ones. A video's size 1 fills the frame; smaller sizes with x/y make picture-in-picture.
-- A magnetic track (magnetic: true) keeps its clips back to back with no gaps; moving or deleting a clip there shifts the others, and only magnetic tracks can have transitions.
-- Any number of tracks can be added.
+- A magnetic track (magnetic: true) keeps its clips back to back with no gaps; moving or deleting a clip there shifts the others. On any track, a transition goes between two clips that touch.
+- Any number of tracks can be added. A locked track (locked: true) can't be changed.
 - A clip's "uses" is the part of its media it plays, in media seconds; start/end are timeline seconds.
 - Images (image: true) are still pictures: they can be any length (trim_clip the end), start at 5 seconds, and have no sound or speed.
 - After every round of tool calls you get the updated timeline back; use its ids, not guesses.
