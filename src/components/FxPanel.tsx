@@ -176,7 +176,7 @@ export function FxPanel({
         // A picture from another site can't be read back: those tiles show it plain.
       }
     };
-    img.src = frame || "/craftora.svg";
+    img.src = frame || "/craftora.png";
     return () => {
       stop = true;
     };
@@ -251,13 +251,13 @@ export function FxPanel({
             <img
               // Filters and effects show the picture under the playhead (the picked photo in the Image editor); Craftora's
               // cat until that frame is ready, when nothing is there, and on transitions (two clips).
-              src={picture ?? ((item.kind !== "transition" && item.kind !== "fade" && frame) || "/craftora.svg")}
+              src={picture ?? ((item.kind !== "transition" && item.kind !== "fade" && frame) || "/craftora.png")}
               className={item.kind !== "transition" && item.kind !== "fade" && frame ? "is-frame" : undefined}
               alt=""
               draggable={false}
               style={look ? { filter: look } : undefined}
             />
-            {item.kind === "transition" && <img className="is-next" src="/craftora.svg" alt="" draggable={false} />}
+            {item.kind === "transition" && <img className="is-next" src="/craftora.png" alt="" draggable={false} />}
           </>
         )}
       </span>
@@ -525,7 +525,7 @@ export function FxPanel({
                 .map((t) => (
                   <button key={t.kind} type="button" className="fx-tile is-filter" disabled={!onAddFx} onClick={() => onAddFx?.(t.kind)}>
                     <span className="fx-tile__stage">
-                      <img src={drawnTiles[t.kind] ?? (frame || "/craftora.svg")} className={frame ? "is-frame" : undefined} alt="" draggable={false} style={t.filter ? { filter: `url(#${t.filter.id})` } : undefined} />
+                      <img src={drawnTiles[t.kind] ?? (frame || "/craftora.png")} className={frame ? "is-frame" : undefined} alt="" draggable={false} style={t.filter ? { filter: `url(#${t.filter.id})` } : undefined} />
                     </span>
                     <span className="fx-tile__name">{t.label}</span>
                     <span className="fx-tile__add" aria-hidden="true">
@@ -540,7 +540,7 @@ export function FxPanel({
               {presetTab === "simple" && !query && (
                 <button type="button" className="fx-tile is-filter" aria-pressed={!block?.look} onClick={() => block?.look && onBlockChange?.({ look: undefined, lookAmount: undefined })}>
                   <span className="fx-tile__stage">
-                    <img src={frame || "/craftora.svg"} className={frame ? "is-frame" : undefined} alt="" draggable={false} />
+                    <img src={frame || "/craftora.png"} className={frame ? "is-frame" : undefined} alt="" draggable={false} />
                   </span>
                   <span className="fx-tile__name">None</span>
                 </button>

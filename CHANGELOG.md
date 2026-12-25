@@ -4,6 +4,8 @@
 
 **New**
 
+- **A new logo**: a clapperboard with a cat's ears and face, in 3D, with a simpler one at small sizes so it stays clear on the
+  taskbar.
 - **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
   blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
@@ -410,6 +412,19 @@
 
 **Fixed**
 
+- **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
+  frames (screen recordings).
+- **Videos from DVDs and some older camcorders** keep their shape when saved. They came out squeezed or stretched, though the
+  preview showed them right.
+- **Working with the keyboard**: closing a window or a menu with Esc takes you back to the button you came from. Esc on the
+  Save to menu in Export closes only that menu.
+- **Easier to read in Light**: three labels that were too faint in Settings, Export and Image size.
+- **A masked clip with a Zoom, Spin or Squeeze transition** keeps its mask still in the saved video, as in the preview. The
+  mask used to grow or flatten with the picture.
+- **Titles that fade in or out** no longer get dark blotches in the saved video when they have an outline or a shadow. This
+  works for up to 10 fading texts, 10 seconds of them together.
+- **Make lyrics on long files** needs far less memory: about 0.4 GB however long the song is, instead of several GB for an hour
+  or two. Cancel now stops it right away while it takes the music out, and its working files are removed.
 - **Saved videos match the preview more closely**: recordings that skip frames (screen recordings, phone videos) no longer jump
   ahead of their sound at a cut, a cut has no short gap of silence, and a video whose sound is longer doesn't end in black. Played backwards, such a
   recording lasts as long in the preview as it should.

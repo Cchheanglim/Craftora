@@ -302,6 +302,10 @@
   background: var(--bg-selected);
 }
 
+.export__preset[aria-pressed="true"] span:not(.export__brands) {
+  color: var(--text-2);
+}
+
 .export__hint {
   margin-top: 6px;
   font-size: var(--text-xs);

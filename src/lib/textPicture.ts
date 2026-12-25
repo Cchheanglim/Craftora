@@ -198,6 +198,9 @@ export const needsPage = (text: string, font?: string) => {
   return /\p{Emoji_Presentation}|\uFE0F/u.test(text) || alone > 1 || Boolean(alone && font && !font.startsWith("pc:") && /[\p{Script=Latin}\d]/u.test(text));
 };
 
+/** Whether a text is see-through for a while: it fades in or out, or its animation does. */
+export const fades = (c: Pick<RenderClip, "fadeIn" | "fadeOut" | "motion">) => c.fadeIn > 0 || c.fadeOut > 0 || Boolean(c.motion?.alpha);
+
 /** `lit` (textMotion.ts) as the pieces the export draws over a clip of `length` seconds: a line's own words change only
  * while one of them is lit, so it's whole the rest of the time. FFmpeg draws a text in one colour. */
 export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, length: number, W: number, H: number): LitRuns {

@@ -2111,7 +2111,7 @@ async fn open_sources<'a>(app: &AppHandle, spec: &'a RenderSpec, work: &Path, at
             let (copy, holds_from, _) = crate::local::steadied(app, Some(&spec.id), &path, media.steady, (from - offset, to - offset), report).await?;
             (path, offset) = (copy, offset + holds_from);
         }
-        let info = probe(app, &path).await?;
+        let info = probe(app, &path, media.image).await?;
         sources.insert(media.id.as_str(), Source { path, offset, info, image: media.image, animated: media.animated });
     }
     Ok(sources)
@@ -2195,7 +2195,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                 // end are still coming, so minterpolate has the next frame at the cut.
                 // At the end of the file minterpolate has no next frame and comes up short: the last
                 // frame is held (tpad) so the piece still has all its frames, not black ones.
-                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, colours_first(source, hdr_out(spec)), clip.picture_chain(w, h, fps));
+                let chain = format!("trim=start_frame={},{}{},tpad=stop_mode=clone:stop_duration=2", first_frame / step, as_played(source, hdr_out(spec)), clip.picture_chain(w, h, fps));
                 let args: Vec<String> = vec![
                     "-y".into(),
                     "-hide_banner".into(),
@@ -2646,7 +2646,7 @@ fn draw<'a>(
                             let late = if at.is_some() { 0.0 } else { frame_at(whole.start, fps) / f64::from(fps) - whole.start };
                             clip_frames(clip, source, (k, i), fps, late)
                         };
-                        let colours = colours_first(source, hdr);
+                        let colours = as_played(source, hdr);
                         format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), clip.picture_edits())
                     };
                     let chain = match smooth_of.get(&i) {
@@ -2712,10 +2712,11 @@ fn draw<'a>(
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
                     let slid = |x: &str, y: &str| placed(&format!("{x}{}", whole.slide('W')), &format!("{y}{}", whole.slide('H')), still || clip.blend.is_some());
+                    // The mask after the moves: a transition zooms, turns or squeezes the picture inside it, as the preview does.
                     let line = format!(
                         "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},{held},{}[v{i}]",
-                        clip.masking(i),
                         if bare.is_some() { "" } else { &moves },
+                        clip.masking(i),
                         starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
@@ -3027,7 +3028,8 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
         && !source.image
         // Phone videos marked to be turned: FFmpeg turns them on the processor only (they came out sideways).
         && !source.info.turned
-        // HDR colours are converted on the processor (`colours_first`).
+        // Stretched pixels are squared and HDR colours converted on the processor (`as_played`).
+        && !source.info.oblong
         && !source.info.hdr
         && !clip.reverse
         && clip.shape_mask.is_none()
@@ -3072,18 +3074,22 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
     ))
 }
 
+/// Stretched pixels made square (`ProbeInfo.oblong`; the side that's short grows, so nothing is lost), then the colours, all
+/// before any edit, so each edit gets the picture the player shows. Nothing for most videos.
 /// An HDR video's colours made ordinary first (`HDR_TO_SDR`), or PQ for an HDR export (`HDR_TO_PQ`), before any colour
 /// edit; an unlabelled HD-sized one labelled as the player reads it (`ProbeInfo.assumed_hd`); nothing for others.
 /// shortcut: converts at the source's own size (a 4K HDR clip converts slowly on the processor); scale it down first if
 /// 4K HDR exports turn out too slow.
-fn colours_first(source: &Source, hdr: bool) -> String {
-    match (source.info.hdr, hdr) {
+fn as_played(source: &Source, hdr: bool) -> String {
+    let square = if source.info.oblong { "scale=w='round(iw*max(1,sar))':h='round(ih*max(1,1/sar))',setsar=1," } else { "" };
+    let colours = match (source.info.hdr, hdr) {
         (false, _) if source.info.assumed_hd && !source.image => "setparams=colorspace=bt709,".into(),
         (false, _) => String::new(),
         // An HDR export keeps its brightness, as PQ.
         (true, true) => format!("{HDR_TO_PQ},"),
         (true, false) => format!("{HDR_TO_SDR},"),
-    }
+    };
+    format!("{square}{colours}")
 }
 
 /// How drawtext draws a text clip: its font file, and what shows from when until when (a typewriter's parts, then the
@@ -3994,7 +4000,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30, 0.0, true);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -4047,7 +4053,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, size: None, mono: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -4060,12 +4066,16 @@ mod tests {
         // HDR: its colours converted first, on the processor.
         let hdr = Source { info: ProbeInfo { hdr: true, ..source(false).info }, ..source(false) };
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &hdr))]), 10.0).is_none());
-        assert!(super::colours_first(&hdr, false).starts_with("zscale=t=linear:npl=203,") && super::colours_first(&plain, false).is_empty());
+        assert!(super::as_played(&hdr, false).starts_with("zscale=t=linear:npl=203,") && super::as_played(&plain, false).is_empty());
         // An HDR export keeps it HDR, as PQ; ordinary videos are raised later, after their own edits.
-        assert!(super::colours_first(&hdr, true).contains("t=smpte2084") && super::colours_first(&plain, true).is_empty());
+        // Stretched pixels: squared first, on the processor.
+        let stretched = Source { info: ProbeInfo { oblong: true, ..source(false).info }, ..source(false) };
+        assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &stretched))]), 10.0).is_none());
+        assert!(super::as_played(&stretched, false).starts_with("scale=w='round(iw*max(1,sar))'"));
+        assert!(super::as_played(&hdr, true).contains("t=smpte2084") && super::as_played(&plain, true).is_empty());
         // A video that doesn't say its colours, 720 or taller: labelled HD, as the player reads it; a photo never is.
         let unlabelled = |image| Source { image, info: ProbeInfo { assumed_hd: true, ..source(false).info }, ..source(false) };
-        assert_eq!((super::colours_first(&unlabelled(false), false).as_str(), super::colours_first(&unlabelled(true), false).as_str()), ("setparams=colorspace=bt709,", ""));
+        assert_eq!((super::as_played(&unlabelled(false), false).as_str(), super::as_played(&unlabelled(true), false).as_str()), ("setparams=colorspace=bt709,", ""));
         assert!(gpu_picture(&spec(video), &one, 12.0).is_none());
         let text = r#"{"role":"text","layer":1,"start":0,"in":0,"out":2,"text":"hi"}"#;
         assert!(gpu_picture(&spec(&format!("{video},{text}")), &one, 10.0).is_none());
@@ -4362,7 +4372,7 @@ mod tests {
                 clips.join(",")
             ))
             .unwrap();
-            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
+            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
             let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
@@ -4405,7 +4415,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=64x36:r=10:d=8,format=yuv420p,geq=lum='40+2*N':cb=128:cr=128,select='not(between(t,2.05,4.45))' -f lavfi -i sine=f=440:sample_rate=48000:d=8,volume=0:enable='lt(t,5)' -fps_mode passthrough -pix_fmt yuv420p -c:v libx264 -qp 1 -c:a aac still.mp4"), &dir);
         // The file's frame (tenths of a second) showing `u` seconds into the clip.
         let shows = |file: f64| if (2.0..4.5).contains(&file) { 20.0 } else { (file * 10.0 + 1e-6).floor() };
-        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, size: Some((64, 36)), mono: true };
+        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some((64, 36)), mono: true };
         let sources = HashMap::from([("a", Source { path: dir.join("still.mp4"), image: false, animated: None, offset: 0.0, info })]);
         // Into the stretch, all in it, out of it, backwards, sped up.
         for (from, to, how, speed) in [(3.0, 6.0, "", 1.0), (2.6, 4.1, "", 1.0), (1.0, 3.5, "", 1.0), (0.0, 3.5, "", 1.0), (3.0, 6.0, r#","reverse":true"#, 1.0), (3.0, 7.0, r#","speed":2"#, 2.0)] {
@@ -4546,7 +4556,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, size: None, mono: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, size: None, mono: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -4628,7 +4638,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, size: None, mono: false } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, size: None, mono: false } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);
@@ -4706,7 +4716,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
+        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
         let sources = HashMap::from([("a", source("clip.mp4", false)), ("p", source("photo.png", true))]);
         let whole = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
         std::fs::write(dir.join("whole.txt"), whole.graph.join(";")).unwrap();
@@ -4755,7 +4765,7 @@ mod tests {
         let spec = |clip: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[{{"id":"p","local":true,"src":"p.png","image":true}},{{"id":"v","local":true,"src":"v.mp4"}}],"clips":[{{"role":"video","mediaId":"v","start":1,"in":0,"out":2{clip}}}],"width":1080,"height":1920,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some((640, 360)), mono: false } };
+        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some((640, 360)), mono: false } };
         let sources = HashMap::from([("v", source(false)), ("p", source(true))]);
         let graph = |clip: &str| {
             let spec = spec(clip);
@@ -4767,6 +4777,9 @@ mod tests {
         };
         // Nothing behind: one overlay, as before.
         assert_eq!(graph("").len(), 4);
+        // Masked: a transition moves the picture inside the mask, not the mask with it.
+        let masked = graph(r#","transitionIn":0.5,"transitionInKind":"zoom","shapeMask":{"kind":"circle","x":0.5,"y":0.5,"w":0.6,"h":0.6,"angle":0,"soft":0,"round":0,"invert":false}"#);
+        assert!(masked[1].find("perspective=").unwrap() < masked[1].find("alphaextract").unwrap(), "{}", masked[1]);
         // Blurred: 5% of 240 px at 100, from the clip's own picture before it's sized; the fade is on the two together.
         let blur = graph(r#","size":0.5,"fadeIn":0.5,"opacity":0.5,"look":[["saturate",0.3]],"behind":{"kind":"blur","amount":50}"#);
         assert!(blur[1].contains(",split[c0a][c0b];[c0a]scale=w='max(2,2*round(min(540.00,960.00*iw/ih)/2))':") && !blur[1].contains("fade=") && !blur[1].contains("aa=0.500"), "{}", blur[1]);
@@ -4796,7 +4809,7 @@ mod tests {
     }
 
     /// Pictures land where the preview puts them: an 854 × 480 one fills a 1080p frame, a crop shows nothing of what it cut
-    /// off, and a see-through one, blurred behind itself, fades into black. `cargo test --lib pictures_land -- --ignored`.
+    /// off, a see-through one, blurred behind itself, fades into black, and stretched pixels come out square. `cargo test --lib pictures_land -- --ignored`.
     #[test]
     #[ignore = "runs FFmpeg"]
     fn pictures_land_where_the_preview_puts_them() {
@@ -4810,7 +4823,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=320x180,format=rgba,geq=r=255:g=255:b=255:a=255*X/W -frames:v 1 fades.png"), &dir);
         let grey = |file: &str, size: (u32, u32), clip: &str| -> Vec<u8> {
             let image = file.ends_with("png");
-            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some(size), mono: false };
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: file.starts_with("tv"), size: Some(size), mono: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image, animated: None, offset: 0.0, info })]);
             let spec: RenderSpec = serde_json::from_str(&format!(
                 r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","x":0.5,"y":0.5,"start":0,"in":0,"out":0.5{clip}}}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
@@ -4830,6 +4843,28 @@ mod tests {
         // The clip itself is small, in the middle: the blurred one is as see-through as it is.
         let fades = grey("fades.png", (320, 180), r#","size":0.1,"behind":{"kind":"blur","amount":10}"#);
         assert!((90..150).contains(&at(&fades, 960, 60)) && at(&fades, 200, 60) < 60, "{} {}", at(&fades, 960, 60), at(&fades, 200, 60));
+        // TV pictures, with a black square in the middle as they're shown: stored too narrow (Europe), or too low (America).
+        for (file, make, size, side) in [
+            ("tv576.mp4", "color=white:s=720x576:r=30:d=1,drawbox=x=315:y=224:w=90:h=128:c=black:t=fill,setsar=64/45", (1024, 576), 240),
+            ("tv480.mp4", "color=white:s=720x480:r=30:d=1,drawbox=x=306:y=192:w=108:h=96:c=black:t=fill,setsar=8/9", (720, 540), 216),
+        ] {
+            run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i {make} -c:v libx264 -qp 1 -pix_fmt yuv420p {file}")), &dir);
+            for (clip, scale) in [
+                ("", 1.0),
+                (r#","size":0.5,"behind":{"kind":"blur","amount":0}"#, 0.5),
+                (r#","crop":[0.2,0,0.2,0],"size":0.5"#, 0.5),
+                (r#","rotate":180,"mirror":true"#, 1.0),
+                (r#","angle":90,"size":0.5"#, 0.5),
+            ] {
+                let picture = grey(file, size, clip);
+                let dark = |line: Vec<u8>| line.iter().filter(|&&v| v < 100).count() as i32;
+                // From the middle of the frame, as far as the square may reach.
+                let wide = dark((760..1160).map(|x| at(&picture, x, 540)).collect());
+                let high = dark((340..740).map(|y| at(&picture, 960, y)).collect());
+                let side = (f64::from(side) * scale) as i32;
+                assert!((wide - side).abs() <= 4 && (high - side).abs() <= 4, "{file} {clip}: {wide} x {high}, not {side}");
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4863,7 +4898,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: Some(size), mono: false } };
+        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some(size), mono: false } };
         let sources = HashMap::from([
             ("s", source("steps.mp4", false, (640, 360))),
             ("v", source("clip.mp4", false, (640, 360))),

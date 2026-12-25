@@ -10,7 +10,7 @@ import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../t
 import { shapePng } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
-import { litRuns, needsPage, textLayout, textPng } from "./textPicture";
+import { fades, litRuns, needsPage, textLayout, textPng } from "./textPicture";
 import { turns } from "../project/textMotion";
 
 /** What happened to a save folder (folders.rs): renamed or moved, made again, its drive gone, or a file saved elsewhere. */
@@ -569,8 +569,15 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   // shortcut: drawn here only when the video has few of them, as each is an input more for the export: a long video's
   // captions stay FFmpeg's. Mix them in there as one if many are met.
   const few = spec.clips.filter(offHere).length <= 60;
-  /** A text drawn here: with letters FFmpeg's fonts lack, or that takes more than one of them, or one of a few `offHere`. */
-  const paged = (c: RenderClip) => c.role === "text" && (alone(c) || (few && offHere(c)));
+  // One that fades is see-through while it does; counted by themselves, so many of them don't take the others' place.
+  // shortcut: a few titles only, 10 seconds of them in all: a second of drawn text takes the export about a quarter of a
+  // second more (40 one-second ones: 17 s, not 7). Mix them in as one in FFmpeg to have them all.
+  const fading = (c: RenderClip) => c.role === "text" && !alone(c) && fades(c);
+  const faders = spec.clips.filter(fading);
+  const fewFading = faders.length <= 10 && faders.reduce((sum, c) => sum + c.out - c.in, 0) <= 10;
+  /** A text drawn here: with letters FFmpeg's fonts lack, or that takes more than one of them, or one of a few `offHere` or
+   * `fading`. */
+  const paged = (c: RenderClip) => c.role === "text" && (alone(c) || (few && offHere(c)) || (fewFading && fading(c)));
   // An animation places a video, picture or shape by itself too; a text only when it turns or is `paged`.
   const posed = (c: RenderClip) => video && (turns(c.motion) || (c.motion && paged(c)) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
   // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.

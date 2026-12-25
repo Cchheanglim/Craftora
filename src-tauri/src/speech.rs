@@ -230,24 +230,36 @@ pub async fn make_captions(
     if !(2..=4).contains(&language.len()) || !language.chars().all(|c| c.is_ascii_lowercase()) {
         return Err("Not a language.".into());
     }
-    let cards = graphics_cards(&app).await;
-    let chosen = match model {
-        Some(m) => known_model(&m)?,
-        None => recommended(gpu, cards),
-    };
-    // Settings → Preferences → Make captions with: the processor gets exactly what it had before.
-    let card = if gpu { cards.own } else { None };
+    let picked = model.as_deref().map(known_model).transpose()?;
     let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(format!("{WORK_PREFIX}{id}"));
     std::fs::create_dir_all(&work).map_err(|e| format!("Couldn't make a working folder: {e}"))?;
     let started = std::time::Instant::now();
     let made = cancellable(&id, {
         let (app, id, work) = (app.clone(), id.clone(), work.clone());
-        async move { listen(&app, &id, (file, &source), (chosen, &language), &work, card, song.unwrap_or(false)).await }
+        async move {
+            // In here, so Cancel works while the cards are looked up (the first time).
+            let cards = graphics_cards(&app).await;
+            // Settings → Preferences → Make captions with: the processor gets exactly what it had before.
+            let card = if gpu { cards.own } else { None };
+            let chosen = picked.unwrap_or_else(|| recommended(gpu, cards));
+            listen(&app, &id, (file, &source), (chosen, &language), &work, card, song.unwrap_or(false)).await
+        }
     })
     .await;
-    crate::diag::note(format!("captions from the sound ({}): {} in {:.0}s", chosen.id, if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
-    let _ = std::fs::remove_dir_all(&work);
+    crate::diag::note(format!("captions from the sound ({}): {} in {:.0}s", picked.map_or("recommended", |m| m.id), if made.is_ok() { "made" } else { "failed" }, started.elapsed().as_secs_f64()));
+    remove_work(&work).await;
     made
+}
+
+/// Removes a run's working folder. A program stopped by Cancel holds its file a moment longer (up to 41 ms measured), and
+/// the folder (gigabytes for a long song) stayed until the next start.
+async fn remove_work(work: &Path) {
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(work).is_ok() || !work.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 fn check_id(id: &str) -> Result<(), String> {
@@ -468,7 +480,7 @@ fn lyric_lines(mut lines: Vec<Caption>, sung_ends: bool, silences: &[(f64, f64)]
 
 /// Puts the voice alone from `input` (a song) in `wav`, for whisper: on two songs it heard 2–14 points more of the
 /// words right than over the music.
-// shortcut: the whole song is held in memory (44.1 kHz stereo: 10 MB a minute, twice); read it in pieces if hour-long songs come up.
+// shortcut: the song waits on disk as raw sound, 21 MB a minute (2.5 GB for 2 hours); pipe it from FFmpeg if that's too much.
 async fn voice_alone(app: &AppHandle, id: &str, input: &str, wav: &Path, work: &Path) -> Result<(), String> {
     report(app, id, "voice", 0.0);
     let model = self::model(app, id, &VOCALS).await?;
@@ -478,13 +490,17 @@ async fn voice_alone(app: &AppHandle, id: &str, input: &str, wav: &Path, work: &
     if !read.status.success() {
         return Err("Craftora couldn't read this song's sound.".into());
     }
-    let mix: Vec<f32> = std::fs::read(&raw).map_err(|e| e.to_string())?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     crate::cutout::ensure_ort_loaded(app)?;
-    let (app2, id2) = (app.clone(), id.to_string());
-    let voice = tauri::async_runtime::spawn_blocking(move || crate::vocals::voice_only(&model, &mix, |p| report(&app2, &id2, "voice", p)))
-        .await
-        .map_err(|e| e.to_string())??;
-    std::fs::write(&raw, voice.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).map_err(|e| e.to_string())?;
+    let (app2, id2, song) = (app.clone(), id.to_string(), raw.clone());
+    // Gone when Cancel drops this: the work, on a thread of its own, then stops too.
+    let running = std::sync::Arc::new(());
+    let watched = std::sync::Arc::downgrade(&running);
+    let going_on = move |p| {
+        report(&app2, &id2, "voice", p);
+        watched.strong_count() > 0
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::vocals::voice_only(&model, &song, going_on)).await.map_err(|e| e.to_string())??;
+    drop(running);
     let wav_text = wav.to_string_lossy().into_owned();
     let made = run_to_end(app, FFMPEG, &["-hide_banner", "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", &raw_text, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", &wav_text]).await?;
     let _ = std::fs::remove_file(&raw);
@@ -1518,6 +1534,23 @@ mod tests {
         assert!(saved == body, "the saved file isn't the whole download");
         assert_eq!(hash, format!("{:x}", Sha256::digest(&body)));
         assert_eq!(server.join().unwrap(), [None, Some(body.len() / 2), Some(body.len() / 2)]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_working_folder_goes_once_its_file_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("craftora-work-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Held as FFmpeg holds what it writes: nobody else may delete it.
+        let held = std::fs::File::options().write(true).create(true).truncate(true).share_mode(1).open(dir.join("song.raw")).unwrap();
+        assert!(std::fs::remove_dir_all(&dir).is_err());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(held);
+        });
+        remove_work(&dir).await;
+        assert!(!dir.exists());
     }
 
     #[test]

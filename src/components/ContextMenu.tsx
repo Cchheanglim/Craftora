@@ -37,6 +37,15 @@ export function keepInside(el: HTMLElement | null, at?: { x: number; y: number }
  */
 export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void; inside?: Element | null }) {
   const menu = useRef<HTMLDivElement>(null);
+  // What had the keyboard before it opened gets it back when it closes, unless what was picked took it (Rename's field). Not a
+  // button the mouse pressed: Space would press it again instead of playing.
+  useLayoutEffect(() => {
+    const el = menu.current;
+    const before = document.querySelector<HTMLElement>(":focus-visible");
+    return () => {
+      if (before?.isConnected && el?.contains(document.activeElement)) before.focus({ preventScroll: true });
+    };
+  }, []);
   // Only when it opens: done on every redraw (many a second while a video plays), it blinked and the highlight kept
   // jumping back to the first item.
   useLayoutEffect(() => {
@@ -62,7 +71,11 @@ export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number
         style={{ left: 0, top: 0 }}
         onContextMenu={(e) => e.preventDefault()}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
+          if (e.key === "Escape") {
+            // Or the window it's in closes too.
+            e.preventDefault();
+            onClose();
+          }
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             const menu = (e.target as HTMLElement).closest(".ctx-menu") ?? e.currentTarget;

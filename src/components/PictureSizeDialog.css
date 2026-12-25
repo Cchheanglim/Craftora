@@ -76,7 +76,7 @@
 }
 
 .size-dialog__unit {
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* The anchor: where the old picture sits in the new one, picked on a 3 x 3 grid. */

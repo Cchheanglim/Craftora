@@ -149,14 +149,14 @@ export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }:
               <fieldset className="insp__field">
                 <legend>The word being said</legend>
                 <div className="segmented" role="group" aria-label="How the word being said lights up">
-                  {([[undefined, "Color"], [true, "Box"]] as const).map(([box, label]) => (
+                  {([[undefined, "Colour"], [true, "Box"]] as const).map(([box, label]) => (
                     <button key={label} type="button" aria-pressed={layout.lit?.box === box} onClick={() => light({ box })}>
                       {label}
                     </button>
                   ))}
                 </div>
               </fieldset>
-              <ColorField label={layout.lit?.box ? "Box color" : "Word color"} color={layout.lit?.color ?? LIT_COLOUR} onChange={(color, live) => light({ color }, live)} onCheckpoint={api.checkpoint} />
+              <ColorField label={layout.lit?.box ? "Box colour" : "Word colour"} color={layout.lit?.color ?? LIT_COLOUR} onChange={(color, live) => light({ color }, live)} onCheckpoint={api.checkpoint} />
               <label className="option">
                 <input type="checkbox" checked={Boolean(layout.lit?.pop)} onChange={(e) => light({ pop: e.target.checked || undefined })} />
                 <span>Grow a little as it's said</span>

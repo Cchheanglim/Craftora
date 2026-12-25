@@ -10,7 +10,7 @@ use tauri::AppHandle;
 /// Keeps `file` only if it's a real video or sound file that the PC's antivirus passes; otherwise
 /// deletes it and says why.
 pub(crate) async fn check_saved(app: &AppHandle, file: &Path) -> Result<(), String> {
-    let media = crate::local::probe(app, file).await;
+    let media = crate::local::probe(app, file, false).await;
     if !media.is_ok_and(|m| m.has_video || m.has_audio) {
         let _ = std::fs::remove_file(file);
         return Err("What the website sent isn't a video or sound file, so Craftora deleted it.".into());

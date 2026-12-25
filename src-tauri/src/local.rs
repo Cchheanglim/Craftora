@@ -121,6 +121,12 @@ impl ProbeStream {
     fn is_hdr(&self) -> bool {
         matches!(self.color_transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
     }
+    /// How wide a pixel is for its height: 1 for almost every video. A hair off (1%: some downloads say 405:404) counts as
+    /// square, as it always did here.
+    fn pixel_shape(&self) -> f64 {
+        let shape = self.sample_aspect_ratio.as_deref().and_then(|r| r.split_once(':')).and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?));
+        shape.filter(|r| (0.1..=10.0).contains(r) && (r - 1.0).abs() > 0.01).unwrap_or(1.0)
+    }
     /// `ProbeInfo.assumed_hd`.
     fn assumed_hd(&self) -> bool {
         matches!(self.color_space.as_deref(), None | Some("unknown")) && self.height.is_some_and(|h| h >= 720) && self.pix_fmt.as_deref().is_some_and(|p| p.starts_with("yuv"))
@@ -151,12 +157,15 @@ pub struct ProbeInfo {
     /// The video is stored on its side and marked to be turned when played (phones do this). FFmpeg turns it on the
     /// processor only, so such a video isn't exported on the graphics card (project.rs `gpu_picture`).
     pub turned: bool,
+    /// A video whose pixels aren't square (a DVD's, some camcorders'): stored narrower or lower than it's shown. The export
+    /// squares them first (project.rs `as_played`), on the processor.
+    pub oblong: bool,
     /// An HDR video (`HDR_TO_SDR`): converted on the processor, so not exported on the graphics card either.
     pub hdr: bool,
     /// The video doesn't say how its colours are stored and is 720 or taller: the player reads those as HD colour
-    /// (BT.709), FFmpeg as SD's, so the export labels them (project.rs `colours_first`).
+    /// (BT.709), FFmpeg as SD's, so the export labels them (project.rs `as_played`).
     pub assumed_hd: bool,
-    /// The picture's size as it's shown (a video stored on its side, turned), when known: where a keyframed clip's box
+    /// The picture's size as it's shown (a video stored on its side turned, its pixels square), when known: where a keyframed clip's box
     /// sits in the export (project.rs `reference_box`).
     pub size: Option<(u32, u32)>,
     /// Its sound has one channel: the export copies it to both sides, as the preview plays it (FFmpeg's own
@@ -172,7 +181,8 @@ fn is_mono(probe: &Probe) -> bool {
 /// FFmpeg's own stereo from mono is 3 dB quieter than the player's: one channel is copied to both sides instead.
 const BOTH_SIDES: &str = "pan=stereo|c0=c0|c1=c0";
 
-pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
+/// `image`: a photo, which browsers show pixel for pixel whatever it says about their shape.
+pub async fn probe(app: &AppHandle, path: &Path, image: bool) -> Result<ProbeInfo, String> {
     let probe = run_probe(app, path).await?;
     let video = probe.streams.iter().find(|s| s.is_video());
     Ok(ProbeInfo {
@@ -180,10 +190,14 @@ pub async fn probe(app: &AppHandle, path: &Path) -> Result<ProbeInfo, String> {
         has_audio: probe.streams.iter().any(|s| s.is_audio()),
         fps: video.and_then(|v| v.avg_frame_rate.as_deref()).and_then(frame_rate),
         turned: video.is_some_and(|v| v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| r.rem_euclid(360.0) != 0.0))),
+        oblong: !image && video.is_some_and(|v| v.pixel_shape() != 1.0),
         hdr: video.is_some_and(ProbeStream::is_hdr),
         assumed_hd: video.is_some_and(ProbeStream::assumed_hd),
         size: video.and_then(|v| {
             let (w, h) = (v.width?, v.height?);
+            // The side that's short grows, as in the player.
+            let shape = if image { 1.0 } else { v.pixel_shape() };
+            let (w, h) = ((f64::from(w) * shape.max(1.0)).round() as u32, (f64::from(h) / shape.min(1.0)).round() as u32);
             let sideways = v.side_data_list.iter().any(|s| s.rotation.is_some_and(|r| (r.rem_euclid(180.0) - 90.0).abs() < 1.0));
             Some(if sideways { (h, w) } else { (w, h) })
         }),
@@ -623,7 +637,7 @@ pub async fn local_thumbnail(app: AppHandle, opened: State<'_, OpenedFiles>, pat
         return Err("Open the file first.".into());
     }
     let input = path.to_string_lossy();
-    let scale = if image { "scale='min(960,iw)':-2" } else { "scale='min(480,iw)':-2" };
+    let scale = if image { "scale='min(960,iw)':-2" } else { "scale='min(480,iw*sar)':-2:reset_sar=1" };
     let mut output = if !image {
         run_to_end(
             &app,
@@ -971,7 +985,7 @@ pub(crate) async fn film_of(app: &AppHandle, path: &Path) -> Result<Film, String
     let probe = run_probe(app, path).await?;
     let video = probe.streams.iter().find(|s| s.is_video()).ok_or("There's no picture to enhance.")?;
     let (width, height) = (video.width.unwrap_or(0) as f64, video.height.unwrap_or(0) as f64);
-    let square = video.sample_aspect_ratio.as_deref().and_then(|r| r.split_once(':')).and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?)).filter(|r| r.is_finite() && *r > 0.0).unwrap_or(1.0);
+    let square = video.pixel_shape();
     let turned = video.side_data_list.iter().find_map(|d| d.rotation).is_some_and(|r| (r.abs() % 180.0 - 90.0).abs() < 1.0);
     let (width, height) = if turned { (height, width * square) } else { (width * square, height) };
     let even = |side: f64| (side / 2.0).round() as usize * 2;
@@ -1218,7 +1232,15 @@ fn quiet_level(stats: &str) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, quiet_level, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
+    use super::{base64_decode, base64_encode, parse_silences, peaks_from_pcm, ProbeStream, quiet_level, reverse_pieces, steady_covering, steady_find, steady_move, steady_part, steady_smoothing};
+
+    #[test]
+    fn reads_the_shape_of_a_videos_pixels() {
+        let shape = |says: &str| serde_json::from_str::<ProbeStream>(&format!(r#"{{"sample_aspect_ratio":"{says}"}}"#)).unwrap().pixel_shape();
+        assert_eq!((shape("64:45"), shape("8:9")), (64.0 / 45.0, 8.0 / 9.0));
+        // Square, not said, or a hair off.
+        assert_eq!(["1:1", "0:1", "N/A", "405:404"].map(shape), [1.0; 4]);
+    }
 
     /// Stabilize's part of the file: the clip's part with 2 s either side in 5 s steps, kept inside the file; the whole
     /// file when it's short (most phone clips) or the part is over half of it.

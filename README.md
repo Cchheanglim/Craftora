@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" width="128" alt="Craftora's logo: a black cat with a red collar biting a pen">
+<img src="src-tauri/icons/icon.png" width="128" alt="Craftora's logo: a black clapperboard with a cat's ears and face">
 
 <h1>Craftora</h1>
 

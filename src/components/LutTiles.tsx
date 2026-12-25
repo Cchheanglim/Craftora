@@ -31,7 +31,7 @@ export function LutTiles({ luts, frame, onRemove, tile }: { luts: Lut[]; frame?:
   useEffect(() => {
     let stop = false;
     const img = new Image();
-    img.src = frame || "/craftora.svg";
+    img.src = frame || "/craftora.png";
     void img.decode().then(async () => {
       for (const lut of luts) {
         await loadLut(lookOf(lut)).catch(() => {});
