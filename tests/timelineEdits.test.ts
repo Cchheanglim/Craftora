@@ -54,6 +54,31 @@ test("captions stay with their words when a cut moves them, and only then", () =
   expect(row(edit(behind(false), { type: "deleteClip", clipId: "x" }), "cap")).toEqual(["one 6-7", "two 12-13", "three 19-20"]);
 });
 
+test("a word cut out goes from its caption, and captions close together or over each other stay where they are", () => {
+  const said = [
+    { start: 1, end: 3, text: "we um walk home", words: [1, 1.5, 2, 2.5] },
+    { start: 3.04, end: 5, text: "all the way", words: [3.04, 3.5, 4] },
+    { start: 5.04, end: 6, text: "slowly" },
+  ];
+  const talk = { ...video, captions: { label: "English", lines: said } };
+  const p = captioned({ ...made([clip("a", 0, 0, 10)]), media: [talk, photo] });
+  // A film frame apart: a cut that moves nothing leaves the gaps.
+  expect(captions(p, { type: "splitClip", clipId: "a", at: 8, newClipId: "b" })).toEqual(["we um walk home 1-3", "all the way 3.04-5", "slowly 5.04-6"]);
+  const cut = edit(p, { type: "cutSilences", clipId: "a", ranges: [[1.5, 2]], exact: true });
+  expect(row(cut, "cap")).toEqual(["we walk home 1-2.5", "all the way 2.54-4.5", "slowly 4.54-5.5"]);
+  expect(cut.clips.find((c) => c.text === "we walk home")!.wordTimes).toEqual([0, 0.5, 1]);
+  // Retyped, it keeps its words.
+  const retyped = edit(p, { type: "updateClip", clipId: "cap-0", patch: { text: "We walk home." } }, { type: "cutSilences", clipId: "a", ranges: [[1.5, 2]], exact: true });
+  expect(row(retyped, "cap")[0]).toBe("We walk home. 1-2.5");
+  // Over two clips, one of them trimmed: what that one said goes.
+  const over = edit({ ...p, tracks: p.tracks.map((t) => (t.id === "t" ? { ...t, magnetic: true } : t)) }, { type: "splitClip", clipId: "a", at: 3.5, newClipId: "b" });
+  expect(captions(over, { type: "trimClip", clipId: "a", edge: "end", time: 3 }).slice(0, 2)).toEqual(["we um walk home 1-3", "the way 3-4.5"]);
+  // Said at once in a crossfade.
+  const both = captioned({ ...made([clip("a", 0, 0, 3), clip("b", 2, 3, 10, { transition: cross })]), media: [talk, photo] });
+  expect(row(both, "cap")).toEqual(["we um walk home 1-3", "all the way 2.04-4", "slowly 4.04-5"]);
+  expect(captions(both, { type: "splitClip", clipId: "b", at: 6, newClipId: "c" })).toEqual(row(both, "cap"));
+});
+
 test("captions wait for a frozen frame; one over the cut stays with the part it starts in", () => {
   for (const magnetic of [false, true]) {
     const p = captioned(made([clip("a", 0, 0, 20)], magnetic));

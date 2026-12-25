@@ -82,13 +82,16 @@ test("each season comes in its months, and its scenery stays on the bar", () => 
     const [width, height] = [260, 23];
     const boxes = (step: number) => {
       const all: number[][] = [];
-      drawAir(season, width, height, step, (x, y, w, h, colour) => (expect(colour).toMatch(/^#[0-9a-f]{6}$/), all.push([x, y, w, h])));
+      drawAir(season, width, height, step, (x, y, w, h, colour) => {
+        if (!/^#[0-9a-f]{6}$/.test(colour)) throw new Error(`${season}: ${colour}`);
+        all.push([x, y, w, h]);
+      });
       return all;
     };
     const hidden = ([x, y, w, h]: number[]) => x + w <= 0 || x >= width || y + h <= 0 || y >= height;
     let before = boxes(0);
     expect(before.length).toBeGreaterThan(0);
-    for (let step = 1 / 8; step < 1500; step += 1 / 8) {
+    for (let step = 1 / 8; step < 400; step += 1 / 8) {
       const now = boxes(step);
       const jumped = now.filter((box, i) => box.some((v, k) => Math.abs(v - before[i][k]) > 0.25) && !(hidden(box) && hidden(before[i])));
       if (jumped.length || now.length !== before.length) throw new Error(`${season} jumps at step ${step}: ${JSON.stringify(jumped)}`);

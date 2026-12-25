@@ -410,6 +410,26 @@
 
 **Fixed**
 
+- **No more black flashes at cuts**: a saved video could show one black frame where two clips meet. The preview never did.
+- **Saved videos match the preview better**: the Diagonal wipe, Squeeze, Wind, Radial, Dissolve, Smooth and blur transitions, and
+  the Kaleidoscope, Soft glow, Bokeh, Old film, Neon, Grain, VHS, Glitch, Vignette, Lens distort and Sharpen effects. Motion
+  blur leaves as long a trail in a 60 fps video as in a 30 fps one, zoom animations leave no black line at the edge, and a 4K
+  video with a strong Kaleidoscope saves again.
+- **Sound**: exports with the Alien voice no longer fail, the Robot voice is as loud as the others, a cut sound has no gap where
+  its pieces meet, and fades and lowered music no longer click.
+- **Captions**: more caption files open correctly, and words you cut out of a video leave its captions too.
+- A text with an emoji is saved where you put it, not in the middle of the picture.
+- **Crop in the Image editor** makes the picture as small as what you kept, without white bars. Reset brings the rest back.
+- **Copy and cut part of a picture**: with a part selected, Ctrl+C and Ctrl+X take just that part, and Ctrl+V puts it on a new
+  layer in the same place. Ctrl+X used to take the whole layer.
+- Filling, clearing, cutting or copying right after a brush stroke no longer loses the stroke.
+- Merging layers keeps the picture's look, also with blend modes and clipped layers, and leaves hidden layers alone.
+- **More keys in the Image editor**: Shift+drag moves straight, Alt+drag copies a layer, Alt+click with the Brush picks a colour,
+  the arrow keys move a selection, and Esc cancels what you're dragging or painting.
+- Resizing a turned layer follows your mouse, big photos zoom in to 800%, the eyedropper picks the exact pixel, and paint shows
+  straight away on a photo with an artistic effect.
+- Spot healing a long line on a big photo is several times faster.
+- The petals, butterflies, leaves and snow behind the pets glide instead of jumping, and the pets' button is an egg.
 - The Queue in the Image editor is easy to read when Craftora is Light; its title and file names were dark on dark.
 - Stabilize: the first frame of a trimmed clip is the right one in the preview; it could show the one before it.
 - **A lost connection no longer ruins a download**: it keeps what it has, says "No connection · goes on by itself", and

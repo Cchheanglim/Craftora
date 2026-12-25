@@ -38,6 +38,8 @@ type Action =
   | { type: "commit"; project: Project; transient: boolean; name?: string }
   /** Another project replaces this one (opened, or new); history starts over. */
   | { type: "reset"; project: Project }
+  /** Esc during a drag: back to before it, as if it never began. `clips`: the project's when it did. */
+  | { type: "drop"; clips: Project["clips"] }
   /** A new Image editor selection; `transient` (cleared for another picture) isn't an undo step. */
   | { type: "select"; selection: Selection | null; transient: boolean }
   /** Fresh preview links or a found/missing file: not an edit, so it applies to every undo step. */
@@ -129,6 +131,11 @@ export function reducer(state: State, action: Action): State {
       return pushed(state, action.project, action.name ?? "Several changes");
     case "reset":
       return { project: action.project, past: [], future: [], name: OPENED };
+    case "drop": {
+      const before = state.past[state.past.length - 1];
+      // Another step came in meanwhile (a stroke's save): that one stays.
+      return before?.clips === action.clips ? settled({ ...state, project: before, name: "" }) : state;
+    }
     case "select":
       if (action.selection === (state.selection ?? null)) return state;
       if (action.transient) return { ...state, selection: action.selection };
@@ -169,6 +176,7 @@ export function useProject(initial: () => Project) {
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
   const commit = useCallback((project: Project, transient: boolean, name?: string) => dispatch({ type: "commit", project, transient, name }), []);
+  const drop = useCallback((clips: Project["clips"]) => dispatch({ type: "drop", clips }), []);
   const reset = useCallback((project: Project) => dispatch({ type: "reset", project }), []);
   const select = useCallback((selection: Selection | null, transient = false) => dispatch({ type: "select", selection, transient }), []);
   const refreshMedia = useCallback((mediaId: string, patch: Partial<MediaItem>) => dispatch({ type: "refreshMedia", mediaId, patch }), []);
@@ -190,6 +198,7 @@ export function useProject(initial: () => Project) {
       undo,
       redo,
       commit,
+      drop,
       reset,
       /** Sets the Image editor's selection as an undo step (`transient`: without one). */
       select,
@@ -197,7 +206,7 @@ export function useProject(initial: () => Project) {
       /** Where the playhead is (seconds), read when a change is made. */
       clock,
     };
-  }, [state, edit, editLive, checkpoint, undo, redo, commit, reset, select, refreshMedia]);
+  }, [state, edit, editLive, checkpoint, undo, redo, commit, drop, reset, select, refreshMedia]);
 }
 
 export type ProjectApi = ReturnType<typeof useProject>;

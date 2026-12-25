@@ -4751,6 +4751,16 @@ export default function App() {
                 : null,
               smart: snap && smartGuides,
               autoSelect,
+              onCopy: (ids) => {
+                // A stroke still being saved belongs on the copy too: the drag starts once it's there.
+                if (saves.busy()) return null;
+                const copies = ids.map(() => crypto.randomUUID());
+                api.checkpoint();
+                ids.forEach((clipId, i) => api.editLive({ type: "duplicateClip", clipId, newClipId: copies[i] }));
+                pickLayers(copies);
+                return copies;
+              },
+              onPick: pickLayers,
               onSwap: (a, b) => void swapCells(a, b).catch((err) => setError(`Couldn't swap the photos: ${errorText(err)}`)),
             }
           : undefined
@@ -5809,6 +5819,7 @@ export default function App() {
                 onMaskEdit={setMaskEdit}
                 maskView={maskView}
                 onMaskView={setMaskView}
+                onDuplicate={() => duplicate()}
                 onAddAdjustment={addAdjustment}
                 menu={[
                   menuItem("dup", "Duplicate layer"),

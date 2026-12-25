@@ -478,7 +478,7 @@ function settle(p: Project): Project {
     for (const c of onTrack) {
       // A clip that touched the one before still does when that one moved for a transition: the row after a cut moves
       // along with it, as on a magnetic track. Clips set apart, or left apart by a trim, stay where they are.
-      const at = prev && Math.abs(c.start - wasEnd) <= 0.05 ? end : c.start;
+      const at = prev && Math.abs(c.start - wasEnd) <= 0.05 ? c.start + end - wasEnd : c.start;
       // A transition overlaps the clip before when the two meet; set apart, it waits.
       const overlap = prev && at <= end + 0.05 ? transitionLength(prev, c) : 0;
       const start = round(overlap > 0 ? end - overlap : Math.max(at, end));
@@ -540,9 +540,39 @@ function captionsAlong(was: Project, now: Project, action: EditAction): Project 
     const there = inside(beside, edge);
     return !beside.goes && Math.abs(at(beside, there) - at(own, edge) - there + edge) < 5e-3 ? t - edge : 0;
   };
-  const clips = now.clips.flatMap((moved) => {
-    const c = before.get(moved.id);
-    if (!c || c.mediaId || !tracks.has(c.trackId) || named.has(c.id)) return [moved];
+  // Clips that say something else now, or say it faster or slower.
+  const altered = said.filter(({ clip }) => {
+    const c = after.get(clip.id);
+    return !c || c.in !== clip.in || c.out !== clip.out || c.speed !== clip.speed || c.curve !== clip.curve;
+  });
+  const readable = new Map<Caption[], Caption[]>();
+  /**
+   * A caption cut into, or over two clips, as one made afresh now: just when and what is left of its line. A retyped one
+   * keeps its text. None when it was moved, or its line shows in more or fewer places now (a frozen frame inside it).
+   */
+  const afresh = (c: Clip, { clip, lines }: Said) => {
+    if (!readable.has(lines)) readable.set(lines, captionLines(lines));
+    const middle = mediaTimeAt(clip, clamp((c.start + clipEnd(c)) / 2, clip.start, clipEnd(clip)));
+    for (const line of readable.get(lines)!.filter((l) => l.start <= middle && l.end >= middle)) {
+      const [old, left] = [was, now].map((p) => shownLines([line], p.clips.filter((x) => x.mediaId === clip.mediaId).sort(byStart)));
+      const k = old.findIndex((o) => Math.abs(o.start - c.start) < 0.02 && Math.abs(o.end - clipEnd(c)) < 0.02);
+      if (k < 0 || left.length !== old.length) continue;
+      const { start, end } = left[k];
+      const [had, has] = [old[k], left[k]].map((part) => saidIn(line, part));
+      if (had.text === has.text && Math.abs(start - c.start) < 2e-3 && Math.abs(end - clipEnd(c)) < 2e-3) return;
+      const time = { start: round(start), out: round(end - start) };
+      if (!c.text?.endsWith(had.text)) return time;
+      const front = c.text.slice(0, c.text.length - had.text.length);
+      const starts = [...(front.match(/\S+/g) ?? []).map(() => has.starts[0]), ...has.starts];
+      return { ...time, text: front + has.text, wordTimes: c.wordTimes && starts.map((t) => round(t - start)) };
+    }
+  };
+  // Said at once (in a crossfade), captions stay over each other: only one the edit names pushes others along (`settle`).
+  const pushing = new Set(was.clips.filter((c) => named.has(c.id)).map((c) => c.trackId));
+  const clips = now.clips.flatMap((settled) => {
+    const c = before.get(settled.id);
+    if (!c || c.mediaId || !tracks.has(c.trackId) || named.has(c.id)) return [settled];
+    const moved = pushing.has(c.trackId) || settled.start === c.start ? settled : { ...settled, start: c.start };
     const end = clipEnd(c);
     // Most of it, not its middle: that may be over a frozen frame's still.
     const over = said.filter((s) => s.clip.start < end && s.end > c.start).map((s) => ({ s, long: Math.min(end, s.end) - Math.max(c.start, s.clip.start) }));
@@ -553,20 +583,23 @@ function captionsAlong(was: Project, now: Project, action: EditAction): Project 
       Math.min(...lines.filter((l) => l.end > clip.in && l.start < clip.out).map((l) => Math.abs(Math.min(timelineTimeAt(clip, l.start), timelineTimeAt(clip, l.end)) - c.start)));
     const own = under.length > 1 ? under.reduce((a, b) => (off(b) < off(a) ? b : a)) : under[0];
     if (!own || own.stay) return [moved];
-    if (own.goes) return [];
     const { clip, left } = own;
     const mediaAt = (t: number) => mediaTimeAt(clip, inside(own, t));
     // How far into what's left `t` is: a cut or a frozen frame between two parts takes no time.
     const played = (t: number) => way(own) * left.reduce((sum, x) => sum + timelineTimeAt(x, mediaAt(t)) - x.start, 0) + past(own, t);
     const [from, to] = [mediaAt(c.start), mediaAt(end)].sort((a, b) => a - b);
     const shown = left.reduce((sum, x) => sum + Math.max(0, Math.min(x.out, to) - Math.max(x.in, from)), 0);
+    const cut = own.goes || shown < to - from - 2e-3;
+    const partly = cut || altered.some((s) => s !== own && s.clip.start < end && s.end > c.start);
+    const anew = partly && (own.goes || way(own) > 0) ? afresh(c, own) : undefined;
     // Under the shortest clip's worth of it left by a cut is only a flash.
-    if (shown < to - from - 2e-3 && shown < MIN_CLIP * averageSpeed(clip)) return [];
+    if (cut && (anew ? anew.out < MIN_CLIP : own.goes || shown < MIN_CLIP * averageSpeed(clip))) return [];
+    if (anew && own.goes) return [{ ...moved, ...anew }];
     const first = way(own) > 0 ? c.start : end;
     const start = Math.max(0, at(own, first) + way(own) * past(own, first));
     const length = played(end) - played(c.start);
-    if (Math.abs(start - c.start) < 2e-3 && Math.abs(length - clipLength(c)) < 2e-3) return [moved];
-    return [{ ...moved, start: round(start), out: round(length), wordTimes: way(own) > 0 ? c.wordTimes?.map((w) => round(played(c.start + w) - played(c.start))) : c.wordTimes }];
+    if (!anew && Math.abs(start - c.start) < 2e-3 && Math.abs(length - clipLength(c)) < 2e-3) return [moved];
+    return [{ ...moved, start: round(start), out: round(length), wordTimes: way(own) > 0 ? c.wordTimes?.map((w) => round(played(c.start + w) - played(c.start))) : c.wordTimes, ...anew }];
   });
   return { ...now, clips };
 }
@@ -697,6 +730,10 @@ function wording(line: Caption, words: NonNullable<ShownLine["words"]>) {
   });
   return { text: text.trim().replace(/\s+/g, " "), starts };
 }
+
+/** What a caption shows of its `line`: its text, and when each word starts on the timeline. */
+const saidIn = (line: Caption, { clip, words }: ShownLine) =>
+  words ? wording(line, words) : { text: line.text, starts: (line.words ?? []).map((t) => timelineTimeAt(clip, Math.max(line.start, t))) };
 
 /** `now` (the clip `was` at another speed) with its keyframes on the same moments of the picture as before. */
 function retimed(was: Clip, now: Clip): Clip {
@@ -914,11 +951,12 @@ function edit(p: Project, action: EditAction): Project {
       const clips = p.clips.filter((c) => c.mediaId === action.mediaId).sort(byStart);
       if (lines.length === 0 || clips.length === 0 || p.tracks.some((t) => t.id === action.trackId)) return p;
       const layout = p.captionLayout ?? CAPTIONS;
-      const added = shownLines(lines, clips).map(({ line: i, clip, start, end, words }, k) => {
+      const added = shownLines(lines, clips).map((part, k) => {
+        const { line: i, clip, start, end } = part;
         const line = lines[i];
         // A reversed clip shows its lines last first, each still reading forwards.
         const before = clip.reverse ? lines[i + 1] : lines[i - 1];
-        const { text, starts } = words ? wording(line, words) : { text: line.text, starts: (line.words ?? []).map((t) => timelineTimeAt(clip, Math.max(line.start, t))) };
+        const { text, starts } = saidIn(line, part);
         const shown = spokenText(text, layout, captions?.speakers, line.speaker, before?.speaker);
         // A speaker's name (or dash) in front comes with the first word.
         const inFront = shown.slice(0, shown.length - text.length).match(/\S+/g) ?? [];

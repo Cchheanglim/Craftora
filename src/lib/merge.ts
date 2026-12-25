@@ -64,6 +64,10 @@ export async function mergedPicture(p: Project, plan: NonNullable<ReturnType<typ
     const h = Math.min(BAND, height - y);
     for (const ctx of [cctx, lctx]) ctx.clearRect(0, 0, width, BAND);
     cctx.drawImage(merged, 0, -y);
+    const own = cctx.getImageData(0, 0, width, h);
+    if (!solid && !own.data.some((v, i) => i % 4 === 3 && v)) continue;
+    // The window answers in between.
+    await new Promise((resolve) => setTimeout(resolve));
     if (shape) {
       cctx.globalCompositeOperation = "destination-in";
       cctx.drawImage(shape, 0, -y);
@@ -73,7 +77,6 @@ export async function mergedPicture(p: Project, plan: NonNullable<ReturnType<typ
     lctx.globalCompositeOperation = blend;
     lctx.drawImage(cover, 0, 0);
     lctx.globalCompositeOperation = "source-over";
-    const own = mctx.getImageData(0, y, width, h);
     const read = (canvas: HTMLCanvasElement, top: number) => canvas.getContext("2d")!.getImageData(0, top, width, h).data;
     if (matchLook(own.data, { cover: read(cover, 0), below: read(below, y), shown: read(laid, 0), want: read(want, y) }, mixes, solid)) mctx.putImageData(own, 0, y);
   }

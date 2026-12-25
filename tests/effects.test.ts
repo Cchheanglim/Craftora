@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { applyEdit, type EditAction } from "../src/project/actions";
-import { adjustSteps, autoAdjust, blockLabel, blocksStyle, BURN_SIZE, clarityDefs, colourSteps, dropEdits, ENHANCE, filmBurn, keyedAlpha, keyLine, lastLut, lookFilter, lookLabel, lookSteps, PICTURE_EFFECTS, stepDefs, stepsFilter, tearDefs, toneCurve, trailKept, warmthMatrix } from "../src/project/effects";
+import { adjustSteps, autoAdjust, blockLabel, blocksStyle, BURN_SIZE, clarityDefs, colourSteps, dropEdits, ENHANCE, filmBurn, keyedAlpha, keyLine, lastLut, lensMap, lookFilter, lookLabel, lookSteps, PICTURE_EFFECTS, splitDefs, stepDefs, stepsFilter, tearDefs, toneCurve, trailKept, warmthMatrix } from "../src/project/effects";
 import { clipEnd, emptyProject, isBlock, mediaFromSource, trackLabel, type Clip, type Project } from "../src/project/model";
 import type { MediaSource } from "../src/types";
 
@@ -460,6 +460,17 @@ test("Film burn, Broken signal and Motion blur: their numbers, and every effect 
   expect(rests).toBeLessThan(35);
   expect(tearDefs(torn(0)).match(/<feOffset in="p"/g)?.length).toBe(5);
   expect(tearDefs(undefined)).toBe("");
+  // Kaleidoscope: one colour in each copy. Lens distort: bent by a map made for the picture's shape.
+  const drawn = (effect: Clip["effect"], width: number, height: number) => splitDefs(blocksStyle([block(effect)], 1, width, height).filter);
+  expect(drawn("kaleidoscope", 1000, 500).match(/<feOffset [^/]*/g)).toEqual(['<feOffset dx="-0.035" dy="-0.035" result="r1"', '<feOffset dx="0" dy="0.035" result="g1"', '<feOffset dx="0.035" dy="-0.035" result="b1"']);
+  expect(drawn("lens-distort", 1000, 500)).toContain('id="lens-50-200"');
+  // Red (across) and green (down) of the map at the middle, the right edge's middle and the bottom right corner.
+  const map = (shape: number) => Uint8Array.from(atob(lensMap(shape).split(",")[1]), (c) => c.charCodeAt(0));
+  const at = (shape: number, x: number, y: number) => [...map(shape).slice(54 + 3 * ((63 - y) * 64 + x) + 1, 54 + 3 * ((63 - y) * 64 + x) + 3)].reverse();
+  expect(at(2, 32, 32)).toEqual([128, 128]);
+  expect(at(2, 63, 32)[0]).toBeGreaterThan(190);
+  expect(at(2, 63, 63)[1]).toBeGreaterThan(at(2, 63, 32)[1]);
+  expect(at(2, 0, 0).every((v, i) => Math.abs(v + at(2, 63, 63)[i] - 255) <= 1)).toBe(true);
   // Motion blur: as much kept from frame to frame as the export's `trail`, nothing at Strength 0.
   expect(trailKept(1)).toBeCloseTo(0.7143, 4);
   expect(trailKept(0)).toBe(0);

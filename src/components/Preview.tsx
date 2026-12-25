@@ -125,6 +125,9 @@ interface PreviewProps {
     snap?: { x: number[]; y: number[] } | null;
     smart?: boolean;
     autoSelect?: boolean;
+    /** Alt+drag: opens an undo step with copies of these layers in it, picked, and gives their ids (null: not yet). */
+    onCopy: (clipIds: string[]) => string[] | null;
+    onPick: (clipIds: string[]) => void;
     /** A live collage's grid photo dropped on another one's cell: they change places. */
     onSwap?: (dragged: string, onto: string) => void;
   };
@@ -228,6 +231,11 @@ interface Gesture {
   /** A caption: moves and resizes every caption together. */
   captions: boolean;
   moved: boolean;
+  /** Image editor, Alt held at the press: a copy is dragged. `copied`: the layers it was made from. */
+  copy?: boolean;
+  copied?: string[];
+  /** The clips when it first moved, for Esc. */
+  was?: Clip[];
   /** Where it was (shares of the free space), kept when it can't move along an axis. */
   x: number;
   y: number;
@@ -830,8 +838,16 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     let dy = e.clientY - g.originY;
     if (!g.moved) {
       if (Math.hypot(dx, dy) < 3) return;
+      if (g.copy && still) {
+        const ids = [g.clipId, ...g.others.map((o) => o.clip.id)];
+        const copies = still.onCopy(ids);
+        if (!copies) return;
+        g.copied = ids;
+        g.clipId = copies[0];
+        g.others = g.others.map((o, i) => ({ ...o, clip: { ...o.clip, id: copies[i + 1] } }));
+      } else api.checkpoint();
+      g.was = saved.clips;
       g.moved = true;
-      api.checkpoint();
     }
     if (g.mode === "turn" && g.turn) {
       const { cx, cy, from, angle: start } = g.turn;
@@ -860,9 +876,13 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const change = (patch: { x: number; y: number; pastX?: number; pastY?: number; size?: number; aspect?: number }) => (g.captions ? api.editLive({ type: "layoutCaptions", patch }) : drag(g.clipId, patch));
     if (g.mode === "move") {
       const [freeX, freeY] = [stage.width - box.width, stage.height - box.height];
+      // Shift: straight across or straight down, whichever way it has gone further.
+      const straight = still && e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? "x" : "y") : null;
+      if (straight === "x") dy = 0;
+      if (straight === "y") dx = 0;
       // View > Snap off: none; on: the picture's edges and middle, the guides and (smart guides) the other layers.
-      const sx = placeFree(left0 + dx, g.lines ? snapTargets(freeX, box.width, g.lines.x) : []);
-      const sy = placeFree(top0 + dy, g.lines ? snapTargets(freeY, box.height, g.lines.y) : []);
+      const sx = placeFree(left0 + dx, g.lines && straight !== "y" ? snapTargets(freeX, box.width, g.lines.x) : []);
+      const sy = placeFree(top0 + dy, g.lines && straight !== "x" ? snapTargets(freeY, box.height, g.lines.y) : []);
       const to = still ? spotAt(g, { left: sx.at, top: sy.at, width: box.width, height: box.height }, stage.width, stage.height) : { x: placeAlong(left0 + dx, freeX), y: placeAlong(top0 + dy, freeY) };
       if (still?.smart) {
         // `px`: one screen pixel in the stage's own pixels (the work area shows it zoomed).
@@ -1031,6 +1051,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       isShape: isShape(clip),
       captions,
       moved: false,
+      copy: Boolean(still) && mode === "move" && !inCell && e.altKey,
       x: clip.x,
       y: clip.y,
       others,
@@ -1064,10 +1085,30 @@ export function Preview({ project: saved, api, playback, frame, duration, select
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      window.removeEventListener("keydown", esc, true);
+    };
+    // Image editor: Esc puts everything back as it was before the drag.
+    const esc = (ev: KeyboardEvent) => {
+      const g = gestureRef.current;
+      if (ev.key !== "Escape" || !still || !g?.moved || !g.was) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.clearTimeout(pause.current);
+      pending.current = {};
+      setMoving(pending.current);
+      api.drop(g.was);
+      if (g.copied) still.onPick(g.copied);
+      up(new PointerEvent("pointercancel"));
+      // The button is still down: its click comes later.
+      window.addEventListener("pointerup", () => {
+        justDragged.current = true;
+        window.setTimeout(() => (justDragged.current = false), 100);
+      }, { once: true });
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+    window.addEventListener("keydown", esc, true);
   };
 
   /** Video → Mask: a drag on the picked clip moves its mask; a handle sizes, stretches or turns it (MaskFrame). */
@@ -1139,7 +1180,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     const clip = project.clips.find((c) => c.id === selectedId);
     const el = e.target as HTMLElement;
-    if (!still || !dir || !clip || !stageRef.current || e.defaultPrevented || project.tracks.find((t) => t.id === clip.trackId)?.locked || e.ctrlKey || e.altKey || e.metaKey || el.closest("input, textarea, select, [contenteditable]")) return;
+    // With a selection tool they move the selection's outline (SelectSurface).
+    if (!still || !dir || !clip || !stageRef.current || (selecting && selection) || e.defaultPrevented || project.tracks.find((t) => t.id === clip.trackId)?.locked || e.ctrlKey || e.altKey || e.metaKey || el.closest("input, textarea, select, [contenteditable]")) return;
     const stage = stageRef.current.getBoundingClientRect();
     if (!stageRef.current.querySelector(`[data-clip="${CSS.escape(clip.id)}"]`) || stage.width <= 0) return;
     e.preventDefault();

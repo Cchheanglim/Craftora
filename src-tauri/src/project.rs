@@ -1386,17 +1386,22 @@ impl ClipSpec {
         }
         chain.push_str(&self.tempo(i));
         chain.push_str(&voice_filter(&self.voice, self.pitch, self.denoise));
-        match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
+        let mut gain = match self.keys.as_ref().and_then(|k| lerp(&k.volume, "t")) {
             // Keyframed: the keys are the volume (the clip's own is the first key's).
-            Some(volume) => chain.push_str(&format!(",volume='{volume}':eval=frame")),
-            None => chain.push_str(&format!(",volume={:.2}", self.volume)),
-        }
+            Some(volume) => format!(",volume='{volume}':eval=frame"),
+            None => format!(",volume={:.2}", self.volume),
+        };
         for r in self.ramps(true) {
-            chain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
+            gain.push_str(&format!(",afade=t={}:st={}:d={}", if r.fade_in { "in" } else { "out" }, secs(r.start.max(0.0)), secs(r.length)));
         }
-        chain.push_str(&self.transition_sound());
-        chain.push_str(&self.duck_sound());
-        chain
+        gain.push_str(&self.transition_sound());
+        gain.push_str(&self.duck_sound());
+        // `eval=frame` sets the volume once for each block of sound: at a file's own ~20 ms the steps are heard as clicks.
+        // Back in ordinary blocks after, or mixing takes twice the time.
+        if gain.contains(":eval=frame") {
+            gain = format!(",asetnsamples=n=128:p=0{gain},asetnsamples=n=1024:p=0");
+        }
+        chain + &gain
     }
 
     /// Lower while someone talks, as the preview plays it (model.ts `duckGain`): straight lines between the points over
@@ -1721,7 +1726,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             || !(0.0..=if matches!(clip.effect.as_str(), "blur" | "pixelate") { 8.0 } else { 2.0 }).contains(&clip.effect_strength)
             || !(0.5..=3.0).contains(&clip.effect_speed)
             || clip.look.len() > MAX_LOOK_STEPS
-            || !clip.look.iter().all(|(op, amount)| look_filter(op, *amount).is_some())
+            || !clip.look.iter().all(|(op, amount)| look_filter(op, *amount, 1.0).is_some())
             || clip.key.is_some_and(|k| key_filter(k).is_none())
             || clip.aspect.is_some_and(|a| !a.is_finite() || !(0.05..=8.0).contains(&a))
         {
@@ -1762,7 +1767,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             }
         }
         match clip.role {
-            Role::Video if !clip.effect.is_empty() && effect_filter(&clip.effect, 0.0, clip.length(), (1920, 1080, 30), (1.0, 1.0)).is_none() => {
+            Role::Video if !clip.effect.is_empty() && effect_filter(&clip.effect, 0.0, clip.length(), (1920, 1080, 30), (1.0, 1.0), 1.0).is_none() => {
                 return Err("An effect on a clip isn't one Craftora knows.".into());
             }
             Role::Shape => {
@@ -1781,7 +1786,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
             }
             // A filter (colour steps, checked above) or one known effect, never both.
             Role::Effect => {
-                if clip.look.is_empty() == clip.effect.is_empty() || (!clip.effect.is_empty() && effect_filter(&clip.effect, clip.start, clip.length(), (1920, 1080, 30), (1.0, 1.0)).is_none()) {
+                if clip.look.is_empty() == clip.effect.is_empty() || (!clip.effect.is_empty() && effect_filter(&clip.effect, clip.start, clip.length(), (1920, 1080, 30), (1.0, 1.0), 1.0).is_none()) {
                     return Err("An effect on the timeline isn't one Craftora knows.".into());
                 }
             }
@@ -2325,6 +2330,18 @@ fn export_frames(total: f64, fps: u32) -> u64 {
     (total * f64::from(fps) - 1e-6).ceil().max(1.0) as u64
 }
 
+/// The first frame shown at or after `t` (times are rounded to a thousandth). A clip's frames start there: `setpts` alone
+/// cuts a time between two frames down to the one before, so the clip ended a frame early and black showed at the cut.
+fn frame_at(t: f64, fps: u32) -> f64 {
+    ((t - 0.0006) * f64::from(fps)).ceil() + 0.0
+}
+
+/// On for the frames from `from` up to `to`: clips that meet share no frame and leave none out.
+fn during(from: f64, to: f64, fps: u32) -> String {
+    let edge = |t: f64| (frame_at(t, fps) - 0.5) / f64::from(fps);
+    format!("enable='between(t,{:.4},{:.4})'", edge(from), edge(to))
+}
+
 /// Whether something from `start` to `end` seconds shows in export frames `first..last`, with a frame to spare each
 /// way (one too many costs a little decoding; one too few would leave a hole).
 fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
@@ -2403,12 +2420,13 @@ fn trail(spec: &RenderSpec, clip: &ClipSpec) -> Option<(f64, f64, usize, String)
         let block = spec.clips.iter().find(|b| b.role == Role::Effect && b.effect == "motion-blur" && b.start < clip.end() && b.end() > clip.start)?;
         ((block.start - clip.start).max(0.0), (block.end() - clip.start).min(length), block.effect_strength)
     };
-    // What's left of a frame at the next one (effects.ts `trailKept`), until under 4% is.
+    // What's left of a frame a 30th of a second later (effects.ts `trailKept`), then at the next one, until under 4% is.
     let kept = 1.0 - 1.0 / (1.0 + 2.5 * strength);
     if kept < 0.02 {
         return None;
     }
-    let frames = ((0.04f64.ln() / kept.ln()).ceil() as usize).clamp(2, 18);
+    let kept = kept.powf(30.0 / f64::from(spec.fps));
+    let frames = ((0.04f64.ln() / kept.ln()).ceil() as usize).clamp(2, 36);
     let weights: Vec<String> = (0..frames).rev().map(|k| format!("{:.4}", kept.powi(k as i32))).collect();
     Some((from, to, frames, weights.join(" ")))
 }
@@ -2428,6 +2446,7 @@ fn draw<'a>(
     at: Option<f64>,
 ) -> Result<Drawing<'a>, String> {
     let (w, h, fps) = (spec.width, spec.height, spec.fps);
+    let px = preview_pixel(w, h);
     let still = spec.output == Output::Image;
     let is_video = spec.output != Output::Audio;
     let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2446,6 +2465,9 @@ fn draw<'a>(
     let early = |c: &ClipSpec, source: &Source| {
         (!is_video || c.role != Role::Video || !source.info.has_video).then(|| (c.in_point - source.offset).clamp(0.0, SOUND_MARGIN))
     };
+    // A snapshot's one frame is at the playhead's own time, between two frames: clips keep their own times to the microsecond.
+    let starting = |t: f64| if at.is_some() { format!("settb=AVTB,setpts=PTS+{t:.6}/TB") } else { format!("setpts=round(PTS+{:.6}/TB)", frame_at(t, fps) / f64::from(fps)) };
+    let on_from = |from: f64, to: f64| if at.is_some() { format!("enable='between(t,{},{})'", secs(from), secs(to)) } else { during(from, to, fps) };
     let counted = |line: String, before: f64| if before > 0.0 { line.replace("(in-1)", &format!("(in-1+{before})")) } else { line };
     let mut inputs: Vec<String> = Vec::new();
     let mut input_of: HashMap<usize, (usize, &Source)> = HashMap::new();
@@ -2588,13 +2610,13 @@ fn draw<'a>(
                     // A filter and an effect dropped on this clip draw on its own picture, timed from its first frame;
                     // a removed colour goes first, from the picture as it comes.
                     let (bw, bh) = clip.own_box(source.info.size, w, h);
-                    let look: String = clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)).collect();
+                    let look: String = clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount, px)).collect();
                     let mut own: String = clip
                         .key
                         .and_then(key_filter)
                         .into_iter()
                         .chain([look.clone()])
-                        .chain(effect_filter(&clip.effect, 0.0, clip.length(), (bw.round() as u32, bh.round() as u32, fps), (clip.effect_strength, clip.effect_speed)).map(|f| format!(",{}", f.replace('#', &i.to_string()))))
+                        .chain(effect_filter(&clip.effect, 0.0, clip.length(), (bw.round() as u32, bh.round() as u32, fps), (clip.effect_strength, clip.effect_speed), px).map(|f| format!(",{}", f.replace('#', &i.to_string()))))
                         .collect();
                     if let Some((from, to, frames, weights)) = trail(spec, whole) {
                         // A see-through picture is mixed premultiplied, or what's cut away would tint its edges.
@@ -2619,10 +2641,10 @@ fn draw<'a>(
                     let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
                     let slid = |x: &str, y: &str| format!("x='{x}{}':y='{y}{}':eof_action=pass:repeatlast=0", whole.slide('W'), whole.slide('H'));
                     let line = format!(
-                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},setpts=PTS+{}/TB[v{i}]",
+                        "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},tpad=stop=1:stop_mode=clone,{}[v{i}]",
                         clip.masking(i),
                         if bare.is_some() { "" } else { &moves },
-                        secs(clip.start)
+                        starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
                     if let Some(behind) = &whole.behind {
@@ -2633,7 +2655,7 @@ fn draw<'a>(
                         graph.push(match behind {
                             // Blurred small, in 10 bits so its soft slopes don't band when stretched.
                             Behind::Blur { amount } => format!(
-                                "[c{i}b]fps={fps}{from_there},{}{look}{},format=yuv444p10le,gblur=sigma={:.3}:steps=4{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
+                                "[c{i}b]fps={fps}{from_there},tpad=stop=1:stop_mode=clone,{}{look}{},format=yuv444p10le,gblur=sigma={:.3}:steps=4{raise},scale={w}:{h},format={pixels}{made}[b{i}]",
                                 cover(BEHIND_WIDTH, behind_height(w, h)),
                                 if source.image { flat } else { "" },
                                 BEHIND_BLUR * amount / 100.0 * f64::from(BEHIND_WIDTH)
@@ -2652,17 +2674,25 @@ fn draw<'a>(
                     }
                     let (under, drawn) = if bare.is_some() { (format!("b{i}"), format!("g{i}")) } else { (picture.clone(), format!("p{i}")) };
                     let place = if bare.is_some() { format!("x='{x}':y='{y}':eof_action=pass:repeatlast=0") } else { slid(&x, &y) };
-                    let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
+                    // On what's behind it: for all of it, the two are timed together after.
+                    let on = if bare.is_some() { format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end())) } else { on_from(clip.start, clip.end()) };
                     match clip.blend {
                         // Blended: placed on a see-through frame, mixed with what's under it by the mode's sums (in RGB, as
                         // the preview mixes), then laid over by its own see-through: under × (1 - α) + mixed × α.
                         Some(blend) => {
-                            let (canvas, placed, rgb) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le") } else { ("yuva444p", "yuv444", "gbrp") };
+                            let (canvas, placed, rgb, step) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le", 4) } else { ("yuva444p", "yuv444", "gbrp", 1) };
                             let sums = blend_sums(blend);
+                            // Add is under + clip × α, kept to white (CSS plus-lighter): placed on black, and laid where it isn't black.
+                            let (empty, seen) = if blend == Blend::PlusLighter {
+                                let (black, grey) = (16 * step, 128 * step);
+                                (format!("format={},lutyuv=y={black}:u={grey}:v={grey}", canvas.replace("yuva", "yuv")), "extractplanes=y,lut=y='if(gt(val,0.063*maxval),maxval,0)'".to_string())
+                            } else {
+                                (format!("format={canvas},lut=a=0"), "alphaextract".to_string())
+                            };
                             graph.push(format!(
-                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]format={canvas},lut=a=0[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
+                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]{empty}[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
                                  [x{i}e]split[x{i}f][x{i}g];[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
-                                 [x{i}g]alphaextract[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
+                                 [x{i}g]{seen}[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
                             ));
                         }
                         None => graph.push(format!("[{under}][v{i}]overlay={place}{mix}:{on}[{drawn}]")),
@@ -2673,8 +2703,8 @@ fn draw<'a>(
                         let layer = if moves.is_empty() { String::new() } else { format!("format={layer}{moves},") };
                         // A snapshot is taken just after its frame's time, when the last one would already be over.
                         let held = if at.is_some() { "tpad=stop=1:stop_mode=clone," } else { "" };
-                        graph.push(counted(format!("[g{i}]{layer}{held}setpts=PTS+{start}/TB[o{i}]"), skip as f64));
-                        graph.push(format!("[{picture}][o{i}]overlay={}{mix}:enable='between(t,{start},{end})'[p{i}]", slid("0", "0")));
+                        graph.push(counted(format!("[g{i}]{layer}{held}{}[o{i}]", starting(whole.start)), skip as f64));
+                        graph.push(format!("[{picture}][o{i}]overlay={}{mix}:{}[p{i}]", slid("0", "0"), on_from(whole.start, whole.end())));
                     }
                     picture = format!("p{i}");
                 }
@@ -2694,12 +2724,13 @@ fn draw<'a>(
                     // The output's own clock: a picture's (25 a second) held every sixth frame twice, so a turning text stuttered.
                     let repeat = if clip.steps.is_empty() { format!("loop=loop={frames}:size=1:start=0") } else { format!("fps={fps}{from_there}") };
                     let line = format!(
-                        "[{k}:v]format=rgba,{repeat},settb=1/{fps},setpts={n}{}{posing}{},setpts=PTS+{start}/TB[s{i}]",
+                        "[{k}:v]format=rgba,{repeat},settb=1/{fps},setpts={n}{}{posing}{},{}[s{i}]",
                         clip.picture_fades(),
-                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() }
+                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() },
+                        starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
-                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"));
+                    graph.push(format!("[{picture}][s{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0{mix}:{}[p{i}]", on_from(clip.start, clip.end())));
                     picture = format!("p{i}");
                 }
                 Role::Text => {
@@ -2719,7 +2750,7 @@ fn draw<'a>(
                 // Already on each picture under it (`trail`).
                 Role::Effect if clip.effect == "motion-blur" => {}
                 Role::Effect => {
-                    let drawn = effect_filter(&clip.effect, clip.start, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed));
+                    let drawn = effect_filter(&clip.effect, clip.start, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed), px);
                     // One with a graph of its own works in RGB: only the block's own frames go through it, laid back over
                     // the picture, so the rest of the video keeps its colours as they are.
                     if let Some(steps) = drawn.as_ref().filter(|f| f.contains('#')) {
@@ -2734,7 +2765,7 @@ fn draw<'a>(
                     // For the block's time only.
                     let on = format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end()));
                     let filters: Vec<String> = if clip.effect.is_empty() {
-                        clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount)).map(|f| timed(f.trim_start_matches(','), &on)).collect()
+                        clip.look.iter().filter_map(|(op, amount)| look_filter(op, *amount, px)).map(|f| timed(f.trim_start_matches(','), &on)).collect()
                     } else {
                         drawn.map(|f| timed(&f, &on)).into_iter().collect()
                     };
@@ -3381,11 +3412,42 @@ fn light([r, g, b]: [String; 3], start: &str, length: &str, fps: u32) -> String 
     )
 }
 
+/// How many of a `w` × `h` export's pixels one of the preview's covers: it's about 800 × 540 on screen, and sharpens, finds
+/// edges and draws grain by its own pixels.
+fn preview_pixel(w: u32, h: u32) -> f64 {
+    (f64::from(w) / 800.0).max(f64::from(h) / 540.0).max(1.0)
+}
+
+/// Makes `eq` look its values up in a table: without any gamma it rounds down, which leaves everything darker and greener.
+const EXACT_EQ: &str = "gamma_g=1.0001";
+
+/// Film grain on the brightness only, new every frame, as strong at the size the preview is seen (finer grain fades more
+/// when the picture is shown smaller); the preview tiles a noise texture (a look-alike, not the same dots).
+fn grain(strength: f64, px: f64) -> String {
+    format!("format=yuv420p|yuva420p,noise=c0s={}:c0f=t+u", (strength * px.powf(0.8)).round().min(100.0))
+}
+
+/// Darker towards the corners of a `w` × `h` picture by FFmpeg's `vignette` falloff, laid over it as the preview does
+/// (effects.ts `vignetteGradient`), worked out once, small. Not `vignette` itself: it takes black below black, and makes
+/// a cut-out picture solid.
+fn shade(strength: f64, w: u32, h: u32) -> String {
+    let angle = (std::f64::consts::PI / 5.0 * strength).min(std::f64::consts::FRAC_PI_2);
+    let half = f64::from(w).hypot(f64::from(h)) / 2.0;
+    let far = format!("hypot(((X+0.5)/W-0.5)*{:.5},((Y+0.5)/H-0.5)*{:.5})", f64::from(w) / half, f64::from(h) / half);
+    // 2 px over: the picture can be a pixel bigger than asked (even sides).
+    format!(
+        "null[sa#];color=black:s=64x36:r=1:d=1,format=yuva420p,geq=lum=16:cb=128:cr=128:a='255*(1-pow(cos({angle:.5}*{far}),4))',scale={}:{}:flags=bilinear[sb#];\
+         [sa#][sb#]overlay=format=auto",
+        w + 2,
+        h + 2
+    )
+}
+
 /// An effect block from `start` for `length` seconds, as the preview draws it (effects.ts
 /// `blocksStyle`); without its time range (the caller adds it). None for an effect the catalog
-/// doesn't have. `size`: the width and height of the picture it's drawn on and the export's frame rate. `#` in a label
-/// stands for the clip's number (the caller fills it in).
-fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, u32), (s, v): (f64, f64)) -> Option<String> {
+/// doesn't have. `size`: the width and height of the picture it's drawn on and the export's frame rate; `px`: the whole
+/// frame's `preview_pixel`. `#` in a label stands for the clip's number (the caller fills it in).
+fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, u32), (s, v): (f64, f64), px: f64) -> Option<String> {
     let (st, d) = (secs(start), secs(length));
     // The caller times only the last filter; earlier steps in a multi-filter effect take this window too.
     let on = format!("between(t,{st},{})", secs(start + length));
@@ -3458,18 +3520,18 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         }
         "lens-distort" => {
             let n = (0.6 * RGB_SHARE * f64::from(w) * s).round() as i64;
-            let angle = (std::f64::consts::PI / 5.0 * 0.55 * s).min(std::f64::consts::FRAC_PI_2);
             format!(
-                "lenscorrection=k1={:.4}:k2={:.4}:enable='{on}',rgbashift=rh={}:rv={}:bh={n}:bv={n}:edge=smear:enable='{on}',{}:enable='{on}',vignette=angle={angle:.5}",
+                "lenscorrection=k1={:.4}:k2={:.4}:enable='{on}',rgbashift=rh={}:rv={}:bh={n}:bv={n}:edge=smear:enable='{on}',{}:enable='{on}',{}",
                 0.15 * s,
                 0.05 * s,
                 -n,
                 -n,
-                warp(&format!("(1+{:.4})", 0.14 * s), "0", "0")
+                // Just enough to hide what's bent in past the corners, and the split's edge.
+                warp(&format!("(1+{:.4})", 0.22 * s - 0.04 * s * s), "0", "0"),
+                shade(0.55 * s, w, h)
             )
         }
-        // FFmpeg's lens falloff, which the preview draws as a gradient (effects.ts `vignetteGradient`).
-        "vignette" => format!("vignette=angle={:.5}", (std::f64::consts::PI / 5.0 * s).min(std::f64::consts::FRAC_PI_2)),
+        "vignette" => shade(s, w, h),
         "strobe" => {
             // A white flash every 0.5/speed seconds: mixing toward white (video white is 235: brightness 107/256) is eq's
             // contrast 1-p, brightness 0.418p and saturation 1-p, the preview's white layer at opacity p (within 5/255).
@@ -3481,20 +3543,20 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let n = (RGB_SHARE * f64::from(w) * s).round() as i64;
             format!("rgbashift=rh={}:bh={n}:edge=smear", -n)
         }
-        // Grain on the brightness only, new every frame; the preview tiles a noise texture (a look-alike, not the same dots).
-        "grain" => format!("noise=c0s={}:c0f=t+u", (14.0 * s).round() as i64),
+        "grain" => grain(10.3 * s, px),
         "pixelate" => {
             let r = (PIXEL_SHARE * f64::from(w) * s).round().clamp(1.0, 160.0) as i64;
             let b = 2 * r + 1;
             format!("pixelize=w={b}:h={b}")
         }
         "kaleidoscope" => {
-            let n = (0.035 * f64::from(w) * s).round() as i64;
+            // As far as rgbashift goes: 4K at full strength would be 269.
+            let [n, m] = [w, h].map(|side| (0.035 * f64::from(side) * s).round().min(255.0) as i64);
             format!(
-                "rgbashift=rh={}:rv={}:bh={n}:bv={}:gv={n}:edge=smear:enable='{on}',rotate=a='{:.4}*PI/180*sin(2*PI*{:.4}*(t-{st}))':c=black@0:enable='{on}',{}:enable='{on}',hue=h='{:.4}*(t-{st})':s={:.4}",
+                "rgbashift=rh={}:rv={}:bh={n}:bv={}:gv={m}:edge=smear:enable='{on}',rotate=a='{:.4}*PI/180*sin(2*PI*{:.4}*(t-{st}))':c=black@0:enable='{on}',{}:enable='{on}',hue=h='{:.4}*(t-{st})':s={:.4}",
                 -n,
-                -n,
-                -n,
+                -m,
+                -m,
                 12.0 * s,
                 0.4 * v,
                 warp(&format!("(1+{:.4})", 0.2 * s), "0", "0"),
@@ -3507,26 +3569,26 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let burst = format!("if(gt({wave},0.45),1,if(lt({wave},-0.45),-1,0))");
             let dx = format!("({:.4}*W*({burst}))", 0.035 * s);
             let dy = format!("({:.4}*H*sin(2*PI*{:.4}*{u})*gt(abs({wave}),0.45))", 0.008 * s, 13.1 * v);
-            let n = (0.7 * RGB_SHARE * f64::from(w) * s).round() as i64;
-            format!(
-                "rgbashift=rh={}:bh={n}:edge=smear:enable='{on}',{}",
-                -n,
-                warp(&format!("(1+{:.4})", 0.08 * s), &dx, &dy)
-            )
+            // The colours pull further apart in a burst, by the frame's own time: a snapshot's clock is a little past it.
+            let split = |share: f64, when: &str| {
+                let n = (share * RGB_SHARE * f64::from(w) * s).round() as i64;
+                format!("rgbashift=rh={}:bh={n}:edge=smear:enable='{on}*{when}(abs({}),0.45)'", -n, wave.replace(&u, &format!("(floor(t*{fps}+0.01)/{fps}-{st})")))
+            };
+            format!("{},{},{}", split(1.0, "gt"), split(0.4, "lte"), warp(&format!("(1+{:.4})", 0.08 * s), &dx, &dy))
         }
         "vhs" => {
             let n = (0.75 * RGB_SHARE * f64::from(w) * s).round() as i64;
             format!(
-                "rgbashift=rh={}:bh={n}:edge=smear:enable='{on}',eq=contrast={:.4}:saturation={:.4}:enable='{on}',noise=c0s={}:c0f=t+u",
+                "rgbashift=rh={}:bh={n}:edge=smear:enable='{on}',eq=contrast={:.4}:saturation={:.4}:{EXACT_EQ}:enable='{on}',{}",
                 -n,
                 1.0 - 0.1 * s,
                 1.0 - 0.15 * s,
-                (9.0 * s).round() as i64
+                grain(7.3 * s, px)
             )
         }
         "light-leak" => {
             let w_amt = (0.8 * s).clamp(0.0, 1.0);
-            let warmth = look_filter("warmth", w_amt).unwrap_or_default();
+            let warmth = look_filter("warmth", w_amt, px).unwrap_or_default();
             let p = format!("({:.4}*(0.4+0.6*(0.5-0.5*cos(2*PI*{:.4}*(t-{st})))))", (0.35 * s).min(1.0), 0.4 * v);
             // The glow in its corner (effects.ts: a circle at 18%, 22% that reaches the farthest corner), at `p` too.
             let (fw, fh) = (f64::from(w), f64::from(h));
@@ -3588,35 +3650,47 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
         }
         "rainbow" => format!("hue=h='{:.4}*(t-{st})'", 360.0 * v),
         "old-film" => {
-            let sepia = look_filter("sepia", (0.65 * s).min(1.0)).unwrap_or_default();
-            let flicker = format!("-{:.4}*(0.5+0.5*sin(2*PI*{:.4}*(t-{st}))*cos(2*PI*{:.4}*(t-{st})))", 0.12 * s, 6.0 * v, 9.5 * v);
-            let angle = (std::f64::consts::PI / 5.0 * 0.8 * s).min(std::f64::consts::FRAC_PI_2);
+            let sepia = look_filter("sepia", (0.65 * s).min(1.0), px).unwrap_or_default();
+            // How bright it is now, times the contrast: CSS multiplies, eq adds.
+            let f = format!("(1-{:.4}*(0.5+0.5*sin(2*PI*{:.4}*(t-{st}))*cos(2*PI*{:.4}*(t-{st}))))", 0.12 * s, 6.0 * v, 9.5 * v);
+            let k = format!("{:.4}*{f}", 1.0 + 0.15 * s);
             format!(
-                "{}:enable='{on}',eq=contrast={:.4}:brightness='{flicker}':eval=frame:enable='{on}',vignette=angle={angle:.5}:enable='{on}',noise=c0s={}:c0f=t+u",
+                "{}:enable='{on}',eq=contrast='{k}':brightness='0.4375*({f}-1)':saturation='{k}':eval=frame:{EXACT_EQ}:enable='{on}',{},{}",
                 sepia.trim_start_matches(','),
-                1.0 + 0.15 * s,
-                (10.0 * s).round() as i64
+                shade(0.8 * s, w, h),
+                grain(7.4 * s, px)
             )
         }
         "bokeh" => {
-            let warmth = look_filter("warmth", (0.5 * s).clamp(0.0, 1.0)).unwrap_or_default();
+            let warmth = look_filter("warmth", (0.5 * s).clamp(0.0, 1.0), px).unwrap_or_default();
             let p = format!("({:.4}*(0.5+0.5*(0.5-0.5*cos(2*PI*{:.4}*(t-{st})))))", 0.25 * s, 0.5 * v);
+            // 1+p times as bright (CSS multiplies; eq adds, which greyed the blacks).
             format!(
-                "{}:enable='{on}',eq=brightness='{p}':saturation={:.4}:eval=frame:enable='{on}',gblur=sigma={:.2}:steps=3",
+                "{}:enable='{on}',eq=contrast='1+{p}':brightness='0.4375*{p}':saturation='{:.4}*(1+{p})':eval=frame:{EXACT_EQ}:enable='{on}',gblur=sigma={:.2}:steps=3",
                 warmth.trim_start_matches(','),
                 1.0 + 0.2 * s,
                 (0.35 * BLUR_SHARE * f64::from(w) * s).max(0.01)
             )
         }
         "neon" => {
-            let a = -(1000.0 * s).round() as i64;
-            let c = (1000.0 * (8.0 * s + (1.0 - s).max(0.0))).round() as i64;
-            let m = format!("'{a} {a} {a} {a} {c} {a} {a} {a} {a}'");
-            let sat = look_filter("saturate", (1.0 + 0.8 * s).min(2.0)).unwrap_or_default();
-            format!(
-                "convolution=0m={m}:1m={m}:2m={m}:0rdiv=0.001:1rdiv=0.001:2rdiv=0.001:enable='{on}',{}",
-                sat.trim_start_matches(',')
-            )
+            // Its lines are found at the preview's size, then stretched back, as thick as they are there.
+            let lines = |k: f64, bias: &str| {
+                let (a, c) = ((1000.0 * k).round() as i64, (8000.0 * k).round() as i64);
+                let m = format!("'-{a} -{a} -{a} -{a} {c} -{a} -{a} -{a} -{a}'");
+                format!("scale=w=round(iw/{px:.4}):h=round(ih/{px:.4}):flags=area,format=gbrp|gbrap,convolution=0m={m}:1m={m}:2m={m}:0rdiv=0.001:1rdiv=0.001:2rdiv=0.001{bias}")
+            };
+            let sat = look_filter("saturate", (1.0 + 0.8 * s).min(2.0), px).unwrap_or_default();
+            if s >= 1.0 {
+                format!("split[na#][nb#];[na#]{}[nc#];[nc#][nb#]scale=w=rw:h=rh:flags=bicubic{sat}", lines(s, ""))
+            } else {
+                // Part of the picture stays, sharp: the lines at half strength round mid grey (they darken too), put on twice.
+                let left = format!("val*{:.4}", 1.0 - s);
+                format!(
+                    "format=gbrp|gbrap,split=3[na#][nb#][nc#];[na#]{}[nd#];[nd#][nb#]scale=w=rw:h=rh:flags=bicubic,split[ne#][nf#];[nc#]lutrgb=r={left}:g={left}:b={left}[ng#];\
+                     [ng#][ne#]blend=all_mode=grainmerge:c3_mode=normal[nh#];[nh#][nf#]blend=all_mode=grainmerge:c3_mode=normal{sat}",
+                    lines(0.5 * s, ":0bias=128:1bias=128:2bias=128")
+                )
+            }
         }
         "bw-flash" => {
             let p = format!("({:.4}*(0.5+0.5*cos(2*PI*{v:.4}*(t-{st}))))", s.min(1.0));
@@ -3628,13 +3702,15 @@ fn effect_filter(effect: &str, start: f64, length: f64, (w, h, fps): (u32, u32, 
             let p = format!("({:.4}*pow(max(0,1-mod(t-{st},{period:.4})/{:.4}),2))", (0.85 * s).min(1.0), 0.5 * period);
             format!("eq=contrast='1-{p}':brightness='-0.438*{p}':saturation='1-{p}':eval=frame")
         }
-        "soft-glow" => format!(
-            "eq=brightness={:.4}:contrast={:.4}:saturation={:.4}:enable='{on}',gblur=sigma={:.2}:steps=3",
-            0.12 * s,
-            1.0 - 0.08 * s,
-            1.0 + 0.15 * s,
-            (0.25 * BLUR_SHARE * f64::from(w) * s).max(0.01)
-        ),
+        "soft-glow" => {
+            let steps: String = [("brightness", 1.0 + 0.12 * s), ("contrast", 1.0 - 0.08 * s), ("saturate", 1.0 + 0.15 * s)]
+                .iter()
+                .filter_map(|(op, amount)| look_filter(op, *amount, px))
+                .map(|f| format!("{}:enable='{on}',", &f[1..]))
+                .collect();
+            // Blurred in YUV: half the work.
+            format!("{steps}format=yuv420p|yuva420p,gblur=sigma={:.2}:steps=3", (0.25 * BLUR_SHARE * f64::from(w) * s).max(0.01))
+        }
         "duotone" => {
             // Same magenta-and-teal matrix as effects.ts `duotoneMatrix`.
             let k = (0.75 * s).clamp(0.0, 1.0);
@@ -3686,8 +3762,8 @@ fn key_filter([r, g, b, edge, width]: [f64; 5]) -> Option<String> {
 
 /// One colour step of a look as FFmpeg draws it, with the same maths as the CSS filter function
 /// the preview uses (Filter Effects spec matrices, on the picture's RGB values); starts with a comma.
-/// None for a name or amount the catalog never sends.
-fn look_filter(op: &str, amount: f64) -> Option<String> {
+/// None for a name or amount the catalog never sends. `px`: the frame's `preview_pixel`.
+fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
     let mixer = |m: [f64; 9]| {
         let names = ["rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb"];
         let options: Vec<String> = names.iter().zip(m).map(|(name, v)| format!("{name}={v:.5}")).collect();
@@ -3761,12 +3837,18 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
             let channel = format!("'maxval*min(floor(val/maxval*{n}),{})/{}'", n - 1.0, n - 1.0);
             Some(format!(",lutrgb=r={channel}:g={channel}:b={channel}"))
         }
-        // Edit → Adjust → Sharpen: each neighbour's weight 0.5 × amount taken away (effects.ts `sharpenWeight`), in
-        // thousandths, as convolution takes whole numbers; the same on every colour plane, alpha left alone.
+        // Edit → Adjust → Sharpen: each neighbour's weight 0.5 × amount taken away (effects.ts `sharpenWeight`), a little
+        // more for what stretching loses, in thousandths, as convolution takes whole numbers. Only the detail that adds is
+        // drawn, at the preview's size round mid grey, then stretched and put on the picture (grainmerge); alpha left alone.
+        // The same labels each time: FFmpeg joins each to the next of its name.
         "sharpen" if within(0.0, 1.0) => {
-            let a = (500.0 * amount).round() as i64;
-            let m = format!("'0 -{a} 0 -{a} {} -{a} 0 -{a} 0'", 1000 + 4 * a);
-            Some(format!(",convolution=0m={m}:1m={m}:2m={m}:0rdiv=0.001:1rdiv=0.001:2rdiv=0.001"))
+            let a = (550.0 * amount).round() as i64;
+            let m = format!("'0 -{a} 0 -{a} {} -{a} 0 -{a} 0'", 4 * a);
+            Some(format!(
+                ",format=yuv420p|yuva420p|yuv420p10le|yuva420p10le,split=3[ha][hb][hc];[ha]scale=w=round(iw/{px:.4}):h=round(ih/{px:.4}):flags=area,format=yuv420p,\
+                 convolution=0m={m}:1m={m}:2m={m}:0rdiv=0.001:1rdiv=0.001:2rdiv=0.001:0bias=128:1bias=128:2bias=128[hd];\
+                 [hd][hb]scale=w=rw:h=rh:flags=bicubic[he];[hc][he]blend=all_mode=grainmerge:c3_mode=normal"
+            ))
         }
         _ => None,
     }
@@ -3775,13 +3857,40 @@ fn look_filter(op: &str, amount: f64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_input_args, cover_bytes, draw, effect_filter, export_frames, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
+        clip_input_args, cover_bytes, draw, during, effect_filter, export_frames, frame_at, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
+        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR};
     use std::collections::{HashMap, HashSet};
     use std::path::Path;
+
+    #[test]
+    fn clips_that_meet_between_two_frames_leave_no_frame_black() {
+        for fps in [24, 30, 60] {
+            // Cuts at odd times, as the playhead makes them, and some right on a frame.
+            let cuts: Vec<f64> = (0..60).map(|k| if k % 7 == 0 { f64::from(k) / 2.0 } else { (f64::from(k) * 500.0 + f64::from(k * 7919 % 487)).round() / 1000.0 }).collect();
+            let windows: Vec<(f64, f64)> = cuts
+                .windows(2)
+                .map(|c| {
+                    let on = during(c[0], c[1], fps);
+                    let (from, to) = on.trim_start_matches("enable='between(t,").trim_end_matches(")'").split_once(',').unwrap();
+                    (from.parse().unwrap(), to.parse().unwrap())
+                })
+                .collect();
+            for n in 0..(cuts[59] * f64::from(fps)) as u32 {
+                let t = f64::from(n) / f64::from(fps);
+                let on: Vec<usize> = (0..windows.len()).filter(|&i| (windows[i].0..=windows[i].1).contains(&t)).collect();
+                assert_eq!(on.len(), 1, "frame {n} at {fps} fps is in clips {on:?}");
+                // The clip has a frame for it: `fps` gives its length in whole frames, and the last one is held once.
+                let (start, length) = (cuts[on[0]], cuts[on[0] + 1] - cuts[on[0]]);
+                let nth = f64::from(n) - frame_at(start, fps);
+                assert!(nth >= 0.0 && nth <= (length * f64::from(fps)).round(), "frame {n} at {fps} fps is the clip's {nth}");
+            }
+        }
+        assert_eq!(frame_at(0.0, 30).to_string(), "0");
+        assert_eq!([frame_at(1.0, 30), frame_at(0.883, 30), frame_at(0.9, 30), frame_at(0.033, 30)], [30.0, 27.0, 27.0, 1.0]);
+    }
 
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
@@ -4100,6 +4209,87 @@ mod tests {
         assert!(cleaned.iter().all(|s| s.is_finite()), "broken samples");
         assert!(cleaned.len().abs_diff(noisy.len()) <= 480, "longer or shorter by more than 10 ms");
         assert!(db(&noisy) - db(&cleaned) > 15.0, "too little noise taken out");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The voices as FFmpeg runs them: nothing but silence comes out of silence (Alien's vibrato played leftover memory,
+    /// which failed most exports), and none is much quieter than the sound itself.
+    /// `cargo test --lib voices_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn voices_start_clean_and_are_as_loud() {
+        let dir = std::env::temp_dir().join(format!("craftora-voices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples = |volume: f64, voice: &str| -> Vec<f32> {
+            // Something like a voice: a buzz that comes and goes.
+            let source = format!("aevalsrc='{volume}*(2*mod(t*140,1)-1)*pow(sin(PI*3*t),2)':d=4:s=48000,lowpass=f=1500,aformat=channel_layouts=stereo");
+            let filter = format!("anull{}", super::voice_filter(voice, 0.0, false));
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", &source, "-af", &filter, "-f", "f32le", "out.raw"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        };
+        let db = |s: &[f32]| 10.0 * (s.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / s.len() as f64).log10();
+        let plain = db(&samples(0.6, ""));
+        for voice in ["chipmunk", "deep", "monster", "robot", "alien", "echo", "radio", "megaphone"] {
+            for _ in 0..5 {
+                assert!(samples(0.0, voice).iter().all(|s| s.abs() < 1e-4), "{voice}: noise out of silence");
+            }
+            let heard = samples(0.6, voice);
+            let peak = heard.iter().fold(0f32, |top, s| top.max(s.abs()));
+            println!("{voice}: {:+.1} dB, loudest sample {peak:.2}", db(&heard) - plain);
+            assert!(db(&heard) - plain > -9.0 && peak < 1.0, "{voice}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One file's sound cut into pieces that follow each other is the uncut sound, sample by sample, from compressed files
+    /// too; a sound that starts later than its picture stays late. `cargo test --lib pieces_of_a_sound -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn pieces_of_a_sound_join_without_a_gap() {
+        let dir = std::env::temp_dir().join(format!("craftora-joins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |line: &str| run_bundled("ffmpeg", &line.split(' ').map(String::from).collect::<Vec<_>>(), &dir);
+        let noise = "-y -v error -f lavfi -i anoisesrc=color=pink:amplitude=0.4:duration=8:sample_rate=48000:seed=3";
+        // (AAC's own made-up noise is another one each time it's read.)
+        run(&format!("{noise} -ac 2 -b:a 192k -aac_pns 0 s.m4a"));
+        run(&format!("{noise} -ac 2 -b:a 96k s.mp3"));
+        run(&format!("-y -v error -f lavfi -i testsrc2=s=160x90:r=30:d=8 {} -filter_complex [1:a]asetpts=PTS+0.4/TB,aformat=channel_layouts=stereo[a] -map 0:v -map [a] -c:a aac late.mp4", &noise[12..]));
+        // The timeline's sound as an audio export (or a video's) makes it.
+        let heard = |file: &str, output: &str, cuts: &[f64]| -> Vec<f32> {
+            let clips: Vec<String> = cuts.windows(2).map(|c| format!(r#"{{"role":"video","mediaId":"a","start":{},"in":{},"out":{}}}"#, c[0] - cuts[0], c[0], c[1])).collect();
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{}],"width":160,"height":90,"fps":30,"output":"{output}","container":"wav","fileName":"x"}}"#,
+                clips.join(",")
+            ))
+            .unwrap();
+            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, size: None, mono: false };
+            let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
+            let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+            let mut args: Vec<String> = ["-y", "-v", "error"].map(String::from).to_vec();
+            args.extend(drawn.inputs);
+            args.extend(["-/filter_complex", "graph.txt"].map(String::from));
+            if output == "video" {
+                args.extend(["-map", "[outv]", "-f", "null", "-"].map(String::from));
+            }
+            args.extend(["-map".into(), format!("[{}]", drawn.sound.unwrap()), "-ac".into(), "1".into(), "-f".into(), "f32le".into(), "out.raw".into()]);
+            run_bundled("ffmpeg", &args, &dir);
+            std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        };
+        for file in ["s.m4a", "s.mp3"] {
+            let whole = heard(file, "audio", &[0.0, 7.0]);
+            let cut = heard(file, "audio", &[0.0, 0.31, 1.5, 2.333, 5.001, 7.0]);
+            let off = whole.iter().zip(&cut).fold(0f32, |most, (a, b)| most.max((a - b).abs()));
+            println!("{file}: {} samples, cut {}; most off {off}", whole.len(), cut.len());
+            assert!(whole.len() == 7 * 48000 && cut.len() == whole.len() && off < 0.001, "{file}: {off}");
+        }
+        for output in ["audio", "video"] {
+            let late = heard("late.mp4", output, &[0.0, 3.0]);
+            let begins = late.iter().position(|s| s.abs() > 0.01).unwrap() as f64 / 48000.0;
+            println!("late sound, {output}: begins at {begins:.3} s, lasts {:.3} s", late.len() as f64 / 48000.0);
+            assert!((begins - 0.4).abs() < 0.03 && late.len() == 3 * 48000, "{output}: {begins}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4433,11 +4623,11 @@ mod tests {
         // Blurred: 5% of 240 px at 100, from the clip's own picture before it's sized; the fade is on the two together.
         let blur = graph(r#","size":0.5,"fadeIn":0.5,"opacity":0.5,"look":[["saturate",0.3]],"behind":{"kind":"blur","amount":50}"#);
         assert!(blur[1].contains(",split[c0a][c0b];[c0a]scale=w=540:h=960") && !blur[1].contains("fade=") && !blur[1].contains("aa=0.500"), "{}", blur[1]);
-        assert!(blur[2].starts_with("[c0b]fps=30,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
+        assert!(blur[2].starts_with("[c0b]fps=30,tpad=stop=1:stop_mode=clone,scale=w=240:h=426:force_original_aspect_ratio=increase,crop=240:426,setsar=1,colorchannelmixer="), "{}", blur[2]);
         assert!(blur[2].contains(",gblur=sigma=6.000:steps=4,scale=1080:1920,"));
         assert!(blur[3].starts_with("[b0][v0]overlay=") && blur[3].ends_with("enable='between(t,0.000,2.000)'[g0]"));
-        assert_eq!(blur[4], "[g0]format=yuva420p,fade=t=in:st=0.000:d=0.500:alpha=1,format=rgba,colorchannelmixer=aa=0.500,setpts=PTS+1.000/TB[o0]");
-        assert_eq!(blur[5], "[base][o0]overlay=x='0':y='0':eof_action=pass:repeatlast=0:enable='between(t,1.000,3.000)'[p0]");
+        assert_eq!(blur[4], "[g0]format=yuva420p,fade=t=in:st=0.000:d=0.500:alpha=1,format=rgba,colorchannelmixer=aa=0.500,setpts=round(PTS+1.000000/TB)[o0]");
+        assert_eq!(blur[5], "[base][o0]overlay=x='0':y='0':eof_action=pass:repeatlast=0:enable='between(t,0.9833,2.9833)'[p0]");
         // An animation's own fade stays on the clip, keyframed opacity goes on the two: each its own commands.
         let both = graph(r##","behind":{"kind":"color","color":"#3366cc"},"motion":{"alpha":[[0,0],[1,1]]},"keys":{"opacity":[[0,1],[2,0]]}"##).join(";");
         assert!(both.contains("sendcmd=f=alpha0.cmd,colorchannelmixer@a0=aa=0.000") && both.contains("sendcmd=f=alpha0b.cmd,colorchannelmixer@a0b=aa=1.000"), "{both}");
@@ -4757,10 +4947,11 @@ mod tests {
         assert_eq!(slide_in.slide('W'), "+W*(1-(0.5-0.5*cos(PI*clip((t-2.000)/1.000,0,1))))");
         assert_eq!(slide_in.slide('H'), "");
         assert_eq!(slide_in.picture_fades(), "");
-        assert_eq!(slide_in.sound_edits(0), ",volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame");
+        // In short blocks while the volume moves: it changes once a block.
+        assert_eq!(slide_in.sound_edits(0), ",asetnsamples=n=128:p=0,volume=1.00,volume='sin(PI/2*clip(t/1.000,0,1))*(1-0.000*sin(PI*clip(t/1.000,0,1)))':eval=frame,asetnsamples=n=1024:p=0");
         // Out, at 30%: falls from 2 s of the 3 s clip and dips to 30% in the middle (the preview's `transitionGain`).
         let quiet_out = clip(r#""transitionOut":1,"transitionOutKind":"dip","transitionOutVolume":0.3"#).sound_edits(0);
-        assert!(quiet_out.ends_with(",volume='cos(PI/2*clip((t-2.000)/1.000,0,1))*(1-0.700*sin(PI*clip((t-2.000)/1.000,0,1)))':eval=frame"), "{quiet_out}");
+        assert!(quiet_out.ends_with(",volume='cos(PI/2*clip((t-2.000)/1.000,0,1))*(1-0.700*sin(PI*clip((t-2.000)/1.000,0,1)))':eval=frame,asetnsamples=n=1024:p=0"), "{quiet_out}");
         assert!(!quiet_out.contains("afade"), "{quiet_out}");
         let slide_out = clip(r#""transitionOut":1,"transitionOutKind":"slide""#);
         assert_eq!(slide_out.slide('W'), "-W*(0.5-0.5*cos(PI*clip((t-4.000)/1.000,0,1)))");
@@ -4800,6 +4991,7 @@ mod tests {
         let quiet = clip(r#""soundFadeIn":0.5,"soundFadeOut":2"#);
         assert_eq!(quiet.picture_fades(), "");
         let sound = quiet.sound_edits(0);
+        assert!(!sound.contains("asetnsamples"), "{sound}");
         assert!(sound.contains(",afade=t=in:st=0.000:d=0.500") && sound.contains(",afade=t=out:st=1.000:d=2.000"), "{sound}");
         // A voice goes after the speed and before the volume; the Pitch slider adds to the voice's own shift.
         let chipmunk = clip(r#""voice":"chipmunk","pitch":5,"speed":2"#).sound_edits(0);
@@ -4822,7 +5014,7 @@ mod tests {
         // Lower while someone talks: one volume filter, last; halves of ifs down to the line (or flat gain) at t.
         let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits(0);
         assert!(
-            ducked.ends_with(",volume='if(lt(t,0.000),if(lt(t,-0.250),1.000,1.000-0.750*(t+0.250)/0.250),if(lt(t,1.500),0.250,if(lt(t,2.100),0.250+0.750*(t-1.500)/0.600,1.000)))':eval=frame"),
+            ducked.ends_with(",volume='if(lt(t,0.000),if(lt(t,-0.250),1.000,1.000-0.750*(t+0.250)/0.250),if(lt(t,1.500),0.250,if(lt(t,2.100),0.250+0.750*(t-1.500)/0.600,1.000)))':eval=frame,asetnsamples=n=1024:p=0"),
             "{ducked}"
         );
         assert!(!clip(r#""duck":[]"#).sound_edits(0).contains("clip("));
@@ -5018,32 +5210,55 @@ mod tests {
     }
 
     #[test]
+    fn motion_blur_leaves_as_long_a_trail_at_any_frame_rate() {
+        let trail = |fps: u32| {
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","start":0,"in":0,"out":2,"effect":"motion-blur"}}],"width":1920,"height":1080,"fps":{fps},"output":"video","container":"mp4","fileName":"x"}}"#
+            ))
+            .unwrap();
+            super::trail(&spec, &spec.clips[0]).unwrap()
+        };
+        let ((_, _, frames, weights), (_, _, twice, halves)) = (trail(30), trail(60));
+        assert_eq!((frames, twice), (10, 20));
+        // What's left a 30th of a second later: one frame back at 30, two at 60.
+        let back = |weights: &str, k: usize| weights.split(' ').rev().nth(k).unwrap().to_string();
+        assert_eq!((back(&weights, 1), back(&halves, 2)), ("0.7143".to_string(), "0.7143".to_string()));
+    }
+
+    #[test]
     fn draws_each_effect_block() {
-        assert_eq!(effect_filter("fade-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=2.000:d=3.000:color=black");
-        assert_eq!(effect_filter("flash", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "fade=t=in:st=0.000:d=1.000:color=white");
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0)).unwrap(), "gblur=sigma=6.00:steps=3");
-        assert_eq!(effect_filter("mirror", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "hflip");
-        assert!(effect_filter("explode", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).is_none());
+        assert_eq!(effect_filter("fade-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "fade=t=in:st=2.000:d=3.000:color=black");
+        assert_eq!(effect_filter("flash", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "fade=t=in:st=0.000:d=1.000:color=white");
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (1.0, 1.0), 2.4).unwrap(), "gblur=sigma=6.00:steps=3");
+        assert_eq!(effect_filter("mirror", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "hflip");
+        assert!(effect_filter("explode", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).is_none());
         // Zoom: 1 to 1.3 eased over the block, timed by frame count at the export's rate.
-        let zoom = effect_filter("zoom-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0)).unwrap();
+        let zoom = effect_filter("zoom-in", 2.0, 3.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap();
         assert!(zoom.starts_with("perspective=x0='W/2-(W/2+0)/(1+0.3000*(0.5-0.5*cos(PI*clip(((in-1)/30-2.000)/3.000,0,1))))'"), "{zoom}");
         assert!(zoom.ends_with(":eval=frame"));
         // Strength and speed: twice the blur; a punch every half second; shake steady (no fall-off) at twice the speed.
-        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0)).unwrap(), "gblur=sigma=12.00:steps=3");
-        assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000),0.5000)"));
-        let shake = effect_filter("shake", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0)).unwrap();
+        assert_eq!(effect_filter("blur", 0.0, 1.0, (1000, 562, 30), (2.0, 1.0), 2.4).unwrap(), "gblur=sigma=12.00:steps=3");
+        assert!(effect_filter("punch", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0), 2.4).unwrap().contains("mod(((in-1)/30-0.000),0.5000)"));
+        let shake = effect_filter("shake", 0.0, 5.0, (1920, 1080, 30), (1.0, 2.0), 2.4).unwrap();
         assert!(shake.contains("sin(2*PI*14.6000*((in-1)/30-0.000))") && !shake.contains("pow(1-"), "{shake}");
         // The new ones.
-        assert_eq!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "vignette=angle=0.62832");
-        assert_eq!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (2.0, 1.0)).unwrap(), "vignette=angle=1.25664");
-        assert_eq!(effect_filter("rgb-split", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "rgbashift=rh=-15:bh=15:edge=smear");
-        assert_eq!(effect_filter("grain", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "noise=c0s=14:c0f=t+u");
-        let strobe = effect_filter("strobe", 2.0, 1.0, (1920, 1080, 30), (1.0, 1.0)).unwrap();
+        assert!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap().contains("a='255*(1-pow(cos(0.62832*hypot("));
+        assert!(effect_filter("vignette", 0.0, 1.0, (1920, 1080, 30), (2.0, 1.0), 2.4).unwrap().contains("a='255*(1-pow(cos(1.25664*hypot("));
+        assert_eq!(effect_filter("rgb-split", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "rgbashift=rh=-15:bh=15:edge=smear");
+        assert_eq!(effect_filter("grain", 0.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "format=yuv420p|yuva420p,noise=c0s=21:c0f=t+u");
+        // Fine detail by the preview's pixels: 800 across a wide video, 540 down a tall one; FFmpeg's noise stops at 100.
+        assert_eq!([(1920, 1080), (1080, 1920), (640, 360)].map(|(w, h)| (preview_pixel(w, h) * 100.0).round()), [240.0, 356.0, 100.0]);
+        assert!(effect_filter("grain", 0.0, 1.0, (7680, 4320, 30), (2.0, 1.0), 9.6).unwrap().contains("c0s=100:"));
+        // Kaleidoscope: across by the width, down by the height, no further than rgbashift takes.
+        assert!(effect_filter("kaleidoscope", 0.0, 1.0, (3840, 2160, 30), (2.0, 1.0), 4.8).unwrap().starts_with("rgbashift=rh=-255:rv=-151:bh=255:bv=-151:gv=151:"));
+        // Neon edges keep the picture that stays sharp under full strength.
+        assert!(effect_filter("neon", 0.0, 1.0, (1920, 1080, 30), (0.4, 1.0), 2.4).unwrap().contains("lutrgb=r=val*0.6000:"));
+        let strobe = effect_filter("strobe", 2.0, 1.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap();
         assert_eq!(strobe, "eq=contrast='1-(0.6000*pow(max(0,1-mod(t-2.000,0.5000)/0.3000),2))':brightness='0.418*(0.6000*pow(max(0,1-mod(t-2.000,0.5000)/0.3000),2))':saturation='1-(0.6000*pow(max(0,1-mod(t-2.000,0.5000)/0.3000),2))':eval=frame");
         // Bars: 2.39:1 on 16:9 (12.81% each), both boxes timed.
-        let bars = effect_filter("bars", 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap();
+        let bars = effect_filter("bars", 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap();
         assert!(bars.contains("ih*0.1281)") && bars.contains(":enable='between(t,1.000,3.000)',drawbox"), "{bars}");
-        assert!(effect_filter("bars", 1.0, 2.0, (1080, 1920, 30), (1.0, 1.0)).unwrap().contains("ih*0.1000)"));
+        assert!(effect_filter("bars", 1.0, 2.0, (1080, 1920, 30), (1.0, 1.0), 2.4).unwrap().contains("ih*0.1000)"));
         let on = "enable='between(t,1.000,2.000)'";
         assert_eq!(timed("hflip", on), "hflip=enable='between(t,1.000,2.000)'");
         assert_eq!(timed("gblur=sigma=6.00:steps=3", on), "gblur=sigma=6.00:steps=3:enable='between(t,1.000,2.000)'");
@@ -5078,19 +5293,19 @@ mod tests {
         ];
         assert_eq!(new_ids.len(), 23);
         for id in new_ids {
-            let filter = effect_filter(id, 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0));
+            let filter = effect_filter(id, 1.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4);
             assert!(filter.as_ref().is_some_and(|f| !f.is_empty()), "{id} returned {filter:?}");
         }
-        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0)).unwrap().starts_with("gblur=sigma=3.60:steps=3:enable='between(t,0.000,2.000)',perspective="));
-        assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0)).unwrap().contains("mod(((in-1)/30-0.000)*2.0000,1)"));
-        assert!(effect_filter("swing", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='4.0000*PI/180*sin(2*PI*0.6000*(t-0.000))':c=black@0:"));
-        assert!(effect_filter("spin-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().starts_with("rotate=a='-1.0000*PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/0.6000,0,1))))':c=black@0:"));
-        assert!(effect_filter("slide-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.1200*W*(1-(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/0.6000,0,1)))))"));
-        assert!(effect_filter("bounce", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap().contains("(-0.0600*H*(0.5-0.5*cos(2*PI*1.5000*((in-1)/30-0.000))))"));
-        assert_eq!(effect_filter("pixelate", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(), "pixelize=w=21:h=21");
-        assert_eq!(effect_filter("rainbow", 1.0, 2.0, (1920, 1080, 30), (1.0, 1.5)).unwrap(), "hue=h='540.0000*(t-1.000)'");
+        assert!(effect_filter("zoom-blur", 0.0, 2.0, (1000, 562, 30), (1.0, 1.0), 2.4).unwrap().starts_with("gblur=sigma=3.60:steps=3:enable='between(t,0.000,2.000)',perspective="));
+        assert!(effect_filter("heartbeat", 0.0, 2.0, (1920, 1080, 30), (1.0, 2.0), 2.4).unwrap().contains("mod(((in-1)/30-0.000)*2.0000,1)"));
+        assert!(effect_filter("swing", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap().starts_with("rotate=a='4.0000*PI/180*sin(2*PI*0.6000*(t-0.000))':c=black@0:"));
+        assert!(effect_filter("spin-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap().starts_with("rotate=a='-1.0000*PI/2*(1-(0.5-0.5*cos(PI*clip((t-0.000)/0.6000,0,1))))':c=black@0:"));
+        assert!(effect_filter("slide-in", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap().contains("(-0.1200*W*(1-(0.5-0.5*cos(PI*clip(((in-1)/30-0.000)/0.6000,0,1)))))"));
+        assert!(effect_filter("bounce", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap().contains("(-0.0600*H*(0.5-0.5*cos(2*PI*1.5000*((in-1)/30-0.000))))"));
+        assert_eq!(effect_filter("pixelate", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(), "pixelize=w=21:h=21");
+        assert_eq!(effect_filter("rainbow", 1.0, 2.0, (1920, 1080, 30), (1.0, 1.5), 2.4).unwrap(), "hue=h='540.0000*(t-1.000)'");
         assert_eq!(
-            effect_filter("duotone", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0)).unwrap(),
+            effect_filter("duotone", 0.0, 2.0, (1920, 1080, 30), (1.0, 1.0), 2.4).unwrap(),
             "colorchannelmixer=rr=0.5125:rg=0.6375:rb=0.1125:gr=0.0750:gg=0.5875:gb=0.2625:br=0.3375:bg=0.1875:bb=0.7750"
         );
     }
@@ -5098,25 +5313,26 @@ mod tests {
     #[test]
     fn draws_each_look_step_and_refuses_anything_else() {
         // No change at all for "none" amounts: the identity matrix.
-        assert_eq!(look_filter("grayscale", 0.0).unwrap(), ",colorchannelmixer=rr=1.00000:rg=0.00000:rb=0.00000:gr=0.00000:gg=1.00000:gb=0.00000:br=0.00000:bg=0.00000:bb=1.00000");
-        assert!(look_filter("saturate", 1.0).unwrap().contains("rr=1.00000:rg=0.00000"));
-        assert!(look_filter("hue-rotate", 0.0).unwrap().contains("rr=1.00000:rg=0.00000"));
-        assert!(look_filter("grayscale", 1.0).unwrap().contains("rr=0.21260:rg=0.71520:rb=0.07220"));
-        assert_eq!(look_filter("contrast", 1.5).unwrap(), ",lutrgb=r='(val-maxval/2)*1.5000+maxval/2':g='(val-maxval/2)*1.5000+maxval/2':b='(val-maxval/2)*1.5000+maxval/2'");
-        assert!(look_filter("invert", 1.0).unwrap().contains("r='val*-1.0000+maxval*1.0000'"));
-        assert!(look_filter("warmth", 0.5).unwrap().ends_with("rr=1.10000:rg=0.00000:rb=0.00000:gr=0.00000:gg=1.00000:gb=0.00000:br=0.00000:bg=0.00000:bb=0.90000"));
-        assert!(look_filter("warmth", 1.5).is_none());
+        assert_eq!(look_filter("grayscale", 0.0, 2.4).unwrap(), ",colorchannelmixer=rr=1.00000:rg=0.00000:rb=0.00000:gr=0.00000:gg=1.00000:gb=0.00000:br=0.00000:bg=0.00000:bb=1.00000");
+        assert!(look_filter("saturate", 1.0, 2.4).unwrap().contains("rr=1.00000:rg=0.00000"));
+        assert!(look_filter("hue-rotate", 0.0, 2.4).unwrap().contains("rr=1.00000:rg=0.00000"));
+        assert!(look_filter("grayscale", 1.0, 2.4).unwrap().contains("rr=0.21260:rg=0.71520:rb=0.07220"));
+        assert_eq!(look_filter("contrast", 1.5, 2.4).unwrap(), ",lutrgb=r='(val-maxval/2)*1.5000+maxval/2':g='(val-maxval/2)*1.5000+maxval/2':b='(val-maxval/2)*1.5000+maxval/2'");
+        assert!(look_filter("invert", 1.0, 2.4).unwrap().contains("r='val*-1.0000+maxval*1.0000'"));
+        assert!(look_filter("warmth", 0.5, 2.4).unwrap().ends_with("rr=1.10000:rg=0.00000:rb=0.00000:gr=0.00000:gg=1.00000:gb=0.00000:br=0.00000:bg=0.00000:bb=0.90000"));
+        assert!(look_filter("warmth", 1.5, 2.4).is_none());
         assert_eq!(
-            look_filter("exposure", -1.0).unwrap(),
+            look_filter("exposure", -1.0, 2.4).unwrap(),
             ",lutrgb=r='maxval*(0.35355*(val/maxval)/(1-0.64645*(val/maxval)))':g='maxval*(0.35355*(val/maxval)/(1-0.64645*(val/maxval)))':b='maxval*(0.35355*(val/maxval)/(1-0.64645*(val/maxval)))'"
         );
-        assert!(look_filter("highlights", 0.5).unwrap().starts_with(",lutrgb=r='maxval*((val/maxval)+0.5000*(val/maxval)*(val/maxval)*(1-(val/maxval)))'"));
-        assert!(look_filter("shadows", -0.25).unwrap().starts_with(",lutrgb=r='maxval*((val/maxval)-0.2500*(val/maxval)*(1-(val/maxval))*(1-(val/maxval)))'"));
-        assert_eq!(look_filter("sharpen", 0.5).unwrap(), ",convolution=0m='0 -250 0 -250 2000 -250 0 -250 0':1m='0 -250 0 -250 2000 -250 0 -250 0':2m='0 -250 0 -250 2000 -250 0 -250 0':0rdiv=0.001:1rdiv=0.001:2rdiv=0.001");
-        assert!(look_filter("sharpen", -0.5).is_none());
-        assert!(look_filter("posterize", 1.0).unwrap().starts_with(",lutrgb=r='maxval*min(floor(val/maxval*2),1)/1'"));
-        assert!(look_filter("posterize", 2.0).is_none());
-        assert!(look_filter("exposure", 1.5).is_none());
+        assert!(look_filter("highlights", 0.5, 2.4).unwrap().starts_with(",lutrgb=r='maxval*((val/maxval)+0.5000*(val/maxval)*(val/maxval)*(1-(val/maxval)))'"));
+        assert!(look_filter("shadows", -0.25, 2.4).unwrap().starts_with(",lutrgb=r='maxval*((val/maxval)-0.2500*(val/maxval)*(1-(val/maxval))*(1-(val/maxval)))'"));
+        let sharp = look_filter("sharpen", 0.5, 2.4).unwrap();
+        assert!(sharp.contains("scale=w=round(iw/2.4000):") && sharp.contains("0m='0 -275 0 -275 1100 -275 0 -275 0':") && sharp.ends_with("blend=all_mode=grainmerge:c3_mode=normal"), "{sharp}");
+        assert!(look_filter("sharpen", -0.5, 2.4).is_none());
+        assert!(look_filter("posterize", 1.0, 2.4).unwrap().starts_with(",lutrgb=r='maxval*min(floor(val/maxval*2),1)/1'"));
+        assert!(look_filter("posterize", 2.0, 2.4).is_none());
+        assert!(look_filter("exposure", 1.5, 2.4).is_none());
         // Remove a colour: effects.ts `keyLine` for #00b140 at 50 / 20; numbers it never sends are refused.
         assert_eq!(
             key_filter([-0.4203, 0.5024, -0.0821, 0.6887, 0.0492]).unwrap(),
@@ -5125,13 +5341,13 @@ mod tests {
         assert!(key_filter([0.0, 0.0, 0.0, 0.6887, 0.0]).is_none());
         assert!(key_filter([f64::NAN, 0.5, 0.0, 0.6887, 0.05]).is_none());
         // Only the catalog's names and amounts reach FFmpeg.
-        assert!(look_filter("saturate", 2.5).is_none());
-        assert!(look_filter("blur", 1.0).is_none());
-        assert_eq!(look_filter("lut:0123456789abcdef:Made up: 1", 0.35).unwrap(), ",lut3d=file=lut-0123456789abcdef-350.cube:interp=tetrahedral");
-        assert!(look_filter("lut:0123456789abcdef:x", 1.5).is_none());
-        assert!(look_filter("lut:x';drawtext:x", 1.0).is_none());
-        assert!(look_filter("brightness", f64::NAN).is_none());
-        assert!(look_filter("grayscale';drawtext", 1.0).is_none());
+        assert!(look_filter("saturate", 2.5, 2.4).is_none());
+        assert!(look_filter("blur", 1.0, 2.4).is_none());
+        assert_eq!(look_filter("lut:0123456789abcdef:Made up: 1", 0.35, 2.4).unwrap(), ",lut3d=file=lut-0123456789abcdef-350.cube:interp=tetrahedral");
+        assert!(look_filter("lut:0123456789abcdef:x", 1.5, 2.4).is_none());
+        assert!(look_filter("lut:x';drawtext:x", 1.0, 2.4).is_none());
+        assert!(look_filter("brightness", f64::NAN, 2.4).is_none());
+        assert!(look_filter("grayscale';drawtext", 1.0, 2.4).is_none());
     }
 
     #[test]
