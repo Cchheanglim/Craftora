@@ -583,7 +583,7 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
   const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
     box = picture ? (box ?? (await inkBox(picture))) : undefined;
-    return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, picture, reference: box } : { ...c, picture };
+    return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, picture, reference: box } : { ...c, picture };
   };
   const textBox = (c: RenderClip): [number, number] | undefined => {
     const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
@@ -622,7 +622,7 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
         : c.role === "text" && posed(c)
           ? posedText(c)
           : c.role === "text" && (!video || paged(c))
-            ? { ...c, role: "shape" as const, size: 1, rotate: 0, opacity: undefined, motion: undefined, picture: textPng(c, spec.width, spec.height) }
+            ? { ...c, role: "shape" as const, size: 1, rotate: 0, motion: undefined, picture: textPng(c, spec.width, spec.height) }
             : c.role === "text" && c.motion?.lit
               ? { ...c, lit: litRuns(c, c.motion.lit, c.out - c.in, spec.width, spec.height) }
               : c.role === "text"

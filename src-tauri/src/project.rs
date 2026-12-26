@@ -339,7 +339,8 @@ struct ClipSpec {
     /// Captions with the word being said lit up, drawn instead of `text`.
     #[serde(default)]
     lit: Option<Lit>,
-    /// Pictures and text (an Image editor layer's opacity), 0–1.
+    /// Pictures and text (an Image editor layer's opacity), 0–1. A shape's, or a text's drawn by the page, is in its picture
+    /// already: here it only says that it's see-through.
     #[serde(default = "one")]
     opacity: f64,
     /// Video editor: turned this many degrees about its box's centre, on top of `rotate`'s quarter turns.
@@ -444,6 +445,31 @@ fn blend_sums(blend: Blend, hdr: bool) -> String {
          floor(1023*pow((0.8359375+18.8515625*ld(3))/(1+18.6875*ld(3)),78.84375)+0.5)",
         ordinary("y"),
         ordinary("x")
+    )
+}
+
+/// PQ's brightest (10,000 nits) in ordinary numbers, where white (203 nits) is 1: what 16 bits hold in `ORDINARY`.
+const BRIGHTEST: f64 = 5.07236;
+
+/// 16-bit PQ into ordinary numbers, or `back`: light is only mixed right in those (white at half over black came out 69
+/// of 255 as PQ, not 129). As `pq_colour` counts.
+fn ordinary(back: bool) -> String {
+    let sum = if back {
+        format!("st(0,pow(pow(val/maxval*{BRIGHTEST},2.4)*203/10000,0.1593017578125));maxval*pow((0.8359375+18.8515625*ld(0))/(1+18.6875*ld(0)),78.84375)")
+    } else {
+        format!("st(0,pow(val/maxval,1/78.84375));maxval/{BRIGHTEST}*pow(pow(max(ld(0)-0.8359375,0)/(18.8515625-18.6875*ld(0)),1/0.1593017578125)*10000/203,1/2.4)")
+    };
+    format!("lutrgb=r='{sum}':g='{sum}':b='{sum}'")
+}
+
+/// `steps` (one picture in, one out) on `picture` for frames `first..last` only, into `out`: the ones before and after go
+/// round them. Not a `trim` laid back over the whole picture: overlay keeps every frame in memory till the first trimmed one
+/// comes (5 GB for each minute before a 1080p effect). `id` names its labels; every piece is `format`.
+fn only_frames(picture: &str, out: &str, id: &str, (first, last): (u64, u64), format: &str, fps: u32, steps: &str) -> String {
+    format!(
+        "[{picture}]{format},split=3[{id}l][{id}m][{id}r];[{id}l]trim=end_frame={first}[{id}s];\
+         [{id}m]trim=start_frame={first}:end_frame={last},{steps},{format},setpts=PTS-STARTPTS[{id}t];\
+         [{id}r]trim=start_frame={last},setpts=PTS-STARTPTS[{id}u];[{id}s][{id}t][{id}u]concat=n=3:v=1:a=0,settb=1/{fps},setpts=N[{out}]"
     )
 }
 
@@ -1068,6 +1094,13 @@ impl ClipSpec {
 
     fn see_through(&self) -> String {
         if self.opacity < 1.0 { format!(",format=rgba,colorchannelmixer=aa={:.3}", self.opacity) } else { String::new() }
+    }
+
+    /// See-through for more than a fade or a soft edge: an HDR export mixes it in ordinary numbers (`ordinary`).
+    /// shortcut: fades, crossfades and soft masks are mixed as PQ, so darker halfway than in the preview (20 ms more for each
+    /// 1080p frame otherwise); mix those frames too if it's noticed.
+    fn seen_through(&self) -> bool {
+        self.opacity < 1.0 || self.keys.as_ref().is_some_and(|k| !k.opacity.is_empty())
     }
 
     /// Opacity keyframes times an animation's own fade and its loop's, as commands in `alpha{id}.cmd`, one a frame where
@@ -2639,13 +2672,72 @@ fn draw<'a>(
         let begins = at.map_or(String::new(), |at| format!(",settb=AVTB,setpts=PTS+{at:.6}/TB"));
         graph.push(format!("color={background}:s={w}x{h}:r={fps}:d={},format={pixels}{made}{begins}[base]", secs(if at.is_some() { 1.0 } else { total })));
         let mut picture = String::from("base");
+        let whole_frame = format!("format={pixels}{}{made}", if hdr { ":color_spaces=bt2020nc:color_ranges=tv" } else { "" });
+        // `steps` on `under` while a block or clip shows, from `from` until `to` seconds (`only_frames`).
+        let within = |under: &str, out: &str, id: &str, (from, to): (f64, f64), steps: &str| {
+            let (first, last) = (frame_at(from, fps).max(0.0) as u64, frame_at(to, fps).max(0.0) as u64);
+            if at.is_some() || (first == 0 && last >= export_frames(total, fps)) {
+                format!("[{under}]{whole_frame},{steps},{whole_frame}[{out}]")
+            } else {
+                only_frames(under, out, id, (first, last), &whole_frame, fps, steps)
+            }
+        };
+        // An ordinary see-through picture raised to HDR: marked premultiplied meanwhile, or zscale makes it brighter the
+        // more see-through it is.
+        let raise_seen = format!(",format=yuva420p:color_spaces=bt709:color_ranges=tv,setparams=alpha_mode=premultiplied,{SDR_TO_PQ},setparams=alpha_mode=straight");
+        // Lays `top` on `under` at `place`. `span`: when, for one laid on the timeline. Blended: placed on a see-through
+        // frame, mixed with what's under it by the mode's sums (in RGB, as the preview mixes), then laid over by its own
+        // see-through: under × (1 - α) + mixed × α. In an HDR export that last mix, also a plain see-through clip's (`seen`),
+        // is made in ordinary numbers.
+        let lay = |under: &str, top: &str, out: &str, x: &str, (place, on): (&str, &str), (blend, seen): (Option<Blend>, bool), span: Option<(f64, f64)>| {
+            let steps = if hdr && (blend.is_some() || seen) {
+                let (wide, to, back) = ("format=gbrp16le", ordinary(false), ordinary(true));
+                let colour = match blend {
+                    None => format!("[{x}f]{wide},{to}[{x}m];[{x}c]{wide},{to}[{x}w]"),
+                    // Add is under + clip × α, kept to white, or to what's brighter under it (CSS plus-lighter).
+                    Some(Blend::PlusLighter) => format!("[{x}f]{wide},{to}[{x}k];[{x}c]{wide},{to},split=3[{x}w][{x}h][{x}y];[{x}h][{x}k]blend=all_mode=addition[{x}m]"),
+                    Some(blend) => {
+                        let sums = blend_sums(blend, true);
+                        format!("[{x}f]format=gbrp10le[{x}k];[{x}c]format=gbrp10le,split[{x}h][{x}y];[{x}h][{x}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}',{wide},{to}[{x}m];[{x}y]{wide},{to}[{x}w]")
+                    }
+                };
+                let white = format!("max(val,maxval/{BRIGHTEST})");
+                let kept = if blend == Some(Blend::PlusLighter) { format!("[{x}z];[{x}y]lutrgb=r='{white}':g='{white}':b='{white}'[{x}j];[{x}z][{x}j]blend=all_mode=darken") } else { String::new() };
+                // In 10 bits overlay darkens a see-through clip on a see-through frame (its sums there are for 8 bits): the
+                // clip's colour and its see-through are placed apart. Laid back only where the clip is.
+                format!(
+                    "split=3[{x}a][{x}b][{x}c];[{top}]split[{x}p][{x}q];[{x}b]format=yuva444p10le,lut=a=0,split[{x}d][{x}e];[{x}d][{x}p]overlay={place}:format=yuv444p10[{x}g];\
+                     [{x}q]format=yuv444p10le[{x}r];[{x}e][{x}r]overlay={place}:format=yuv444p10[{x}f];{colour};\
+                     [{x}g]alphaextract,split[{x}n][{x}s];[{x}n]format=gray16le,{wide}[{x}v];[{x}w][{x}m][{x}v]maskedmerge{kept},{back},format=yuv444p10le:color_spaces=bt2020nc:color_ranges=tv[{x}o];\
+                     [{x}s]lut=y='if(val,maxval,0)'[{x}t];[{x}o][{x}t]alphamerge[{x}u];[{x}a][{x}u]overlay=eof_action=pass{mix}:{on}"
+                )
+            } else if let Some(blend) = blend {
+                let sums = blend_sums(blend, false);
+                // Add is under + clip × α, kept to white (CSS plus-lighter): placed on black, and laid where it isn't black.
+                let (empty, seen) = if blend == Blend::PlusLighter {
+                    ("format=yuv444p,lutyuv=y=16:u=128:v=128", "extractplanes=y,lut=y='if(gt(val,0.063*maxval),maxval,0)'")
+                } else {
+                    ("format=yuva444p,lut=a=0", "alphaextract")
+                };
+                format!(
+                    "split=3[{x}a][{x}b][{x}c];[{x}b]{empty}[{x}d];[{x}d][{top}]overlay={place}:format=yuv444[{x}e];[{x}e]split[{x}f][{x}g];\
+                     [{x}c]format=gbrp[{x}h];[{x}f]format=gbrp[{x}k];[{x}h][{x}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[{x}m];\
+                     [{x}g]{seen}[{x}n];[{x}m][{x}n]alphamerge[{x}o];[{x}a][{x}o]overlay=eof_action=pass{mix}:{on}"
+                )
+            } else {
+                return format!("[{under}][{top}]overlay={place}{mix}:{on}[{out}]");
+            };
+            match span {
+                Some(span) => within(under, out, &format!("{x}_"), span, &steps),
+                None => format!("[{under}]{steps}[{out}]"),
+            }
+        };
         let mut layered: Vec<(usize, &ClipSpec)> = spec.clips.iter().enumerate().filter(|(_, c)| c.role != Role::Audio && shows(c)).collect();
         // Pictures first, then the filter and effect blocks over them, then text and shapes on top by track (as the
         // preview shows them).
         layered.sort_by_key(|(_, c)| (matches!(c.role, Role::Effect) as u8 + 2 * matches!(c.role, Role::Text | Role::Shape) as u8, c.layer));
         let mut layered = layered.into_iter().peekable();
         while let Some((i, clip)) = layered.next() {
-            let (start, end) = (secs(clip.start), secs(clip.end()));
             match clip.role {
                 Role::Video => {
                     let Some(&(k, source)) = input_of.get(&i) else { continue };
@@ -2680,6 +2772,8 @@ fn draw<'a>(
                         None if blurred => format!("{edited},split[c{i}a][c{i}b];[c{i}a]{}", clip.scaled(w, h, fps)),
                         None => format!("{edited},{}", clip.scaled(w, h, fps)),
                     };
+                    // An HDR video keeps its 10 bits.
+                    let chain = if source.info.hdr && hdr { chain.replace(",format=rgba,", ",format=gbrap10le,") } else { chain };
                     // By `fps`'s own frame numbers: a time would be rounded to a frame, now and then the wrong one.
                     let from_there = if skip > 0 { format!(",trim=start_pts={skip}") } else { ":start_time=0".to_string() };
                     // The last frame shows to the clip's end, also where the file's sound goes on without a picture.
@@ -2691,13 +2785,8 @@ fn draw<'a>(
                     };
                     // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
                     let (raise, layer) = match hdr {
-                        // Blended: marked premultiplied meanwhile, or zscale makes it brighter the more see-through it is.
-                        // shortcut: other see-through clips do get brighter; fix those once HDR mixes them as ordinary numbers
-                        // (as PQ, over black, they'd come out too dark instead).
-                        true if !source.info.hdr && clip.blend.is_some() => (
-                            format!(",format=yuva420p:color_spaces=bt709:color_ranges=tv,setparams=alpha_mode=premultiplied,{SDR_TO_PQ},setparams=alpha_mode=straight"),
-                            "yuva420p10le",
-                        ),
+                        // Mixed in ordinary numbers (`lay`). The soft edges of others are mixed as PQ, too dark: brighter makes up for it.
+                        true if !source.info.hdr && (clip.blend.is_some() || clip.seen_through()) => (raise_seen.clone(), "yuva420p10le"),
                         true if !source.info.hdr => (format!(",{SDR_TO_PQ}"), "yuva420p10le"),
                         true => (String::new(), "yuva420p10le"),
                         false => (String::new(), "yuva420p"),
@@ -2783,44 +2872,18 @@ fn draw<'a>(
                     let place = if bare.is_some() { placed(&x, &y, still || clip.blend.is_some()) } else { slid(&x, &y) };
                     // On what's behind it: for all of it, the two are timed together after.
                     let on = if bare.is_some() { format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end())) } else { on_from(clip.start, clip.end()) };
-                    match clip.blend {
-                        // Blended: placed on a see-through frame, mixed with what's under it by the mode's sums (in RGB, as
-                        // the preview mixes), then laid over by its own see-through: under × (1 - α) + mixed × α.
-                        Some(blend) => {
-                            let (canvas, placed, rgb, step) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le", 4) } else { ("yuva444p", "yuv444", "gbrp", 1) };
-                            let sums = blend_sums(blend, hdr);
-                            // Add is under + clip × α, kept to white (CSS plus-lighter): placed on black, and laid where it isn't black.
-                            let (empty, seen) = if blend == Blend::PlusLighter {
-                                let (black, grey) = (16 * step, 128 * step);
-                                (format!("format={},lutyuv=y={black}:u={grey}:v={grey}", canvas.replace("yuva", "yuv")), "extractplanes=y,lut=y='if(gt(val,0.063*maxval),maxval,0)'".to_string())
-                            } else {
-                                (format!("format={canvas},lut=a=0"), "alphaextract".to_string())
-                            };
-                            // In 10 bits overlay darkens a see-through clip on a see-through frame (its sums there are for 8 bits):
-                            // the clip's colour and its see-through are placed apart.
-                            let laid = if hdr && blend != Blend::PlusLighter {
-                                format!(
-                                    "[v{i}]split[x{i}p][x{i}q];[x{i}b]{empty},split[x{i}d][x{i}e];[x{i}d][x{i}p]overlay={place}:format={placed}[x{i}g];\
-                                     [x{i}q]format={placed}le[x{i}r];[x{i}e][x{i}r]overlay={place}:format={placed}[x{i}f]"
-                                )
-                            } else {
-                                format!("[x{i}b]{empty}[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];[x{i}e]split[x{i}f][x{i}g]")
-                            };
-                            graph.push(format!(
-                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];{laid};[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
-                                 [x{i}g]{seen}[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
-                            ));
-                        }
-                        None => graph.push(format!("[{under}][v{i}]overlay={place}{mix}:{on}[{drawn}]")),
-                    }
+                    let span = bare.is_none().then(|| (clip.start, clip.end()));
+                    graph.push(lay(&under, &format!("v{i}"), &drawn, &format!("x{i}"), (&place, &on), (clip.blend, clip.seen_through()), span));
                     if bare.is_some() {
                         let moves = format!("{moves}{}{}", whole.see_through(), whole.keyed_fade(&format!("{i}b"), &Motion::default(), fps, work)?);
                         // It fills the frame: only what fades or moves needs see-through.
                         let layer = if moves.is_empty() { String::new() } else { format!("format={layer}{moves},") };
+                        let layer = if hdr { layer.replace(",format=rgba,", ",format=gbrap10le,") } else { layer };
                         // A snapshot is taken just after its frame's time, when the last one would already be over.
                         let held = if at.is_some() { "tpad=stop=1:stop_mode=clone," } else { "" };
                         graph.push(counted(format!("[g{i}]{layer}{held}{}[o{i}]", starting(whole.start)), skip as f64));
-                        graph.push(format!("[{picture}][o{i}]overlay={}{mix}:{}[p{i}]", slid("0", "0"), on_from(whole.start, whole.end())));
+                        let (place, on) = (slid("0", "0"), on_from(whole.start, whole.end()));
+                        graph.push(lay(&picture, &format!("o{i}"), &format!("p{i}"), &format!("y{i}"), (&place, &on), (None, whole.seen_through()), Some((whole.start, whole.end()))));
                     }
                     picture = format!("p{i}");
                 }
@@ -2842,11 +2905,16 @@ fn draw<'a>(
                     let line = format!(
                         "[{k}:v]format=rgba,{repeat},settb=1/{fps},setpts={n}{}{posing}{},{}[s{i}]",
                         clip.picture_fades(),
-                        if hdr { format!(",{SDR_TO_PQ}") } else { String::new() },
+                        match hdr {
+                            true if clip.seen_through() => raise_seen.clone(),
+                            true => format!(",{SDR_TO_PQ}"),
+                            false => String::new(),
+                        },
                         starting(clip.start)
                     );
                     graph.push(counted(line, skip as f64));
-                    graph.push(format!("[{picture}][s{i}]overlay={}{mix}:{}[p{i}]", placed(&x, &y, still), on_from(clip.start, clip.end())));
+                    let (place, on) = (placed(&x, &y, still), on_from(clip.start, clip.end()));
+                    graph.push(lay(&picture, &format!("s{i}"), &format!("p{i}"), &format!("x{i}"), (&place, &on), (None, clip.seen_through()), Some((clip.start, clip.end()))));
                     picture = format!("p{i}");
                 }
                 Role::Text => {
@@ -2867,14 +2935,11 @@ fn draw<'a>(
                 Role::Effect if clip.effect == "motion-blur" => {}
                 Role::Effect => {
                     let drawn = effect_filter(&clip.effect, clip.start, clip.length(), (w, h, fps), (clip.effect_strength, clip.effect_speed), px);
-                    // One with a graph of its own works in RGB: only the block's own frames go through it, laid back over
-                    // the picture, so the rest of the video keeps its colours as they are.
+                    // One with a graph of its own works in RGB: only the block's own frames go through it, so the rest of the
+                    // video keeps its colours as they are.
                     if let Some(steps) = drawn.as_ref().filter(|f| f.contains('#')) {
                         let steps = steps.replace('#', &i.to_string());
-                        graph.push(format!(
-                            "[{picture}]format={pixels},split[e{i}a][e{i}b];[e{i}b]trim=start={start}:end={end},{steps}[e{i}c];\
-                             [e{i}a][e{i}c]overlay=eof_action=pass:repeatlast=0{mix}:enable='between(t,{start},{end})'[p{i}]"
-                        ));
+                        graph.push(within(&picture, &format!("p{i}"), &format!("e{i}_"), (clip.start, clip.end()), &steps));
                         picture = format!("p{i}");
                         continue;
                     }
@@ -4695,8 +4760,7 @@ mod tests {
     }
 
     /// An HDR export keeps an HDR video HDR: HDR10 HEVC, marked PQ and BT.2020, and with an ordinary video, a wipe,
-    /// see-through and a glowing text on it, it looks like the ordinary export once turned back (`HDR_TO_SDR`), see-through
-    /// a little brighter.
+    /// see-through and a glowing text on it, it looks like the ordinary export once turned back (`HDR_TO_SDR`).
     /// `cargo test --lib hdr_videos -- --ignored --nocapture`.
     #[test]
     #[ignore = "exports with FFmpeg for about half a minute"]
@@ -4742,9 +4806,8 @@ mod tests {
             .collect();
         let low = |frames: &[f64]| frames.iter().copied().fold(f64::INFINITY, f64::min);
         eprintln!("HDR turned back against the ordinary export: {} frames, HDR video {:.1} dB, all {:.1} dB", db.len(), low(&db[..45]), low(&db));
-        // The see-through clip (from 1.5 s) is blended as PQ numbers, so it comes out a little brighter (measured 25.7 dB
-        // where it's alone over black); the rest matches as closely as the encoding allows (measured 36.1 dB).
-        assert!(db.len() == 105 && low(&db[..45]) > 34.0 && low(&db) > 24.0);
+        // As closely as the encoding and the way back allow (measured 36.0 dB, and 30.5 with the see-through clip, from 1.5 s).
+        assert!(db.len() == 105 && low(&db[..45]) > 34.0 && low(&db) > 29.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4798,9 +4861,10 @@ mod tests {
                 on.spawn(move || {
                     for (name, clips) in cases.iter().skip(part).step_by(4) {
                         let (plain, hdr) = (colour(name, clips, false), colour(name, clips, true));
-                        let most = (0..3).map(|k| (plain[k] - hdr[k]).abs()).max().unwrap();
-                        eprintln!("{name}: ordinary {plain:?}, HDR {hdr:?}{}", if most > 6 { "  <- off" } else { "" });
-                        if most > 6 {
+                        // (`HDR_TO_SDR` rolls off what's near white.)
+                        let near = (0..3).all(|k| (plain[k] - hdr[k]).abs() <= if plain[k] >= 225 { 16 } else { 6 });
+                        eprintln!("{name}: ordinary {plain:?}, HDR {hdr:?}{}", if near { "" } else { "  <- off" });
+                        if !near {
                             off.lock().unwrap().push(name.clone());
                         }
                     }
@@ -4809,7 +4873,7 @@ mod tests {
         });
         let _ = std::fs::remove_dir_all(&dir);
         let off = off.into_inner().unwrap();
-        assert!(off.is_empty(), "off by more than 6: {off:?}");
+        assert!(off.is_empty(), "off: {off:?}");
     }
 
     /// An effect (or a see-through or blended clip) late in a long video: the frames before it aren't kept in memory till it
@@ -4847,7 +4911,10 @@ mod tests {
             ("multiply", 5.0, 5.5, r#","blend":"multiply","mediaId":"t""#),
         ] {
             let role = if block.contains("mediaId") { "video" } else { "effect" };
-            let (frames, kb) = export(&format!(r#",{{"role":"{role}","layer":3,"start":{from},"in":0,"out":{}{block}}}"#, to - from));
+            let one = |block: &str| export(&format!(r#",{{"role":"{role}","layer":3,"start":{from},"in":0,"out":{}{block}}}"#, to - from));
+            let (frames, kb) = one(block);
+            // Another video takes memory of its own: against the same one laid as it is.
+            let rest = if role == "video" { one(r#","mediaId":"t""#).1 } else { rest };
             eprintln!("{name}: {} MB more than without it", kb.saturating_sub(rest) / 1024);
             assert_eq!(frames.len(), 180, "{name}");
             let (first, last) = ((from * 30.0) as usize, (to * 30.0) as usize);
