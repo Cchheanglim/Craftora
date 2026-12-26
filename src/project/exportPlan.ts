@@ -294,7 +294,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       size: c.shape ? 1 : keys?.size ? largest : c.size,
       fill: Boolean(c.fill),
       aspect: c.shape ? undefined : c.aspect,
-      opacity: c.shape ? undefined : keys?.opacity ? 1 : c.opacity,
+      opacity: keys?.opacity ? 1 : c.opacity,
       x: c.x,
       y: c.y,
       text: layerText(c, frame.width, frame.height),
