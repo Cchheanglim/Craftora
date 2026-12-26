@@ -917,6 +917,8 @@
   margin-left: -8.5px;
   pointer-events: none;
   z-index: 4;
+  /* A layer of its own: moving, it had the clips' pictures under it painted again. */
+  will-change: transform;
 }
 
 .tl__playhead::after {

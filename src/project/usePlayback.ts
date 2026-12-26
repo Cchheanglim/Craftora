@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const SLOW_MS = 8000;
 /** Waits this close together count as one: a slow link plays a moment, then waits again. */
 const CALM_MS = 3000;
+/** The clock ticks 37 to 60 times a second, whatever the screen: a saved video has 30 pictures a second, and every tick
+ *  draws the whole editor again (a 144 Hz screen asked for 144). The videos themselves play on their own. */
+const TICK_MS = 15;
 
 /**
  * The timeline's clock. Nothing on the timeline is a single video, so playback is driven
@@ -31,6 +34,10 @@ export function usePlayback(duration: number) {
     let last = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
       const elapsed = now - last;
+      if (elapsed < TICK_MS) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       last = now;
       if (loading.current.size > 0) {
         frame = requestAnimationFrame(tick);

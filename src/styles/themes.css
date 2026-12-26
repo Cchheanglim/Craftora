@@ -308,7 +308,7 @@
   background: #2c2c30;
 }
 
-/* The glow behind the glass: blurred colours of the video playing, easing to each new one. */
+/* The glow behind the glass: blurred colours of the video playing, easing to each new one (Ambient.tsx). */
 .ambient {
   display: none;
 }
@@ -329,7 +329,6 @@
   position: absolute;
   border-radius: 50%;
   filter: blur(110px);
-  transition: background-color 1.6s var(--ease-out);
 }
 
 .ambient i:nth-child(1) {
