@@ -1097,7 +1097,7 @@ impl ClipSpec {
     }
 
     /// See-through for more than a fade or a soft edge: an HDR export mixes it in ordinary numbers (`ordinary`).
-    /// shortcut: fades, crossfades and soft masks are mixed as PQ, so darker halfway than in the preview (20 ms more for each
+    /// shortcut: fades, crossfades and soft masks are mixed as PQ, so darker halfway than in the preview (65 ms more for each
     /// 1080p frame otherwise); mix those frames too if it's noticed.
     fn seen_through(&self) -> bool {
         self.opacity < 1.0 || self.keys.as_ref().is_some_and(|k| !k.opacity.is_empty())
@@ -2703,12 +2703,12 @@ fn draw<'a>(
                 };
                 let white = format!("max(val,maxval/{BRIGHTEST})");
                 let kept = if blend == Some(Blend::PlusLighter) { format!("[{x}z];[{x}y]lutrgb=r='{white}':g='{white}':b='{white}'[{x}j];[{x}z][{x}j]blend=all_mode=darken") } else { String::new() };
-                // In 10 bits overlay darkens a see-through clip on a see-through frame (its sums there are for 8 bits): the
-                // clip's colour and its see-through are placed apart. Laid back only where the clip is.
+                // The clip's colour is placed on the picture itself and its see-through, as brightness, on black: a see-through
+                // 4:4:4 frame to place them on took twice as long. Laid back only where the clip is.
                 format!(
-                    "split=3[{x}a][{x}b][{x}c];[{top}]split[{x}p][{x}q];[{x}b]format=yuva444p10le,lut=a=0,split[{x}d][{x}e];[{x}d][{x}p]overlay={place}:format=yuv444p10[{x}g];\
-                     [{x}q]format=yuv444p10le[{x}r];[{x}e][{x}r]overlay={place}:format=yuv444p10[{x}f];{colour};\
-                     [{x}g]alphaextract,split[{x}n][{x}s];[{x}n]format=gray16le,{wide}[{x}v];[{x}w][{x}m][{x}v]maskedmerge{kept},{back},format=yuv444p10le:color_spaces=bt2020nc:color_ranges=tv[{x}o];\
+                    "split=4[{x}a][{x}b][{x}c][{x}d];[{top}]split[{x}p][{x}q];[{x}q]format=yuv420p10le[{x}r];[{x}b][{x}r]overlay={place}{mix}[{x}f];{colour};\
+                     [{x}p]shuffleplanes=3:1:2:3,format=yuv420p10le[{x}e];[{x}d]lutyuv=y=0:u=512:v=512[{x}g];[{x}g][{x}e]overlay={place}{mix},extractplanes=y,split[{x}n][{x}s];\
+                     [{x}n]format=gray16le,split=3[{x}1][{x}2][{x}3];[{x}1][{x}2][{x}3]mergeplanes=0x001020:gbrp16le[{x}v];[{x}w][{x}m][{x}v]maskedmerge{kept},{back},{whole_frame}[{x}o];\
                      [{x}s]lut=y='if(val,maxval,0)'[{x}t];[{x}o][{x}t]alphamerge[{x}u];[{x}a][{x}u]overlay=eof_action=pass{mix}:{on}"
                 )
             } else if let Some(blend) = blend {
@@ -2828,7 +2828,9 @@ fn draw<'a>(
                     };
                     // Uncovered before the fades: the circle's sharp edge would cut a fading picture's see-through too.
                     let moves = format!("{}{reveal}{}", whole.transition_moves((w, h, fps)), whole.picture_fades());
-                    let slid = |x: &str, y: &str| placed(&format!("{x}{}", whole.slide('W')), &format!("{y}{}", whole.slide('H')), still || clip.blend.is_some());
+                    // An ordinary blend is worked out in 4:4:4.
+                    let any_pixel = still || (clip.blend.is_some() && !hdr);
+                    let slid = |x: &str, y: &str| placed(&format!("{x}{}", whole.slide('W')), &format!("{y}{}", whole.slide('H')), any_pixel);
                     // The mask after the moves: a transition zooms, turns or squeezes the picture inside it, as the preview does.
                     let line = format!(
                         "{chain},fps={fps}{from_there}{own}{raise},format={layer}{}{}{posing},{held},{}[v{i}]",
@@ -2869,7 +2871,7 @@ fn draw<'a>(
                         });
                     }
                     let (under, drawn) = if bare.is_some() { (format!("b{i}"), format!("g{i}")) } else { (picture.clone(), format!("p{i}")) };
-                    let place = if bare.is_some() { placed(&x, &y, still || clip.blend.is_some()) } else { slid(&x, &y) };
+                    let place = if bare.is_some() { placed(&x, &y, any_pixel) } else { slid(&x, &y) };
                     // On what's behind it: for all of it, the two are timed together after.
                     let on = if bare.is_some() { format!("enable='between(t,{},{})'", secs(clip.start), secs(clip.end())) } else { on_from(clip.start, clip.end()) };
                     let span = bare.is_none().then(|| (clip.start, clip.end()));
@@ -4861,8 +4863,9 @@ mod tests {
                 on.spawn(move || {
                     for (name, clips) in cases.iter().skip(part).step_by(4) {
                         let (plain, hdr) = (colour(name, clips, false), colour(name, clips, true));
-                        // (`HDR_TO_SDR` rolls off what's near white.)
-                        let near = (0..3).all(|k| (plain[k] - hdr[k]).abs() <= if plain[k] >= 225 { 16 } else { 6 });
+                        // Not exact: the sums are made in HDR's wider colours (BT.2020), which a dodge makes the most of
+                        // (9 off), and `HDR_TO_SDR` rolls off what's near white. Mixed as PQ, half of these were 7-52 off.
+                        let near = (0..3).all(|k| (plain[k] - hdr[k]).abs() <= if plain[k] >= 225 { 16 } else { 10 });
                         eprintln!("{name}: ordinary {plain:?}, HDR {hdr:?}{}", if near { "" } else { "  <- off" });
                         if !near {
                             off.lock().unwrap().push(name.clone());
