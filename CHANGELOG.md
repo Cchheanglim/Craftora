@@ -424,6 +424,10 @@
 - **An effect on its own track late in a long video** no longer fills your PC's memory while saving. A Vignette or Broken signal
   block could need 5 GB for every minute of video before it.
 - **Videos with a blend mode save faster**: only the part where the blended clip shows is worked on.
+- **GIFs save faster and need far less memory**. A 10 second one took 12 seconds and now takes 7, and a long one no longer fills
+  your PC's memory (a Large GIF needed almost 4 GB for each minute). Their colours are better too, most of all when the
+  picture changes to another scene.
+- **Loud sounds on top of each other** no longer crackle in saved files. They're turned down gently for that moment.
 - **Merging layers with soft edges** in the Image editor no longer changes how the picture looks around them.
 - **Videos from DVDs and some older camcorders** keep their shape when saved. They came out squeezed or stretched, though the
   preview showed them right.

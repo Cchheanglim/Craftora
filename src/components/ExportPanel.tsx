@@ -352,7 +352,7 @@ export function ExportPanel({
           </fieldset>
         )}
 
-        {!still && (
+        {!still && !isGif && (
         <fieldset>
           <legend className="section-label">Cut mode</legend>
           {cutModeApplies ? (
@@ -374,7 +374,7 @@ export function ExportPanel({
           ) : (
             <p className="export__trade">
               {ready
-                ? "Your timeline is rendered as one new video: frame-accurate, every edit included. A single untouched clip can use the faster lossless cut instead."
+                ? `${isVideo ? "Your timeline is rendered as one new video: frame-accurate, every edit included" : "Your timeline's sound is mixed into one file, every edit included"}. A single untouched clip can use the faster lossless cut instead.`
                 : "Add something to the timeline first."}
             </p>
           )}
