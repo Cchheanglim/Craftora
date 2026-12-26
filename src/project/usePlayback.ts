@@ -5,7 +5,8 @@ const SLOW_MS = 8000;
 /** Waits this close together count as one: a slow link plays a moment, then waits again. */
 const CALM_MS = 3000;
 /** The clock ticks 37 to 60 times a second, whatever the screen: a saved video has 30 pictures a second, and every tick
- *  draws the whole editor again (a 144 Hz screen asked for 144). The videos themselves play on their own. */
+ *  draws the whole editor again (a 144 Hz screen asked for 144). The videos themselves play on their own, and what
+ *  keyframes move goes by `at` in between. */
 const TICK_MS = 15;
 
 /**
@@ -23,6 +24,8 @@ export function usePlayback(duration: number) {
   const slowTimer = useRef<number | undefined>(undefined);
   const calmTimer = useRef<number | undefined>(undefined);
   const timeRef = useRef(0);
+  /** When the clock ticked last (the page's own time, as requestAnimationFrame gives it). */
+  const tickedAt = useRef(0);
   /**
    * Media elements still loading. The clock holds for as long as any is: it used to give up after
    * 8 s and run on without the picture. Media that fails stops loading (SyncedMedia's onFailed).
@@ -31,14 +34,14 @@ export function usePlayback(duration: number) {
 
   useEffect(() => {
     if (!playing) return;
-    let last = performance.now();
+    tickedAt.current = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
-      const elapsed = now - last;
+      const elapsed = now - tickedAt.current;
       if (elapsed < TICK_MS) {
         frame = requestAnimationFrame(tick);
         return;
       }
-      last = now;
+      tickedAt.current = now;
       if (loading.current.size > 0) {
         frame = requestAnimationFrame(tick);
         return;
@@ -98,6 +101,11 @@ export function usePlayback(duration: number) {
 
   return {
     time: playing ? timeRef.current : time,
+    /** The time at `now` on the page's clock while it plays, between two ticks too; without `now`, the last tick's. */
+    at: useCallback((now?: number) => {
+      const since = now === undefined || loading.current.size > 0 ? 0 : Math.max(0, now - tickedAt.current);
+      return Math.min(duration, timeRef.current + (since / 1000) * speed);
+    }, [duration, speed]),
     playing,
     speed,
     /** Something on screen is still loading; the clock is holding. */

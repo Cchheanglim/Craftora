@@ -18,6 +18,17 @@ test("a key's value: held before the first and after the last; smooth, linear, i
 
 const clip = (more: Partial<Clip> = {}): Clip => ({ ...(emptyProject().clips[0] ?? {}), id: "c", trackId: "t", start: 2, in: 0, out: 10, speed: 1, volume: 1, x: 0.5, y: 0.5, size: 1, mirror: false, reverse: false, ...more }) as Clip;
 
+test("a smooth move goes on through the keys on its way, and rests only at its ends and where it turns back", () => {
+  const speed = (k: Key[], t: number) => (keyValue(k, t + 0.001, 0) - keyValue(k, t - 0.001, 0)) / 0.002;
+  const on = keys([0, 0], [1, 2], [3, 10]);
+  expect(speed(on, 1)).toBeGreaterThan(2);
+  expect([keyValue(on, 1, 0), speed(on, 0.002), speed(on, 2.998)].map((v) => Math.round(v * 10) / 10)).toEqual([2, 0, 0]);
+  // No jolt at the key, and never past a key's value or back.
+  expect(speed(on, 0.999)).toBeCloseTo(speed(on, 1.001), 1);
+  for (let t = 0.02; t <= 3; t += 0.02) expect(keyValue(on, t, 0)).toBeGreaterThanOrEqual(keyValue(on, t - 0.02, 0));
+  for (const k of [keys([0, 0], [1, 5], [2, 1]), keys([0, 0, "linear"], [1, 5], [2, 9]), keys([0, 0], [1, 5, "hold"], [2, 9])]) expect(Math.abs(keyValue(k, 1.001, 0) - 5)).toBeLessThan(0.001);
+});
+
 test("adding, changing, easing and removing keys; a changed property with keys gets a key, the rest change as usual", () => {
   let c = clip();
   c = { ...c, keys: addKeys(c, ["x", "y"], 0) };
@@ -52,7 +63,9 @@ test("a cut in the middle of a move doesn't change it, in the preview or the exp
 
 test("export points: eased stretches sampled, linear ones straight, a hold steps at the next key", () => {
   expect(keyPoints(keys([0, 0, "linear"], [2, 1]))).toEqual([[0, 0], [2, 1]]);
-  expect(keyPoints(keys([0, 0], [2, 1]), 4)).toEqual([[0, 0], [0.5, 0.0625], [1, 0.5], [1.5, 0.9375], [2, 1]]);
+  const smooth = keyPoints(keys([0, 0], [2, 1]))!;
+  expect([smooth.length, smooth[0], smooth[15], smooth[30], smooth[60]]).toEqual([61, [0, 0], [0.5, 0.1563], [1, 0.5], [2, 1]]);
+  expect(keyPoints(keys([0, 0], [20, 1]))).toHaveLength(61);
   expect(keyPoints(keys([0, 0, "hold"], [2, 1]))).toEqual([[0, 0], [1.9999, 0], [2, 1]]);
 });
 

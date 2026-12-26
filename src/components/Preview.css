@@ -165,6 +165,11 @@
   background: #000;
 }
 
+/* Layers of their own while keyframes move them: each step only puts them somewhere else, by parts of a pixel. */
+.preview__stage.is-playing [data-moves] {
+  will-change: translate, scale, rotate, transform;
+}
+
 /*
  * A see-through picture (no background colour): the usual grey-and-white checks on a sheet of their own behind it, and
  * the picture its own backdrop (a filter): an adjustment layer changes the picture, never the checks.
