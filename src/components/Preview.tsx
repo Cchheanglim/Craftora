@@ -1,4 +1,4 @@
-import { keyedClip } from "../project/keyframes";
+import { angleField, isKeyed, keyedClip } from "../project/keyframes";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
@@ -270,6 +270,25 @@ function placeFree(offset: number, snaps: Snap[]): { at: number; line?: number }
  *  further it goes, a share of the stage. */
 const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `calc(${at * 100}% + ${further * 100}${unit})` : `${at * 100}%`);
 
+/** Whether keyframes move, size or turn the clip: it's placed by variables then (`moveVars`), which `Preview` also sets
+ *  between two drawings of the page, on every frame of the screen. A split screen's cell stays with its cell. */
+const isMoving = (clip: Clip) => !clip.cell && isKeyed(clip, ["x", "y", "size", "angle"]);
+
+/** `laid`: the size it's laid out at (its `data-laid`). */
+const moveVars = (clip: Clip, laid: number) => ({ "--at-x": clip.x, "--at-y": clip.y, "--grow": clip.size / laid, "--turn": `${clip[angleField(clip)] ?? 0}deg` });
+
+/** A moving clip's box: put in its place by `translate` alone, as `left` and `top` go by whole pixels. */
+const movingBox = (clip: Clip, dx = 0, dy = 0, scale = 1, turn = 0) => {
+  const along = (at: string, unit: string, further: number) => `calc(var(${at}) * 100${unit} + (var(--grow) * (0.5 - var(${at})) - 0.5) * 100% + ${further * 100}${unit})`;
+  return {
+    ...moveVars(clip, clip.size),
+    left: 0,
+    top: 0,
+    translate: `${along("--at-x", "cqw", dx)} ${along("--at-y", "cqh", dy)}`,
+    scale: `calc(var(--grow) * ${scale})`,
+    rotate: `calc(var(--turn) + ${turn}deg)`,
+  } as CSSProperties;
+};
 
 /** Plays the timeline: every clip's media follows the playhead, stacked like the export. */
 /** Text's edge (outline or box) as classes; see Preview.css. */
@@ -409,6 +428,29 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     });
     return clips.some((c, i) => c !== saved.clips[i]) ? { ...saved, clips } : saved;
   }, [saved, moving, keyTime]);
+  // While it plays, what keyframes move goes on by itself between two ticks of the clock (usePlayback `TICK_MS`).
+  const movers = useMemo(() => saved.clips.filter(isMoving), [saved]);
+  const clockAt = playback.at;
+  useEffect(() => {
+    if (!playback.playing || !movers.length) return;
+    const place = (t: number) => {
+      for (const clip of movers) {
+        if (t < clip.start || t > clipEnd(clip) || pending.current[clip.id]) continue;
+        const now = keyedClip(clip, t - clip.start);
+        for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${clip.id}"]`) ?? [])
+          for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
+      }
+    };
+    let frame = requestAnimationFrame(function move(now) {
+      place(clockAt(now));
+      frame = requestAnimationFrame(move);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      // Where the page has it, which won't set again what it hasn't changed.
+      place(clockAt());
+    };
+  }, [playback.playing, movers, clockAt]);
   const handOver = useCallback((all: Record<string, ClipPatch>) => {
     for (const [clipId, patch] of Object.entries(all)) api.editLive({ type: "updateClip", clipId, patch });
   }, [api.editLive]);
@@ -1262,7 +1304,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
         {still && !still.background && <div className="preview__checks" style={{ "--aspect": stageAspect } as CSSProperties} aria-hidden="true" />}
         <div
           ref={stageRef}
-          className={still && !still.background ? "preview__stage is-clear" : "preview__stage"}
+          className={still && !still.background ? "preview__stage is-clear" : playing ? "preview__stage is-playing" : "preview__stage"}
           style={{ "--aspect": stageAspect, background: still?.background || undefined } as CSSProperties}
           onPointerUp={(e) => {
             // A photo card dragged from the Photos panel: placed where it was let go (owner: drag to add).
@@ -1616,6 +1658,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
           {overlays.filter(active).map((clip) => {
             const isSelected = clip.id === selectedId;
             const viewingMask = viewingMaskClip?.id === clip.id;
+            const moves = isMoving(clip);
             const m = mix(clip);
             const sw = stageRef.current?.clientWidth ?? frame.width;
             const transTransform =
@@ -1694,11 +1737,18 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 key={clip.id}
                 className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameOn) && isSelected)}
                 data-clip={clip.id}
+                data-moves={moves ? clip.id : undefined}
+                data-laid={moves ? clip.size : undefined}
                 style={{
-                  left: cssAt(clip.x, pose.dx + (clip.pastX ?? 0), "cqw"),
-                  top: cssAt(clip.y, pose.dy + (clip.pastY ?? 0), "cqh"),
-                  translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
-                  scale: pose.scale,
+                  ...(moves
+                    ? movingBox(clip, pose.dx + (clip.pastX ?? 0), pose.dy + (clip.pastY ?? 0), pose.scale)
+                    : {
+                        left: cssAt(clip.x, pose.dx + (clip.pastX ?? 0), "cqw"),
+                        top: cssAt(clip.y, pose.dy + (clip.pastY ?? 0), "cqh"),
+                        translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
+                        scale: pose.scale,
+                        rotate: clip.rotate ? `${clip.rotate}deg` : undefined,
+                      }),
                   // Its animation's turn inside a transition's move, so that one still goes straight across the frame.
                   transform: [transTransform, pose.turn !== 0 && `rotate(${pose.turn}deg)`].filter(Boolean).join(" ") || undefined,
                   fontSize: `${clip.size * 100}cqh`,
@@ -1714,8 +1764,6 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                   ...textFont(clip),
                   // The Image editor's own (textPicture.ts draws them into the saved picture).
                   ...(still && { textShadow: shadows || viewingMask ? "none" : undefined, letterSpacing: clip.spacing ? `${clip.spacing}em` : undefined }),
-                  // Turned in both editors (the video editor's Rotation slider and keyframes; the export turns it too).
-                  rotate: clip.rotate ? `${clip.rotate}deg` : undefined,
                   ...(bent && { width: em(bent.width), height: em(bent.height) }),
                   // A text box: as wide as the box, its lines centred in it (textPicture.ts `textLayout` draws it so).
                   ...(still && clip.wrap && !bent && { width: `${clip.wrap * 100}cqw` }),
@@ -2356,13 +2404,19 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
   // Picked but covering the whole frame: no outline, which the frame's edges cut to stray white lines (owner). Its corners
   // still resize it.
   const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001 && !clip.pastX && !clip.pastY;
+  const moves = isMoving(clip);
   const box: CSSProperties = {
     width: `${fitWidth * clip.size * 100}%`,
     aspectRatio: String(aspect),
-    left: cssAt(clip.x, (pose?.dx ?? 0) + (clip.pastX ?? 0), "cqw"),
-    top: cssAt(clip.y, (pose?.dy ?? 0) + (clip.pastY ?? 0), "cqh"),
-    translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
-    scale: clip.cell && !clip.cell.gap && boxWidth > 0 ? overEdges(boxWidth, boxWidth / aspect, pose?.scale) : pose && pose.scale !== 1 ? pose.scale : undefined,
+    ...(moves
+      ? movingBox(clip, (pose?.dx ?? 0) + (clip.pastX ?? 0), (pose?.dy ?? 0) + (clip.pastY ?? 0), pose?.scale, pose?.turn)
+      : {
+          left: cssAt(clip.x, (pose?.dx ?? 0) + (clip.pastX ?? 0), "cqw"),
+          top: cssAt(clip.y, (pose?.dy ?? 0) + (clip.pastY ?? 0), "cqh"),
+          translate: `${-clip.x * 100}% ${-clip.y * 100}%`,
+          scale: clip.cell && !clip.cell.gap && boxWidth > 0 ? overEdges(boxWidth, boxWidth / aspect, pose?.scale) : pose && pose.scale !== 1 ? pose.scale : undefined,
+          rotate: clip.angle || pose?.turn ? `${(clip.angle ?? 0) + (pose?.turn ?? 0)}deg` : undefined,
+        }),
     transform: shift !== 0 || lift !== 0 ? `translate(${shift * stageWidth}px, ${(lift * stageWidth) / stageAspect}px)` : undefined,
     ...revealStyle(reveal),
   };
@@ -2403,6 +2457,8 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
     <div
       className={selected && !fillsFrame ? `preview__picture is-selected${framed ? " is-framed" : ""}` : "preview__picture"}
       data-clip={clip.id}
+      data-moves={moves ? clip.id : undefined}
+      data-laid={moves ? clip.size : undefined}
       style={{
         ...box,
         visibility: visible || viewingMask ? "visible" : "hidden",
@@ -2410,7 +2466,6 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
         mixBlendMode: viewingMask ? undefined : clip.blend,
         zIndex: viewingMask ? 99991 : z,
         filter: viewingMask || clipped ? undefined : styled(clip),
-        rotate: clip.angle || pose?.turn ? `${(clip.angle ?? 0) + (pose?.turn ?? 0)}deg` : undefined,
         // Clipped and not picked: clicks go to what's under it (it's mostly hidden; pick it in Layers to move it). A
         // frame round the picture lets them through too (its middle is see-through).
         pointerEvents: (clipped || clip.frame) && !selected ? "none" : undefined,
@@ -2786,11 +2841,17 @@ interface ShapeLayerProps {
 
 /** One shape on the stage: a full-frame SVG picture with a hit box over its bounding box. */
 function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, framed, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
+  // One that moves is drawn once, upright in the middle at its largest, as the export has it, and put in its place whole:
+  // drawn anew for every step, it came a moment late.
+  const moves = isMoving(clip);
+  const laid = moves ? Math.max(clip.size, ...(clip.keys?.size?.map((k) => k.v) ?? [])) : clip.size;
+  const [x, y, rotate] = moves ? [0.5, 0.5, 0] : [clip.x, clip.y, clip.rotate];
   const src = useMemo(
-    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg(clip, frame.width, frame.height))}`,
-    [clip.shape, clip.color, clip.size, clip.aspect, clip.x, clip.y, clip.opacity, clip.outline, clip.rotate, clip.points, frame.width, frame.height],
+    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid }, frame.width, frame.height))}`,
+    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, clip.outline, rotate, clip.points, frame.width, frame.height],
   );
   const box = shapeBox(clip, frame.width, frame.height);
+  const middle = (at: string, unit: string, share: number) => `calc((var(${at}) * (1 - ${share} * var(--grow)) + ${share / 2} * var(--grow) - 0.5) * 100${unit})`;
   // The picture covers the frame, so its mask is placed on the shape's box there, turned with it.
   const mask = still ? maskStyle(clip, { width: frame.width, height: frame.height, box: { ...box, angle: clip.rotate ?? 0 } }) : undefined;
   const shapeStyle: CSSProperties = {
@@ -2798,7 +2859,10 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
     mixBlendMode: clip.blend,
     zIndex: z,
     filter: [styled(clip), transFilter].filter(Boolean).join(" ") || undefined,
-    transform: transTransform,
+    transform: moves
+      ? `${transTransform ?? ""} translate(${middle("--at-x", "cqw", laid)}, ${middle("--at-y", "cqh", (laid * (clip.aspect ?? 1) * frame.width) / frame.height)}) rotate(var(--turn)) scale(var(--grow))`
+      : transTransform,
+    ...(moves && moveVars(clip, laid)),
     ...revealStyle(reveal),
     ...(clipId && !viewingMask && clipMaskStyle(clipId)),
   };
@@ -2810,17 +2874,19 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
           <img src={src} alt="" draggable={false} style={{ display: "block", width: "100%", height: "100%", ...mask }} />
         </div>
       ) : (
-        <img className="preview__shape" src={src} alt="" draggable={false} style={shapeStyle} />
+        <img className="preview__shape" data-moves={moves ? clip.id : undefined} data-laid={moves ? laid : undefined} src={src} alt="" draggable={false} style={shapeStyle} />
       )}
       <div
         className={selected ? `preview__shape-box is-selected${framed ? " is-framed" : ""}` : "preview__shape-box"}
         data-clip={clip.id}
+        data-moves={moves ? clip.id : undefined}
+        data-laid={moves ? clip.size : undefined}
         style={{
-          left: `${(box.left / frame.width) * 100}%`,
-          top: `${(box.top / frame.height) * 100}%`,
+          ...(moves
+            ? movingBox(clip)
+            : { left: `${(box.left / frame.width) * 100}%`, top: `${(box.top / frame.height) * 100}%`, transform: clip.rotate ? `rotate(${clip.rotate}deg)` : undefined }),
           width: `${(box.width / frame.width) * 100}%`,
           height: `${(box.height / frame.height) * 100}%`,
-          transform: clip.rotate ? `rotate(${clip.rotate}deg)` : undefined,
           zIndex: viewingMask ? 99991 : z,
           pointerEvents: clipId && !viewingMask && !selected ? "none" : undefined,
         }}

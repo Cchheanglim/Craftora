@@ -418,7 +418,16 @@
   late, and on curves that start slow it came too early.
 - **Small, older videos keep their colours** when saved. They came out a little darker, and with an NVIDIA graphics card a red
   could turn clearly lighter and more orange.
+- **See-through videos, pictures and texts in HDR videos** are as bright as in an ordinary video. At half opacity they came out
+  much too bright, or too dark. Saving takes a little longer while one of them shows.
 - **Blend modes in HDR videos** (Multiply, Screen, Overlay and the others) look much more like they do in an ordinary video.
+- **An effect on its own track late in a long video** no longer fills your PC's memory while saving. A Vignette or Broken signal
+  block could need 5 GB for every minute of video before it.
+- **Videos with a blend mode save faster**: only the part where the blended clip shows is worked on.
+- **GIFs save faster and need far less memory**. A 10 second one took 12 seconds and now takes 7, and a long one no longer fills
+  your PC's memory (a Large GIF needed almost 4 GB for each minute). Their colours are better too, most of all when the
+  picture changes to another scene.
+- **Loud sounds on top of each other** no longer crackle in saved files. They're turned down gently for that moment.
 - **Merging layers with soft edges** in the Image editor no longer changes how the picture looks around them.
 - **Videos from DVDs and some older camcorders** keep their shape when saved. They came out squeezed or stretched, though the
   preview showed them right.

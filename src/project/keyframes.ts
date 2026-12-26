@@ -13,7 +13,7 @@ export type Ease = "smooth" | "linear" | "in" | "out" | "hold";
 export interface Key {
   t: number;
   v: number;
-  /** The way to the next key; smooth (ease in and out) when absent. */
+  /** The way to the next key; smooth (`slope`) when absent. */
   ease?: Ease;
 }
 export type Keys = Partial<Record<KeyProp, Key[]>>;
@@ -40,11 +40,34 @@ export const EASES: { ease: Ease; label: string }[] = [
 /** Two keys this close (half a frame at 30 fps) are the same moment. */
 export const SAME_MOMENT = 1 / 60;
 
-/** 0–1 of the way from one key to the next, as `ease` shapes it. */
-export function eased(ease: Ease | undefined, p: number): number {
+const isSmooth = (key: Key) => !key.ease || key.ease === "smooth";
+
+/**
+ * How fast the value goes (a second) as it passes key `i` between two smooth ways: a speed between theirs, never past
+ * the next key's value. A move through several keys used to stop at every one. It rests at the first and last key, where
+ * it turns back, and next to any other ease.
+ */
+function slope(keys: Key[], i: number): number {
+  const [a, b, c] = [keys[i - 1], keys[i], keys[i + 1]];
+  if (!a || !c || !isSmooth(a) || !isSmooth(b)) return 0;
+  const [long, next] = [b.t - a.t, c.t - b.t];
+  const [before, after] = [(b.v - a.v) / long, (c.v - b.v) / next];
+  if (!(before * after > 0)) return 0;
+  const [w1, w2] = [2 * next + long, next + 2 * long];
+  return (w1 + w2) / (w1 / before + w2 / after);
+}
+
+/** The value a share `p` (0–1) of the way from key `i` to the next. */
+function between(keys: Key[], i: number, p: number): number {
+  const [a, b] = [keys[i], keys[i + 1]];
+  if (!isSmooth(a)) return a.v + (b.v - a.v) * eased(a.ease, p);
+  const curve = (b.t - a.t) * p * (1 - p) * (slope(keys, i) * (1 - p) - slope(keys, i + 1) * p);
+  return a.v + (b.v - a.v) * p * p * (3 - 2 * p) + curve;
+}
+
+/** 0–1 of the way from one key to the next, as `ease` shapes it (smooth: `between`). */
+function eased(ease: Ease | undefined, p: number): number {
   switch (ease) {
-    case "linear":
-      return p;
     case "in":
       return p * p * p;
     case "out":
@@ -52,7 +75,7 @@ export function eased(ease: Ease | undefined, p: number): number {
     case "hold":
       return p < 1 ? 0 : 1;
     default:
-      return p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2;
+      return p;
   }
 }
 
@@ -62,8 +85,7 @@ export function keyValue(keys: Key[] | undefined, u: number, base: number): numb
   const next = keys.findIndex((k) => u < k.t);
   if (next === 0) return keys[0].v;
   if (next < 0) return keys[keys.length - 1].v;
-  const [a, b] = [keys[next - 1], keys[next]];
-  return a.v + (b.v - a.v) * eased(a.ease, (u - a.t) / (b.t - a.t));
+  return between(keys, next - 1, (u - keys[next - 1].t) / (keys[next].t - keys[next - 1].t));
 }
 
 /** Where a clip keeps its free angle: `angle` for videos and pictures (`rotate` is their quarter turns), `rotate` for
@@ -215,9 +237,10 @@ export function splitKeys(clip: Clip, at: number): [Keys | undefined, Keys | und
 
 /**
  * Keys as points for the export: [seconds from the clip's start, value], straight lines between them (project.rs
- * `lerp`); each eased stretch sampled `steps` times so it moves as the preview moves; a hold steps at the next key.
+ * `lerp`); an eased stretch gets one for each 30th of a second, up to 60 of them (12 for the whole of it, and a long
+ * move changed speed in jerks); a hold steps at the next key.
  */
-export function keyPoints(keys: Key[] | undefined, steps = 12): [number, number][] | undefined {
+export function keyPoints(keys: Key[] | undefined): [number, number][] | undefined {
   if (!keys?.length) return undefined;
   const r = (n: number) => Math.round(n * 10_000) / 10_000;
   const points: [number, number][] = [[r(keys[0].t), r(keys[0].v)]];
@@ -230,7 +253,8 @@ export function keyPoints(keys: Key[] | undefined, steps = 12): [number, number]
     } else if (a.ease === "linear") {
       points.push([r(b.t), r(b.v)]);
     } else {
-      for (let s = 1; s <= steps; s++) points.push([r(a.t + (length * s) / steps), r(a.v + (b.v - a.v) * eased(a.ease, s / steps))]);
+      const steps = Math.min(60, Math.max(12, Math.ceil(length * 30)));
+      for (let s = 1; s <= steps; s++) points.push([r(a.t + (length * s) / steps), r(between(keys, i, s / steps))]);
     }
   }
   return points.filter((p, i) => i === 0 || p[0] > points[i - 1][0]);

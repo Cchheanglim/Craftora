@@ -66,7 +66,7 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
   const [season, setSeason] = useState(pickedSeason);
   const [open, setOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  /** The scenery, drawn once: only the pets are drawn each step, and what's in the air each frame. */
+  /** The scenery, drawn once: only the pets are drawn each step, and what's in the air twice each step. */
   const sceneRef = useRef<HTMLCanvasElement>(null);
   const airRef = useRef<HTMLCanvasElement>(null);
   /** How far the air has drifted, in steps: it goes on from there after a pause or a new pet. */
@@ -93,7 +93,6 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     const always = preference("petsInBackground");
     let naps = 0;
     let timer = 0;
-    let frame = 0;
     let last = 0;
     let minimized = false;
     const long = () => Math.floor(canvas.width / pixelSize()) - 2;
@@ -159,10 +158,8 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
         sky.fillRect(x, y, width, height);
       });
     };
-    const drift = (now: number) => {
-      frame = requestAnimationFrame(drift);
-      // 30 to 40 a second: at about 10 screen pixels a second each step is under a third of one, and it costs half of 72.
-      if (now - last < 24) return;
+    const drift = () => {
+      const now = performance.now();
       drifted.current += (Math.min(now - last, 100) / 1000) * STEPS_A_SECOND;
       last = now;
       drawSky();
@@ -170,7 +167,6 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
 
     const wake = () => {
       window.clearInterval(timer);
-      cancelAnimationFrame(frame);
       const awake = always || document.hasFocus();
       draw(!awake && !still);
       drawSky();
@@ -179,14 +175,17 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
         timer = window.setInterval(() => (naps++, draw(true)), 1000);
         return;
       }
-      if (shownSeason) {
-        last = performance.now();
-        frame = requestAnimationFrame(drift);
-      }
+      last = performance.now();
+      // The air moves twice for each step of the pets, half a screen pixel at a time. On one clock: whatever changes, the
+      // whole window is put on the screen again, so 18 times a second instead of 39 costs half.
+      const parts = shownSeason ? 2 : 1;
+      let part = 0;
       timer = window.setInterval(() => {
+        if (shownSeason) drift();
+        if (++part % parts) return;
         ({ pets: pets.current, gifts: gifts.current } = stepBar(pets.current, gifts.current, long()));
         draw(false);
-      }, 1000 / STEPS_A_SECOND);
+      }, 1000 / STEPS_A_SECOND / parts);
     };
     const fit = () => {
       const box = canvas.parentElement;
@@ -230,7 +229,6 @@ export function PetBar({ whole = false }: { whole?: boolean }) {
     document.addEventListener("visibilitychange", wake);
     return () => {
       window.clearInterval(timer);
-      cancelAnimationFrame(frame);
       watch.disconnect();
       void sized?.then((stop) => stop());
       window.removeEventListener("focus", wake);

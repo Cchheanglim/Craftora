@@ -146,8 +146,10 @@
   border: 1px solid var(--glass-edge);
   border-radius: 18px;
   background: var(--bg-panel);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
-  backdrop-filter: blur(28px) saturate(170%);
+  /* No blur: only the glow is behind them, which is blurred already (at most 4 of 255 apart), and every step of the pets or
+     frame of the video in them had the whole panel blurred again. */
+  -webkit-backdrop-filter: saturate(170%);
+  backdrop-filter: saturate(170%);
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
 }
 
@@ -306,7 +308,7 @@
   background: #2c2c30;
 }
 
-/* The glow behind the glass: blurred colours of the video playing, easing to each new one. */
+/* The glow behind the glass: blurred colours of the video playing, easing to each new one (Ambient.tsx). */
 .ambient {
   display: none;
 }
@@ -327,7 +329,6 @@
   position: absolute;
   border-radius: 50%;
   filter: blur(110px);
-  transition: background-color 1.6s var(--ease-out);
 }
 
 .ambient i:nth-child(1) {

@@ -791,9 +791,21 @@ fn lerp(points: &[(f64, f64)], u: &str) -> Option<String> {
     })
 }
 
-/// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, as a filter's `enable`: "0" when never.
-fn busy(lists: &[(&Vec<(f64, f64)>, f64)], length: f64) -> String {
-    let mut spans = Vec::new();
+/// Keyframes of a place (or `rest` without any) in pixels, on an even one wherever it rests, so it's sharp there: what
+/// that's off by is shared out over the moves between.
+fn on_even_pixels(points: &[(f64, f64)], rest: f64, to_pixels: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
+    let points = if points.is_empty() { &[(0.0, rest)] } else { points };
+    let rests = |i: usize| i == 0 || i + 1 == points.len() || points[i].1 == points[i - 1].1 || points[i].1 == points[i + 1].1;
+    // As `placed` rounds.
+    let off = |v: f64| 2.0 * (v / 2.0 - 0.5).ceil() - v;
+    let offs: Vec<(f64, f64)> = points.iter().enumerate().filter(|&(i, _)| rests(i)).map(|(_, &(t, v))| (t, off(to_pixels(v)))).collect();
+    points.iter().map(|&(t, v)| (t, to_pixels(v) + points_at(&offs, t))).collect()
+}
+
+/// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, or any of `ways` changes, as a filter's
+/// `enable`: "0" when never.
+fn busy(lists: &[(&Vec<(f64, f64)>, f64)], ways: &[&Vec<(f64, f64)>], length: f64) -> String {
+    let mut spans: Vec<(f64, f64)> = ways.iter().flat_map(|w| w.windows(2)).filter(|w| w[0].1 != w[1].1).map(|w| (w[0].0, w[1].0)).collect();
     for &(points, rest) in lists {
         let (Some(&first), Some(&last)) = (points.first(), points.last()) else { continue };
         let moves = points.windows(2).filter(|w| w.iter().any(|p| p.1 != rest)).map(|w| (w[0].0, w[1].0));
@@ -1138,14 +1150,8 @@ impl ClipSpec {
         self.reference.is_some() || self.angle.abs() > 0.01 || (self.role != Role::Text && self.motion.is_some()) || self.keys.as_ref().is_some_and(|k| k.all()[..5].iter().any(|p| !p.is_empty()))
     }
 
-    /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels;
-    /// cropped to the frame (`pose` cuts what spills over). `shown`: the file's picture size, when known.
-    fn reference_box(&self, shown: Option<(u32, u32)>, w: u32, h: u32) -> (f64, f64) {
-        let (bw, bh) = self.own_box(shown, w, h);
-        (bw.min(f64::from(w)), bh.min(f64::from(h)))
-    }
-
-    /// The same box before it's cropped to the frame.
+    /// A video or picture's box in the export at its own (largest) size, as `picture_chain` scales it, in pixels.
+    /// `shown`: the file's picture size, when known.
     fn own_box(&self, shown: Option<(u32, u32)>, w: u32, h: u32) -> (f64, f64) {
         let (fw, fh) = (f64::from(w), f64::from(h));
         match (self.aspect, shown) {
@@ -1180,7 +1186,11 @@ impl ClipSpec {
     /// its size × about the middle, its move down and its fade; a typewriter step is placed by its own box (`steps`).
     /// `deep`: a 10-bit layer (an HDR export's video or picture), turned by `rotate` and sized by `scale`, which keep its
     /// bits (perspective is 8-bit); its canvas then changes size as it's sized, and the overlay centres it by `w` and `h`.
-    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), (bw, bh): (f64, f64), work: &Path, deep: bool) -> Result<(String, String, String), String> {
+    /// One that moves goes by parts of a pixel (`smooth`: not a `deep` one, nor a snapshot's): the overlay puts it on even
+    /// pixels, as 4:2:0 colour needs, which a slow move showed as 2, 0, 2 pixels a frame, and perspective moves it the rest.
+    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), own_box: (f64, f64), work: &Path, deep: bool, smooth: bool) -> Result<(String, String, String), String> {
+        // A picture's box is cropped to the frame (`room`); a drawn one is as big as it is.
+        let (bw, bh) = if self.reference.is_some() { own_box } else { (own_box.0.min(f64::from(w)), own_box.1.min(f64::from(h))) };
         let keys = self.keys.clone().unwrap_or_default();
         let still = Motion::default();
         let motion = self.motion.as_ref().unwrap_or(&still);
@@ -1212,28 +1222,79 @@ impl ClipSpec {
         let grown = most(&motion.scale) * looped.map_or(1.0, |c| most(&c.scale));
         let room_for = |side: f64| if grown > 1.0 { ((if turns { bw.hypot(bh) } else { side }) * grown).ceil() as u32 / 2 * 2 + 2 } else { reach };
         let (cw, ch) = (w.max(reach).max(room_for(bw)) + 2 * POSE_MARGIN, h.max(reach).max(room_for(bh)) + 2 * POSE_MARGIN);
+        // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
+        let sized = !keys.size.is_empty() || grows;
+        let canvas = turns || sized;
+        let slides = !motion.dx.is_empty() || !motion.dy.is_empty();
+        let sways = looped.is_some_and(|c| !c.dx.is_empty() || !c.dy.is_empty());
+        // The box and its layer (the frame-sized picture it's drawn in the middle of, or itself) along a side of the frame.
+        let sides = |side: u32, own: f64| {
+            let side = f64::from(side);
+            let even = 2.0 * (own / 2.0).round();
+            match (self.reference.is_some(), canvas) {
+                (true, _) => (own, side),
+                (false, true) => (own.min(side), even.min(side)),
+                (false, false) => (own, even),
+            }
+        };
+        let ((box_w, layer_w), (box_h, layer_h)) = (sides(w, own_box.0), sides(h, own_box.1));
+        let ways_x = on_even_pixels(&keys.x, self.x, |v| v * (f64::from(w) - box_w) + (box_w - layer_w) / 2.0);
+        let ways_y = on_even_pixels(&keys.y, self.y, |v| v * (f64::from(h) - box_h) + (box_h - layer_h) / 2.0);
+        let moves = [&ways_x, &ways_y].iter().any(|way| way.windows(2).any(|w| w[0].1 != w[1].1));
+        let smooth = smooth && !deep && self.steps.is_empty() && (moves || !keys.size.is_empty() || slides || sways);
+        // Where the layer's left and top go, in pixels, at the clip's frame number `frame`; `[lw, lh]`: its size then, by name.
+        let spot = |frame: &str, [lw, lh]: [&str; 2]| {
+            let u = format!("({frame}/{fps})");
+            let one = |ways: &[(f64, f64)], own: &str, (side, whole, layer): (u32, f64, f64), l: &str, slid: Vec<String>| {
+                let slid = if slid.is_empty() { String::new() } else { format!("+({})*{side}", slid.join("+")) };
+                if keys.size.is_empty() {
+                    return format!("({}-({l}-{layer})/2{slid})", lerp(ways, &u).unwrap_or_default());
+                }
+                let whole = format!("{whole:.2}*{}", zoom(&u));
+                format!("(({own})*({side}-{whole})+{whole}/2-{l}/2{slid})")
+            };
+            [
+                one(&ways_x, &at(&keys.x, &u, self.x), (w, box_w, layer_w), lw, animated(&motion.dx, |c| &c.dx, &u)),
+                one(&ways_y, &at(&keys.y, &u, self.y), (h, box_h, layer_h), lh, animated(&motion.dy, |c| &c.dy, &u)),
+            ]
+        };
+        // How far past an even pixel it goes: perspective's part.
+        let [past_x, past_y] = if smooth { spot("(in-1)", ["W", "H"]).map(|p| format!("-mod(mod({p},2)+2,2)")) } else { [String::new(), String::new()] };
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         // perspective's `in` is 1 on the first frame.
         let own = format!("((in-1)/{fps})");
         let (z, a) = (layer_zoom(&own), turn(&own));
         let corner = |px: &str, py: &str| {
-            let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
+            if !canvas {
+                return (format!("{px}{past_x}"), format!("{py}{past_y}"));
+            }
+            let (dx, dy) = (format!("({px}-W/2{past_x})"), format!("({py}-H/2{past_y})"));
             (format!("W/2+(cos({a})*{dx}+sin({a})*{dy})/{z}"), format!("H/2+(-sin({a})*{dx}+cos({a})*{dy})/{z}"))
         };
         let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
         let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
-        // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
-        let sized = !keys.size.is_empty() || grows;
-        let canvas = turns || sized;
         // An even number of pixels round each side: pad rounds an odd one down, and the picture sat 2 pixels off the middle.
         let room = format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad=w='iw+4*ceil(({cw}-iw)/4)':h='ih+4*ceil(({ch}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // A deep layer's time is its own from 0 here (`t`; these filters' `n` starts at 1). It's sized last: a format
         // change after it (the fade's colorchannelmixer works in RGB) would be scaled back to the first frame's size.
         let deep_own = "t";
-        // Only animated, not sized or turned otherwise: left alone (and quicker) while the animation rests.
-        let steady = keys.size.is_empty() && keys.angle.is_empty() && self.angle.abs() <= 0.01 && looped.is_none_or(|c| c.scale.is_empty() && c.turn.is_empty());
-        let only_when = if steady { format!(":enable='{}'", busy(&[(&motion.scale, 1.0), (&motion.turn, 0.0)], self.length())) } else { String::new() };
+        // Only animated or moved, not sized or turned otherwise: left alone (sharp, and quicker) while it rests.
+        let steady = keys.size.is_empty() && keys.angle.is_empty() && self.angle.abs() <= 0.01 && looped.is_none_or(|c| c.scale.is_empty() && c.turn.is_empty()) && !(smooth && sways);
+        let only_when = if steady {
+            let (still, moved) = ([(&motion.scale, 1.0), (&motion.turn, 0.0), (&motion.dx, 0.0), (&motion.dy, 0.0)], [&ways_x, &ways_y]);
+            format!(":enable='{}'", if smooth { busy(&still, &moved, self.length()) } else { busy(&still[..2], &[], self.length()) })
+        } else {
+            String::new()
+        };
         let (mut filters, resized) = match (canvas, deep) {
+            // Mixed with the empty rim premultiplied, or a dark line would run along a light clip's edges.
+            (false, false) if smooth => (
+                format!(
+                    ",format=yuva420p|yuva444p|gbrap,pad=w=iw+4:h=ih+4:x=2:y=2:color=black@0,premultiply=inplace=1{only_when},\
+                     perspective={perspective}:interpolation=linear:eval=frame{only_when},unpremultiply=inplace=1{only_when}"
+                ),
+                String::new(),
+            ),
             (false, _) => (String::new(), String::new()),
             (true, false) => (format!("{room},perspective={perspective}:interpolation=linear:eval=frame{only_when}"), String::new()),
             (true, true) => {
@@ -1246,6 +1307,11 @@ impl ClipSpec {
         };
         filters.push_str(&self.keyed_fade(&i.to_string(), motion, fps, work)?);
         filters.push_str(&resized);
+        if smooth {
+            // By the same frame number as perspective's, so the two never part.
+            let [x, y] = spot(&format!("(round(t*{fps})-{})", frame_at(self.start, fps)), ["w", "h"]).map(|p| format!("2*floor({p}/2)"));
+            return Ok((filters, x, y));
+        }
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
         let (kx, ky) = (at(&keys.x, &u, self.x), at(&keys.y, &u, self.y));
@@ -2014,18 +2080,14 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
     let step = if spec.transparent {
         see_through(app, spec, &work, &temp).await
     } else if spec.container == Container::Gif {
-        let mkv = work.join("video.mkv");
-        let mut mkv_spec = spec.clone();
-        mkv_spec.container = Container::Mkv;
-        mkv_spec.hdr = false;
-        match render_in(app, &mkv_spec, &work, &mkv, None).await {
-            Ok(()) => {
-                let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
-                let args = gif_args(&mkv, &temp, spec.gif_width.unwrap_or(720), spec.gif_fps.unwrap_or(15), spec.width);
-                run_ffmpeg(app, &spec.id, args, total, "encoding", Some(&work)).await
+        let mut result = render_in(app, &gif_frames(spec), &work, &work.join("video.mkv"), None).await;
+        let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+        for args in gif_args(&temp) {
+            if result.is_ok() {
+                result = run_ffmpeg(app, &spec.id, args, total, "processing", Some(&work)).await;
             }
-            Err(e) => Err(e),
         }
+        result
     } else {
         render_in(app, spec, &work, &temp, None).await
     };
@@ -2041,29 +2103,25 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
     result
 }
 
-fn gif_args(input: &Path, output: &Path, width: u32, fps: u32, frame_width: u32) -> Vec<String> {
-    let w = width.min(frame_width);
-    let vf = format!(
-        "fps={fps},scale={w}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
-    );
-    [
-        "-y",
-        "-hide_banner",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-i",
-        &input.to_string_lossy(),
-        "-vf",
-        &vf,
-        "-loop",
-        "0",
-        "-an",
-        &output.to_string_lossy(),
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
+/// The video a GIF is made from: only the frames it keeps, drawn down to its size (`draw`), without sound.
+fn gif_frames(spec: &RenderSpec) -> RenderSpec {
+    let mut frames = spec.clone();
+    frames.container = Container::Mkv;
+    frames.hdr = false;
+    frames.gif_width = Some(spec.gif_width.unwrap_or(720).min(spec.width));
+    frames.fps = spec.gif_fps.unwrap_or(15).min(spec.fps);
+    frames.clips.iter_mut().for_each(|c| c.volume = 0.0);
+    frames
+}
+
+/// FFmpeg's arguments that turn `gif_frames`' video.mkv into a GIF, run in its folder: first its 256 colours, then the
+/// GIF. In one run every frame would wait in memory for the colours (60 MB for each second of a Large one). The
+/// colours come from whole frames: from what moves only (`diff`), a scene that stands still got other scenes' colours.
+fn gif_args(output: &Path) -> [Vec<String>; 2] {
+    let args = |line: &str| -> Vec<String> { format!("-y -hide_banner -nostats -progress pipe:1 -i video.mkv {line}").split(' ').map(String::from).collect() };
+    let mut gif = args("-i colours.png -lavfi paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle -loop 0");
+    gif.push(output.to_string_lossy().into_owned());
+    [args("-vf palettegen=stats_mode=full -frames:v 1 -update 1 colours.png"), gif]
 }
 
 /// A see-through PNG: drawtext can't draw onto see-through pixels, so the image is drawn on black and on white, and
@@ -2348,7 +2406,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
     });
 
     // 4. Encode, on the graphics card when asked and possible; if that fails, on the processor.
-    let encoder = if is_video && !still { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
+    let encoder = if is_video && !still && spec.gif_width.is_none() { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
     // From a file: hundreds of text clips (captions) would pass Windows' 32,767-character command limit.
     let graph_file = work.join("graph.txt");
     std::fs::write(&graph_file, graph.join(";")).map_err(|e| format!("Couldn't prepare the export: {e}"))?;
@@ -2425,8 +2483,16 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
 
 /// The picture codec: HDR10 HEVC for an HDR export, else the encoder's usual one.
 fn video_codec(spec: &RenderSpec, encoder: Encoder) -> Vec<String> {
+    // A GIF's frames: small, and only on their way.
+    if spec.gif_width.is_some() {
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv444p"].map(String::from).to_vec();
+    }
     if hdr_out(spec) { encoder.hdr_args(spec.quality) } else { encoder.args(spec.quality) }
 }
+
+/// Sounds that are too loud together are turned down for that moment. Cut off at the top, they crackled. Anything up to
+/// full loudness comes through as it is.
+const NOT_TOO_LOUD: &str = "alimiter=limit=1:attack=10:release=200:level=0:latency=1";
 
 /// The sound codec for a container's sound.
 fn sound_codec(container: Container) -> Vec<String> {
@@ -2822,7 +2888,7 @@ fn draw<'a>(
                     }
                     // Keyframes or a free angle: sized, turned and faded on a frame-sized canvas, then moved by the overlay.
                     let (posing, x, y) = if clip.posed() {
-                        clip.pose(i, (w, h, fps), clip.reference_box(source.info.size, w, h), work, hdr)?
+                        clip.pose(i, (w, h, fps), clip.own_box(source.info.size, w, h), work, hdr, at.is_none())?
                     } else {
                         (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
                     };
@@ -2896,7 +2962,7 @@ fn draw<'a>(
                     // Keyframed: the page drew it centred at its largest size, upright (`reference`); posed like a picture.
                     let (posing, x, y) = match clip.reference.filter(|_| clip.posed()) {
                         // Drawn by the page in 8 bits, raised to HDR after: perspective loses nothing.
-                        Some(reference) => clip.pose(i, (w, h, fps), reference, work, false)?,
+                        Some(reference) => clip.pose(i, (w, h, fps), reference, work, false, at.is_none())?,
                         None => (String::new(), "0".to_string(), "0".to_string()),
                     };
                     // Typewriter steps come as pictures with their times: one frame each `fps`.
@@ -2964,8 +3030,11 @@ fn draw<'a>(
         }
         // A part starts at its first frame; the picture runs from 0 before it, as effects count frames from there.
         let part = window.map_or(String::new(), |(first, last)| format!(",trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS"));
-        let out = if hdr { "yuv420p10le" } else { "yuv420p" };
-        graph.push(format!("[{picture}]format={out}{tags}{part}[outv]"));
+        let out = match spec.gif_width.filter(|_| at.is_none() && !still) {
+            Some(width) => format!("scale={width}:-2:flags=lanczos,format=yuv444p"),
+            None => format!("format={}", if hdr { "yuv420p10le" } else { "yuv420p" }),
+        };
+        graph.push(format!("[{picture}]{out}{tags}{part}[outv]"));
     }
     let sound_from = graph.len();
 
@@ -3005,6 +3074,11 @@ fn draw<'a>(
             graph.push(format!("{from},atrim=start_sample={}:end_sample={},asetpts=PTS-STARTPTS[part]", sample(first), sample(last)));
             Some("part".to_string())
         }
+        // Parts: once they're joined (`join_args`), or it would start afresh at each.
+        None => sound.map(|label| {
+            graph.push(format!("[{label}]{NOT_TOO_LOUD}[loud]"));
+            "loud".to_string()
+        }),
         _ => sound,
     };
     if sound.is_none() && !is_video {
@@ -3029,7 +3103,7 @@ async fn render_parts(
     total: f64,
 ) -> Result<(), String> {
     let jobs = app.state::<Jobs>();
-    let encoder = if spec.output != Output::Audio { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
+    let encoder = if spec.output != Output::Audio && spec.gif_width.is_none() { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
     // The same encoder for every part (the pictures are joined as they are): if one fails on the graphics card, all are
     // made again on the processor.
     let mut sound = false;
@@ -3101,7 +3175,7 @@ fn join_args(spec: &RenderSpec, count: usize, sound: bool, work: &Path, output: 
     }
     if sound {
         let k = join("wav", &mut inputs)?;
-        maps.extend(["-map".into(), format!("{k}:a")]);
+        maps.extend(["-map".into(), format!("{k}:a"), "-af".into(), NOT_TOO_LOUD.into()]);
         maps.extend(sound_codec(spec.container));
     }
     let cover = if is_video && matches!(spec.container, Container::Mp4 | Container::Mkv) { cover_file(&spec.cover, work)? } else { None };
@@ -4220,7 +4294,7 @@ mod tests {
     fn a_posed_clip_turning_gets_a_canvas_its_diagonal_wide() {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
         let work = std::env::temp_dir();
-        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false).unwrap().0.split(",perspective").next().unwrap().to_string();
+        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, true).unwrap().0.split(",perspective").next().unwrap().to_string();
         // At least this big, with an even number of pixels each side of the layer.
         let canvas = |w: u32, h: u32| format!("pad=w='iw+4*ceil(({w}-iw)/4)':h='ih+4*ceil(({h}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // Only sized: frame-sized, as before.
@@ -4228,10 +4302,16 @@ mod tests {
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
         assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
         assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
-        // Only moved: no canvas, placed as an unposed clip is, its place following the keys.
-        let (filters, x, _) = clip(r#""keys":{"x":[[0,0],[2,1]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false).unwrap();
-        assert_eq!(filters, "");
-        assert!(x.starts_with("(if(lt((t-0.000),2.0000),0.0000+(1.0000)*clip(((t-0.000)-0.0000)/2.0000,0,1),1.0000))*(W-w)"), "{x}");
+        // Only moved: no canvas. In a snapshot placed as an unposed clip is, its place following the keys; in a video by
+        // even pixels, from an even one to an even one, and the rest by perspective while it moves.
+        let moved = clip(r#""keys":{"x":[[0,0],[1,0],[2,0.501]]}"#);
+        let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, false).unwrap();
+        assert!(filters.is_empty() && x.contains("(t-0.000)") && x.ends_with("*(W-w)"), "{filters} {x}");
+        let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, true).unwrap();
+        assert!(filters.contains("pad=w=iw+4") && filters.contains(":eval=frame:enable='between(t,1.0000,2.0000)'"), "{filters}");
+        assert!(x.starts_with("2*floor((if(lt(((round(t*30)-0)/30),1.0000)") && x.contains(",480.0000)") && x.ends_with("-(w-960)/2)/2)"), "{x}");
+        // As big as the frame, it has nowhere to go.
+        assert_eq!(moved.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, true).unwrap().0, "");
     }
 
     #[test]
@@ -4239,12 +4319,12 @@ mod tests {
         let clip = |motion: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":1,"in":0,"out":3,"x":0.5,"y":0.5,"motion":{{{motion}}}}}"#)).unwrap() };
         let work = std::env::temp_dir().join("craftora-motion-test");
         std::fs::create_dir_all(&work).unwrap();
-        let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false).unwrap();
-        // Slid in from the right: placed only, no canvas.
+        let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
+        // Slid in from the right: no canvas, and perspective only while it slides.
         let slid = clip(r#""dx":[[0,1],[0.5,0]]"#);
         assert!(slid.posed() && slid.motion.as_ref().unwrap().valid(3.0, ""));
         let (filters, x, _) = pose(1, &slid);
-        assert!(filters.is_empty() && x.contains("(W-w)+(") && x.ends_with(")*W"), "{filters} {x}");
+        assert!(filters.contains("pad=w=iw+4") && filters.contains("enable='between(t,0.0000,0.5000)'") && x.contains("-(w-300)/2+(") && x.ends_with(")*1920)/2)"), "{filters} {x}");
         // Turned as it comes in and while it plays: both on a canvas its corners can't leave.
         let (filters, _, _) = pose(2, &clip(r#""turn":[[0,-90],[0.5,0]],"loop":{"period":1,"turn":[[0,0],[1,360]]}"#));
         assert!(filters.contains("ceil((1928-iw)/4)':h='ih+4*ceil((1088-ih)/4)") &&filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
@@ -4263,14 +4343,15 @@ mod tests {
         let work = std::env::temp_dir().join("craftora-pose-test");
         std::fs::create_dir_all(&work).unwrap();
         // Only faded: no canvas, but the frame-sized picture is moved so the box sits at its x and y (it stayed centred).
-        let (_, x, y) = clip(r#""keys":{"opacity":[[0,1],[2,0]]}"#).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false).unwrap();
+        let (_, x, y) = clip(r#""keys":{"opacity":[[0,1],[2,0]]}"#).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
         assert_eq!((x.as_str(), y.as_str()), ("(0.2000)*(W-300.00)+(300.00)/2-w/2", "(0.9000)*(H-100.00)+(100.00)/2-h/2"));
         // Pop (size × about the middle) and a fade in: sized on a canvas, placed by the keyed size only, faded with the keys.
         let motion = r#""motion":{"alpha":[[0,0],[0.5,1]],"scale":[[0,0.5],[0.5,1]],"dy":[[0,0.1],[0.5,0]]}"#;
-        let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false).unwrap();
+        let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
         assert!(filters.contains(",perspective=") && filters.contains("max(0.001,1*if(lt(((in-1)/30),0.5000)"), "{filters}");
-        assert!(!x.contains("in-1") && x.starts_with("(0.2000)*(W-(300.00)*1)"), "{x}");
-        assert!(y.ends_with("+(if(lt((t-0.000),0.5000),0.1000+(-0.1000)*clip(((t-0.000)-0.0000)/0.5000,0,1),0.0000))*H"), "{y}");
+        // Where it's put when only faded: 0.2 × (1920 - 300) + 150 - 960.
+        assert_eq!(x, "2*floor((-486.0000-(w-1920)/2)/2)");
+        assert!(y.ends_with("+(if(lt(((round(t*30)-0)/30),0.5000),0.1000+(-0.1000)*clip((((round(t*30)-0)/30)-0.0000)/0.5000,0,1),0.0000))*1080)/2)"), "{y}");
         let cmd = std::fs::read_to_string(work.join("alpha7.cmd")).unwrap();
         // The frame at 0.2333 s: faded in 0.4667 × keys 0.9417; at 1 s: all in × keys 0.75. Each half a frame before it.
         assert!(cmd.contains("0.2167 colorchannelmixer@a7 aa 0.439;") && cmd.contains("0.9833 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
@@ -4281,15 +4362,15 @@ mod tests {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
         let work = std::env::temp_dir();
         // Turned and sized in an HDR export: rotate and scale (10-bit), no perspective (8-bit), centred by its size now.
-        let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
+        let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
         assert!(!filters.contains("perspective"), "{filters}");
         assert!(filters.contains(",rotate=a='((if(lt(t,2.0000)") && filters.contains("ceil((2212-iw)/4)") && filters.contains(":fillcolor=none,scale=w='max(2,trunc(iw*"), "{filters}");
         // Faded too: sized after the fade, whose RGB format change would scale it back.
-        let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
+        let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
         assert!(filters.find("colorchannelmixer").unwrap() < filters.find(",scale=").unwrap() && filters.ends_with(":eval=frame"), "{filters}");
         assert!(filters.ends_with(":eval=frame") && x.ends_with("-w/2") && y.ends_with("-h/2"), "{filters} {x} {y}");
         // Only turned: no sizing.
-        let (filters, _, _) = clip(r#""angle":10"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true).unwrap();
+        let (filters, _, _) = clip(r#""angle":10"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
         assert!(filters.contains(",rotate=") && !filters.contains("scale="), "{filters}");
     }
 
@@ -4929,6 +5010,127 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two loud sounds at once stay under full loudness, in a whole export and in one joined from parts; one alone comes
+    /// through as it is. `cargo test --lib loud_sounds -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn loud_sounds_together_are_turned_down() {
+        let dir = std::env::temp_dir().join(format!("craftora-loud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        for (name, hz) in [("a", 220), ("b", 331)] {
+            run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i aevalsrc=0.9*sin(2*PI*{hz}*t)|0.9*sin(2*PI*{hz}*t):s=48000:d=3 -c:a pcm_f32le {name}.wav")), &dir);
+        }
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: false, has_audio: true, fps: None, turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let sources = HashMap::from([("a", source("a.wav")), ("b", source("b.wav"))]);
+        let one = |id: &str| format!(r#"{{"role":"audio","mediaId":"{id}","start":0,"in":0,"out":3}}"#);
+        let loudest = |clips: String, in_parts: bool| -> f32 {
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":640,"height":360,"fps":30,"output":"audio","container":"wav","fileName":"x"}}"#)).unwrap();
+            let sound = |part| draw(&spec, &sources, &HashSet::new(), &dir, None, part, None).unwrap();
+            if in_parts {
+                for (j, part) in [(0, 45), (45, 90)].into_iter().enumerate() {
+                    run_bundled("ffmpeg", &part_args(&spec, sound(Some(part)), &dir, j, Encoder::Software).unwrap().0, &dir);
+                }
+                run_bundled("ffmpeg", &join_args(&spec, 2, true, &dir, &dir.join("out.wav"), 3.0).unwrap(), &dir);
+                run_bundled("ffmpeg", &args("-y -v error -i out.wav -f f32le out.raw"), &dir);
+            } else {
+                let drawn = sound(None);
+                std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+                run_bundled("ffmpeg", &[args("-y -v error"), drawn.inputs, args(&format!("-/filter_complex graph.txt -map [{}] -f f32le out.raw", drawn.sound.unwrap()))].concat(), &dir);
+            }
+            let heard: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            assert_eq!(heard.len(), 3 * 48000 * 2);
+            // Cut off at the top, many samples in a row are at the very top.
+            let flat = heard.chunks_exact(2).map(|s| s[0]).collect::<Vec<_>>().windows(4).filter(|w| w.iter().all(|v| v.abs() > 0.9999)).count();
+            assert_eq!(flat, 0, "cut off");
+            heard.iter().fold(0.0, |most, v| most.max(v.abs()))
+        };
+        for in_parts in [false, true] {
+            let (both, alone) = (loudest(format!("{},{}", one("a"), one("b")), in_parts), loudest(one("a"), in_parts));
+            eprintln!("in parts {in_parts}: both {both:.4}, one alone {alone:.4}");
+            assert!(both <= 1.0 && both > 0.9, "{both}");
+            assert!((alone - 0.9).abs() < 0.001, "{alone}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A GIF's own few frames a second (`gif_frames`) show every effect and transition as the video has it at that moment,
+    /// and the finished GIF looks like them. `cargo test --lib gifs_look -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for about 30 seconds"]
+    fn gifs_look_like_the_video() {
+        let dir = std::env::temp_dir().join(format!("craftora-gif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=480x270:r=30:d=45,format=yuv420p,hue=s=0.7,gblur=sigma=2 -c:v libx264 -preset ultrafast -crf 12 -colorspace bt709 a.mp4"), &dir);
+        let source = Source { path: dir.join("a.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((480, 270)), mono: false } };
+        let sources = HashMap::from([("a", source)]);
+        let effects = "flash blur mirror zoom-in zoom-out punch shake zoom-blur heartbeat swing spin-in slide-in bounce lens-distort motion-blur bars vignette strobe rgb-split grain pixelate kaleidoscope glitch tear vhs light-leak film-burn rainbow old-film bokeh neon bw-flash blink soft-glow duotone halftone";
+        let transitions = "crossfade dip flash fade-white dissolve blur squeeze slide slide-right slide-up slide-down zoom wipe spin";
+        // One a second: the effects as blocks, the transitions between clips.
+        let blocks: Vec<(String, String)> = effects
+            .split(' ')
+            .enumerate()
+            .map(|(n, id)| (id.to_string(), format!(r#"{{"role":"effect","layer":1,"start":{n},"in":0,"out":1,"effect":"{id}"}}"#)))
+            .collect();
+        let cuts: Vec<(String, String)> = transitions
+            .split(' ')
+            .enumerate()
+            .map(|(n, id)| (id.to_string(), format!(r#"{{"role":"video","layer":{n},"mediaId":"a","start":{n},"in":{},"out":{},"transitionIn":0.6,"transitionInKind":"{id}"}}"#, 40 - 2 * n, 42 - 2 * n)))
+            .collect();
+        std::thread::scope(|threads| {
+            for (what, under, all) in [("effects", r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":36},"#, &blocks), ("transitions", "", &cuts)] {
+                let (dir, sources) = (dir.join(what), &sources);
+                threads.spawn(move || {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let clips: Vec<&str> = all.iter().map(|c| c.1.as_str()).collect();
+                    let video: RenderSpec = serde_json::from_str(&format!(
+                        r#"{{"id":"t","media":[],"clips":[{under}{}],"width":480,"height":270,"fps":30,"output":"video","container":"gif","fileName":"x","gifWidth":720}}"#,
+                        clips.join(",")
+                    ))
+                    .unwrap();
+                    let small = super::gif_frames(&video);
+                    let plain = RenderSpec { gif_width: None, ..video };
+                    for (name, spec) in [("plain", &plain), ("video", &small)] {
+                        let drawing = draw(spec, sources, &HashSet::new(), &dir, None, None, None).unwrap();
+                        std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+                        let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [outv]"), video_codec(&small, Encoder::Software), args(&format!("-r {} {name}.mkv", spec.fps))].concat();
+                        run_bundled("ffmpeg", &pass, &dir);
+                    }
+                    for pass in gif_args(&dir.join("out.gif")) {
+                        run_bundled("ffmpeg", &pass, &dir);
+                    }
+                    let soft = "format=gbrp,gblur=1.5";
+                    let compare = format!("-i plain.mkv -i video.mkv -i out.gif -lavfi [0:v]select='not(mod(n,2))',settb=1/15,setpts=N,{soft}[a];[1:v]settb=1/15,setpts=N,{soft},split[b][c];[2:v]settb=1/15,setpts=N,{soft}[d];[a][b]psnr=stats_file=frames.txt;[c][d]psnr=stats_file=gif.txt -f null -");
+                    run_bundled("ffmpeg", &args(&compare), &dir);
+                    let db = |file: &str| -> Vec<f64> {
+                        let lines = std::fs::read_to_string(dir.join(file)).unwrap();
+                        lines.lines().map(|l| l.split("psnr_avg:").nth(1).unwrap().split(' ').next().unwrap().parse::<f64>().unwrap().min(99.0)).collect()
+                    };
+                    let (frames, gif) = (db("frames.txt"), db("gif.txt"));
+                    assert!(gif.len() >= all.len() * 15, "{} frames", gif.len());
+                    for (n, (id, _)) in all.iter().enumerate() {
+                        let worst = |db: &[f64]| db[n * 15..(n + 1) * 15].iter().copied().fold(99.0, f64::min);
+                        let (drawn, as_gif) = (worst(&frames), worst(&gif));
+                        eprintln!("{what} {id}: drawn {drawn:.1} dB, as a GIF {as_gif:.1} dB");
+                        // FFmpeg starts a fade on a whole frame, up to one of the GIF's late; a trail is only as even as its frames.
+                        let least = match id.as_str() {
+                            "dip" | "flash" | "fade-white" => 0.0,
+                            "motion-blur" | "bars" => 36.0,
+                            _ => 42.0,
+                        };
+                        assert!(drawn > least, "{id}: {drawn:.1} dB");
+                    }
+                    // 36 effects share 256 colours here.
+                    let usual = gif.iter().sum::<f64>() / gif.len() as f64;
+                    eprintln!("{what}: usually {usual:.1} dB");
+                    assert!(usual > 28.0, "{usual:.1} dB");
+                });
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_snapshot_starts_where_the_clip_has_played_to() {
         let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r#"{{"role":"video","start":2,"in":1,"out":9,{json}}}"#)).unwrap();
@@ -5126,6 +5328,81 @@ mod tests {
                 assert!((wide - side).abs() <= 4 && (high - side).abs() <= 4, "{file} {clip}: {wide} x {high}, not {side}");
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A clip moving about a pixel a frame, really exported, frame by frame where the preview has it, and sharp before and
+    /// after. `cargo test --lib a_slow_move -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for about 15 seconds"]
+    fn a_slow_move_goes_by_parts_of_a_pixel() {
+        let dir = std::env::temp_dir().join(format!("craftora-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        // A white square in the middle of a dark clip, and a light one (labelled: an unlabelled SD clip comes out 2 levels darker).
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=0x303030:s=640x360:r=30:d=4,drawbox=x=270:y=130:w=100:h=100:c=white:t=fill,format=yuv420p,setparams=colorspace=bt709:range=tv -c:v libx264 -qp 1 box.mp4"), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=640x360:r=30:d=4,format=yuv420p,setparams=colorspace=bt709:range=tv -c:v libx264 -qp 1 light.mp4"), &dir);
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false };
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: info() };
+        let sources = HashMap::from([("a", source("box.mp4")), ("l", source("light.mp4"))]);
+        let frames = |clip: &str, part: Option<(u64, u64)>| -> Vec<u8> {
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clip}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, part, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+            run_bundled("ffmpeg", &[args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [outv] -pix_fmt gray -f rawvideo out.raw")].concat(), &dir);
+            std::fs::read(dir.join("out.raw")).unwrap()
+        };
+        // Where the square's middle is, by its brightness.
+        let middle = |frame: &[u8]| {
+            let (mut sum, mut across, mut down) = (0.0, 0.0, 0.0);
+            for (i, v) in frame.iter().enumerate().filter(|(_, v)| **v > 60) {
+                let v = f64::from(*v) - 48.0;
+                (sum, across, down) = (sum + v, across + v * (i % 1920) as f64, down + v * (i / 1920) as f64);
+            }
+            (across / sum + 0.5, down / sum + 0.5)
+        };
+        const FRAME: usize = 1920 * 1080;
+        // Resting for half a second, then on its way for two, slowly across and slower down. Starting between two frames.
+        let keys = r#""x":[[0,0.3],[0.5,0.3],[2.5,0.35]],"y":[[0,0.4],[0.5,0.4],[2.5,0.42]]"#;
+        let plain = format!(r#"{{"role":"video","mediaId":"a","layer":1,"x":0.3,"y":0.4,"size":0.3333,"start":0.517,"in":0,"out":3,"keys":{{{keys}}}}}"#);
+        for (name, clip) in [("moved", plain.clone()), ("sized too", plain.replace("\"y\":[[0,0.4]", "\"size\":[[0,1],[3,0.98]],\"y\":[[0,0.4]")), ("turned", plain.replace("\"size\"", "\"angle\":20,\"size\""))] {
+            let out = frames(&clip, None);
+            let first = frame_at(0.517, 30) as usize;
+            let (mut worst, mut before): (f64, Option<(f64, f64)>) = (0.0, None);
+            let mut steps = Vec::new();
+            for n in 0..88 {
+                let u = n as f64 / 30.0;
+                let z = if name == "sized too" { 1.0 - 0.02 * u / 3.0 } else { 1.0 };
+                let along = ((u - 0.5) / 2.0).clamp(0.0, 1.0);
+                let want = ((0.3 + 0.05 * along) * (1920.0 - 640.0 * z) + 320.0 * z, (0.4 + 0.02 * along) * (1080.0 - 360.0 * z) + 180.0 * z);
+                let is = middle(&out[(first + n) * FRAME..][..FRAME]);
+                worst = worst.max((is.0 - want.0).abs()).max((is.1 - want.1).abs());
+                if let Some(b) = before.filter(|_| (17..74).contains(&n)) {
+                    steps.push((is.0 - b.0, is.1 - b.1));
+                }
+                before = Some(is);
+            }
+            let spread = |of: fn(&(f64, f64)) -> f64| steps.iter().map(of).fold(f64::MIN, f64::max) - steps.iter().map(of).fold(f64::MAX, f64::min);
+            eprintln!("{name}: at most {worst:.2} px off, its steps differ by {:.2} px across and {:.2} down", spread(|s| s.0), spread(|s| s.1));
+            // Resting it's on an even pixel, up to one from where it should be.
+            assert!(worst < 1.2 && spread(|s| s.0) < 0.35 && spread(|s| s.1) < 0.35, "{name}");
+        }
+        // Before and after its move as sharp as a clip that never moves, and an export in parts draws the same.
+        let whole = frames(&plain, None);
+        let first = frame_at(0.517, 30) as usize;
+        for (n, x, y) in [(3, 0.3, 0.4), (80, 0.35, 0.42)] {
+            let still = frames(&format!(r#"{{"role":"video","mediaId":"a","layer":1,"x":{x},"y":{y},"size":0.3333,"start":0.517,"in":0,"out":3}}"#), None);
+            let at = (first + n) * FRAME;
+            let off: Vec<_> = whole[at..][..FRAME].iter().zip(&still[at..][..FRAME]).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) >= 2).map(|(i, (a, b))| (i % 1920, i / 1920, *a, *b)).collect();
+            assert!(off.is_empty(), "not sharp at {n}: {} {:?} {:?}", off.len(), &off[..3], &off[off.len() - 3..]);
+        }
+        let part = frames(&plain, Some((40, 70)));
+        assert!(part[..FRAME * 30].iter().zip(&whole[FRAME * 40..]).all(|(a, b)| a.abs_diff(*b) < 2), "the part differs");
+        // A light clip over a light one: no dark line along its edges.
+        let light = plain.replace("\"a\"", "\"l\"");
+        let both = frames(&format!(r#"{{"role":"video","mediaId":"l","layer":0,"x":0.5,"y":0.5,"start":0,"in":0,"out":4}},{light}"#), None);
+        let darkest = both[FRAME * 32..][..FRAME * 40].iter().min().unwrap();
+        assert!(*darkest > 225, "a line along the edges: {darkest}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -5851,27 +6128,17 @@ mod tests {
     }
 
     #[test]
-    fn builds_gif_args_and_caps_width_to_frame() {
-        let args = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 720, 15, 1920);
-        assert_eq!(
-            args,
-            [
-                "-y",
-                "-hide_banner",
-                "-nostats",
-                "-progress",
-                "pipe:1",
-                "-i",
-                "video.mkv",
-                "-vf",
-                "fps=15,scale=720:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
-                "-loop",
-                "0",
-                "-an",
-                "output.gif",
-            ]
-        );
-        let capped = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 1080, 24, 640);
-        assert!(capped.contains(&"fps=24,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle".to_string()));
+    fn a_gif_is_drawn_at_its_own_size_and_pace() {
+        let spec = |more: &str| -> RenderSpec {
+            serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{{"role":"video","start":0,"in":0,"out":2}}],"width":640,"height":360,"fps":30,"output":"video","container":"gif","fileName":"t"{more}}}"#)).unwrap()
+        };
+        let frames = super::gif_frames(&spec(r#","gifWidth":1080,"gifFps":24"#));
+        // Never wider than the project; no sound is mixed for it.
+        assert_eq!((frames.gif_width, frames.fps, frames.clips[0].volume), (Some(640), 24, 0.0));
+        let frames = super::gif_frames(&spec(r#","gifWidth":480"#));
+        assert_eq!((frames.gif_width, frames.fps), (Some(480), 15));
+        let [colours, gif] = gif_args(Path::new("output.gif"));
+        assert!(colours.ends_with(&["-update".into(), "1".into(), "colours.png".into()]));
+        assert!(gif.ends_with(&["-loop".into(), "0".into(), "output.gif".into()]));
     }
 }
