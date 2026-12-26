@@ -777,18 +777,79 @@ fn points_at(points: &[(f64, f64)], u: f64) -> f64 {
 }
 
 /// Animation points (`Motion`) as an FFmpeg expression of `u` seconds: straight lines between them, the first and last
-/// values held outside them (textMotion.ts `pointsAt`). None without points.
+/// values held outside them (textMotion.ts `pointsAt`). None without points. An eased keyframe's many points go as the
+/// one curve they lie on (`curve_from`): perspective reads the whole expression again for every frame.
 fn lerp(points: &[(f64, f64)], u: &str) -> Option<String> {
-    // Halves of halves: FFmpeg gives up on ifs some 96 deep, which nine smooth keyframes one inside the other are.
-    Some(match points {
-        [] => return None,
-        [(_, v)] => format!("{v:.4}"),
-        [(t0, v0), (t1, v1)] => format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*clip(({u}-{t0:.4})/{:.4},0,1),{v1:.4})", v1 - v0, t1 - t0),
-        _ => {
-            let mid = points.len() / 2;
-            format!("if(lt({u},{:.4}),{},{})", points[mid].0, lerp(&points[..=mid], u)?, lerp(&points[mid..], u)?)
+    /// A stretch's last point, and its curve when it's more than a line.
+    type Stretch = (usize, usize, Option<[f64; 4]>);
+    fn tree(points: &[(f64, f64)], stretches: &[Stretch], u: &str) -> String {
+        // Halves of halves: FFmpeg gives up on ifs some 96 deep, which nine smooth keyframes one inside the other are.
+        if stretches.len() > 1 {
+            let (before, after) = stretches.split_at(stretches.len() / 2);
+            return format!("if(lt({u},{:.4}),{},{})", points[after[0].0].0, tree(points, before, u), tree(points, after, u));
         }
-    })
+        let (from, to, curve) = &stretches[0];
+        let ((t0, v0), (t1, v1)) = (points[*from], points[*to]);
+        let p = format!("clip(({u}-{t0:.4})/{:.4},0,1)", t1 - t0);
+        match curve {
+            Some([a, b, c, d]) => format!("if(lt({u},{t1:.4}),{a:.6}+{p}*({b:.6}+{p}*({c:.6}+({d:.6})*{p})),{v1:.4})"),
+            None => format!("if(lt({u},{t1:.4}),{v0:.4}+({:.4})*{p},{v1:.4})", v1 - v0),
+        }
+    }
+    let (&(_, first), rest) = points.split_first()?;
+    if rest.is_empty() {
+        return Some(format!("{first:.4}"));
+    }
+    let mut stretches = Vec::new();
+    let mut from = 0;
+    while from + 1 < points.len() {
+        let (to, curve) = curve_from(points, from).map_or((from + 1, None), |(to, c)| (to, Some(c)));
+        stretches.push((from, to, curve));
+        from = to;
+    }
+    Some(tree(points, &stretches, u))
+}
+
+/// The longest run of points from `from` on (at least ten, so corners stay corners) that lie on one curve
+/// a + b·p + c·p² + d·p³, `p` 0 to 1 along it: its last point, and a, b, c and d.
+fn curve_from(points: &[(f64, f64)], from: usize) -> Option<(usize, [f64; 4])> {
+    let fit = |to: usize| {
+        let ((t0, a), long) = (points[from], points[to].0 - points[from].0);
+        // Through its ends and two points between.
+        let at = |k: usize| ((points[k].0 - t0) / long, points[k].1 - a);
+        let ((p, e), (q, f), (_, g)) = (at(from + (to - from) / 3), at(from + (to - from) * 2 / 3), at(to));
+        // b + c·p + d·p² = e/p, and so on: Newton's divided differences.
+        let (e, f) = (e / p, f / q);
+        let (ef, fg) = ((f - e) / (q - p), (g - f) / (1.0 - q));
+        let d = (fg - ef) / (1.0 - p);
+        let c = ef - d * (p + q);
+        let b = e - c * p - d * p * p;
+        let near = |k: usize| {
+            let (x, v) = at(k);
+            (x * (b + x * (c + x * d)) - v).abs() < 0.0002
+        };
+        (from..=to).all(near).then_some([a, b, c, d])
+    };
+    let mut best = None;
+    let mut to = from + 9;
+    while to < points.len() {
+        let Some(curve) = fit(to) else { break };
+        best = Some((to, curve));
+        to += 1;
+    }
+    best
+}
+
+/// A value that changes from frame to frame (from each frame number on) as an FFmpeg expression of `frame`.
+fn frame_tree(steps: &[(u64, f64)], frame: &str) -> String {
+    match steps {
+        [] => "0".into(),
+        [(_, v)] => v.to_string(),
+        _ => {
+            let (before, after) = steps.split_at(steps.len() / 2);
+            format!("if(lt({frame},{}),{},{})", after[0].0, frame_tree(before, frame), frame_tree(after, frame))
+        }
+    }
 }
 
 /// Keyframes of a place (or `rest` without any) in pixels, on an even one wherever it rests, so it's sharp there: what
@@ -802,10 +863,9 @@ fn on_even_pixels(points: &[(f64, f64)], rest: f64, to_pixels: impl Fn(f64) -> f
     points.iter().map(|&(t, v)| (t, to_pixels(v) + points_at(&offs, t))).collect()
 }
 
-/// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, or any of `ways` changes, as a filter's
-/// `enable`: "0" when never.
-fn busy(lists: &[(&Vec<(f64, f64)>, f64)], ways: &[&Vec<(f64, f64)>], length: f64) -> String {
-    let mut spans: Vec<(f64, f64)> = ways.iter().flat_map(|w| w.windows(2)).filter(|w| w[0].1 != w[1].1).map(|w| (w[0].0, w[1].0)).collect();
+/// When (in seconds `t` of the clip) any of `lists` isn't at its rest value, as a filter's `enable`: "0" when never.
+fn busy(lists: &[(&Vec<(f64, f64)>, f64)], length: f64) -> String {
+    let mut spans = Vec::new();
     for &(points, rest) in lists {
         let (Some(&first), Some(&last)) = (points.first(), points.last()) else { continue };
         let moves = points.windows(2).filter(|w| w.iter().any(|p| p.1 != rest)).map(|w| (w[0].0, w[1].0));
@@ -1115,6 +1175,92 @@ impl ClipSpec {
         self.opacity < 1.0 || self.keys.as_ref().is_some_and(|k| !k.opacity.is_empty())
     }
 
+    /// A posed clip that moves: the filters that shift each of its frames by part of a pixel, and the even pixel the overlay
+    /// puts it on (4:2:0 colour needs even ones, and a slow move on those alone went 2, 0, 2 pixels a frame), as steps from
+    /// a frame number on. None when it stays put. `canvas`: the see-through one `pose` centres it on, at least this big.
+    /// The shift is `convolution` by commands: perspective reads its expressions again for every frame, and those of a
+    /// long way took a quarter of a second each.
+    #[allow(clippy::type_complexity)]
+    fn moved(&self, i: usize, (w, h, fps): (u32, u32, u32), own: (f64, f64), canvas: Option<(u32, u32)>, motion: &Motion, work: &Path) -> Result<Option<(String, Vec<(u64, f64)>, Vec<(u64, f64)>)>, String> {
+        let keys = self.keys.clone().unwrap_or_default();
+        let looped = motion.cycle.as_ref();
+        let slides = !motion.dx.is_empty() || !motion.dy.is_empty() || looped.is_some_and(|c| !c.dx.is_empty() || !c.dy.is_empty());
+        if !self.steps.is_empty() || !(slides || keys.x.len() > 1 || keys.y.len() > 1 || !keys.size.is_empty()) {
+            return Ok(None);
+        }
+        let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
+        // Where the layer's left (or top) goes in each frame, in pixels.
+        let way = |side: u32, own: f64, canvas: Option<u32>, points: &[(f64, f64)], rest: f64, slide: &[(f64, f64)], sway: &[(f64, f64)]| -> Vec<f64> {
+            let side = f64::from(side);
+            let even = 2.0 * (own / 2.0).round();
+            // The box, and its layer: itself, cropped to the frame on a canvas, or the frame-sized picture it's drawn in.
+            let (whole, layer) = match (self.reference.is_some(), canvas.is_some()) {
+                (true, _) => (own, side),
+                (false, true) => (own.min(side), even.min(side)),
+                (false, false) => (own, even),
+            };
+            let layer = canvas.map_or(layer + 4.0, |c| layer + 4.0 * ((f64::from(c) - layer) / 4.0).ceil());
+            let rests = on_even_pixels(points, rest, |v| v * (side - whole) + (whole - layer) / 2.0);
+            (0..=frames)
+                .map(|n| {
+                    let u = n as f64 / f64::from(fps);
+                    let at = if keys.size.is_empty() {
+                        points_at(&rests, u)
+                    } else {
+                        let whole = whole * points_at(&keys.size, u).max(0.001);
+                        (if points.is_empty() { rest } else { points_at(points, u) }) * (side - whole) + (whole - layer) / 2.0
+                    };
+                    let slid = if slide.is_empty() { 0.0 } else { points_at(slide, u) };
+                    let swayed = looped.filter(|_| !sway.is_empty()).map_or(0.0, |c| points_at(sway, u % c.period));
+                    at + (slid + swayed) * side
+                })
+                .collect()
+        };
+        let none = Vec::new();
+        let across = way(w, own.0, canvas.map(|c| c.0), &keys.x, self.x, &motion.dx, looped.map_or(&none, |c| &c.dx));
+        let down = way(h, own.1, canvas.map(|c| c.1), &keys.y, self.y, &motion.dy, looped.map_or(&none, |c| &c.dy));
+        if across.iter().all(|x| *x == across[0]) && down.iter().all(|y| *y == down[0]) {
+            return Ok(None);
+        }
+        // Each frame the mean of the pixels it lies between, in 128ths; colour at half the size goes half as far.
+        let nearest = |p: f64| 2.0 * ((p + 1.0) / 2.0).floor();
+        let taps = |by: f64| {
+            let k = (by.abs() * 128.0).round() as i64;
+            if by >= 0.0 { [k, 128 - k, 0] } else { [0, 128 - k, k] }
+        };
+        let matrix = |x: f64, y: f64| taps(y).iter().flat_map(|v| taps(x).map(|h| (v * h).to_string())).collect::<Vec<_>>().join(" ");
+        let drawn = self.reference.is_some();
+        let (mut commands, mut last, mut spans) = (String::new(), String::new(), Vec::<(f64, f64)>::new());
+        for (n, (x, y)) in across.iter().zip(&down).enumerate() {
+            let (by_x, by_y) = (x - nearest(*x), y - nearest(*y));
+            let (full, half) = (matrix(by_x, by_y), matrix(by_x / 2.0, by_y / 2.0));
+            let from = (n as f64 - 0.5).max(0.0) / f64::from(fps);
+            if full != last {
+                let colour = if drawn { &full } else { &half };
+                commands.push_str(&format!("{from:.4} convolution@v{i} 0m '{full}', convolution@v{i} 3m '{full}', convolution@v{i} 1m '{colour}', convolution@v{i} 2m '{colour}';\n"));
+                last = full;
+            }
+            if by_x.abs().max(by_y.abs()) >= 1.0 / 256.0 {
+                let until = from + 1.0 / f64::from(fps);
+                match spans.last_mut() {
+                    Some(before) if from - before.1 < 0.5 => before.1 = until,
+                    _ => spans.push((from, until)),
+                }
+            }
+        }
+        std::fs::write(work.join(format!("move{i}.cmd")), commands).map_err(|e| format!("Couldn't prepare a move: {e}"))?;
+        let only = if spans.is_empty() { "0".to_string() } else { spans.iter().map(|(a, b)| format!("between(t,{a:.4},{b:.4})")).collect::<Vec<_>>().join("+") };
+        let (format, room) = (if drawn { "gbrap" } else { "yuva420p|yuva420p10le" }, if canvas.is_some() { "" } else { "pad=w=iw+4:h=ih+4:x=2:y=2:color=black@0," });
+        // Mixed with the empty rim premultiplied, or a dark line would run along a light clip's edges.
+        let shift = format!(",format={format},{room}premultiply=inplace=1:enable='{only}',sendcmd=f=move{i}.cmd,convolution@v{i}=enable='{only}',unpremultiply=inplace=1:enable='{only}'");
+        let steps = |way: &[f64]| {
+            let mut steps: Vec<(u64, f64)> = way.iter().enumerate().map(|(n, p)| (n as u64, nearest(*p))).collect();
+            steps.dedup_by_key(|s| s.1);
+            steps
+        };
+        Ok(Some((shift, steps(&across), steps(&down))))
+    }
+
     /// Opacity keyframes times an animation's own fade and its loop's, as commands in `alpha{id}.cmd`, one a frame where
     /// it changes. Empty without any.
     fn keyed_fade(&self, id: &str, motion: &Motion, fps: u32, work: &Path) -> Result<String, String> {
@@ -1186,9 +1332,8 @@ impl ClipSpec {
     /// its size × about the middle, its move down and its fade; a typewriter step is placed by its own box (`steps`).
     /// `deep`: a 10-bit layer (an HDR export's video or picture), turned by `rotate` and sized by `scale`, which keep its
     /// bits (perspective is 8-bit); its canvas then changes size as it's sized, and the overlay centres it by `w` and `h`.
-    /// One that moves goes by parts of a pixel (not a `deep` one): the overlay puts it on even pixels, as 4:2:0 colour
-    /// needs, which a slow move showed as 2, 0, 2 pixels a frame, and perspective moves it the rest. `snapshot`: its
-    /// frames keep their own times (`starting`).
+    /// One that moves goes by parts of a pixel (`moved`), but not a `deep` one that's sized. `snapshot`: its frames keep
+    /// their own times (`starting`).
     fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), own_box: (f64, f64), work: &Path, deep: bool, snapshot: bool) -> Result<(String, String, String), String> {
         // A picture's box is cropped to the frame (`room`); a drawn one is as big as it is.
         let (bw, bh) = if self.reference.is_some() { own_box } else { (own_box.0.min(f64::from(w)), own_box.1.min(f64::from(h))) };
@@ -1223,79 +1368,28 @@ impl ClipSpec {
         let grown = most(&motion.scale) * looped.map_or(1.0, |c| most(&c.scale));
         let room_for = |side: f64| if grown > 1.0 { ((if turns { bw.hypot(bh) } else { side }) * grown).ceil() as u32 / 2 * 2 + 2 } else { reach };
         let (cw, ch) = (w.max(reach).max(room_for(bw)) + 2 * POSE_MARGIN, h.max(reach).max(room_for(bh)) + 2 * POSE_MARGIN);
-        // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
-        let sized = !keys.size.is_empty() || grows;
-        let canvas = turns || sized;
-        let slides = !motion.dx.is_empty() || !motion.dy.is_empty();
-        let sways = looped.is_some_and(|c| !c.dx.is_empty() || !c.dy.is_empty());
-        // The box and its layer (the frame-sized picture it's drawn in the middle of, or itself) along a side of the frame.
-        let sides = |side: u32, own: f64| {
-            let side = f64::from(side);
-            let even = 2.0 * (own / 2.0).round();
-            match (self.reference.is_some(), canvas) {
-                (true, _) => (own, side),
-                (false, true) => (own.min(side), even.min(side)),
-                (false, false) => (own, even),
-            }
-        };
-        let ((box_w, layer_w), (box_h, layer_h)) = (sides(w, own_box.0), sides(h, own_box.1));
-        let ways_x = on_even_pixels(&keys.x, self.x, |v| v * (f64::from(w) - box_w) + (box_w - layer_w) / 2.0);
-        let ways_y = on_even_pixels(&keys.y, self.y, |v| v * (f64::from(h) - box_h) + (box_h - layer_h) / 2.0);
-        let moves = [&ways_x, &ways_y].iter().any(|way| way.windows(2).any(|w| w[0].1 != w[1].1));
-        let smooth = !deep && self.steps.is_empty() && (moves || !keys.size.is_empty() || slides || sways);
-        // Where the layer's left and top go, in pixels, at the clip's frame number `frame`; `[lw, lh]`: its size then, by name.
-        let spot = |frame: &str, [lw, lh]: [&str; 2]| {
-            let u = format!("({frame}/{fps})");
-            let one = |ways: &[(f64, f64)], own: &str, (side, whole, layer): (u32, f64, f64), l: &str, slid: Vec<String>| {
-                let slid = if slid.is_empty() { String::new() } else { format!("+({})*{side}", slid.join("+")) };
-                if keys.size.is_empty() {
-                    return format!("({}-({l}-{layer})/2{slid})", lerp(ways, &u).unwrap_or_default());
-                }
-                let whole = format!("{whole:.2}*{}", zoom(&u));
-                format!("(({own})*({side}-{whole})+{whole}/2-{l}/2{slid})")
-            };
-            [
-                one(&ways_x, &at(&keys.x, &u, self.x), (w, box_w, layer_w), lw, animated(&motion.dx, |c| &c.dx, &u)),
-                one(&ways_y, &at(&keys.y, &u, self.y), (h, box_h, layer_h), lh, animated(&motion.dy, |c| &c.dy, &u)),
-            ]
-        };
-        // How far past an even pixel it goes: perspective's part.
-        let [past_x, past_y] = if smooth { spot("(in-1)", ["W", "H"]).map(|p| format!("-mod(mod({p},2)+2,2)")) } else { [String::new(), String::new()] };
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         // perspective's `in` is 1 on the first frame.
         let own = format!("((in-1)/{fps})");
         let (z, a) = (layer_zoom(&own), turn(&own));
         let corner = |px: &str, py: &str| {
-            if !canvas {
-                return (format!("{px}{past_x}"), format!("{py}{past_y}"));
-            }
-            let (dx, dy) = (format!("({px}-W/2{past_x})"), format!("({py}-H/2{past_y})"));
+            let (dx, dy) = (format!("({px}-W/2)"), format!("({py}-H/2)"));
             (format!("W/2+(cos({a})*{dx}+sin({a})*{dy})/{z}"), format!("H/2+(-sin({a})*{dx}+cos({a})*{dy})/{z}"))
         };
         let corners = [corner("0", "0"), corner("W", "0"), corner("0", "H"), corner("W", "H")];
         let perspective = corners.iter().enumerate().map(|(k, (x, y))| format!("x{k}='{x}':y{k}='{y}'")).collect::<Vec<_>>().join(":");
+        // Only moved or faded: placed as it is, no canvas (perspective is 8-bit, and slow on a big frame).
+        let sized = !keys.size.is_empty() || grows;
+        let canvas = turns || sized;
         // An even number of pixels round each side: pad rounds an odd one down, and the picture sat 2 pixels off the middle.
         let room = format!(",crop=w='min(iw,{w})':h='min(ih,{h})',pad=w='iw+4*ceil(({cw}-iw)/4)':h='ih+4*ceil(({ch}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // A deep layer's time is its own from 0 here (`t`; these filters' `n` starts at 1). It's sized last: a format
         // change after it (the fade's colorchannelmixer works in RGB) would be scaled back to the first frame's size.
         let deep_own = "t";
-        // Only animated or moved, not sized or turned otherwise: left alone (sharp, and quicker) while it rests.
-        let steady = keys.size.is_empty() && keys.angle.is_empty() && self.angle.abs() <= 0.01 && looped.is_none_or(|c| c.scale.is_empty() && c.turn.is_empty()) && !(smooth && sways);
-        let only_when = if steady {
-            let (still, moved) = ([(&motion.scale, 1.0), (&motion.turn, 0.0), (&motion.dx, 0.0), (&motion.dy, 0.0)], [&ways_x, &ways_y]);
-            format!(":enable='{}'", if smooth { busy(&still, &moved, self.length()) } else { busy(&still[..2], &[], self.length()) })
-        } else {
-            String::new()
-        };
+        // Only animated, not sized or turned otherwise: left alone (and quicker) while the animation rests.
+        let steady = keys.size.is_empty() && keys.angle.is_empty() && self.angle.abs() <= 0.01 && looped.is_none_or(|c| c.scale.is_empty() && c.turn.is_empty());
+        let only_when = if steady { format!(":enable='{}'", busy(&[(&motion.scale, 1.0), (&motion.turn, 0.0)], self.length())) } else { String::new() };
         let (mut filters, resized) = match (canvas, deep) {
-            // Mixed with the empty rim premultiplied, or a dark line would run along a light clip's edges.
-            (false, false) if smooth => (
-                format!(
-                    ",format=yuva420p|yuva444p|gbrap,pad=w=iw+4:h=ih+4:x=2:y=2:color=black@0,premultiply=inplace=1{only_when},\
-                     perspective={perspective}:interpolation=linear:eval=frame{only_when},unpremultiply=inplace=1{only_when}"
-                ),
-                String::new(),
-            ),
             (false, _) => (String::new(), String::new()),
             (true, false) => (format!("{room},perspective={perspective}:interpolation=linear:eval=frame{only_when}"), String::new()),
             (true, true) => {
@@ -1306,13 +1400,15 @@ impl ClipSpec {
                 (format!("{room}{turned}"), resized)
             }
         };
+        let moved = if deep && sized { None } else { self.moved(i, (w, h, fps), own_box, canvas.then_some((cw, ch)), motion, work)? };
+        if let Some((shift, _, _)) = &moved {
+            filters.push_str(shift);
+        }
         filters.push_str(&self.keyed_fade(&i.to_string(), motion, fps, work)?);
         filters.push_str(&resized);
-        if smooth {
-            // By the same frame number as perspective's, so the two never part.
+        if let Some((_, x, y)) = moved {
             let frame = if snapshot { format!("floor((t-{})*{fps}+0.01)", secs(self.start)) } else { format!("(round(t*{fps})-{})", frame_at(self.start, fps)) };
-            let [x, y] = spot(&frame, ["w", "h"]).map(|p| format!("2*floor({p}/2)"));
-            return Ok((filters, x, y));
+            return Ok((filters, frame_tree(&x, &frame), frame_tree(&y, &frame)));
         }
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
         let u = format!("(t-{})", secs(self.start));
@@ -4147,7 +4243,7 @@ fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_input_args, cover_bytes, draw, during, effect_filter, export_frames, frame_at, frame_step, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
+        clip_input_args, cover_bytes, curve_from, draw, during, effect_filter, export_frames, frame_at, frame_step, frame_tree, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
         look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
@@ -4304,13 +4400,46 @@ mod tests {
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
         assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
         assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
-        // Only moved: no canvas. By even pixels, from an even one to an even one, and the rest by perspective while it moves.
-        let moved = clip(r#""keys":{"x":[[0,0],[1,0],[2,0.501]]}"#);
+        // Only moved: no canvas. By even pixels, from an even one to an even one, and the rest by commands while it moves.
+        let moved = clip(r#""keys":{"x":[[0,0],[1,0],[2,0.11]]}"#);
         let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, false).unwrap();
-        assert!(filters.contains("pad=w=iw+4") && filters.contains(":eval=frame:enable='between(t,1.0000,2.0000)'"), "{filters}");
-        assert!(x.starts_with("2*floor((if(lt(((round(t*30)-0)/30),1.0000)") && x.contains(",480.0000)") && x.ends_with("-(w-960)/2)/2)"), "{x}");
+        assert!(filters.contains("pad=w=iw+4") && filters.contains("convolution@v0=enable='between(t,1.0167,1.9833)'") && !filters.contains("perspective"), "{filters}");
+        // From -2 (its margin) at rest to 0.11 × (1920 - 960) = 105.6, less the margin.
+        assert!(x.starts_with("if(lt((round(t*30)-0),") && x.contains(",-2,") && x.trim_end_matches(')').ends_with(",104"), "{x}");
         // As big as the frame, it has nowhere to go.
         assert_eq!(moved.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, false).unwrap().0, "");
+    }
+
+    /// A smooth way's many points go as a few curves: as points they were 1.3 MB for three clips, which perspective read
+    /// again for every frame (an 8 second export took a minute).
+    #[test]
+    fn a_smooth_way_is_written_as_curves() {
+        // Four keyframes eased as keyframes.ts samples them, 60 points each, then one held.
+        let ends = [0.2, 1.0, 0.45, 0.8];
+        let mut points: Vec<(f64, f64)> = (0..=180_u32)
+            .map(|n| {
+                let (k, p) = ((n / 60).min(2) as usize, f64::from(n) / 60.0);
+                let p = p - k as f64;
+                (f64::from(n) / 30.0, ends[k] + (ends[k + 1] - ends[k]) * p * p * (3.0 - 2.0 * p))
+            })
+            .collect();
+        points.extend([(8.0, 0.8), (8.0, 0.1)]);
+        let (mut from, mut curves) = (0, 0);
+        while let Some((to, [a, b, c, d])) = curve_from(&points, from) {
+            for &(t, v) in &points[from..=to] {
+                let p = (t - points[from].0) / (points[to].0 - points[from].0);
+                assert!((a + p * (b + p * (c + d * p)) - v).abs() < 0.0002, "{t}");
+            }
+            (from, curves) = (to, curves + 1);
+        }
+        // The three curves meet at the keyframes; the hold and its jump stay as they are.
+        assert!((3..=6).contains(&curves) && (180..=181).contains(&from), "{curves} {from}");
+        let way = lerp(&points, "u").unwrap();
+        assert!(way.len() < 1200 && way.trim_end_matches(')').ends_with(",0.1000"), "{} {way}", way.len());
+        // Corners stay corners.
+        assert!(curve_from(&[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)], 0).is_none());
+        // Every frame's own value, however many there are.
+        assert_eq!(frame_tree(&[(0, -2.0), (4, 0.0), (9, 2.0)], "n"), "if(lt(n,4),-2,if(lt(n,9),0,2))");
     }
 
     #[test]
@@ -4319,11 +4448,13 @@ mod tests {
         let work = std::env::temp_dir().join("craftora-motion-test");
         std::fs::create_dir_all(&work).unwrap();
         let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false, false).unwrap();
-        // Slid in from the right: no canvas, and perspective only while it slides.
-        let slid = clip(r#""dx":[[0,1],[0.5,0]]"#);
+        // Slid in from the right: no canvas, and shifted only while it slides.
+        let slid = clip(r#""dx":[[0,0.33],[0.5,0]]"#);
         assert!(slid.posed() && slid.motion.as_ref().unwrap().valid(3.0, ""));
         let (filters, x, _) = pose(1, &slid);
-        assert!(filters.contains("pad=w=iw+4") && filters.contains("enable='between(t,0.0000,0.5000)'") && x.contains("-(w-300)/2+(") && x.ends_with(")*1920)/2)"), "{filters} {x}");
+        assert!(filters.contains("pad=w=iw+4") && filters.contains("convolution@v1=enable='between(t,0.0000,0.4833)'"), "{filters}");
+        // From (1920 - 300) / 2 + 0.33 × 1920, less the margin, to its place.
+        assert!(x.starts_with("if(lt((round(t*30)-30),") && x.contains(",1442,") && x.trim_end_matches(')').ends_with(",808"), "{x}");
         // Turned as it comes in and while it plays: both on a canvas its corners can't leave.
         let (filters, _, _) = pose(2, &clip(r#""turn":[[0,-90],[0.5,0]],"loop":{"period":1,"turn":[[0,0],[1,360]]}"#));
         assert!(filters.contains("ceil((1928-iw)/4)':h='ih+4*ceil((1088-ih)/4)") &&filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
@@ -4349,8 +4480,9 @@ mod tests {
         let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, false).unwrap();
         assert!(filters.contains(",perspective=") && filters.contains("max(0.001,1*if(lt(((in-1)/30),0.5000)"), "{filters}");
         // Where it's put when only faded: 0.2 × (1920 - 300) + 150 - 960.
-        assert_eq!(x, "2*floor((-486.0000-(w-1920)/2)/2)");
-        assert!(y.ends_with("+(if(lt(((round(t*30)-0)/30),0.5000),0.1000+(-0.1000)*clip((((round(t*30)-0)/30)-0.0000)/0.5000,0,1),0.0000))*1080)/2)"), "{y}");
+        assert_eq!(x, "-490", "less the canvas's 4 pixels a side");
+        // 0.9 × (1080 - 100) + 50 - 540, less those 4, and 0.1 × 1080 lower as it comes in.
+        assert!(y.contains(",496,") && y.trim_end_matches(')').ends_with(",388"), "{y}");
         let cmd = std::fs::read_to_string(work.join("alpha7.cmd")).unwrap();
         // The frame at 0.2333 s: faded in 0.4667 × keys 0.9417; at 1 s: all in × keys 0.75. Each half a frame before it.
         assert!(cmd.contains("0.2167 colorchannelmixer@a7 aa 0.439;") && cmd.contains("0.9833 colorchannelmixer@a7 aa 0.750;"), "{cmd}");
