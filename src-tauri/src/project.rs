@@ -1186,9 +1186,10 @@ impl ClipSpec {
     /// its size × about the middle, its move down and its fade; a typewriter step is placed by its own box (`steps`).
     /// `deep`: a 10-bit layer (an HDR export's video or picture), turned by `rotate` and sized by `scale`, which keep its
     /// bits (perspective is 8-bit); its canvas then changes size as it's sized, and the overlay centres it by `w` and `h`.
-    /// One that moves goes by parts of a pixel (`smooth`: not a `deep` one, nor a snapshot's): the overlay puts it on even
-    /// pixels, as 4:2:0 colour needs, which a slow move showed as 2, 0, 2 pixels a frame, and perspective moves it the rest.
-    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), own_box: (f64, f64), work: &Path, deep: bool, smooth: bool) -> Result<(String, String, String), String> {
+    /// One that moves goes by parts of a pixel (not a `deep` one): the overlay puts it on even pixels, as 4:2:0 colour
+    /// needs, which a slow move showed as 2, 0, 2 pixels a frame, and perspective moves it the rest. `snapshot`: its
+    /// frames keep their own times (`starting`).
+    fn pose(&self, i: usize, (w, h, fps): (u32, u32, u32), own_box: (f64, f64), work: &Path, deep: bool, snapshot: bool) -> Result<(String, String, String), String> {
         // A picture's box is cropped to the frame (`room`); a drawn one is as big as it is.
         let (bw, bh) = if self.reference.is_some() { own_box } else { (own_box.0.min(f64::from(w)), own_box.1.min(f64::from(h))) };
         let keys = self.keys.clone().unwrap_or_default();
@@ -1241,7 +1242,7 @@ impl ClipSpec {
         let ways_x = on_even_pixels(&keys.x, self.x, |v| v * (f64::from(w) - box_w) + (box_w - layer_w) / 2.0);
         let ways_y = on_even_pixels(&keys.y, self.y, |v| v * (f64::from(h) - box_h) + (box_h - layer_h) / 2.0);
         let moves = [&ways_x, &ways_y].iter().any(|way| way.windows(2).any(|w| w[0].1 != w[1].1));
-        let smooth = smooth && !deep && self.steps.is_empty() && (moves || !keys.size.is_empty() || slides || sways);
+        let smooth = !deep && self.steps.is_empty() && (moves || !keys.size.is_empty() || slides || sways);
         // Where the layer's left and top go, in pixels, at the clip's frame number `frame`; `[lw, lh]`: its size then, by name.
         let spot = |frame: &str, [lw, lh]: [&str; 2]| {
             let u = format!("({frame}/{fps})");
@@ -1309,7 +1310,8 @@ impl ClipSpec {
         filters.push_str(&resized);
         if smooth {
             // By the same frame number as perspective's, so the two never part.
-            let [x, y] = spot(&format!("(round(t*{fps})-{})", frame_at(self.start, fps)), ["w", "h"]).map(|p| format!("2*floor({p}/2)"));
+            let frame = if snapshot { format!("floor((t-{})*{fps}+0.01)", secs(self.start)) } else { format!("(round(t*{fps})-{})", frame_at(self.start, fps)) };
+            let [x, y] = spot(&frame, ["w", "h"]).map(|p| format!("2*floor({p}/2)"));
             return Ok((filters, x, y));
         }
         // Where the box's middle is at timeline time `t`, minus the canvas's half: the canvas's top left.
@@ -2888,7 +2890,7 @@ fn draw<'a>(
                     }
                     // Keyframes or a free angle: sized, turned and faded on a frame-sized canvas, then moved by the overlay.
                     let (posing, x, y) = if clip.posed() {
-                        clip.pose(i, (w, h, fps), clip.own_box(source.info.size, w, h), work, hdr, at.is_none())?
+                        clip.pose(i, (w, h, fps), clip.own_box(source.info.size, w, h), work, hdr, at.is_some())?
                     } else {
                         (String::new(), format!("{}*(W-w)", clip.x), format!("{}*(H-h)", clip.y))
                     };
@@ -2962,7 +2964,7 @@ fn draw<'a>(
                     // Keyframed: the page drew it centred at its largest size, upright (`reference`); posed like a picture.
                     let (posing, x, y) = match clip.reference.filter(|_| clip.posed()) {
                         // Drawn by the page in 8 bits, raised to HDR after: perspective loses nothing.
-                        Some(reference) => clip.pose(i, (w, h, fps), reference, work, false, at.is_none())?,
+                        Some(reference) => clip.pose(i, (w, h, fps), reference, work, false, at.is_some())?,
                         None => (String::new(), "0".to_string(), "0".to_string()),
                     };
                     // Typewriter steps come as pictures with their times: one frame each `fps`.
@@ -4294,7 +4296,7 @@ mod tests {
     fn a_posed_clip_turning_gets_a_canvas_its_diagonal_wide() {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
         let work = std::env::temp_dir();
-        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, true).unwrap().0.split(",perspective").next().unwrap().to_string();
+        let pad = |c: ClipSpec| c.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, false).unwrap().0.split(",perspective").next().unwrap().to_string();
         // At least this big, with an even number of pixels each side of the layer.
         let canvas = |w: u32, h: u32| format!("pad=w='iw+4*ceil(({w}-iw)/4)':h='ih+4*ceil(({h}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // Only sized: frame-sized, as before.
@@ -4302,16 +4304,13 @@ mod tests {
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
         assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
         assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
-        // Only moved: no canvas. In a snapshot placed as an unposed clip is, its place following the keys; in a video by
-        // even pixels, from an even one to an even one, and the rest by perspective while it moves.
+        // Only moved: no canvas. By even pixels, from an even one to an even one, and the rest by perspective while it moves.
         let moved = clip(r#""keys":{"x":[[0,0],[1,0],[2,0.501]]}"#);
         let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, false).unwrap();
-        assert!(filters.is_empty() && x.contains("(t-0.000)") && x.ends_with("*(W-w)"), "{filters} {x}");
-        let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, true).unwrap();
         assert!(filters.contains("pad=w=iw+4") && filters.contains(":eval=frame:enable='between(t,1.0000,2.0000)'"), "{filters}");
         assert!(x.starts_with("2*floor((if(lt(((round(t*30)-0)/30),1.0000)") && x.contains(",480.0000)") && x.ends_with("-(w-960)/2)/2)"), "{x}");
         // As big as the frame, it has nowhere to go.
-        assert_eq!(moved.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, true).unwrap().0, "");
+        assert_eq!(moved.pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, false, false).unwrap().0, "");
     }
 
     #[test]
@@ -4319,7 +4318,7 @@ mod tests {
         let clip = |motion: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":1,"in":0,"out":3,"x":0.5,"y":0.5,"motion":{{{motion}}}}}"#)).unwrap() };
         let work = std::env::temp_dir().join("craftora-motion-test");
         std::fs::create_dir_all(&work).unwrap();
-        let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
+        let pose = |i: usize, c: &ClipSpec| c.pose(i, (1920, 1080, 30), (300.0, 100.0), &work, false, false).unwrap();
         // Slid in from the right: no canvas, and perspective only while it slides.
         let slid = clip(r#""dx":[[0,1],[0.5,0]]"#);
         assert!(slid.posed() && slid.motion.as_ref().unwrap().valid(3.0, ""));
@@ -4343,11 +4342,11 @@ mod tests {
         let work = std::env::temp_dir().join("craftora-pose-test");
         std::fs::create_dir_all(&work).unwrap();
         // Only faded: no canvas, but the frame-sized picture is moved so the box sits at its x and y (it stayed centred).
-        let (_, x, y) = clip(r#""keys":{"opacity":[[0,1],[2,0]]}"#).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
+        let (_, x, y) = clip(r#""keys":{"opacity":[[0,1],[2,0]]}"#).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, false).unwrap();
         assert_eq!((x.as_str(), y.as_str()), ("(0.2000)*(W-300.00)+(300.00)/2-w/2", "(0.9000)*(H-100.00)+(100.00)/2-h/2"));
         // Pop (size × about the middle) and a fade in: sized on a canvas, placed by the keyed size only, faded with the keys.
         let motion = r#""motion":{"alpha":[[0,0],[0.5,1]],"scale":[[0,0.5],[0.5,1]],"dy":[[0,0.1],[0.5,0]]}"#;
-        let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, true).unwrap();
+        let (filters, x, y) = clip(&format!(r#""keys":{{"opacity":[[0,1],[2,0.5]]}},{motion}"#)).pose(7, (1920, 1080, 30), (300.0, 100.0), &work, false, false).unwrap();
         assert!(filters.contains(",perspective=") && filters.contains("max(0.001,1*if(lt(((in-1)/30),0.5000)"), "{filters}");
         // Where it's put when only faded: 0.2 × (1920 - 300) + 150 - 960.
         assert_eq!(x, "2*floor((-486.0000-(w-1920)/2)/2)");
@@ -4362,15 +4361,15 @@ mod tests {
         let clip = |json: &str| -> ClipSpec { serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":2,{json}}}"#)).unwrap() };
         let work = std::env::temp_dir();
         // Turned and sized in an HDR export: rotate and scale (10-bit), no perspective (8-bit), centred by its size now.
-        let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
+        let (filters, x, y) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"angle":[[0,0],[2,30]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, false).unwrap();
         assert!(!filters.contains("perspective"), "{filters}");
         assert!(filters.contains(",rotate=a='((if(lt(t,2.0000)") && filters.contains("ceil((2212-iw)/4)") && filters.contains(":fillcolor=none,scale=w='max(2,trunc(iw*"), "{filters}");
         // Faded too: sized after the fade, whose RGB format change would scale it back.
-        let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
+        let (filters, _, _) = clip(r#""keys":{"size":[[0,1],[2,0.5]],"opacity":[[0,1],[2,0]]}"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, false).unwrap();
         assert!(filters.find("colorchannelmixer").unwrap() < filters.find(",scale=").unwrap() && filters.ends_with(":eval=frame"), "{filters}");
         assert!(filters.ends_with(":eval=frame") && x.ends_with("-w/2") && y.ends_with("-h/2"), "{filters} {x} {y}");
         // Only turned: no sizing.
-        let (filters, _, _) = clip(r#""angle":10"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, true).unwrap();
+        let (filters, _, _) = clip(r#""angle":10"#).pose(0, (1920, 1080, 30), (1920.0, 1080.0), &work, true, false).unwrap();
         assert!(filters.contains(",rotate=") && !filters.contains("scale="), "{filters}");
     }
 

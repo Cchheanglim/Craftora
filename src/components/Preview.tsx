@@ -274,14 +274,17 @@ const cssAt = (at: number, further: number, unit: "cqw" | "cqh") => (further ? `
  *  between two drawings of the page, on every frame of the screen. A split screen's cell stays with its cell. */
 const isMoving = (clip: Clip) => !clip.cell && isKeyed(clip, ["x", "y", "size", "angle"]);
 
-/** `laid`: the size it's laid out at (its `data-laid`). */
+/** The size it's laid out at (its `data-laid`): while it plays at its largest, as in the export, and only scaled: letters
+ *  laid out anew at every size wobbled. */
+const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) && clip.keys?.size?.length ? Math.max(...clip.keys.size.map((k) => k.v)) : clip.size);
+
 const moveVars = (clip: Clip, laid: number) => ({ "--at-x": clip.x, "--at-y": clip.y, "--grow": clip.size / laid, "--turn": `${clip[angleField(clip)] ?? 0}deg` });
 
 /** A moving clip's box: put in its place by `translate` alone, as `left` and `top` go by whole pixels. */
-const movingBox = (clip: Clip, dx = 0, dy = 0, scale = 1, turn = 0) => {
+const movingBox = (clip: Clip, laid: number, dx = 0, dy = 0, scale = 1, turn = 0) => {
   const along = (at: string, unit: string, further: number) => `calc(var(${at}) * 100${unit} + (var(--grow) * (0.5 - var(${at})) - 0.5) * 100% + ${further * 100}${unit})`;
   return {
-    ...moveVars(clip, clip.size),
+    ...moveVars(clip, laid),
     left: 0,
     top: 0,
     translate: `${along("--at-x", "cqw", dx)} ${along("--at-y", "cqh", dy)}`,
@@ -1471,6 +1474,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 z={stack?.get(clip.id)}
                 clip={clip}
                 time={time}
+                playing={playing}
                 opaque={Boolean(mediaOf(clip)?.hasVideo && !mediaOf(clip)?.source.image)}
                 stageAspect={stageAspect}
                 stageWidth={stageRef.current?.clientWidth ?? frame.width}
@@ -1659,6 +1663,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const isSelected = clip.id === selectedId;
             const viewingMask = viewingMaskClip?.id === clip.id;
             const moves = isMoving(clip);
+            const laid = laidSize(clip, playing);
             const m = mix(clip);
             const sw = stageRef.current?.clientWidth ?? frame.width;
             const transTransform =
@@ -1738,10 +1743,10 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 className={textClass(clip, isSelected || picks.includes(clip.id), Boolean(frameOn) && isSelected)}
                 data-clip={clip.id}
                 data-moves={moves ? clip.id : undefined}
-                data-laid={moves ? clip.size : undefined}
+                data-laid={moves ? laid : undefined}
                 style={{
                   ...(moves
-                    ? movingBox(clip, pose.dx + (clip.pastX ?? 0), pose.dy + (clip.pastY ?? 0), pose.scale)
+                    ? movingBox(clip, laid, pose.dx + (clip.pastX ?? 0), pose.dy + (clip.pastY ?? 0), pose.scale)
                     : {
                         left: cssAt(clip.x, pose.dx + (clip.pastX ?? 0), "cqw"),
                         top: cssAt(clip.y, pose.dy + (clip.pastY ?? 0), "cqh"),
@@ -1751,7 +1756,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                       }),
                   // Its animation's turn inside a transition's move, so that one still goes straight across the frame.
                   transform: [transTransform, pose.turn !== 0 && `rotate(${pose.turn}deg)`].filter(Boolean).join(" ") || undefined,
-                  fontSize: `${clip.size * 100}cqh`,
+                  fontSize: `${laid * 100}cqh`,
                   color: clip.color,
                   opacity: viewingMask ? 1 : m.picture * pose.alpha * (clip.opacity ?? 1) * ownFill(clip),
                   // The Image editor's layer blend mode (lib/compose.ts draws the same with globalCompositeOperation).
@@ -2271,6 +2276,7 @@ function BurnLight({ burn: [u, s, v] }: { burn: [number, number, number] }) {
 interface PictureLayerProps {
   clip: Clip;
   time: number;
+  playing: boolean;
   stageAspect: number;
   stageWidth: number;
   visible: boolean;
@@ -2332,7 +2338,7 @@ interface PictureLayerProps {
  * One picture on the stage, placed like the export: fitted inside the frame, scaled by its
  * size, at its position. The crop is a window onto the video.
  */
-function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
+function PictureLayer({ clip, opaque, time, playing, stageAspect, stageWidth, visible, opacity, pose, white, shift, lift, zoom, turn, reveal, scaleX, transFilter, selected, framed, poster, behind, behindSrc, over, trailOver, soon, mask, maskFrame, viewingMask, clipTo, drawnFrom, faceMarks, onPointerDown, onContextMenu, handles, z, children }: PictureLayerProps) {
   // With something behind it, its opacity, fades and transition go on the two together, as in the export, not on its box.
   const whole: CSSProperties[] = [{ display: "contents" }, { display: "contents" }];
   const flash = behind ? white : 0;
@@ -2376,7 +2382,8 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
   // with `fill` covers it, the frame cutting off what spills over (=increase).
   const wider = aspect >= stageAspect;
   const fitWidth = clip.fill ? (wider ? aspect / stageAspect : 1) : wider ? 1 : aspect / stageAspect;
-  const boxWidth = stageWidth * fitWidth * clip.size;
+  const laid = laidSize(clip, playing);
+  const boxWidth = stageWidth * fitWidth * laid;
   // A filter or effect on this clip itself changes only its box, timed to the clip's span.
   // With a LUT, the colour steps up to it are drawn on a canvas over the picture (`LutPicture`) and the rest stay CSS.
   const steps = useMemo(() => [...colourSteps(clip), ...over], [clip.look, clip.lookAmount, clip.adjust, over]);
@@ -2406,10 +2413,10 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
   const fillsFrame = !rotate && !clip.angle && fitWidth * clip.size >= 0.999 && (fitWidth * clip.size * stageAspect) / aspect >= 0.999 && Math.abs(clip.x - 0.5) < 0.001 && Math.abs(clip.y - 0.5) < 0.001 && !clip.pastX && !clip.pastY;
   const moves = isMoving(clip);
   const box: CSSProperties = {
-    width: `${fitWidth * clip.size * 100}%`,
+    width: `${fitWidth * laid * 100}%`,
     aspectRatio: String(aspect),
     ...(moves
-      ? movingBox(clip, (pose?.dx ?? 0) + (clip.pastX ?? 0), (pose?.dy ?? 0) + (clip.pastY ?? 0), pose?.scale, pose?.turn)
+      ? movingBox(clip, laid, (pose?.dx ?? 0) + (clip.pastX ?? 0), (pose?.dy ?? 0) + (clip.pastY ?? 0), pose?.scale, pose?.turn)
       : {
           left: cssAt(clip.x, (pose?.dx ?? 0) + (clip.pastX ?? 0), "cqw"),
           top: cssAt(clip.y, (pose?.dy ?? 0) + (clip.pastY ?? 0), "cqh"),
@@ -2458,7 +2465,7 @@ function PictureLayer({ clip, opaque, time, stageAspect, stageWidth, visible, op
       className={selected && !fillsFrame ? `preview__picture is-selected${framed ? " is-framed" : ""}` : "preview__picture"}
       data-clip={clip.id}
       data-moves={moves ? clip.id : undefined}
-      data-laid={moves ? clip.size : undefined}
+      data-laid={moves ? laid : undefined}
       style={{
         ...box,
         visibility: visible || viewingMask ? "visible" : "hidden",
@@ -2844,7 +2851,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
   // One that moves is drawn once, upright in the middle at its largest, as the export has it, and put in its place whole:
   // drawn anew for every step, it came a moment late.
   const moves = isMoving(clip);
-  const laid = moves ? Math.max(clip.size, ...(clip.keys?.size?.map((k) => k.v) ?? [])) : clip.size;
+  const laid = laidSize(clip, true);
   const [x, y, rotate] = moves ? [0.5, 0.5, 0] : [clip.x, clip.y, clip.rotate];
   const src = useMemo(
     () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid }, frame.width, frame.height))}`,
@@ -2883,7 +2890,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
         data-laid={moves ? clip.size : undefined}
         style={{
           ...(moves
-            ? movingBox(clip)
+            ? movingBox(clip, clip.size)
             : { left: `${(box.left / frame.width) * 100}%`, top: `${(box.top / frame.height) * 100}%`, transform: clip.rotate ? `rotate(${clip.rotate}deg)` : undefined }),
           width: `${(box.width / frame.width) * 100}%`,
           height: `${(box.height / frame.height) * 100}%`,
