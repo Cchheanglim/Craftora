@@ -4749,7 +4749,7 @@ mod tests {
     }
 
     /// Colours come through an export as they are: an SD video's greys exactly, and in an HDR export (turned back) an ordinary
-    /// clip blended over an HDR one about as in the ordinary export, at 50% as at 100%.
+    /// clip laid or blended over an HDR one as in the ordinary export, at 50% as at 100%.
     /// `cargo test --lib colours_come_through -- --ignored --nocapture`.
     #[test]
     #[ignore = "runs FFmpeg"]
@@ -4758,29 +4758,103 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=222:u=128:v=128 -c:v libx264 -qp 1 -colorspace smpte170m sd.mp4"), &dir);
-        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=181:u=128:v=128 -c:v libx264 -qp 1 -colorspace bt709 light.mp4"), &dir);
-        run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=71:u=128:v=128,{SDR_TO_PQ},format=yuv420p10le -c:v ffv1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc dark.mkv")), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=181:u=116:v=138 -c:v libx264 -qp 1 -colorspace bt709 light.mp4"), &dir);
+        run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=71:u=138:v=122,{SDR_TO_PQ},format=yuv420p10le -c:v ffv1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc dark.mkv")), &dir);
         let source = |file: &str, hdr: bool, sd: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd, size: Some((320, 240)), mono: false } };
         let sources = HashMap::from([("sd", source("sd.mp4", false, true)), ("light", source("light.mp4", false, false)), ("dark", source("dark.mkv", true, false))]);
-        // The brightness (0-255) in the middle of the frame.
-        let grey = |clips: &str, hdr: bool| -> i32 {
+        // The colour (0-255) in the middle of frame 8, in a folder of its own: these run side by side.
+        let colour = |name: &str, clips: &str, hdr: bool| -> [i32; 3] {
+            let dir = dir.join(format!("{name}-{hdr}"));
+            std::fs::create_dir_all(&dir).unwrap();
             let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":640,"height":480,"fps":30,"output":"video","container":"mp4","fileName":"x","hdr":{hdr}}}"#)).unwrap();
             let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
             let back = if hdr { format!("{HDR_TO_SDR},") } else { String::new() };
-            std::fs::write(dir.join("graph.txt"), format!("{};[outv]{back}format=yuv420p,extractplanes=y,lut=y='(val-16)*255/219'[out]", drawing.graph.join(";"))).unwrap();
-            let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [out] -frames:v 1 -f rawvideo out.raw")].concat();
+            std::fs::write(dir.join("graph.txt"), format!("{};[outv]{back}trim=start_frame=8:end_frame=9,scale=in_color_matrix=bt709:in_range=tv,format=rgb24[out]", drawing.graph.join(";"))).unwrap();
+            let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [out] -f rawvideo out.raw")].concat();
             run_bundled("ffmpeg", &pass, &dir);
-            i32::from(std::fs::read(dir.join("out.raw")).unwrap()[240 * 640 + 320])
+            let at = 3 * (240 * 640 + 320);
+            let raw = std::fs::read(dir.join("out.raw")).unwrap();
+            [0, 1, 2].map(|k| i32::from(raw[at + k]))
         };
         let clip = |id: &str, layer: u32, more: &str| format!(r#"{{"role":"video","layer":{layer},"mediaId":"{id}","start":0,"in":0,"out":0.5{more}}}"#);
-        assert!((grey(&clip("sd", 0, ""), false) - 240).abs() <= 1);
-        for (blend, off) in [(r#","blend":"multiply""#, 4), (r#","blend":"screen""#, 18), (r#","blend":"overlay""#, 6)] {
-            for (opacity, off) in [("1", 3), ("0.5", off)] {
-                let clips = format!("{},{}", clip("dark", 0, ""), clip("light", 1, &format!(r#","opacity":{opacity}{blend}"#)));
-                let (plain, hdr) = (grey(&clips, false), grey(&clips, true));
-                eprintln!("{blend} {opacity}: ordinary {plain}, HDR {hdr}");
-                assert!((plain - hdr).abs() <= off, "{blend} {opacity}: {plain} {hdr}");
+        assert!(colour("sd", &clip("sd", 0, ""), false).iter().all(|v| (v - 240).abs() <= 1));
+        let modes = ["", "darken", "multiply", "color-burn", "lighten", "screen", "color-dodge", "plus-lighter", "overlay", "soft-light", "hard-light", "difference", "exclusion"];
+        let mut cases: Vec<(String, String)> = Vec::new();
+        for mode in modes {
+            let blend = if mode.is_empty() { String::new() } else { format!(r#","blend":"{mode}""#) };
+            for more in [r#","opacity":0.5"#, ""] {
+                cases.push((format!("{mode}{}", if more.is_empty() { " 100%" } else { " 50%" }).trim().to_string(), format!("{},{}", clip("dark", 0, ""), clip("light", 1, &format!("{blend}{more}")))));
             }
+        }
+        // Keyframed, half of it gone by frame 8; over something of its own; an HDR clip over an ordinary one; a circle.
+        cases.push(("keys".into(), format!("{},{}", clip("dark", 0, ""), clip("light", 1, r#","keys":{"opacity":[[0,1],[0.5333,0]]}"#))));
+        cases.push(("behind".into(), format!("{},{}", clip("dark", 0, ""), clip("light", 1, r##","opacity":0.5,"behind":{"kind":"color","color":"#3366cc"}"##))));
+        cases.push(("hdr on top".into(), format!("{},{}", clip("light", 0, ""), clip("dark", 1, r#","opacity":0.5"#))));
+        let off = std::sync::Mutex::new(Vec::new());
+        // Four at a time.
+        std::thread::scope(|on| {
+            for part in 0..4 {
+                let (cases, colour, off) = (&cases, &colour, &off);
+                on.spawn(move || {
+                    for (name, clips) in cases.iter().skip(part).step_by(4) {
+                        let (plain, hdr) = (colour(name, clips, false), colour(name, clips, true));
+                        let most = (0..3).map(|k| (plain[k] - hdr[k]).abs()).max().unwrap();
+                        eprintln!("{name}: ordinary {plain:?}, HDR {hdr:?}{}", if most > 6 { "  <- off" } else { "" });
+                        if most > 6 {
+                            off.lock().unwrap().push(name.clone());
+                        }
+                    }
+                });
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let off = off.into_inner().unwrap();
+        assert!(off.is_empty(), "off by more than 6: {off:?}");
+    }
+
+    /// An effect (or a see-through or blended clip) late in a long video: the frames before it aren't kept in memory till it
+    /// comes, every frame is there once and in order, and only the block's own frames change.
+    /// `cargo test --lib late_blocks -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn late_blocks_keep_no_frames_waiting() {
+        let dir = std::env::temp_dir().join(format!("craftora-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        // Grey, a little brighter each frame, so each frame can be told apart; the top one is plain.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=1280x720:r=30:d=6,format=yuv420p,geq=lum='40+N':cb=128:cr=128 -c:v libx264 -preset ultrafast -qp 1 -colorspace bt709 under.mp4"), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=1280x720:r=30:d=6,format=yuv420p,lutyuv=y=200 -c:v libx264 -preset ultrafast -qp 1 -colorspace bt709 top.mp4"), &dir);
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((1280, 720)), mono: false } };
+        let sources = HashMap::from([("u", source("under.mp4")), ("t", source("top.mp4"))]);
+        // Each frame's average brightness, and the most memory taken (KB).
+        let export = |more: &str| -> (Vec<u8>, u64) {
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{{"role":"video","layer":0,"mediaId":"u","start":0,"in":0,"out":6}}{more}],"width":1280,"height":720,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), format!("{};[outv]extractplanes=y,scale=1:1:flags=area[out]", drawing.graph.join(";"))).unwrap();
+            let pass = [args("-y -v info -nostats -benchmark"), drawing.inputs, args("-/filter_complex graph.txt -map [out] -fps_mode passthrough -f rawvideo out.raw")].concat();
+            let said = run_bundled("ffmpeg", &pass, &dir);
+            let kb = said.split("maxrss=").nth(1).and_then(|s| s.split("KiB").next()).unwrap().parse().unwrap();
+            (std::fs::read(dir.join("out.raw")).unwrap(), kb)
+        };
+        let (plain, rest) = export("");
+        assert_eq!(plain.len(), 180);
+        for (name, from, to, block) in [
+            ("vignette", 5.0, 5.5, r#","effect":"vignette""#),
+            ("vignette from the start", 0.0, 0.5, r#","effect":"vignette""#),
+            ("vignette to the end", 5.5, 6.0, r#","effect":"vignette""#),
+            ("vignette all along", 0.0, 6.0, r#","effect":"vignette""#),
+            ("tear", 5.0, 5.5, r#","effect":"tear""#),
+            ("multiply", 5.0, 5.5, r#","blend":"multiply","mediaId":"t""#),
+        ] {
+            let role = if block.contains("mediaId") { "video" } else { "effect" };
+            let (frames, kb) = export(&format!(r#",{{"role":"{role}","layer":3,"start":{from},"in":0,"out":{}{block}}}"#, to - from));
+            eprintln!("{name}: {} MB more than without it", kb.saturating_sub(rest) / 1024);
+            assert_eq!(frames.len(), 180, "{name}");
+            let (first, last) = ((from * 30.0) as usize, (to * 30.0) as usize);
+            for (n, (now, was)) in frames.iter().zip(&plain).enumerate() {
+                assert!((now != was) == (first..last).contains(&n) || name == "tear", "{name}, frame {n}: {was} -> {now}");
+            }
+            assert!(kb < rest + 150 * 1024, "{name}: {} MB more", (kb - rest) / 1024);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
