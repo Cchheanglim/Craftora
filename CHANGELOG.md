@@ -319,6 +319,8 @@
   Opacity and Volume in the right panel adds one for that setting alone. Once something has keyframes, changing it adds
   a keyframe where the playhead is. Diamonds show on the clip (click one to go there); ‹ › jump between them, and each
   keyframe moves on Smooth, Linear, Ease in, Ease out or Hold. Works on videos, pictures, text, shapes and GIFs.
+  A Smooth move glides on through the keyframes on its way instead of stopping at each one, and slow moves stay even,
+  in the player and in the saved video.
   Pictures and text in the Editor also get Rotation and Opacity sliders. A text keeps its own In, Out and Loop
   animation (fade, pop, slide up, typewriter, bounce…) on top of its keyframes. The export draws keyframes as the preview
   shows them (checked frame by frame), and its size estimate counts a clip that shrinks for its smaller size.
@@ -393,6 +395,9 @@
 
 **Faster**
 
+- **Craftora is much lighter on your PC**: with the pets on Home and in the editor it used to keep most of a processor core
+  busy even while you did nothing; now it's about a quarter of one. Playing a video takes about a quarter less too, so
+  laptops stay cooler and quieter. It all looks the same.
 - **Videos with many captions export about twice as fast.** Every frame used to pass through every caption of the video
   (over a thousand in a film); now it only meets the ones showing.
 - **Art looks use less memory**: Oil paint, Sketch, Neon lines and the other art looks let go of their in-between
