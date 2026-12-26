@@ -340,7 +340,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const canHdr = isVideo && !gif && used.some((m) => m.source.hdr);
   const gifMb = gif ? (gif.width * Math.round((gif.width * frame.height) / frame.width) * gif.fps * duration * 0.35) / 1e6 : 0;
   // A picture per 1080p of pixels: BMP and TIFF keep 3 bytes a pixel unsqueezed.
-  const sizeMb = still ? pixels * (({ png: 3, bmp: 6.2, tiff: 6.2, gif: 1 } as Record<string, number>)[container] ?? 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.1 : 0.04);
+  const sizeMb = still ? pixels * (({ png: 3, bmp: 6.2, tiff: 6.2, gif: 1 } as Record<string, number>)[container] ?? 0.6) : gif ? gifMb : isVideo ? duration * (1 + 0.024) * Math.max(0.4, pixels) : duration * (container === "wav" ? 0.18 : container === "flac" ? 0.17 : 0.04);
 
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));
   const counts = {
@@ -381,15 +381,18 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const command = [
     ...downloads,
     `ffmpeg ${media.map((m) => `-ss … -t … -i "${m.local ? m.src : "<downloaded>"}"`).join(" ")} -filter_complex "${graph.join(", ")}…"${
-      isVideo
-        ? canHdr && settings.hdr
-          ? ` -c:v <graphics card or libx265, 10-bit HDR10> -r ${FPS}`
-          : settings.quality === "fast"
-            ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}`
-            : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`
-        : ""
+      gif
+        ? ` -c:v libx264 -r ${gif.fps}`
+        : isVideo
+          ? canHdr && settings.hdr
+            ? ` -c:v <graphics card or libx265, 10-bit HDR10> -r ${FPS}`
+            : settings.quality === "fast"
+              ? ` -c:v <graphics card or libx264 veryfast> -r ${FPS}`
+              : ` -c:v libx264 -preset slow -crf 18 -r ${FPS}`
+          : ""
     } "${gif ? "video.mkv" : fileName}"`,
-    gif ? `ffmpeg -i "video.mkv" -vf "fps=${gif.fps},scale=${gif.width}:-2:flags=lanczos,palettegen…,paletteuse…" -loop 0 -an "${fileName}"` : "",
+    gif ? `ffmpeg -i "video.mkv" -vf palettegen "colours.png"` : "",
+    gif ? `ffmpeg -i "video.mkv" -i "colours.png" -lavfi paletteuse… -loop 0 "${fileName}"` : "",
   ]
     .filter(Boolean)
     .join("\n");

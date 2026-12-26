@@ -2014,18 +2014,14 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
     let step = if spec.transparent {
         see_through(app, spec, &work, &temp).await
     } else if spec.container == Container::Gif {
-        let mkv = work.join("video.mkv");
-        let mut mkv_spec = spec.clone();
-        mkv_spec.container = Container::Mkv;
-        mkv_spec.hdr = false;
-        match render_in(app, &mkv_spec, &work, &mkv, None).await {
-            Ok(()) => {
-                let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
-                let args = gif_args(&mkv, &temp, spec.gif_width.unwrap_or(720), spec.gif_fps.unwrap_or(15), spec.width);
-                run_ffmpeg(app, &spec.id, args, total, "encoding", Some(&work)).await
+        let mut result = render_in(app, &gif_frames(spec), &work, &work.join("video.mkv"), None).await;
+        let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+        for args in gif_args(&temp) {
+            if result.is_ok() {
+                result = run_ffmpeg(app, &spec.id, args, total, "processing", Some(&work)).await;
             }
-            Err(e) => Err(e),
         }
+        result
     } else {
         render_in(app, spec, &work, &temp, None).await
     };
@@ -2041,29 +2037,25 @@ async fn render(app: &AppHandle, spec: &RenderSpec) -> Result<PathBuf, String> {
     result
 }
 
-fn gif_args(input: &Path, output: &Path, width: u32, fps: u32, frame_width: u32) -> Vec<String> {
-    let w = width.min(frame_width);
-    let vf = format!(
-        "fps={fps},scale={w}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
-    );
-    [
-        "-y",
-        "-hide_banner",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-i",
-        &input.to_string_lossy(),
-        "-vf",
-        &vf,
-        "-loop",
-        "0",
-        "-an",
-        &output.to_string_lossy(),
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
+/// The video a GIF is made from: only the frames it keeps, drawn down to its size (`draw`), without sound.
+fn gif_frames(spec: &RenderSpec) -> RenderSpec {
+    let mut frames = spec.clone();
+    frames.container = Container::Mkv;
+    frames.hdr = false;
+    frames.gif_width = Some(spec.gif_width.unwrap_or(720).min(spec.width));
+    frames.fps = spec.gif_fps.unwrap_or(15).min(spec.fps);
+    frames.clips.iter_mut().for_each(|c| c.volume = 0.0);
+    frames
+}
+
+/// FFmpeg's arguments that turn `gif_frames`' video.mkv into a GIF, run in its folder: first its 256 colours, then the
+/// GIF. In one run every frame would wait in memory for the colours (60 MB for each second of a Large one). The
+/// colours come from whole frames: from what moves only (`diff`), a scene that stands still got other scenes' colours.
+fn gif_args(output: &Path) -> [Vec<String>; 2] {
+    let args = |line: &str| -> Vec<String> { format!("-y -hide_banner -nostats -progress pipe:1 -i video.mkv {line}").split(' ').map(String::from).collect() };
+    let mut gif = args("-i colours.png -lavfi paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle -loop 0");
+    gif.push(output.to_string_lossy().into_owned());
+    [args("-vf palettegen=stats_mode=full -frames:v 1 -update 1 colours.png"), gif]
 }
 
 /// A see-through PNG: drawtext can't draw onto see-through pixels, so the image is drawn on black and on white, and
@@ -2348,7 +2340,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
     });
 
     // 4. Encode, on the graphics card when asked and possible; if that fails, on the processor.
-    let encoder = if is_video && !still { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
+    let encoder = if is_video && !still && spec.gif_width.is_none() { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
     // From a file: hundreds of text clips (captions) would pass Windows' 32,767-character command limit.
     let graph_file = work.join("graph.txt");
     std::fs::write(&graph_file, graph.join(";")).map_err(|e| format!("Couldn't prepare the export: {e}"))?;
@@ -2425,8 +2417,16 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
 
 /// The picture codec: HDR10 HEVC for an HDR export, else the encoder's usual one.
 fn video_codec(spec: &RenderSpec, encoder: Encoder) -> Vec<String> {
+    // A GIF's frames: small, and only on their way.
+    if spec.gif_width.is_some() {
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv444p"].map(String::from).to_vec();
+    }
     if hdr_out(spec) { encoder.hdr_args(spec.quality) } else { encoder.args(spec.quality) }
 }
+
+/// Sounds that are too loud together are turned down for that moment. Cut off at the top, they crackled. Anything up to
+/// full loudness comes through as it is.
+const NOT_TOO_LOUD: &str = "alimiter=limit=1:attack=10:release=200:level=0:latency=1";
 
 /// The sound codec for a container's sound.
 fn sound_codec(container: Container) -> Vec<String> {
@@ -2964,8 +2964,11 @@ fn draw<'a>(
         }
         // A part starts at its first frame; the picture runs from 0 before it, as effects count frames from there.
         let part = window.map_or(String::new(), |(first, last)| format!(",trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS"));
-        let out = if hdr { "yuv420p10le" } else { "yuv420p" };
-        graph.push(format!("[{picture}]format={out}{tags}{part}[outv]"));
+        let out = match spec.gif_width.filter(|_| at.is_none() && !still) {
+            Some(width) => format!("scale={width}:-2:flags=lanczos,format=yuv444p"),
+            None => format!("format={}", if hdr { "yuv420p10le" } else { "yuv420p" }),
+        };
+        graph.push(format!("[{picture}]{out}{tags}{part}[outv]"));
     }
     let sound_from = graph.len();
 
@@ -3005,6 +3008,11 @@ fn draw<'a>(
             graph.push(format!("{from},atrim=start_sample={}:end_sample={},asetpts=PTS-STARTPTS[part]", sample(first), sample(last)));
             Some("part".to_string())
         }
+        // Parts: once they're joined (`join_args`), or it would start afresh at each.
+        None => sound.map(|label| {
+            graph.push(format!("[{label}]{NOT_TOO_LOUD}[loud]"));
+            "loud".to_string()
+        }),
         _ => sound,
     };
     if sound.is_none() && !is_video {
@@ -3029,7 +3037,7 @@ async fn render_parts(
     total: f64,
 ) -> Result<(), String> {
     let jobs = app.state::<Jobs>();
-    let encoder = if spec.output != Output::Audio { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
+    let encoder = if spec.output != Output::Audio && spec.gif_width.is_none() { encoders::for_render(app, spec.quality).await } else { Encoder::Software };
     // The same encoder for every part (the pictures are joined as they are): if one fails on the graphics card, all are
     // made again on the processor.
     let mut sound = false;
@@ -3101,7 +3109,7 @@ fn join_args(spec: &RenderSpec, count: usize, sound: bool, work: &Path, output: 
     }
     if sound {
         let k = join("wav", &mut inputs)?;
-        maps.extend(["-map".into(), format!("{k}:a")]);
+        maps.extend(["-map".into(), format!("{k}:a"), "-af".into(), NOT_TOO_LOUD.into()]);
         maps.extend(sound_codec(spec.container));
     }
     let cover = if is_video && matches!(spec.container, Container::Mp4 | Container::Mkv) { cover_file(&spec.cover, work)? } else { None };
@@ -4929,6 +4937,127 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two loud sounds at once stay under full loudness, in a whole export and in one joined from parts; one alone comes
+    /// through as it is. `cargo test --lib loud_sounds -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn loud_sounds_together_are_turned_down() {
+        let dir = std::env::temp_dir().join(format!("craftora-loud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        for (name, hz) in [("a", 220), ("b", 331)] {
+            run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i aevalsrc=0.9*sin(2*PI*{hz}*t)|0.9*sin(2*PI*{hz}*t):s=48000:d=3 -c:a pcm_f32le {name}.wav")), &dir);
+        }
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: false, has_audio: true, fps: None, turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let sources = HashMap::from([("a", source("a.wav")), ("b", source("b.wav"))]);
+        let one = |id: &str| format!(r#"{{"role":"audio","mediaId":"{id}","start":0,"in":0,"out":3}}"#);
+        let loudest = |clips: String, in_parts: bool| -> f32 {
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":640,"height":360,"fps":30,"output":"audio","container":"wav","fileName":"x"}}"#)).unwrap();
+            let sound = |part| draw(&spec, &sources, &HashSet::new(), &dir, None, part, None).unwrap();
+            if in_parts {
+                for (j, part) in [(0, 45), (45, 90)].into_iter().enumerate() {
+                    run_bundled("ffmpeg", &part_args(&spec, sound(Some(part)), &dir, j, Encoder::Software).unwrap().0, &dir);
+                }
+                run_bundled("ffmpeg", &join_args(&spec, 2, true, &dir, &dir.join("out.wav"), 3.0).unwrap(), &dir);
+                run_bundled("ffmpeg", &args("-y -v error -i out.wav -f f32le out.raw"), &dir);
+            } else {
+                let drawn = sound(None);
+                std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+                run_bundled("ffmpeg", &[args("-y -v error"), drawn.inputs, args(&format!("-/filter_complex graph.txt -map [{}] -f f32le out.raw", drawn.sound.unwrap()))].concat(), &dir);
+            }
+            let heard: Vec<f32> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            assert_eq!(heard.len(), 3 * 48000 * 2);
+            // Cut off at the top, many samples in a row are at the very top.
+            let flat = heard.chunks_exact(2).map(|s| s[0]).collect::<Vec<_>>().windows(4).filter(|w| w.iter().all(|v| v.abs() > 0.9999)).count();
+            assert_eq!(flat, 0, "cut off");
+            heard.iter().fold(0.0, |most, v| most.max(v.abs()))
+        };
+        for in_parts in [false, true] {
+            let (both, alone) = (loudest(format!("{},{}", one("a"), one("b")), in_parts), loudest(one("a"), in_parts));
+            eprintln!("in parts {in_parts}: both {both:.4}, one alone {alone:.4}");
+            assert!(both <= 1.0 && both > 0.9, "{both}");
+            assert!((alone - 0.9).abs() < 0.001, "{alone}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A GIF's own few frames a second (`gif_frames`) show every effect and transition as the video has it at that moment,
+    /// and the finished GIF looks like them. `cargo test --lib gifs_look -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for about 30 seconds"]
+    fn gifs_look_like_the_video() {
+        let dir = std::env::temp_dir().join(format!("craftora-gif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=480x270:r=30:d=45,format=yuv420p,hue=s=0.7,gblur=sigma=2 -c:v libx264 -preset ultrafast -crf 12 -colorspace bt709 a.mp4"), &dir);
+        let source = Source { path: dir.join("a.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((480, 270)), mono: false } };
+        let sources = HashMap::from([("a", source)]);
+        let effects = "flash blur mirror zoom-in zoom-out punch shake zoom-blur heartbeat swing spin-in slide-in bounce lens-distort motion-blur bars vignette strobe rgb-split grain pixelate kaleidoscope glitch tear vhs light-leak film-burn rainbow old-film bokeh neon bw-flash blink soft-glow duotone halftone";
+        let transitions = "crossfade dip flash fade-white dissolve blur squeeze slide slide-right slide-up slide-down zoom wipe spin";
+        // One a second: the effects as blocks, the transitions between clips.
+        let blocks: Vec<(String, String)> = effects
+            .split(' ')
+            .enumerate()
+            .map(|(n, id)| (id.to_string(), format!(r#"{{"role":"effect","layer":1,"start":{n},"in":0,"out":1,"effect":"{id}"}}"#)))
+            .collect();
+        let cuts: Vec<(String, String)> = transitions
+            .split(' ')
+            .enumerate()
+            .map(|(n, id)| (id.to_string(), format!(r#"{{"role":"video","layer":{n},"mediaId":"a","start":{n},"in":{},"out":{},"transitionIn":0.6,"transitionInKind":"{id}"}}"#, 40 - 2 * n, 42 - 2 * n)))
+            .collect();
+        std::thread::scope(|threads| {
+            for (what, under, all) in [("effects", r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":36},"#, &blocks), ("transitions", "", &cuts)] {
+                let (dir, sources) = (dir.join(what), &sources);
+                threads.spawn(move || {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let clips: Vec<&str> = all.iter().map(|c| c.1.as_str()).collect();
+                    let video: RenderSpec = serde_json::from_str(&format!(
+                        r#"{{"id":"t","media":[],"clips":[{under}{}],"width":480,"height":270,"fps":30,"output":"video","container":"gif","fileName":"x","gifWidth":720}}"#,
+                        clips.join(",")
+                    ))
+                    .unwrap();
+                    let small = super::gif_frames(&video);
+                    let plain = RenderSpec { gif_width: None, ..video };
+                    for (name, spec) in [("plain", &plain), ("video", &small)] {
+                        let drawing = draw(spec, sources, &HashSet::new(), &dir, None, None, None).unwrap();
+                        std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+                        let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [outv]"), video_codec(&small, Encoder::Software), args(&format!("-r {} {name}.mkv", spec.fps))].concat();
+                        run_bundled("ffmpeg", &pass, &dir);
+                    }
+                    for pass in gif_args(&dir.join("out.gif")) {
+                        run_bundled("ffmpeg", &pass, &dir);
+                    }
+                    let soft = "format=gbrp,gblur=1.5";
+                    let compare = format!("-i plain.mkv -i video.mkv -i out.gif -lavfi [0:v]select='not(mod(n,2))',settb=1/15,setpts=N,{soft}[a];[1:v]settb=1/15,setpts=N,{soft},split[b][c];[2:v]settb=1/15,setpts=N,{soft}[d];[a][b]psnr=stats_file=frames.txt;[c][d]psnr=stats_file=gif.txt -f null -");
+                    run_bundled("ffmpeg", &args(&compare), &dir);
+                    let db = |file: &str| -> Vec<f64> {
+                        let lines = std::fs::read_to_string(dir.join(file)).unwrap();
+                        lines.lines().map(|l| l.split("psnr_avg:").nth(1).unwrap().split(' ').next().unwrap().parse::<f64>().unwrap().min(99.0)).collect()
+                    };
+                    let (frames, gif) = (db("frames.txt"), db("gif.txt"));
+                    assert!(gif.len() >= all.len() * 15, "{} frames", gif.len());
+                    for (n, (id, _)) in all.iter().enumerate() {
+                        let worst = |db: &[f64]| db[n * 15..(n + 1) * 15].iter().copied().fold(99.0, f64::min);
+                        let (drawn, as_gif) = (worst(&frames), worst(&gif));
+                        eprintln!("{what} {id}: drawn {drawn:.1} dB, as a GIF {as_gif:.1} dB");
+                        // FFmpeg starts a fade on a whole frame, up to one of the GIF's late; a trail is only as even as its frames.
+                        let least = match id.as_str() {
+                            "dip" | "flash" | "fade-white" => 0.0,
+                            "motion-blur" | "bars" => 36.0,
+                            _ => 42.0,
+                        };
+                        assert!(drawn > least, "{id}: {drawn:.1} dB");
+                    }
+                    // 36 effects share 256 colours here.
+                    let usual = gif.iter().sum::<f64>() / gif.len() as f64;
+                    eprintln!("{what}: usually {usual:.1} dB");
+                    assert!(usual > 28.0, "{usual:.1} dB");
+                });
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_snapshot_starts_where_the_clip_has_played_to() {
         let clip = |json: &str| serde_json::from_str::<ClipSpec>(&format!(r#"{{"role":"video","start":2,"in":1,"out":9,{json}}}"#)).unwrap();
@@ -5851,27 +5980,17 @@ mod tests {
     }
 
     #[test]
-    fn builds_gif_args_and_caps_width_to_frame() {
-        let args = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 720, 15, 1920);
-        assert_eq!(
-            args,
-            [
-                "-y",
-                "-hide_banner",
-                "-nostats",
-                "-progress",
-                "pipe:1",
-                "-i",
-                "video.mkv",
-                "-vf",
-                "fps=15,scale=720:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
-                "-loop",
-                "0",
-                "-an",
-                "output.gif",
-            ]
-        );
-        let capped = gif_args(Path::new("video.mkv"), Path::new("output.gif"), 1080, 24, 640);
-        assert!(capped.contains(&"fps=24,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle".to_string()));
+    fn a_gif_is_drawn_at_its_own_size_and_pace() {
+        let spec = |more: &str| -> RenderSpec {
+            serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{{"role":"video","start":0,"in":0,"out":2}}],"width":640,"height":360,"fps":30,"output":"video","container":"gif","fileName":"t"{more}}}"#)).unwrap()
+        };
+        let frames = super::gif_frames(&spec(r#","gifWidth":1080,"gifFps":24"#));
+        // Never wider than the project; no sound is mixed for it.
+        assert_eq!((frames.gif_width, frames.fps, frames.clips[0].volume), (Some(640), 24, 0.0));
+        let frames = super::gif_frames(&spec(r#","gifWidth":480"#));
+        assert_eq!((frames.gif_width, frames.fps), (Some(480), 15));
+        let [colours, gif] = gif_args(Path::new("output.gif"));
+        assert!(colours.ends_with(&["-update".into(), "1".into(), "colours.png".into()]));
+        assert!(gif.ends_with(&["-loop".into(), "0".into(), "output.gif".into()]));
     }
 }
