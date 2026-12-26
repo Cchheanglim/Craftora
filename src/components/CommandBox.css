@@ -45,6 +45,7 @@
   font-size: 13px;
   color: var(--text);
   padding: 0;
+  text-overflow: ellipsis;
 }
 
 .cmd-box__input::placeholder {

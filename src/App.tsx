@@ -1577,6 +1577,8 @@ export default function App() {
     if (!inDesktopApp) return;
     const unlisten = onSpeechProgress(({ id, stage, percent }) => {
       if (id === ERASER_ID) return setEraser((now) => (typeof now === "number" ? percent : now));
+      // Cancelled: a last word from the work that was stopping would show it as going again.
+      if (stoppedCaptions.current.has(id)) return;
       // One count from 0 to 100% for the whole job, never back: getting the sound, a song's music taken out ("voice"),
       // listening, and Turbo's and Base's second, quick listen ("sounds"). Only a model's first download has a count of
       // its own.
@@ -3005,9 +3007,9 @@ export default function App() {
   const mergeLayers = async (ids: string[], name: string, step: string): Promise<void> => {
     const p = projectRef.current;
     const image = p.image;
-    const plan = step === "Flatten image" ? { layers: layersOf(p), base: undefined } : mergePlan(p, ids);
-    if (!image || !plan?.layers.length) return;
-    const { picture, blend } = "blend" in plan ? await mergedPicture(p, plan) : { picture: await composeCanvas(p, image), blend: undefined };
+    const asked = step === "Flatten image" ? { layers: layersOf(p), base: undefined } : mergePlan(p, ids);
+    if (!image || !asked?.layers.length) return;
+    const { picture, blend, plan } = "blend" in asked ? await mergedPicture(p, asked) : { picture: await composeCanvas(p, image), blend: undefined, plan: asked };
     const { source } = await saveLayerSource(await pngOf(picture));
     picture.width = 0;
     // Something was changed meanwhile: again, with that in it.

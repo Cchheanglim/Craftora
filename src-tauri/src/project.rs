@@ -82,6 +82,9 @@ fn hdr_out(spec: &RenderSpec) -> bool {
 
 /// Marks a picture as PQ, BT.2020: drawtext then turns its colours into numbers that way, and the file is marked so.
 const PQ_TAGS: &str = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv";
+/// SD's colours (BT.601) into HD's. Only the matrix changes, which is quick; the primaries and curve are named or it would
+/// refuse unlabelled ones.
+const SD_TO_HD: &str = "colorspace=space=bt709:ispace=smpte170m:primaries=bt709:iprimaries=bt709:trc=bt709:itrc=bt709";
 /// What an ordinary video export says about its colours: HD's (BT.709), which its picture is made in from the start.
 const HD_TAGS: &str = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 
@@ -413,8 +416,9 @@ enum Blend {
 }
 
 /// A blend mode's sums (the W3C compositing spec's, which the preview's mix-blend-mode follows) as a lut2 expression: x
-/// is what's under the clip, y the clip, each 0 to the top of its bit depth. lut2 works the table out once.
-fn blend_sums(blend: Blend) -> String {
+/// is what's under the clip, y the clip, each 0 to the top of its bit depth. lut2 works the table out once. `hdr`: they're
+/// PQ, where white is 0.58, so each is turned back to ordinary numbers for it; light brighter than white under the clip stays so.
+fn blend_sums(blend: Blend, hdr: bool) -> String {
     // ld(0): under, ld(1): the clip, both 0–1.
     let sum = match blend {
         Blend::Darken => "min(ld(0),ld(1))",
@@ -430,7 +434,17 @@ fn blend_sums(blend: Blend) -> String {
         Blend::Difference => "abs(ld(0)-ld(1))",
         Blend::Exclusion => "ld(0)+ld(1)-2*ld(0)*ld(1)",
     };
-    format!("st(0,x/(pow(2,bdx)-1));st(1,y/(pow(2,bdy)-1));floor((pow(2,bdx)-1)*clip({sum},0,1)+0.5)")
+    if !hdr {
+        return format!("st(0,x/(pow(2,bdx)-1));st(1,y/(pow(2,bdy)-1));floor((pow(2,bdx)-1)*clip({sum},0,1)+0.5)");
+    }
+    // As `pq_colour`, and the way back.
+    let ordinary = |v: &str| format!("st(3,pow({v}/1023,1/78.84375));st(2,pow(pow(max(ld(3)-0.8359375,0)/(18.8515625-18.6875*ld(3)),1/0.1593017578125)*10000/203,1/2.4))");
+    format!(
+        "{};st(1,min(ld(2),1));{};st(0,min(ld(2),1));st(3,pow(pow(clip({sum},0,1)*max(ld(2),1),2.4)*203/10000,0.1593017578125));\
+         floor(1023*pow((0.8359375+18.8515625*ld(3))/(1+18.6875*ld(3)),78.84375)+0.5)",
+        ordinary("y"),
+        ordinary("x")
+    )
 }
 
 /// A clip's mask (maskShapes.ts): its middle in shares of the box, its size and soft edge in the box's shorter sides.
@@ -827,11 +841,16 @@ impl ClipSpec {
     /// The sound's speed change, keeping its pitch: steady (`atempo`), or the curve's: rubberband told a new tempo every
     /// 0.1 s of the file, each step's length the exact `curve_seconds` so the sound stays with the picture (atempo lost
     /// ~1 ms at each new tempo: 0.1 s in 4 s). `i` names this clip's rubberband apart from other clips'.
+    /// rubberband takes a new tempo up to a block early, and starts off by as much as its first tempo is from 1: in slow
+    /// parts the sound drifted 0.24 s from the picture. So it starts on a moment of silence at 1x, cut off again, and
+    /// hears each tempo a little late. Both times are measured at 48 kHz (`a_curves_sound_stays_with_its_picture`).
     fn tempo(&self, i: usize) -> String {
         if self.curve.is_empty() {
             return if self.speed == 1.0 { String::new() } else { atempo(self.speed) };
         }
         const STEP: f64 = 0.1;
+        const SILENCE: f64 = 0.196;
+        const LATE: f64 = 0.06;
         let pieces: Vec<_> = self.curve_pieces().collect();
         let seconds = |m: f64| -> f64 {
             pieces.iter().map(|&(a, b, s0, s1)| if m <= a { 0.0 } else { curve_seconds(a, b, s0, s1, m.min(b)) }).sum()
@@ -843,8 +862,10 @@ impl ClipSpec {
                 (to - from) / (seconds(to) - seconds(from)).max(1e-6)
             })
             .collect();
-        let commands: Vec<String> = tempos.iter().enumerate().map(|(n, t)| format!("{:.3} rubberband@c{i} tempo {t:.5}", n as f64 * STEP)).collect();
-        format!(",asendcmd=c='{}',rubberband@c{i}=tempo={:.5}", commands.join(";"), tempos[0])
+        // The first at the block that starts nearest the silence's end; short blocks, as commands land between them.
+        let commands: Vec<String> = tempos.iter().enumerate().map(|(n, t)| format!("{:.3} rubberband@c{i} tempo {t:.5}", if n == 0 { 0.26 } else { SILENCE + n as f64 * STEP + LATE })).collect();
+        let silence = (SILENCE * 48000.0).round();
+        format!(",aresample=48000,adelay={silence}S:all=1,asetnsamples=n=128:p=0,asendcmd=c='{}',rubberband@c{i}=tempo=1,atrim=start_sample={silence},asetpts=N/SR/TB", commands.join(";"))
     }
     fn end(&self) -> f64 {
         self.start + self.length()
@@ -2670,6 +2691,13 @@ fn draw<'a>(
                     };
                     // An HDR export: an ordinary picture raised to HDR after its own edits (they look as in the preview).
                     let (raise, layer) = match hdr {
+                        // Blended: marked premultiplied meanwhile, or zscale makes it brighter the more see-through it is.
+                        // shortcut: other see-through clips do get brighter; fix those once HDR mixes them as ordinary numbers
+                        // (as PQ, over black, they'd come out too dark instead).
+                        true if !source.info.hdr && clip.blend.is_some() => (
+                            format!(",format=yuva420p:color_spaces=bt709:color_ranges=tv,setparams=alpha_mode=premultiplied,{SDR_TO_PQ},setparams=alpha_mode=straight"),
+                            "yuva420p10le",
+                        ),
                         true if !source.info.hdr => (format!(",{SDR_TO_PQ}"), "yuva420p10le"),
                         true => (String::new(), "yuva420p10le"),
                         false => (String::new(), "yuva420p"),
@@ -2760,7 +2788,7 @@ fn draw<'a>(
                         // the preview mixes), then laid over by its own see-through: under × (1 - α) + mixed × α.
                         Some(blend) => {
                             let (canvas, placed, rgb, step) = if hdr { ("yuva444p10le", "yuv444p10", "gbrp10le", 4) } else { ("yuva444p", "yuv444", "gbrp", 1) };
-                            let sums = blend_sums(blend);
+                            let sums = blend_sums(blend, hdr);
                             // Add is under + clip × α, kept to white (CSS plus-lighter): placed on black, and laid where it isn't black.
                             let (empty, seen) = if blend == Blend::PlusLighter {
                                 let (black, grey) = (16 * step, 128 * step);
@@ -2768,9 +2796,18 @@ fn draw<'a>(
                             } else {
                                 (format!("format={canvas},lut=a=0"), "alphaextract".to_string())
                             };
+                            // In 10 bits overlay darkens a see-through clip on a see-through frame (its sums there are for 8 bits):
+                            // the clip's colour and its see-through are placed apart.
+                            let laid = if hdr && blend != Blend::PlusLighter {
+                                format!(
+                                    "[v{i}]split[x{i}p][x{i}q];[x{i}b]{empty},split[x{i}d][x{i}e];[x{i}d][x{i}p]overlay={place}:format={placed}[x{i}g];\
+                                     [x{i}q]format={placed}le[x{i}r];[x{i}e][x{i}r]overlay={place}:format={placed}[x{i}f]"
+                                )
+                            } else {
+                                format!("[x{i}b]{empty}[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];[x{i}e]split[x{i}f][x{i}g]")
+                            };
                             graph.push(format!(
-                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];[x{i}b]{empty}[x{i}d];[x{i}d][v{i}]overlay={place}:format={placed}[x{i}e];\
-                                 [x{i}e]split[x{i}f][x{i}g];[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
+                                "[{under}]split=3[x{i}a][x{i}b][x{i}c];{laid};[x{i}c]format={rgb}[x{i}h];[x{i}f]format={rgb}[x{i}k];[x{i}h][x{i}k]lut2=c0='{sums}':c1='{sums}':c2='{sums}'[x{i}m];\
                                  [x{i}g]{seen}[x{i}n];[x{i}m][x{i}n]alphamerge[x{i}o];[x{i}a][x{i}o]overlay=eof_action=pass{mix}:{on}[{drawn}]"
                             ));
                         }
@@ -3063,9 +3100,12 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
     Some((
         i,
         format!(
-            "{}{mirror}{turn}{speed},scale_cuda=w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=yuv420p,pad_cuda=w={w}:h={h}:x='{x}*(ow-iw)':y='{y}*(oh-ih)',setsar=1,fps={fps}:start_time=0,trim=end_frame={}[outv]",
+            "{}{colours}{mirror}{turn}{speed},scale_cuda=w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=yuv420p,pad_cuda=w={w}:h={h}:x='{x}*(ow-iw)':y='{y}*(oh-ih)',setsar=1,fps={fps}:start_time=0,trim=end_frame={}[outv]",
             clip_frames(clip, source, (k, i), fps, 0.0),
             export_frames(total, fps),
+            // The card can't turn SD's colours into HD's, and players would read them as HD's in the bigger picture (a red 13
+            // levels too bright): the processor does, at the file's own size, which is quick.
+            colours = if source.info.sd { format!(",hwdownload,format=nv12,format=yuv420p,{SD_TO_HD},hwupload_cuda") } else { String::new() },
             mirror = if clip.mirror { ",transpose_cuda=dir=hflip" } else { "" },
             speed = if clip.speed == 1.0 { String::new() } else { format!(",setpts=PTS/{:.4}", clip.speed) },
             x = clip.x,
@@ -3077,13 +3117,15 @@ fn gpu_picture(spec: &RenderSpec, input_of: &HashMap<usize, (usize, &Source)>, t
 /// Stretched pixels made square (`ProbeInfo.oblong`; the side that's short grows, so nothing is lost), then the colours, all
 /// before any edit, so each edit gets the picture the player shows. Nothing for most videos.
 /// An HDR video's colours made ordinary first (`HDR_TO_SDR`), or PQ for an HDR export (`HDR_TO_PQ`), before any colour
-/// edit; an unlabelled HD-sized one labelled as the player reads it (`ProbeInfo.assumed_hd`); nothing for others.
+/// edit; an unlabelled HD-sized one labelled as the player reads it (`ProbeInfo.assumed_hd`); SD's turned into HD's at the
+/// file's own size, before the pixels are squared (`ProbeInfo.sd`: `colorspace` needs even sides); nothing for others.
 /// shortcut: converts at the source's own size (a 4K HDR clip converts slowly on the processor); scale it down first if
 /// 4K HDR exports turn out too slow.
 fn as_played(source: &Source, hdr: bool) -> String {
     let square = if source.info.oblong { "scale=w='round(iw*max(1,sar))':h='round(ih*max(1,1/sar))',setsar=1," } else { "" };
     let colours = match (source.info.hdr, hdr) {
         (false, _) if source.info.assumed_hd && !source.image => "setparams=colorspace=bt709,".into(),
+        (false, _) if source.info.sd => return format!("{SD_TO_HD},{square}"),
         (false, _) => String::new(),
         // An HDR export keeps its brightness, as PQ.
         (true, true) => format!("{HDR_TO_PQ},"),
@@ -3966,7 +4008,7 @@ mod tests {
         look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
-    use crate::local::{ProbeInfo, HDR_TO_SDR};
+    use crate::local::{ProbeInfo, HDR_TO_SDR, SDR_TO_PQ};
     use std::collections::{HashMap, HashSet};
     use std::path::Path;
 
@@ -4000,7 +4042,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30, 0.0, true);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -4053,7 +4095,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -4071,7 +4113,13 @@ mod tests {
         // Stretched pixels: squared first, on the processor.
         let stretched = Source { info: ProbeInfo { oblong: true, ..source(false).info }, ..source(false) };
         assert!(gpu_picture(&spec(video), &HashMap::from([(0, (0, &stretched))]), 10.0).is_none());
+        let small = Source { info: ProbeInfo { sd: true, ..source(false).info }, ..source(false) };
+        let (_, chain) = gpu_picture(&spec(video), &HashMap::from([(0, (0, &small))]), 10.0).unwrap();
+        assert!(chain.contains(",hwdownload,format=nv12,format=yuv420p,colorspace=space=bt709:ispace=smpte170m:") && chain.contains(",hwupload_cuda,transpose_cuda=dir=hflip,"), "{chain}");
         assert!(super::as_played(&stretched, false).starts_with("scale=w='round(iw*max(1,sar))'"));
+        // SD's colours: turned into HD's first, at the file's own size.
+        let sd = Source { info: ProbeInfo { sd: true, oblong: true, ..source(false).info }, ..source(false) };
+        assert!(super::as_played(&sd, false).starts_with("colorspace=space=bt709:ispace=smpte170m:") && super::as_played(&sd, false).contains(",scale=w='round(iw*max(1,sar))'"));
         assert!(super::as_played(&hdr, true).contains("t=smpte2084") && super::as_played(&plain, true).is_empty());
         // A video that doesn't say its colours, 720 or taller: labelled HD, as the player reads it; a photo never is.
         let unlabelled = |image| Source { image, info: ProbeInfo { assumed_hd: true, ..source(false).info }, ..source(false) };
@@ -4372,7 +4420,7 @@ mod tests {
                 clips.join(",")
             ))
             .unwrap();
-            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: None, mono: false };
+            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
             let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
@@ -4415,7 +4463,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=64x36:r=10:d=8,format=yuv420p,geq=lum='40+2*N':cb=128:cr=128,select='not(between(t,2.05,4.45))' -f lavfi -i sine=f=440:sample_rate=48000:d=8,volume=0:enable='lt(t,5)' -fps_mode passthrough -pix_fmt yuv420p -c:v libx264 -qp 1 -c:a aac still.mp4"), &dir);
         // The file's frame (tenths of a second) showing `u` seconds into the clip.
         let shows = |file: f64| if (2.0..4.5).contains(&file) { 20.0 } else { (file * 10.0 + 1e-6).floor() };
-        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some((64, 36)), mono: true };
+        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((64, 36)), mono: true };
         let sources = HashMap::from([("a", Source { path: dir.join("still.mp4"), image: false, animated: None, offset: 0.0, info })]);
         // Into the stretch, all in it, out of it, backwards, sped up.
         for (from, to, how, speed) in [(3.0, 6.0, "", 1.0), (2.6, 4.1, "", 1.0), (1.0, 3.5, "", 1.0), (0.0, 3.5, "", 1.0), (3.0, 6.0, r#","reverse":true"#, 1.0), (3.0, 7.0, r#","speed":2"#, 2.0)] {
@@ -4473,6 +4521,38 @@ mod tests {
             let (picture, sound) = (probe("v:0"), probe("a:0"));
             println!("{curve}: length {:.3} s, picture {picture:.3} s, sound {sound:.3} s", clip.length());
             assert!((picture - clip.length()).abs() < 0.05 && (sound - clip.length()).abs() < 0.05, "{curve}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The sound of a speed curve stays within a frame (33 ms) of its picture (19 of 20 moments), also where it's slow: the sound is a tone
+    /// that rises 300 Hz each second of the file, so its pitch tells which moment of the file is heard.
+    /// `cargo test --lib a_curves_sound -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn a_curves_sound_stays_with_its_picture() {
+        let dir = std::env::temp_dir().join(format!("craftora-curve-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for curve in ["[[0,1],[0.35,1],[0.5,0.25],[0.65,1],[1,1]]", "[[0,3],[0.42,0.2],[0.58,0.2],[1,3]]", "[[0,0.3],[0.3,0.3],[0.6,8],[1,1]]", "[[0,0.2],[0.4,0.5],[1,6]]"] {
+            let clip: ClipSpec = serde_json::from_str(&format!(r#"{{"role":"video","start":0,"in":0,"out":6,"curve":{curve}}}"#)).unwrap();
+            let args = ["-y", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*(400*t+150*t*t))':d=6:s=48000", "-af", &clip.tempo(0)[1..], "-f", "f32le", "out.raw"];
+            run_bundled("ffmpeg", &args.map(String::from), &dir);
+            let s: Vec<f64> = std::fs::read(dir.join("out.raw")).unwrap().chunks_exact(4).map(|b| f64::from(f32::from_le_bytes(b.try_into().unwrap()))).collect();
+            assert!((s.len() as f64 / 48000.0 - clip.length()).abs() < 0.1, "{curve}: {} s", s.len() as f64 / 48000.0);
+            // When each pitch is heard (20 rises through zero give one) against when its moment of the file is due; the
+            // middle one of each tenth of a second, as the pitch wavers where two stretched pieces meet.
+            let rises: Vec<f64> = (1..s.len()).filter(|&n| s[n - 1] < 0.0 && s[n] >= 0.0).map(|n| (n as f64 - s[n] / (s[n] - s[n - 1])) / 48000.0).collect();
+            let due = |file: f64| -> f64 { clip.curve_pieces().map(|(a, b, s0, s1)| if file <= a { 0.0 } else { super::curve_seconds(a, b, s0, s1, file.min(b)) }).sum() };
+            let mut tenths = vec![Vec::new(); s.len() / 4800 + 1];
+            for w in rises.windows(21) {
+                let heard = (w[0] + w[20]) / 2.0;
+                tenths[(heard * 10.0) as usize].push(heard - due((20.0 / (w[20] - w[0]) - 400.0) / 300.0));
+            }
+            tenths.retain(|t| !t.is_empty());
+            let off: Vec<f64> = tenths.iter_mut().map(|t| { t.sort_by(f64::total_cmp); t[t.len() / 2] }).collect();
+            let far = off.iter().filter(|o| o.abs() > 0.034).count();
+            println!("{curve}: the sound is off by {:.0} to {:.0} ms, over a frame in {far} of {} tenths of a second", off.iter().copied().fold(f64::MAX, f64::min) * 1000.0, off.iter().copied().fold(f64::MIN, f64::max) * 1000.0, off.len());
+            assert!(far * 20 < off.len(), "{curve}: {off:.3?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4556,7 +4636,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, size: None, mono: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -4638,7 +4718,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, size: None, mono: false } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);
@@ -4665,6 +4745,43 @@ mod tests {
         // The see-through clip (from 1.5 s) is blended as PQ numbers, so it comes out a little brighter (measured 25.7 dB
         // where it's alone over black); the rest matches as closely as the encoding allows (measured 36.1 dB).
         assert!(db.len() == 105 && low(&db[..45]) > 34.0 && low(&db) > 24.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Colours come through an export as they are: an SD video's greys exactly, and in an HDR export (turned back) an ordinary
+    /// clip blended over an HDR one about as in the ordinary export, at 50% as at 100%.
+    /// `cargo test --lib colours_come_through -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn colours_come_through_as_they_are() {
+        let dir = std::env::temp_dir().join(format!("craftora-colours-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=222:u=128:v=128 -c:v libx264 -qp 1 -colorspace smpte170m sd.mp4"), &dir);
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=181:u=128:v=128 -c:v libx264 -qp 1 -colorspace bt709 light.mp4"), &dir);
+        run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=71:u=128:v=128,{SDR_TO_PQ},format=yuv420p10le -c:v ffv1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc dark.mkv")), &dir);
+        let source = |file: &str, hdr: bool, sd: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd, size: Some((320, 240)), mono: false } };
+        let sources = HashMap::from([("sd", source("sd.mp4", false, true)), ("light", source("light.mp4", false, false)), ("dark", source("dark.mkv", true, false))]);
+        // The brightness (0-255) in the middle of the frame.
+        let grey = |clips: &str, hdr: bool| -> i32 {
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":640,"height":480,"fps":30,"output":"video","container":"mp4","fileName":"x","hdr":{hdr}}}"#)).unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            let back = if hdr { format!("{HDR_TO_SDR},") } else { String::new() };
+            std::fs::write(dir.join("graph.txt"), format!("{};[outv]{back}format=yuv420p,extractplanes=y,lut=y='(val-16)*255/219'[out]", drawing.graph.join(";"))).unwrap();
+            let pass = [args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [out] -frames:v 1 -f rawvideo out.raw")].concat();
+            run_bundled("ffmpeg", &pass, &dir);
+            i32::from(std::fs::read(dir.join("out.raw")).unwrap()[240 * 640 + 320])
+        };
+        let clip = |id: &str, layer: u32, more: &str| format!(r#"{{"role":"video","layer":{layer},"mediaId":"{id}","start":0,"in":0,"out":0.5{more}}}"#);
+        assert!((grey(&clip("sd", 0, ""), false) - 240).abs() <= 1);
+        for (blend, off) in [(r#","blend":"multiply""#, 4), (r#","blend":"screen""#, 18), (r#","blend":"overlay""#, 6)] {
+            for (opacity, off) in [("1", 3), ("0.5", off)] {
+                let clips = format!("{},{}", clip("dark", 0, ""), clip("light", 1, &format!(r#","opacity":{opacity}{blend}"#)));
+                let (plain, hdr) = (grey(&clips, false), grey(&clips, true));
+                eprintln!("{blend} {opacity}: ordinary {plain}, HDR {hdr}");
+                assert!((plain - hdr).abs() <= off, "{blend} {opacity}: {plain} {hdr}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4716,7 +4833,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
+        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
         let sources = HashMap::from([("a", source("clip.mp4", false)), ("p", source("photo.png", true))]);
         let whole = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
         std::fs::write(dir.join("whole.txt"), whole.graph.join(";")).unwrap();
@@ -4765,7 +4882,7 @@ mod tests {
         let spec = |clip: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[{{"id":"p","local":true,"src":"p.png","image":true}},{{"id":"v","local":true,"src":"v.mp4"}}],"clips":[{{"role":"video","mediaId":"v","start":1,"in":0,"out":2{clip}}}],"width":1080,"height":1920,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some((640, 360)), mono: false } };
+        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false } };
         let sources = HashMap::from([("v", source(false)), ("p", source(true))]);
         let graph = |clip: &str| {
             let spec = spec(clip);
@@ -4823,7 +4940,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=320x180,format=rgba,geq=r=255:g=255:b=255:a=255*X/W -frames:v 1 fades.png"), &dir);
         let grey = |file: &str, size: (u32, u32), clip: &str| -> Vec<u8> {
             let image = file.ends_with("png");
-            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: file.starts_with("tv"), size: Some(size), mono: false };
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: file.starts_with("tv"), sd: false, size: Some(size), mono: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image, animated: None, offset: 0.0, info })]);
             let spec: RenderSpec = serde_json::from_str(&format!(
                 r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","x":0.5,"y":0.5,"start":0,"in":0,"out":0.5{clip}}}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
@@ -4898,7 +5015,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, size: Some(size), mono: false } };
+        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false } };
         let sources = HashMap::from([
             ("s", source("steps.mp4", false, (640, 360))),
             ("v", source("clip.mp4", false, (640, 360))),
@@ -5246,7 +5363,9 @@ mod tests {
         assert_eq!(curved.retime(), ",setpts='((clip(T,0.0000,1.5000)-0.0000)/1.0000+log(1+0.666667*(clip(T,1.5000,3.0000)-1.5000))/0.666667)/TB'");
         assert!((curved.length() - 1.5 * (1.0 + 2f64.ln())).abs() < 1e-9);
         let tempo = curved.sound_edits(3);
-        assert!(tempo.starts_with(",asendcmd=c='0.000 rubberband@c3 tempo 1.00000;0.100 rubberband@c3 tempo") && tempo.contains("',rubberband@c3=tempo=1.00000"), "{tempo}");
+        // Each tempo is told 0.06 s late, after 0.196 s of silence at 1x that's cut off again (`tempo`).
+        assert!(tempo.starts_with(",aresample=48000,adelay=9408S:all=1,asetnsamples=n=128:p=0,asendcmd=c='0.260 rubberband@c3 tempo 1.00000;0.356 rubberband@c3 tempo"), "{tempo}");
+        assert!(tempo.contains("',rubberband@c3=tempo=1,atrim=start_sample=9408,asetpts=N/SR/TB,volume="), "{tempo}");
         assert_eq!(tempo.matches(';').count(), 29);
         // Lower while someone talks: one volume filter, last; halves of ifs down to the line (or flat gain) at t.
         let ducked = clip(r#""duck":[[-0.25,1],[0,0.25],[1.5,0.25],[2.1,1]]"#).sound_edits(0);

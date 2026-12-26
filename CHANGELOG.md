@@ -414,17 +414,26 @@
 
 - **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
   frames (screen recordings).
+- **Speed curves keep sound and picture together** in saved videos. In slow parts the sound came up to a quarter of a second
+  late, and on curves that start slow it came too early.
+- **Small, older videos keep their colours** when saved. They came out a little darker, and with an NVIDIA graphics card a red
+  could turn clearly lighter and more orange.
+- **Blend modes in HDR videos** (Multiply, Screen, Overlay and the others) look much more like they do in an ordinary video.
+- **Merging layers with soft edges** in the Image editor no longer changes how the picture looks around them.
 - **Videos from DVDs and some older camcorders** keep their shape when saved. They came out squeezed or stretched, though the
   preview showed them right.
 - **Working with the keyboard**: closing a window or a menu with Esc takes you back to the button you came from. Esc on the
-  Save to menu in Export closes only that menu.
+  Save to menu in Export closes only that menu. Renaming something, then Enter or Esc, does the same.
+- **Split screens without spacing** no longer show a thin dark line along the edges in the preview.
+- **Shortcut buttons in Settings** are bigger, so they're easier to click.
 - **Easier to read in Light**: three labels that were too faint in Settings, Export and Image size.
 - **A masked clip with a Zoom, Spin or Squeeze transition** keeps its mask still in the saved video, as in the preview. The
   mask used to grow or flatten with the picture.
 - **Titles that fade in or out** no longer get dark blotches in the saved video when they have an outline or a shadow. This
   works for up to 10 fading texts, 10 seconds of them together.
 - **Make lyrics on long files** needs far less memory: about 0.4 GB however long the song is, instead of several GB for an hour
-  or two. Cancel now stops it right away while it takes the music out, and its working files are removed.
+  or two. Cancel now stops it right away while it takes the music out, its working files are removed, and the panel no longer
+  says it's still going.
 - **Saved videos match the preview more closely**: recordings that skip frames (screen recordings, phone videos) no longer jump
   ahead of their sound at a cut, a cut has no short gap of silence, and a video whose sound is longer doesn't end in black. Played backwards, such a
   recording lasts as long in the preview as it should.

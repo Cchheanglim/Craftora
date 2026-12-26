@@ -31,6 +31,7 @@ import {
 import { errorText, fileThumbnail, inDesktopApp, pickPicture } from "../lib/engine";
 import { loadOrganize, saveOrganize, type LibraryEntry } from "../lib/storage";
 import { formatClock } from "../lib/timecode";
+import { backFromName } from "../lib/nameBox";
 import { Icon } from "./Icon";
 import { FileThumb } from "./Thumb";
 import { useConfirm } from "./ConfirmDialog";
@@ -1067,6 +1068,10 @@ export function MediaLibrary({ entries, said = [], onUsePart, onAdd, onSave, onT
                       onFocus={(e) => e.currentTarget.select()}
                       onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => {
+                        const box = e.currentTarget;
+                        const tabs = box.parentElement;
+                        const at = tabs ? [...tabs.children].indexOf(box) : -1;
+                        if (e.key === "Enter" || e.key === "Escape") backFromName(() => tabs?.children[at] as HTMLElement | undefined);
                         if (e.key === "Enter") e.currentTarget.blur();
                         if (e.key === "Escape") {
                           e.currentTarget.dataset.cancel = "1";

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EngineStatus } from "../lib/engine";
+import { backFromName } from "../lib/nameBox";
 import { ContextMenu } from "./ContextMenu";
 import { useConfirm } from "./ConfirmDialog";
 import { Icon } from "./Icon";
@@ -133,6 +134,8 @@ export function Sidebar({
                 autoFocus
                 onFocus={(e) => e.currentTarget.select()}
                 onKeyDown={(e) => {
+                  const group = e.currentTarget.closest(".side__group");
+                  if (e.key === "Enter" || e.key === "Escape") backFromName(() => group?.querySelector<HTMLElement>("button.side__current"));
                   if (e.key === "Enter") e.currentTarget.blur();
                   if (e.key === "Escape") {
                     e.currentTarget.dataset.cancel = "1";
