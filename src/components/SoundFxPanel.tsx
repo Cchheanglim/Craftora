@@ -4,6 +4,7 @@ import type { LibraryEntry } from "../lib/storage";
 import { formatClock } from "../lib/timecode";
 import { ContextMenu } from "./ContextMenu";
 import { GifLinkBox } from "./GifLinkBox";
+import { EMPTY_GROUP, useGroupBar } from "./GroupBar";
 import { Icon } from "./Icon";
 import { SoundWave } from "./SoundWave";
 import "./FxPanel.css";
@@ -25,7 +26,8 @@ export function SoundFxPanel({ entries, onAdd, onDrag, onImport, onDownload, onF
   const [menu, setMenu] = useState<{ x: number; y: number; entry: LibraryEntry } | null>(null);
   const { playing, error: playError, toggle: play } = useSoundPreview();
   const query = rawQuery.trim().toLowerCase();
-  const matching = entries.filter((e) => !query || e.name.toLowerCase().includes(query));
+  const { bar, moveTo, inOpen } = useGroupBar("sounds", entries.map((e) => e.path));
+  const matching = entries.filter((e) => inOpen(e.path) && (!query || e.name.toLowerCase().includes(query)));
 
   const addRow = (
     <>
@@ -57,7 +59,7 @@ export function SoundFxPanel({ entries, onAdd, onDrag, onImport, onDownload, onF
           y={menu.y}
           label={menu.entry.name}
           onClose={() => setMenu(null)}
-          items={[{ label: "Remove from Sound FX", icon: "trash", danger: true, onClick: () => onForget(menu.entry.path) }]}
+          items={[moveTo(menu.entry.path), "sep", { label: "Remove from Sound FX", icon: "trash", danger: true, onClick: () => onForget(menu.entry.path) }]}
         />
       )}
       <p className="fx-panel__hint">Click a sound to add it at the playhead, or drag it onto the timeline.</p>
@@ -76,6 +78,7 @@ export function SoundFxPanel({ entries, onAdd, onDrag, onImport, onDownload, onF
           }
         }}
       />
+      {bar}
       {playError && (
         <p className="gif-link-box__error" role="alert">
           {playError}
@@ -127,7 +130,7 @@ export function SoundFxPanel({ entries, onAdd, onDrag, onImport, onDownload, onF
           ))}
         </div>
       ) : (
-        <p className="fx-panel__hint">No sounds match</p>
+        <p className="fx-panel__hint">{query ? "No sounds match" : EMPTY_GROUP}</p>
       )}
       {addRow}
     </section>

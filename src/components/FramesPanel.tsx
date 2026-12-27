@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { playableFile } from "../lib/engine";
 import { FRAMES, FRAME_GROUPS, frameTile, type FrameGroup, type FrameStyle } from "../lib/frames";
 import { SHAPES } from "../project/shapes";
+import { ContextMenu } from "./ContextMenu";
+import { EMPTY_GROUP, useGroupBar } from "./GroupBar";
 import { Icon } from "./Icon";
 import "./StickersPanel.css";
 
@@ -22,7 +24,7 @@ function shapeTile(path: string) {
 /**
  * The Image editor's Frames tool: frames round the whole picture (it grows by their room; one at a time, picking
  * another swaps it) in Simple / Photo / Decorative / Seasonal, Shapes for the picked photo, and the user's own frames
- * (Import, or dropped here: `data-my-frames`), which go over the picture as it is.
+ * (Import, or dropped here) in their own groups, which go over the picture as it is.
  */
 export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, onForget }: {
   /** The frame on the picture now (its style id), if any. */
@@ -40,6 +42,9 @@ export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, 
 }) {
   const [kind, setKind] = useState<Kind>("Simple");
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const { open, bar, moveTo, inOpen } = useGroupBar("frames", mine);
+  const shown = mine.filter(inOpen);
   useEffect(() => {
     for (const path of mine)
       if (!urls[path])
@@ -56,7 +61,7 @@ export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, 
     </button>
   );
   return (
-    <section className="fx-panel stickers" aria-label="Frames" data-my-frames={kind === "Import" || undefined}>
+    <section className="fx-panel stickers" aria-label="Frames">
       <div className="segmented fx-panel__presets" role="group" aria-label="Kind of frame">
         {KINDS.map((k) => (
           <button key={k} type="button" aria-pressed={k === kind} onClick={() => setKind(k)}>
@@ -68,26 +73,49 @@ export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, 
         <>
           <button type="button" className="btn btn--secondary stickers__make" disabled={!onImport} onClick={onImport}>
             <Icon name="upload" size={14} />
-            Import frames
+            <span className="truncate">{open ? `Import into ${open}` : "Import frames"}</span>
           </button>
           <p className="stickers__hint">Or drop them here: pictures with a see-through middle (PNG). They stretch to fit, their corners don't.</p>
           {remove}
-          <div className="fx__grid">
-            {mine.map((path, i) => (
-              <div key={path} className="stickers__mine">
-                <button type="button" className="fx-tile is-filter" aria-pressed={path === framed} onClick={() => onMine(path)}>
+          {bar}
+          {open && !shown.length && <p className="stickers__hint">{EMPTY_GROUP}</p>}
+          <div className="stickers__grid">
+            {shown.map((path, i) => (
+              <div
+                key={path}
+                className="stickers__mine"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ path, x: e.clientX, y: e.clientY });
+                }}
+              >
+                <button type="button" className="fx-tile is-filter" aria-label={`My frame ${i + 1}`} aria-pressed={path === framed} onClick={() => onMine(path)}>
                   <span className="fx-tile__stage stickers__stage">{urls[path] && <img src={urls[path]} alt="" draggable={false} />}</span>
-                  <span className="fx-tile__name">My frame {i + 1}</span>
-                  <span className="fx-tile__add" aria-hidden="true">
-                    <Icon name="plus" size={14} />
-                  </span>
                 </button>
-                <button type="button" className="btn btn--ghost stickers__forget" aria-label={`Delete my frame ${i + 1}`} onClick={() => onForget(path)}>
-                  <Icon name="x" size={12} />
+                <button
+                  type="button"
+                  className="btn btn--ghost stickers__forget"
+                  aria-label={`My frame ${i + 1}: move or remove`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setMenu({ path, x: r.left, y: r.bottom + 2 });
+                  }}
+                >
+                  <Icon name="more" size={12} />
                 </button>
               </div>
             ))}
           </div>
+          {menu && (
+            <ContextMenu
+              x={menu.x}
+              y={menu.y}
+              label="Frame"
+              items={[moveTo(menu.path), "sep", { label: "Remove", icon: "trash", danger: true, onClick: () => onForget(menu.path) }]}
+              onClose={() => setMenu(null)}
+            />
+          )}
         </>
       ) : kind === "Shapes" ? (
         <>

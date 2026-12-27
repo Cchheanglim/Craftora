@@ -30,6 +30,13 @@
   margin-bottom: 4px;
 }
 
+.stickers__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
 .stickers__mine {
   position: relative;
 }

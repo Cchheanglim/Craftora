@@ -4,6 +4,7 @@ import { preference } from "../lib/preferences";
 import type { LibraryEntry } from "../lib/storage";
 import { ContextMenu } from "./ContextMenu";
 import { GifLinkBox } from "./GifLinkBox";
+import { EMPTY_GROUP, useGroupBar } from "./GroupBar";
 import { Icon } from "./Icon";
 import { Mascot } from "./Mascot";
 import "./FxPanel.css";
@@ -46,7 +47,8 @@ export function GifPanel({ entries, onAdd, onDrag, onImport, onDownload, onForge
   const [rawQuery, setQuery] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; entry: LibraryEntry } | null>(null);
   const query = rawQuery.trim().toLowerCase();
-  const matching = entries.filter((e) => !query || e.name.toLowerCase().includes(query));
+  const { bar, moveTo, inOpen } = useGroupBar("gifs", entries.map((e) => e.path));
+  const matching = entries.filter((e) => inOpen(e.path) && (!query || e.name.toLowerCase().includes(query)));
 
   if (entries.length === 0) {
     return (
@@ -72,6 +74,8 @@ export function GifPanel({ entries, onAdd, onDrag, onImport, onDownload, onForge
           label={menu.entry.name}
           onClose={() => setMenu(null)}
           items={[
+            moveTo(menu.entry.path),
+            "sep",
             {
               label: "Remove from My GIFs",
               icon: "trash",
@@ -97,6 +101,7 @@ export function GifPanel({ entries, onAdd, onDrag, onImport, onDownload, onForge
           }
         }}
       />
+      {bar}
       {matching.length > 0 ? (
         <div className="fx__grid">
           {matching.map((entry) => (
@@ -125,7 +130,7 @@ export function GifPanel({ entries, onAdd, onDrag, onImport, onDownload, onForge
           ))}
         </div>
       ) : (
-        <p className="fx-panel__hint">No GIFs match</p>
+        <p className="fx-panel__hint">{query ? "No GIFs match" : EMPTY_GROUP}</p>
       )}
       {preference("showCat") && (
         <div className="gif-panel__mascot">
