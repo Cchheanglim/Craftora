@@ -51,6 +51,8 @@ import {
   pickMediaFiles,
   pickGifFiles,
   pickSoundFiles,
+  isFontFile,
+  isImageFile,
   isSoundFile,
   saveSoundFrom,
   pickMediaFile,
@@ -204,7 +206,7 @@ import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
 import { stickerCanvas, stickerEdge, type Sticker } from "./lib/stickers";
 import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
-import { frameCanvas, frameRoom, type FrameStyle } from "./lib/frames";
+import { frameCanvas, frameRoom, ownFrameCanvas, type FrameStyle } from "./lib/frames";
 import { CollagePanel } from "./components/CollagePanel";
 import { layCollage, layoutsFor } from "./lib/collage";
 import { followThing } from "./lib/follow";
@@ -247,7 +249,7 @@ import { CropDialog } from "./components/CropDialog";
 import { EnhanceDialog, type EnhanceTarget } from "./components/EnhanceDialog";
 import { enhanceWanted, makeEnhanced } from "./lib/enhance";
 import { IconTabs } from "./components/IconTabs";
-import { loadFont } from "./lib/fonts";
+import { addFonts, loadFont } from "./lib/fonts";
 import { Icon, type IconName } from "./components/Icon";
 import { SoundPanel } from "./components/SoundPanel";
 import { LEVEL_STEP, VoicePanel } from "./components/VoicePanel";
@@ -360,6 +362,8 @@ const IMAGE_PANEL_TABS = [
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[];
 /** No image open: the Image editor's view measures nothing. */
 const NO_IMAGE = { width: 0, height: 0 };
+/** A frame that goes over the picture and adds nothing round it. */
+const NO_ROOM: FrameStyle["room"] = [0, 0, 0, 0];
 /** Quiet time after the last edit before the project is saved. */
 const AUTOSAVE_MS = 600;
 
@@ -445,6 +449,20 @@ function rememberedSize(key: string): number | null {
     return null;
   }
 }
+/** Pictures of the user's own that Craftora keeps (their files, under `key` in the settings; jobs.rs `clean_unused` reads them there). */
+function useKeptPictures(key: string) {
+  const [list, setList] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(stored(key) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => store(key, JSON.stringify(list)), [key, list]);
+  return [list, setList] as const;
+}
+
 function remember(key: string, value: boolean) {
   try {
     store(key, value ? "1" : "0");
@@ -563,16 +581,9 @@ export default function App() {
   const [paintSettings, setPaintSettings] = useState(rememberedPaint);
   useEffect(() => store("craftora.paintSettings", JSON.stringify(paintSettings)), [paintSettings]);
   const [paintColours, setPaintColours] = useState(COLOURS_START);
-  // Stickers the user made (Stickers > Mine): PNG files Craftora keeps, oldest first.
-  const [myStickers, setMyStickers] = useState<string[]>(() => {
-    try {
-      const list: unknown = JSON.parse(stored("craftora.myStickers") ?? "[]");
-      return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
-    } catch {
-      return [];
-    }
-  });
-  useEffect(() => store("craftora.myStickers", JSON.stringify(myStickers)), [myStickers]);
+  // The user's own stickers and frames (their Import groups): PNG files Craftora keeps, oldest first.
+  const [myStickers, setMyStickers] = useKeptPictures("craftora.myStickers");
+  const [myFrames, setMyFrames] = useKeptPictures("craftora.myFrames");
   const [stickerNote, setStickerNote] = useState<string | null>(null);
   const [selectSettings, setSelectSettings] = useState(SELECT_START);
   const selectSettingsRef = useRef(selectSettings);
@@ -2038,8 +2049,14 @@ export default function App() {
           setDragging(false);
           // Sounds dropped while a Sound FX tab shows go in Sound FX; everything else is imported as before.
           const sfx = document.querySelector("[data-sound-fx]") ? state.dropped.filter(isSoundFile) : [];
-          const rest = state.dropped.filter((p) => !sfx.includes(p));
+          // The same for pictures while the stickers' or frames' Import group shows. Font files are always fonts to add.
+          const group = document.querySelector("[data-my-stickers]") ? "stickers" : document.querySelector("[data-my-frames]") ? "frames" : null;
+          const own = group ? state.dropped.filter(isImageFile) : [];
+          const fonts = state.dropped.filter(isFontFile);
+          const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p));
           if (sfx.length) void soundFxRef.current(sfx);
+          if (group && own.length) importPicturesRef.current(group, own);
+          if (fonts.length) addFonts(fonts).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
           if (rest.length && viewRef.current === "batch" && batchDrop.current) batchDrop.current(rest);
           else if (rest.length) void importRef.current(rest);
         }
@@ -3366,7 +3383,7 @@ export default function App() {
       copy.getContext("2d")!.drawImage(canvas, 0, 0);
       await addStickerLayer(await copy.convertToBlob({ type: "image/png" }), s.label, s.aspect < 0.5 ? 0.45 : 0.3, s.text);
     })().catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`));
-  /** Stickers > Mine: the picked photo cut out (Remove background's model, on this PC) with a white edge, kept and added. */
+  /** Stickers > Import: the picked photo cut out (Remove background's model, on this PC) with a white edge, kept and added. */
   const stickerPhoto = imageMode && inDesktopApp ? project.media.find((m) => m.id === selected?.mediaId && m.source.image && m.source.local) : undefined;
   const makeSticker = async () => {
     if (!stickerPhoto || !selected) return;
@@ -3376,6 +3393,34 @@ export default function App() {
     setMyStickers((list) => [...list, path]);
     await addStickerLayer(path, "My sticker", 0.4);
   };
+  /**
+   * The user's own pictures `paths` (picked, or dropped on the group) as stickers or frames: a copy Craftora keeps, so
+   * they stay when the files go.
+   */
+  const keepPictures = async (kind: "stickers" | "frames", paths: string[]) => {
+    const kept: string[] = [];
+    for (const path of paths) {
+      const img = new Image();
+      img.src = (await openLocal(path)).previewUrl;
+      await img.decode();
+      // A sticker this big is sharp on any picture; a frame covers the whole of one.
+      const k = Math.min(1, (kind === "stickers" ? 2048 : 6000) / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k))];
+      const g = c.getContext("2d")!;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(img, 0, 0, c.width, c.height);
+      if (kind === "frames" && g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] > 127)
+        throw new Error(`“${path.split(/[\\/]/).pop()}” has no see-through middle, so it would cover your picture.`);
+      kept.push(await savePicture(await pngOf(c)));
+      c.width = 0;
+    }
+    (kind === "stickers" ? setMyStickers : setMyFrames)((list) => [...list, ...kept.filter((p, i) => !list.includes(p) && kept.indexOf(p) === i)]);
+  };
+  const importPictures = (kind: "stickers" | "frames", paths?: string[]) =>
+    void (async () => keepPictures(kind, paths ?? (await pickMediaFiles(true))))().catch((err) => setError(`Couldn't import that: ${errorText(err)}`));
+  const importPicturesRef = useRef(importPictures);
+  importPicturesRef.current = importPictures;
   /**
    * Edit > Make brush from selection (Photoshop's Define Brush Preset): what shows inside the selection becomes a brush
    * tip (dark paints), kept under My brushes and picked, with the Brush.
@@ -3879,18 +3924,19 @@ export default function App() {
   };
   /**
    * Frames tool: the picture grows by frame `f`'s room (nothing of it hidden) and the frame goes over it as a layer
-   * (clicks pass through it); a frame there already goes first, with its room. `null` takes the frame off. One undo step.
+   * (clicks pass through it); a frame there already goes first, with its room. `null` takes the frame off. `own`: the
+   * user's own frame's file, which goes over the picture as it is. One undo step.
    */
-  const applyFrame = async (f: FrameStyle | null) => {
+  const applyFrame = async (f: Pick<FrameStyle, "id" | "label" | "room"> | null, own?: string) => {
     const p = projectRef.current;
     const image = p.image;
     if (!image) return;
     const old = p.clips.find((c) => c.frame);
     const [ol, ot, or, ob] = old?.frame?.room ?? [0, 0, 0, 0];
     const [W, H] = [image.width - ol - or, image.height - ot - ob];
-    const room = f && frameRoom(f, W, H);
+    const room = own ? NO_ROOM : f && frameRoom(f as FrameStyle, W, H);
     // The frame's picture first, so the edits go in together.
-    const source = f && room ? await openLocal(await savePicture(await pngOf(frameCanvas(f, W, H, room, paintColours.fg)))) : null;
+    const source = f && room ? await openLocal(await savePicture(await pngOf(own ? ownFrameCanvas(await photo(own), W, H) : frameCanvas(f as FrameStyle, W, H, room, paintColours.fg)))) : null;
     let next = p;
     if (old) {
       next = applyEdit(next, { type: "deleteClip", clipId: old.id });
@@ -4579,6 +4625,10 @@ export default function App() {
         <FramesPanel
           framed={project.clips.find((c) => c.frame)?.frame?.style ?? null}
           onFrame={(f) => void applyFrame(f).catch((err) => setError(`Couldn't put the frame on: ${errorText(err)}`))}
+          mine={myFrames}
+          onMine={(path) => void applyFrame({ id: path, label: "My frame", room: NO_ROOM }, path).catch((err) => setError(`Couldn't put the frame on: ${errorText(err)}`))}
+          onImport={inDesktopApp ? () => importPictures("frames") : undefined}
+          onForget={(path) => setMyFrames((list) => list.filter((p) => p !== path))}
           onShape={
             imageMode && selected?.mediaId && !selected.frame
               ? (shape) => void frameShape(SHAPE_FRAMES.find((f) => f.id === shape)!.path).catch((err) => setError(`Couldn't frame the photo: ${errorText(err)}`))
@@ -4605,6 +4655,7 @@ export default function App() {
           onAdd={addSticker}
           onAddMine={(path) => void addStickerLayer(path, "My sticker", 0.4).catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`))}
           onForget={(path) => setMyStickers((list) => list.filter((p) => p !== path))}
+          onImport={inDesktopApp ? () => importPictures("stickers") : undefined}
           onMake={stickerPhoto ? () => void makeSticker().catch((err) => setError(`Couldn't make the sticker: ${errorText(err)}`)).finally(() => setStickerNote(null)) : undefined}
           making={stickerNote}
         />

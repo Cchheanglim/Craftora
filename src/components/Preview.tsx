@@ -1,4 +1,4 @@
-import { angleField, isKeyed, keyedClip } from "../project/keyframes";
+import { angleField, isKeyed, keyedClip, largestSize } from "../project/keyframes";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
@@ -11,7 +11,7 @@ import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
-import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
+import { newShapeClip, shapeBox, shapeSvg, wholeShape } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import { clipMotion } from "../project/clipMotion";
 import type { FxItem } from "../project/effects";
@@ -276,7 +276,7 @@ const isMoving = (clip: Clip) => !clip.cell && isKeyed(clip, ["x", "y", "size", 
 
 /** The size it's laid out at (its `data-laid`): while it plays at its largest, as in the export, and only scaled: letters
  *  laid out anew at every size wobbled. */
-const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) && clip.keys?.size?.length ? Math.max(...clip.keys.size.map((k) => k.v)) : clip.size);
+const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) ? largestSize(clip) : clip.size);
 
 const moveVars = (clip: Clip, laid: number) => ({ "--at-x": clip.x, "--at-y": clip.y, "--grow": clip.size / laid, "--turn": `${clip[angleField(clip)] ?? 0}deg` });
 
@@ -1700,7 +1700,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             }
             // Its animation at this moment, as the export draws it (textMotion.ts). Picked and paused, it shows as set: a
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
-            const lines = layerText(clip, frame.width, frame.height);
+            const lines = layerText({ ...clip, size: largestSize(clip) }, frame.width, frame.height);
             // A caption's lit word hides nothing: it stays lit then, so its look can be picked.
             const anim = !isSelected || playing ? clip.anim : clip.anim?.in?.kind === "lit" ? { in: { kind: "lit" as const, length: 1 } } : undefined;
             const pose = motionAt(textMotion({ ...clip, anim }, lines), time - clip.start, lines);
@@ -2848,14 +2848,14 @@ interface ShapeLayerProps {
 
 /** One shape on the stage: a full-frame SVG picture with a hit box over its bounding box. */
 function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, framed, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
-  // One that moves is drawn once, upright in the middle at its largest, as the export has it, and put in its place whole:
-  // drawn anew for every step, it came a moment late.
+  // One that moves is drawn once, upright in the middle as large as it fits, as the export has it, and put in its place
+  // whole: drawn anew for every step, it came a moment late.
   const moves = isMoving(clip);
-  const laid = laidSize(clip, true);
+  const { size: laid, outline } = moves ? wholeShape({ ...clip, size: largestSize(clip) }, frame.width, frame.height) : clip;
   const [x, y, rotate] = moves ? [0.5, 0.5, 0] : [clip.x, clip.y, clip.rotate];
   const src = useMemo(
-    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid }, frame.width, frame.height))}`,
-    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, clip.outline, rotate, clip.points, frame.width, frame.height],
+    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid, outline }, frame.width, frame.height))}`,
+    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, outline, rotate, clip.points, frame.width, frame.height],
   );
   const box = shapeBox(clip, frame.width, frame.height);
   const middle = (at: string, unit: string, share: number) => `calc((var(${at}) * (1 - ${share} * var(--grow)) + ${share / 2} * var(--grow) - 0.5) * 100${unit})`;

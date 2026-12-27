@@ -16,7 +16,10 @@
 param(
   # BtbN FFmpeg build. "gpl" includes libx264 (used for precise cuts and transforms); "shared"
   # puts the libraries in DLLs that ffmpeg and ffprobe share, instead of a copy inside each.
-  [string]$FfmpegBuild = "ffmpeg-n9.0-latest-win64-gpl-shared-9.0",
+  [string]$FfmpegBuild = "ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-shared-9.0",
+  # The BtbN release that holds it. The "latest" one only keeps the newest FFmpeg versions, so 9.0 left it. A month's
+  # last build stays for two years. release.yml reads this line to attach the matching build scripts.
+  [string]$FfmpegRelease = "autobuild-2026-10-31-12-59",
   [switch]$Force
 )
 
@@ -77,7 +80,7 @@ $ffmpegTarget = Join-Path $ffmpegDir "ffmpeg.exe"
 $ffprobeTarget = Join-Path $ffmpegDir "ffprobe.exe"
 if ($Force -or -not (Test-Path $ffmpegTarget) -or -not (Test-Path $ffprobeTarget)) {
   Write-Host "FFmpeg ($FfmpegBuild)"
-  $base = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+  $base = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FfmpegRelease"
   $zip = Join-Path $tmp "$FfmpegBuild.zip"
   Get-File "$base/checksums.sha256" (Join-Path $tmp "ffmpeg.sums")
   Get-File "$base/$FfmpegBuild.zip" $zip

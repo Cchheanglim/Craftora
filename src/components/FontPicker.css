@@ -51,12 +51,21 @@
   color: var(--text-3);
 }
 
+.font-picker__row {
+  display: flex;
+  flex: none;
+  /* Rows out of view aren't drawn, so opening the list doesn't load hundreds of fonts at once. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+
 .font-picker__list button {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  flex: none;
+  flex: 1;
+  min-width: 0;
   height: 30px;
   padding: 0 var(--space-2);
   border: 0;
@@ -68,9 +77,13 @@
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  /* Rows out of view aren't drawn, so opening the list doesn't load hundreds of fonts at once. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
+}
+
+.font-picker__list .font-picker__forget {
+  flex: none;
+  justify-content: center;
+  width: 30px;
+  padding: 0;
 }
 
 .font-picker__list button:hover,
@@ -98,6 +111,12 @@
   padding: 0 var(--space-2);
   font-size: var(--text-xs);
   color: var(--text-3);
+}
+
+.font-picker__add {
+  flex: none;
+  justify-content: center;
+  gap: 6px;
 }
 
 .font-picker__failed {

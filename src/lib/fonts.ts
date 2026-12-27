@@ -1,28 +1,33 @@
 import { invoke } from "@tauri-apps/api/core";
-import { libraryFont, type PcFont } from "../project/model";
+import { libraryFont, pcFont, pcFontId, type PcFont, type PcFontId } from "../project/model";
 
 const loading = new Map<string, Promise<void>>();
-/** Library fonts on the page (document.fonts.check says yes for a family it has never seen, so it can't tell). */
+/** Library fonts and the user's own on the page (document.fonts.check says yes for a family it has never seen, so it can't tell). */
 const ready = new Set<string>();
+/** The user's own fonts, by their id. */
+let own = new Set<string>();
 
 /**
- * Makes a library font usable on the page (and its file ready for the export: fonts.rs), downloading it the first time;
- * nothing to do for the fonts Windows has. Fails (and is tried again next time) when it can't be downloaded.
+ * Makes a library font or one of the user's own usable on the page (and its file ready for the export: fonts.rs),
+ * downloading a library one the first time; nothing to do for the fonts Windows has. Fails (and is tried again next time) when it can't be downloaded.
  */
 export function loadFont(id?: string): Promise<void> {
   const font = libraryFont(id);
-  if (!font) return Promise.resolve();
-  let done = loading.get(font.id);
+  const pc = "__TAURI_INTERNALS__" in window ? pcFont(id) : undefined;
+  if (!id || !(font ?? pc)) return Promise.resolve();
+  let done = loading.get(id);
   if (!done) {
-    done = invoke<ArrayBuffer>("font_file", { id: font.id, path: font.file }).then(async (bytes) => {
+    done = (font ? invoke<ArrayBuffer>("font_file", { id, path: font.file }) : invoke<ArrayBuffer>("own_font", { family: pc!.family })).then(async (bytes) => {
+      // Not the user's own: Windows has it, and the page draws it by name.
+      if (!bytes.byteLength) return;
       // Every weight draws this one file, so bold text isn't thickened by the browser (the export can't do that); a
       // variable font stays at its own default at every size and weight, as FFmpeg draws it in the export.
-      const face = new FontFace(`Craftora ${font.label}`, bytes, { weight: "100 900", variationSettings: defaultAxes(bytes) });
+      const face = new FontFace(font ? `Craftora ${font.label}` : pc!.family, bytes, { weight: "100 900", variationSettings: defaultAxes(bytes) });
       document.fonts.add(await face.load());
-      ready.add(font.id);
+      ready.add(id);
     });
-    done.catch(() => loading.delete(font.id));
-    loading.set(font.id, done);
+    done.catch(() => loading.delete(id));
+    loading.set(id, done);
   }
   return done;
 }
@@ -50,28 +55,57 @@ export function defaultAxes(bytes: ArrayBuffer): string {
   return "normal";
 }
 
-/** Whether a library font is ready on the page now. */
-export const fontLoaded = (id?: string) => !libraryFont(id) || ready.has(id!);
+/** Whether a font is ready on the page now. */
+export const fontLoaded = (id?: string) => !(libraryFont(id) || own.has(id!)) || ready.has(id!);
 
 let pcFonts: Promise<PcFont[]> | undefined;
 /**
- * The fonts installed on this PC (fonts.rs `pc_fonts`) that the page can draw by name (pcFontCheck.worker.ts), asked
- * once; none outside the desktop app.
+ * The user's own fonts, and those installed on this PC (fonts.rs `pc_fonts`) that the page can draw by name
+ * (pcFontCheck.worker.ts), asked once; none outside the desktop app.
  */
 export function loadPcFonts(): Promise<PcFont[]> {
   pcFonts ??= !("__TAURI_INTERNALS__" in window)
     ? Promise.resolve([])
     : invoke<PcFont[]>("pc_fonts")
-        .then(
-          (list) =>
-            new Promise<PcFont[]>((resolve) => {
-              const check = new Worker(new URL("./pcFontCheck.worker.ts", import.meta.url), { type: "module" });
-              check.onmessage = (e: MessageEvent<boolean[]>) => (check.terminate(), resolve(list.filter((_, i) => e.data[i])));
-              // Unchecked rather than none (the check itself failed to start).
-              check.onerror = () => (check.terminate(), resolve(list));
-              check.postMessage(list);
-            }),
-        )
+        .then(async (all) => {
+          const list = all.filter((f) => !f.own);
+          own = new Set(all.filter((f) => f.own).map(pcFontId));
+          await Promise.allSettled([...own].map(loadFont));
+          const drawn = await new Promise<PcFont[]>((resolve) => {
+            const check = new Worker(new URL("./pcFontCheck.worker.ts", import.meta.url), { type: "module" });
+            check.onmessage = (e: MessageEvent<boolean[]>) => (check.terminate(), resolve(list.filter((_, i) => e.data[i])));
+            // Unchecked rather than none (the check itself failed to start).
+            check.onerror = () => (check.terminate(), resolve(list));
+            check.postMessage(list);
+          });
+          return [...all.filter((f) => f.own), ...drawn];
+        })
         .catch(() => ((pcFonts = undefined), []));
   return pcFonts;
+}
+
+/** Adds font files the user picked or dropped; the last one's id. One the page can't draw isn't kept. */
+export async function addFonts(paths: string[]): Promise<PcFontId | undefined> {
+  let last: PcFontId | undefined;
+  try {
+    for (const path of paths) {
+      const font = await invoke<PcFont>("add_font", { path });
+      const id = pcFontId(font);
+      // A font of that name taken away before is still on the page.
+      loading.delete(id);
+      await loadFont(id).catch(async () => {
+        await invoke("remove_font", { family: font.family });
+        throw new Error(`Craftora can't read “${font.family}”. The file may be damaged.`);
+      });
+      last = id;
+    }
+  } finally {
+    pcFonts = undefined;
+  }
+  return last;
+}
+
+export async function removeFont(family: string): Promise<void> {
+  await invoke("remove_font", { family });
+  pcFonts = undefined;
 }

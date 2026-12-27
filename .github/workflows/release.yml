@@ -98,7 +98,8 @@ jobs:
           $line = (& $env:SIDECAR_FFMPEG -version | Select-Object -First 1)
           if ($line -notmatch "-g([0-9a-f]{7,40})") { throw "Couldn't read the FFmpeg commit from: $line" }
           $commit = gh api "repos/FFmpeg/FFmpeg/commits/$($Matches[1])" --jq .sha
-          $scripts = (git ls-remote https://github.com/BtbN/FFmpeg-Builds refs/tags/latest).Split()[0]
+          if ((Get-Content scripts/fetch-sidecars.ps1 -Raw) -notmatch 'FfmpegRelease = "([^"]+)"') { throw "fetch-sidecars.ps1 has no FfmpegRelease line." }
+          $scripts = (git ls-remote https://github.com/BtbN/FFmpeg-Builds "refs/tags/$($Matches[1])").Split()[0]
           "version=$line" >> $env:GITHUB_OUTPUT
           "commit=$commit" >> $env:GITHUB_OUTPUT
           "scripts=$scripts" >> $env:GITHUB_OUTPUT

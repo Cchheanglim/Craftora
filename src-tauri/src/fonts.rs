@@ -1,8 +1,9 @@
 //! The text font library: free fonts from Google's collection (OFL or Apache licensed), downloaded the first time one is
 //! picked and kept in the app's data folder. The preview loads their bytes (`font_file`); the export draws with the same
-//! file (project.rs `font_path`). Also the fonts installed on this PC (`pc_fonts`), which the page draws by name.
+//! file (project.rs `font_path`). Also the fonts installed on this PC (`pc_fonts`), which the page draws by name, and font
+//! files the user adds (`add_font`), which it draws from their bytes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use tauri::ipc::Response;
@@ -90,6 +91,8 @@ pub struct PcFont {
     weight: i32,
     video: bool,
     symbol: bool,
+    /// A file the user added, not one Windows has.
+    own: bool,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -111,13 +114,97 @@ fn pc_list() -> &'static [PcFont] {
 
 #[tauri::command]
 pub async fn pc_fonts() -> Vec<PcFont> {
-    tauri::async_runtime::spawn_blocking(|| pc_list().to_vec()).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(|| own_fonts().into_iter().chain(pc_list().iter().cloned()).collect()).await.unwrap_or_default()
+}
+
+/// Bigger than Chinese, Japanese and Korean fonts, the largest there are.
+const MAX_OWN: u64 = 60_000_000;
+/// The one weight an added font has: its file is one face, drawn as it is.
+const OWN_WEIGHT: i32 = 400;
+
+fn own_dir() -> Option<PathBuf> {
+    Some(DIR.get()?.join("own"))
+}
+
+/// The font files the user added, each called by its file's name.
+fn own_fonts() -> Vec<PcFont> {
+    own_dir().map_or_else(Vec::new, |dir| own_in(&dir))
+}
+
+fn own_in(dir: &Path) -> Vec<PcFont> {
+    let mut list: Vec<PcFont> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "ttf"))
+        .filter_map(|file| Some(PcFont { family: file.file_stem()?.to_str()?.to_string(), weight: OWN_WEIGHT, video: true, symbol: false, own: true, file }))
+        .collect();
+    list.sort_by_key(|f| f.family.to_lowercase());
+    list
+}
+
+/// Keeps a copy of the font in `path`: called by its file's name, or "name 2" when another font has that one.
+fn add_in(dir: &Path, path: &Path, taken: impl Fn(&str) -> bool) -> Result<PcFont, String> {
+    if std::fs::metadata(path).map_err(|e| format!("Couldn't open the font: {e}"))?.len() > MAX_OWN {
+        return Err("That font is too big for Craftora.".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open the font: {e}"))?;
+    if !is_font(&bytes) {
+        return Err("Craftora can't use that font file. It needs a .ttf or .otf one.".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make a folder for fonts: {e}"))?;
+    // With its ending, or a name with a dot in it ("Neue 2.0") would lose what's after it.
+    let stem = crate::jobs::safe_stem(&format!("{}.ttf", path.file_stem().unwrap_or_default().to_string_lossy()));
+    let font = |family: String, file| PcFont { family, weight: OWN_WEIGHT, video: true, symbol: false, own: true, file };
+    for n in 1..1000 {
+        let name = if n == 1 { stem.clone() } else { format!("{stem} {n}") };
+        let file = dir.join(format!("{name}.ttf"));
+        match std::fs::read(&file) {
+            // Added before.
+            Ok(there) if there == bytes => return Ok(font(name, file)),
+            Ok(_) => continue,
+            Err(_) if taken(&name) => continue,
+            Err(_) => {}
+        }
+        let part = dir.join(format!("{name}.part"));
+        std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, &file)).map_err(|e| format!("Couldn't save the font: {e}"))?;
+        return Ok(font(name, file));
+    }
+    Err("There are too many fonts with that name.".into())
+}
+
+/// Adds the font file at `path` (picked or dropped by the user).
+#[tauri::command]
+pub async fn add_font(path: String) -> Result<PcFont, String> {
+    let dir = own_dir().ok_or("Craftora can't find its data folder.")?;
+    tauri::async_runtime::spawn_blocking(move || add_in(&dir, Path::new(&path), |name| pc_list().iter().any(|f| f.family.eq_ignore_ascii_case(name)))).await.map_err(|e| e.to_string())?
+}
+
+/// An added font's bytes; none when `family` isn't one (a font Windows has, or one taken away).
+#[tauri::command]
+pub async fn own_font(family: String) -> Result<Response, String> {
+    match own_fonts().into_iter().find(|f| f.family == family) {
+        Some(font) => std::fs::read(&font.file).map(Response::new).map_err(|e| format!("Couldn't open the font: {e}")),
+        None => Ok(Response::new(Vec::new())),
+    }
+}
+
+#[tauri::command]
+pub async fn remove_font(family: String) -> Result<(), String> {
+    let font = own_fonts().into_iter().find(|f| f.family == family).ok_or("That font isn't there any more.")?;
+    std::fs::remove_file(&font.file).map_err(|e| format!("Couldn't take the font away: {e}"))
 }
 
 /// The file the export draws a PC font (`pc:<weight>:<family>`, model.ts `pcFontId`) with: the same face the page drew,
 /// if the export can draw it.
 pub(crate) fn pc_file(font: &str) -> Option<PathBuf> {
     let (weight, family) = font.strip_prefix("pc:")?.split_once(':')?;
+    if weight == OWN_WEIGHT.to_string()
+        && let Some(own) = own_fonts().into_iter().find(|f| f.family == family)
+    {
+        return Some(own.file);
+    }
     pc_list().iter().find(|f| f.video && f.family == family && f.weight.to_string() == weight).map(|f| f.file.clone())
 }
 
@@ -173,6 +260,7 @@ fn system_fonts() -> windows::core::Result<Vec<PcFont>> {
                 weight,
                 video: face.GetIndex() == 0 && !variable.as_bool(),
                 symbol: font.IsSymbolFont().as_bool(),
+                own: false,
                 file: PathBuf::from(String::from_utf16_lossy(&path[..path.len() - 1])),
             });
         }
@@ -201,6 +289,27 @@ mod tests {
         assert!(list.iter().any(|f| f.family == "Wingdings" && f.symbol));
         assert_eq!(super::pc_file("pc:700:Arial").and_then(|p| p.file_name().map(|n| n.to_ascii_lowercase())), Some("arialbd.ttf".into()));
         assert!(super::pc_file("pc:400:Arial").is_none() && super::pc_file("Arial").is_none());
+    }
+
+    #[test]
+    fn keeps_the_users_own_fonts() {
+        let dir = std::env::temp_dir().join(format!("craftora-own-fonts-{}", std::process::id()));
+        let from = dir.join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        let (own, file) = (dir.join("own"), |name: &str, bytes: &[u8]| {
+            std::fs::write(from.join(name), bytes).unwrap();
+            from.join(name)
+        });
+        let add = |path: &std::path::Path| super::add_in(&own, path, |name| name == "Arial").map(|f| f.family);
+        assert_eq!(add(&file("Made up.otf", b"OTTO one")).unwrap(), "Made up");
+        // The same one again is the same font; another one with its name, or with one of Windows', gets a number.
+        assert_eq!(add(&file("Made up.otf", b"OTTO one")).unwrap(), "Made up");
+        assert_eq!(add(&file("Made up.ttf", b"OTTO two")).unwrap(), "Made up 2");
+        assert_eq!(add(&file("Arial.ttf", b"OTTO three")).unwrap(), "Arial 2");
+        assert_eq!(add(&file("Neue 2.0.ttf", b"OTTO four")).unwrap(), "Neue 2.0");
+        assert!(add(&file("page.ttf", b"<html>")).is_err() && add(&from.join("gone.ttf")).is_err());
+        assert_eq!(super::own_in(&own).iter().map(|f| f.family.as_str()).collect::<Vec<_>>(), ["Arial 2", "Made up", "Made up 2", "Neue 2.0"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

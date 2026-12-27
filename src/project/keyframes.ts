@@ -137,6 +137,10 @@ export function keyedClip(clip: Clip, u: number): Clip {
   return out;
 }
 
+/** As big as the clip gets. One whose size has keys is laid out and drawn at that and only scaled, in the preview and the
+ *  export alike: a title's lines break where they fit then, not anew as it grows. */
+export const largestSize = (clip: Clip) => (clip.keys?.size?.length ? Math.max(...clip.keys.size.map((k) => k.v)) : clip.size);
+
 /** Whether the clip has keys for any of `props`. */
 export const isKeyed = (clip: Clip, props: readonly KeyProp[]) => props.some((p) => Boolean(clip.keys?.[p]?.length));
 

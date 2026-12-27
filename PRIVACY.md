@@ -31,10 +31,15 @@ These are the only times Craftora goes online:
   Craftora asks `lrclib.net` whether it's a song with timed lyrics, sending only the video's name
   (its title or file name), and listens when the song isn't found;
   lrclib.net's own terms apply. The first time Craftora listens to a sound, it downloads the speech model
-  (`ggml-base.bin`, 148 MB) from Hugging Face.
+  you picked (148 to 574 MB) and two small helper models from Hugging Face. "Make lyrics from the song" also
+  downloads a model (67 MB) that takes the music out, the first time.
 - **The Remove brush.** The Image editor's Remove brush works on your PC; your photos aren't sent
   anywhere. It needs an AI eraser (208 MB), which Craftora downloads from Hugging Face once, only
   after you say yes. You can delete it in Settings → Privacy.
+- **Text fonts.** Craftora downloads a font from the Google Fonts collection on GitHub the first time the
+  font list shows it or a text uses it, and keeps it on your PC. Your text isn't sent.
+- **Things you drag in from a website.** When you drop a picture, GIF or sound from your browser into
+  Craftora, it downloads it from that website.
 - **Updating yt-dlp.** The **Update yt-dlp** button (Settings → Links) downloads the newest yt-dlp
   from GitHub.
 - **The AI assistant.** It is off until you add your own API key for Google Gemini, OpenAI

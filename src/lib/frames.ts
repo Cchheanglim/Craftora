@@ -322,3 +322,29 @@ export function frameTile(f: FrameStyle, ink: string) {
   tiles.set(key, (url = c.toDataURL()));
   return url;
 }
+
+/**
+ * Where each of the nine pieces of the user's own frame (`fw` × `fh`) goes on a `W` × `H` picture: [from x, y, width,
+ * height, to x, y, width, height]. The corners keep their shape, the sides stretch, so a wide frame fits a tall picture.
+ */
+export function framePieces(fw: number, fh: number, W: number, H: number): [number, number, number, number, number, number, number, number][] {
+  // A third of the shorter side in both: a frame of the picture's own shape is only scaled.
+  const [from, to] = [Math.min(fw, fh) / 3, Math.min(W, H) / 3];
+  const cuts = (side: number, corner: number) => [0, corner, side - corner, side];
+  const [sx, sy, dx, dy] = [cuts(fw, from), cuts(fh, from), cuts(W, to), cuts(H, to)];
+  return [0, 1, 2].flatMap((j) => [0, 1, 2].map((i): [number, number, number, number, number, number, number, number] => [sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j], dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]]));
+}
+
+/** The user's own frame over a `W` × `H` picture (`framePieces`). */
+export function ownFrameCanvas(frame: HTMLImageElement, W: number, H: number): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [W, H];
+  const g = c.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
+  for (const [sx, sy, sw, sh, x, y, w, h] of framePieces(frame.naturalWidth, frame.naturalHeight, W, H)) {
+    // On whole pixels, or a hairline shows between two pieces.
+    const [l, t] = [Math.round(x), Math.round(y)];
+    g.drawImage(frame, sx, sy, sw, sh, l, t, Math.round(x + w) - l, Math.round(y + h) - t);
+  }
+  return c;
+}

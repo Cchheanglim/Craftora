@@ -67,14 +67,14 @@ ship with Craftora: when you say yes, Craftora downloads the ONNX conversion pub
 
 Craftora ships [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.24.4 (MIT licence,
 Copyright (c) Microsoft Corporation) as `onnxruntime/onnxruntime.dll` and
-`onnxruntime/onnxruntime_providers_shared.dll` for local background removal. Its licence ships as
+`onnxruntime/onnxruntime_providers_shared.dll` to run its AI models on your PC. Its licence ships as
 `onnxruntime/ONNXRUNTIME-LICENSE.txt` and its third-party notices ship as
 `onnxruntime/ONNXRUNTIME-ThirdPartyNotices.txt`.
 
 ## DirectML (Microsoft DirectML licence)
 
 Craftora ships DirectML 1.15.4 (Microsoft DirectML licence, redistributable) as
-`onnxruntime/DirectML.dll` so background removal can run on the graphics card via DirectX 12. Its
+`onnxruntime/DirectML.dll` so those models can run on the graphics card via DirectX 12. Its
 licence ships as `onnxruntime/DIRECTML-LICENSE.txt`.
 
 ## BiRefNet "lite" model (MIT)
@@ -94,7 +94,8 @@ by Google's [@mediapipe/tasks-vision](https://www.npmjs.com/package/@mediapipe/t
 built into the app, with Google's multiclass selfie segmentation model (Apache License 2.0, shipped as
 `models/selfie_multiclass.tflite` from
 [litert-community/MediaPipe-Selfie-Segmentation](https://huggingface.co/litert-community/MediaPipe-Selfie-Segmentation))
-to find hair and skin. Craftora uses them only to place retouching on a face in your own pictures; nothing recognises
+to find hair and skin. The library would send Google figures about its
+use; Craftora blocks that. Craftora uses them only to place retouching on a face in your own pictures; nothing recognises
 who someone is. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 
 ## Real-ESRGAN models: x4plus and general x4v3 (BSD-3-Clause)
@@ -313,6 +314,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 © 2003-2009 SIL International, all rights reserved, unless otherwise noted elsewhere on this page.
 Provided by SIL’s Non-Roman Script Initiative. Contact us at nrsi@sil.org.
 </details>
+
+## Text fonts from Google Fonts (not shipped)
+
+The fonts in the text font list don't ship with Craftora. It downloads each one from the
+[Google Fonts repository](https://github.com/google/fonts) when it's first shown or used; each family is under the
+SIL Open Font License 1.1 or the Apache License 2.0, in its folder there.
 
 ## Libraries built into Craftora
 

@@ -37,10 +37,22 @@ export function iris(face: FacePoints, side: "left" | "right"): { x: number; y: 
   return { x: cx, y: cy, r };
 }
 
+/** Where the engine reports how it's used, every minute. Craftora sends nothing about you, so it's refused here, and after one refusal the engine stops. */
+const USAGE_REPORTS = "https://odml.pa.googleapis.com/";
+let quiet = false;
+function engine() {
+  if (!quiet) {
+    quiet = true;
+    const send = window.fetch;
+    window.fetch = (to, init) => (typeof to === "string" && to.startsWith(USAGE_REPORTS) ? Promise.reject(new TypeError("Not sent")) : send(to, init));
+  }
+  return import("@mediapipe/tasks-vision");
+}
+
 let finder: Promise<FaceLandmarker> | undefined;
 function faceFinder() {
   finder ??= (async () => {
-    const [{ FaceLandmarker }, model] = await Promise.all([import("@mediapipe/tasks-vision"), invoke<ArrayBuffer>("portrait_model", { which: "face" })]);
+    const [{ FaceLandmarker }, model] = await Promise.all([engine(), invoke<ArrayBuffer>("portrait_model", { which: "face" })]);
     return FaceLandmarker.createFromOptions({ wasmLoaderPath, wasmBinaryPath }, { baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 6 });
   })();
   finder.catch(() => (finder = undefined));
@@ -74,7 +86,7 @@ export async function findPerson(picture: HTMLCanvasElement): Promise<Float32Arr
 let parter: Promise<import("@mediapipe/tasks-vision").ImageSegmenter> | undefined;
 function partsFinder() {
   parter ??= (async () => {
-    const [{ ImageSegmenter }, model] = await Promise.all([import("@mediapipe/tasks-vision"), invoke<ArrayBuffer>("portrait_model", { which: "parts" })]);
+    const [{ ImageSegmenter }, model] = await Promise.all([engine(), invoke<ArrayBuffer>("portrait_model", { which: "parts" })]);
     return ImageSegmenter.createFromOptions({ wasmLoaderPath, wasmBinaryPath }, { baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: "CPU" }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false });
   })();
   parter.catch(() => (parter = undefined));

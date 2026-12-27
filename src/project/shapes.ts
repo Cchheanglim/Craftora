@@ -136,6 +136,20 @@ export function shapeBox(
   return { left, top, width, height };
 }
 
+/** How thick a shape's line is, a share of the frame's height; 0: filled. */
+const lineOf = (clip: Partial<Pick<Clip, "shape" | "outline">>) =>
+  clip.outline && clip.outline > 0 ? clip.outline : SHAPES.find((s) => s.id === clip.shape)?.line ? 0.01 : 0;
+
+/** `clip` as small, with its line, as it takes to have the whole of it on a `W` × `H` picture. One that keyframes move is
+ *  drawn once and then moved and sized: what's past the picture's edges would be missing, a circle growing over the frame a
+ *  rectangle till then. */
+export function wholeShape<T extends Partial<Pick<Clip, "shape" | "size" | "aspect" | "outline">>>(clip: T, W: number, H: number): T {
+  const { width, height } = shapeBox(clip, W, H);
+  const line = lineOf(clip);
+  const k = Math.min(W / (width + line * H), H / (height + line * H));
+  return k < 1 ? { ...clip, size: (width / W) * k, outline: line * k } : clip;
+}
+
 /** Whole-frame SVG document for a shape clip on a `W` × `H` frame. */
 export function shapeSvg(
   clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "points">>,
@@ -150,9 +164,9 @@ export function shapeSvg(
   const opacity = Math.min(1, Math.max(0, clip.opacity ?? 1));
   // Only #rrggbb may go into the SVG attribute; anything else falls back to white.
   const color = clip.color && /^#[0-9a-fA-F]{6}$/.test(clip.color) ? clip.color : "#ffffff";
-  const stroked = Boolean((clip.outline && clip.outline > 0) || def.line);
-  const paint = stroked
-    ? `fill="none" stroke="${color}" stroke-width="${(clip.outline && clip.outline > 0 ? clip.outline : 0.01) * H}" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"`
+  const line = lineOf(clip);
+  const paint = line
+    ? `fill="none" stroke="${color}" stroke-width="${line * H}" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"`
     : `fill="${color}" fill-rule="evenodd"`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g transform="translate(${cx} ${cy}) rotate(${angle}) translate(${-w / 2} ${-h / 2}) scale(${w / 100} ${h / 100})" opacity="${opacity}"><path d="${def.id === "star" && clip.points && clip.points !== 5 ? starPath(clip.points) : def.path}" ${paint} /></g></svg>`;
 }

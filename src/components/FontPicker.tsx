@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { pcFont, pcFontId, textFontFace, TEXT_FONTS, type PcFont, type TextFont } from "../project/model";
-import { fontLoaded, loadFont, loadPcFonts } from "../lib/fonts";
+import { errorText, inDesktopApp, pickFonts } from "../lib/engine";
+import { addFonts, fontLoaded, loadFont, loadPcFonts, removeFont } from "../lib/fonts";
 import { Icon } from "./Icon";
 import "./Select.css";
 import "./FontPicker.css";
@@ -15,11 +16,13 @@ interface Row {
   /** A library font: downloaded the first time it's picked. */
   library?: boolean;
   symbol?: boolean;
+  /** A font file the user added. */
+  own?: boolean;
 }
 
 /**
  * The text font picker, as photo editors have it: a search box over every font, each name written in its own font. The
- * fonts on this PC (fonts.rs `pc_fonts`, with the Windows fonts the app always had), then the free library by kind.
+ * user's own font files first (added with the button under the list), the fonts on this PC (fonts.rs `pc_fonts`, with the Windows fonts the app always had), then the free library by kind.
  * `video`: only fonts the video export can draw.
  */
 export function FontPicker({ id, value, video, className, onChange }: { id?: string; value?: TextFont; video: boolean; className?: string; onChange: (font: TextFont | undefined) => void }) {
@@ -30,7 +33,7 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
   const [pc, setPc] = useState<PcFont[] | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let on = true;
     void loadPcFonts().then((list) => on && setPc(list));
@@ -65,9 +68,10 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
   const usable = (pc ?? []).filter((f) => !video || f.video);
   const rows: Row[] = [
     { label: "Segoe UI", group: "" },
+    ...usable.filter((f) => f.own).map((f) => ({ id: pcFontId(f), label: f.family, group: "Your fonts", own: true })),
     ...[
       ...TEXT_FONTS.filter((f) => !("file" in f)).map((f) => ({ id: f.id, label: f.label, group: "On this PC" })),
-      ...usable.filter((f) => !BUILT_IN.has(f.family)).map((f) => ({ id: pcFontId(f), label: f.family, group: "On this PC", symbol: f.symbol })),
+      ...usable.filter((f) => !f.own && !BUILT_IN.has(f.family)).map((f) => ({ id: pcFontId(f), label: f.family, group: "On this PC", symbol: f.symbol })),
     ].sort((a, b) => a.label.localeCompare(b.label)),
     ...TEXT_FONTS.filter((f) => "file" in f).map((f) => ({ id: f.id, label: f.label, group: `Free: ${f.group}`, library: true })),
   ];
@@ -78,8 +82,20 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
   const missing = pc0 && pc && !usable.some((f) => pcFontId(f) === value) && (pc.some((f) => pcFontId(f) === value) ? " (not for video)" : " (not on this PC)");
   const current = pc0 ? pc0.family + (missing || "") : (TEXT_FONTS.find((f) => f.id === value)?.label ?? "Segoe UI");
 
+  const add = async () => {
+    setFailed(null);
+    try {
+      const font = await addFonts(await pickFonts());
+      if (font) onChange(font);
+    } catch (err) {
+      setFailed(errorText(err));
+    }
+    setPc(await loadPcFonts());
+  };
+  const forget = (family: string) => void removeFont(family).then(loadPcFonts).then(setPc).catch((err) => setFailed(errorText(err)));
+
   const pick = (font?: TextFont) => {
-    setFailed(false);
+    setFailed(null);
     const done = () => {
       pop.current?.hidePopover();
       if (font !== value) onChange(font);
@@ -88,7 +104,7 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
     setBusy(font ?? null);
     loadFont(font)
       .then(done)
-      .catch(() => setFailed(true))
+      .catch(() => setFailed("Couldn't download that font. Check the internet connection and try again."))
       .finally(() => setBusy(null));
   };
 
@@ -132,7 +148,7 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
         onToggle={(e) => {
           setOpen(e.newState === "open");
           setQuery("");
-          setFailed(false);
+          setFailed(null);
         }}
       >
         {open && (
@@ -142,23 +158,36 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
               {shown.map((r, i) => (
                 <Fragment key={r.id ?? "default"}>
                   {r.group && r.group !== shown[i - 1]?.group && <span className="font-picker__group">{r.group}</span>}
-                  <button type="button" role="option" aria-selected={r.id === value} onClick={() => pick(r.id)}>
-                    <span className="truncate" style={look(r)}>
-                      {r.label}
-                    </span>
-                    {busy !== null && busy === r.id ? (
-                      <span className="font-picker__note">Downloading…</span>
-                    ) : r.library && !fontLoaded(r.id) ? (
-                      <Icon name="download" size={13} aria-label="Downloads the first time you pick it" />
-                    ) : (
-                      r.id === value && <Icon name="check" size={14} />
+                  <div className="font-picker__row">
+                    <button type="button" role="option" aria-selected={r.id === value} onClick={() => pick(r.id)}>
+                      <span className="truncate" style={look(r)}>
+                        {r.label}
+                      </span>
+                      {busy !== null && busy === r.id ? (
+                        <span className="font-picker__note">Downloading…</span>
+                      ) : r.library && !fontLoaded(r.id) ? (
+                        <Icon name="download" size={13} aria-label="Downloads the first time you pick it" />
+                      ) : (
+                        r.id === value && <Icon name="check" size={14} />
+                      )}
+                    </button>
+                    {r.own && (
+                      <button type="button" className="font-picker__forget" aria-label={`Remove ${r.label}`} onClick={() => forget(r.label)}>
+                        <Icon name="x" size={12} />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </Fragment>
               ))}
               {!shown.length && <p className="font-picker__note">No font called “{query.trim()}”</p>}
             </div>
-            {failed && <p className="font-picker__note font-picker__failed">Couldn't download that font. Check the internet connection and try again.</p>}
+            {failed && <p className="font-picker__note font-picker__failed" role="alert">{failed}</p>}
+            {inDesktopApp && (
+              <button type="button" className="btn btn--secondary font-picker__add" onClick={() => void add()}>
+                <Icon name="upload" size={14} />
+                Add your own fonts
+              </button>
+            )}
           </>
         )}
       </div>

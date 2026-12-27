@@ -89,6 +89,10 @@ workflow**). The installer is kept as a workflow artifact.
 
 ## What each release contains
 
+The installer GitHub builds has no fetch engine (`craftora-observer.exe`): it has no download yet and only exists in
+`Refer/` on the owner's PC, which git ignores, so that installer reads links with yt-dlp alone. The Store package,
+built on the owner's PC, includes it.
+
 - `Craftora_<version>_x64-setup.exe`: the installer. It installs for the current user, with no
   admin rights needed, and updates install in the background.
 - `Craftora_<version>_x64-setup.exe.sig` and `latest.json`: what installed copies use to find
