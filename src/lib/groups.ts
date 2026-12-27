@@ -2,10 +2,11 @@ import { useSyncExternalStore } from "react";
 import { store, stored } from "./stored";
 
 /**
- * The user's own groups for what they brought in (owner 2026-12-27): stickers, GIFs, Sound FX and frames, each kind with
- * its own list. Something is in one group at most, by its file's path; All shows every one (components/GroupBar.tsx).
+ * The user's own groups for what they brought in (owner 2026-12-27): stickers, GIFs, Sound FX, frames and LUTs, each kind
+ * with its own list. Something is in one group at most, by its file's path (a LUT by its id); All shows every one
+ * (components/GroupBar.tsx).
  */
-export type GroupKind = "stickers" | "gifs" | "sounds" | "frames";
+export type GroupKind = "stickers" | "gifs" | "sounds" | "frames" | "looks";
 export interface Group {
   name: string;
   paths: string[];
@@ -58,5 +59,8 @@ export function changeGroups(kind: GroupKind, change: (groups: Group[]) => Group
   store(key(kind), JSON.stringify(next));
   watchers.forEach((changed) => changed());
 }
+
+/** The group open in a panel now (GroupBar.tsx), if one is: what's brought in goes in it. */
+export const openGroup = (kind: GroupKind) => document.querySelector<HTMLElement>(`[data-groups="${kind}"]`)?.dataset.open;
 
 export const useGroups = (kind: GroupKind) => useSyncExternalStore(watch, () => groupsOf(kind));
