@@ -40,7 +40,8 @@ export function FontPicker({ id, value, video, className, onChange }: { id?: str
     return () => {
       on = false;
     };
-  }, []);
+    // Again when the list opens: a font file may have been dropped on the window since.
+  }, [open]);
   // Before it opens: as tall as the room under its button allows (up to 420px), or over it when there's more room there,
   // so the list never runs past the window's bottom.
   useEffect(() => {

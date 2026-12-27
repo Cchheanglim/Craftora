@@ -278,6 +278,9 @@ const isMoving = (clip: Clip) => !clip.cell && isKeyed(clip, ["x", "y", "size", 
  *  laid out anew at every size wobbled. */
 const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) ? largestSize(clip) : clip.size);
 
+/** How much a moving clip's box is scaled on the page now: its layout size is `laidSize`. */
+const growOf = (el: HTMLElement) => Number(el.style.getPropertyValue("--grow")) || 1;
+
 const moveVars = (clip: Clip, laid: number) => ({ "--at-x": clip.x, "--at-y": clip.y, "--grow": clip.size / laid, "--turn": `${clip[angleField(clip)] ?? 0}deg` });
 
 /** A moving clip's box: put in its place by `translate` alone, as `left` and `top` go by whole pixels. */
@@ -434,24 +437,24 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   // While it plays, what keyframes move goes on by itself between two ticks of the clock (usePlayback `TICK_MS`).
   const movers = useMemo(() => saved.clips.filter(isMoving), [saved]);
   const clockAt = playback.at;
+  const drawn = useRef(project);
+  drawn.current = project;
   useEffect(() => {
     if (!playback.playing || !movers.length) return;
-    const place = (t: number) => {
-      for (const clip of movers) {
-        if (t < clip.start || t > clipEnd(clip) || pending.current[clip.id]) continue;
-        const now = keyedClip(clip, t - clip.start);
-        for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${clip.id}"]`) ?? [])
-          for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
-      }
+    const place = (now: Clip) => {
+      for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${now.id}"]`) ?? [])
+        for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
     };
     let frame = requestAnimationFrame(function move(now) {
-      place(clockAt(now));
+      const t = clockAt(now);
+      for (const clip of movers) if (t >= clip.start && t <= clipEnd(clip) && !pending.current[clip.id]) place(keyedClip(clip, t - clip.start));
       frame = requestAnimationFrame(move);
     });
     return () => {
       cancelAnimationFrame(frame);
-      // Where the page has it, which won't set again what it hasn't changed.
-      place(clockAt());
+      // Where the page has it, which won't set again what it hasn't changed: as it is now, not as `movers` had it (an edit
+      // may have come with the pause).
+      drawn.current.clips.filter(isMoving).forEach(place);
     };
   }, [playback.playing, movers, clockAt]);
   const handOver = useCallback((all: Record<string, ClipPatch>) => {
@@ -1037,7 +1040,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     }
     if (isShape(clip) || !(clip.mediaId ? clip.angle : clip.rotate)) return r;
     const k = stage.width / Math.max(1, stageRef.current!.offsetWidth);
-    const [width, height] = [el.offsetWidth * k, el.offsetHeight * k];
+    const [width, height] = [el.offsetWidth * k * growOf(el), el.offsetHeight * k * growOf(el)];
     return new DOMRect(r.left + (r.width - width) / 2, r.top + (r.height - height) / 2, width, height);
   };
   /** Image editor: moves `clip` by (`dx`, `dy`) screen px, past the picture's edges too. */
@@ -1164,7 +1167,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     if (e.button !== 0 || !start || !el || !stageRef.current) return;
     e.stopPropagation();
     e.preventDefault();
-    const k = stageRef.current.getBoundingClientRect().width / Math.max(1, stageRef.current.offsetWidth);
+    const k = (growOf(el) * stageRef.current.getBoundingClientRect().width) / Math.max(1, stageRef.current.offsetWidth);
     const [W, H, S] = [el.offsetWidth, el.offsetHeight, Math.min(el.offsetWidth, el.offsetHeight)];
     const r = el.getBoundingClientRect();
     const [mx, my] = [r.left + r.width / 2, r.top + r.height / 2];

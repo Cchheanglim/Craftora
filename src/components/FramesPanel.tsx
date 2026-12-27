@@ -60,7 +60,7 @@ export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, 
       <div className="segmented fx-panel__presets" role="group" aria-label="Kind of frame">
         {KINDS.map((k) => (
           <button key={k} type="button" aria-pressed={k === kind} onClick={() => setKind(k)}>
-            {k === "Decorative" ? "Fancy" : k}
+            {k === "Decorative" ? "Fancy" : k === "Seasonal" ? "Season" : k}
           </button>
         ))}
       </div>

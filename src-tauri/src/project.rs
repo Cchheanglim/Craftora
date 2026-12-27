@@ -826,7 +826,10 @@ fn curve_from(points: &[(f64, f64)], from: usize) -> Option<(usize, [f64; 4])> {
         let b = e - c * p - d * p * p;
         let near = |k: usize| {
             let (x, v) = at(k);
-            (x * (b + x * (c + x * d)) - v).abs() < 0.0002
+            // The points' times are rounded to a ten-thousandth of a second: what the curve goes in that is no corner. (Degrees
+            // go hundreds a second. Without it a turn stayed all its points, and an 8 second export took minutes.)
+            let speed = (b + x * (2.0 * c + x * 3.0 * d)).abs() / long;
+            (x * (b + x * (c + x * d)) - v).abs() < 0.0002 + 0.0001 * speed
         };
         (from..=to).all(near).then_some([a, b, c, d])
     };
@@ -4436,6 +4439,23 @@ mod tests {
         assert!((3..=6).contains(&curves) && (180..=181).contains(&from), "{curves} {from}");
         let way = lerp(&points, "u").unwrap();
         assert!(way.len() < 1200 && way.trim_end_matches(')').ends_with(",0.1000"), "{} {way}", way.len());
+        // A turn too: degrees, their times rounded as the page rounds them. The one held after it still jumps.
+        let round = |v: f64| (v * 10_000.0).round() / 10_000.0;
+        let mut turn: Vec<(f64, f64)> = (0..=180_u32)
+            .map(|n| {
+                let (k, p) = ((n / 60).min(2) as usize, f64::from(n) / 60.0);
+                let (p, ends) = (p - k as f64, [0.0, 90.0, 360.0, 200.0]);
+                (round(f64::from(n) / 30.0), round(ends[k] + (ends[k + 1] - ends[k]) * p * p * (3.0 - 2.0 * p)))
+            })
+            .collect();
+        turn.extend([(7.9999, 200.0), (8.0, 20.0)]);
+        let way = lerp(&turn, "u").unwrap();
+        assert!(way.len() < 1200 && way.trim_end_matches(')').ends_with(",20.0000"), "{} {way}", way.len());
+        let (mut from, mut last) = (0, 0);
+        while let Some((to, _)) = curve_from(&turn, from) {
+            (from, last) = (to, to);
+        }
+        assert!((180..=181).contains(&last), "{last}");
         // Corners stay corners.
         assert!(curve_from(&[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)], 0).is_none());
         // Every frame's own value, however many there are.
@@ -6271,5 +6291,53 @@ mod tests {
         let [colours, gif] = gif_args(Path::new("output.gif"));
         assert!(colours.ends_with(&["-update".into(), "1".into(), "colours.png".into()]));
         assert!(gif.ends_with(&["-loop".into(), "0".into(), "output.gif".into()]));
+    }
+
+    // TEMPORARY (export timing): remove.
+    #[path = "C:/Users/chhea/AppData/Local/Temp/claude/s/533956629729/scratchpad/export/old_code.rs"]
+    #[allow(warnings)]
+    mod old_code;
+
+    #[test]
+    #[ignore = "temporary"]
+    fn temporary_harness() {
+        #[derive(serde::Deserialize)]
+        struct From { id: String, file: String, #[serde(default)] image: bool, #[serde(default)] animated: Option<f64>, #[serde(default)] hdr: bool, #[serde(default)] audio: bool, #[serde(default)] assumed_hd: bool, size: (u32, u32) }
+        let dir = std::path::PathBuf::from(std::env::var("HARNESS_DIR").unwrap());
+        let json = std::fs::read_to_string(dir.join("spec.json")).unwrap();
+        let files: Vec<From> = serde_json::from_str(&std::fs::read_to_string(dir.join("sources.json")).unwrap()).unwrap();
+        let info = |s: &From| ProbeInfo { has_video: true, has_audio: s.audio, fps: (!s.image).then_some(30.0), turned: false, hdr: s.hdr, assumed_hd: s.assumed_hd, oblong: false, sd: false, size: Some(s.size), mono: false };
+        let sources: HashMap<&str, Source> = files.iter().map(|s| (s.id.as_str(), Source { path: s.file.clone().into(), image: s.image, animated: s.animated, offset: 0.0, info: info(s) })).collect();
+        let mut spec: RenderSpec = serde_json::from_str(&json).unwrap();
+        let strings = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+        let mut runs: Vec<Vec<String>> = Vec::new();
+        let gif = spec.container == super::Container::Gif;
+        if gif { spec = super::gif_frames(&spec); }
+        let none = HashSet::new();
+        let one = |graph: Vec<String>, inputs: Vec<String>, name: &str, out: &str| {
+            std::fs::write(dir.join(name), graph.join(";")).unwrap();
+            [strings("-y -hide_banner -nostats"), inputs, strings(&format!("-/filter_complex {name} -map [outv]")), video_codec(&spec, Encoder::Software), strings(&format!("-r {} -an -t {} {out}", spec.fps, secs(total)))].concat()
+        };
+        let cut = parts(&input_spans(&spec, &sources, &none), spec.fps, export_frames(total, spec.fps)).unwrap();
+        if std::env::var("HARNESS_OLD").is_ok() {
+            let list = files.iter().map(|s| (s.id.clone(), s.file.clone().into(), s.image, s.animated, info(s))).collect();
+            let (inputs, graph) = old_code::graph_for(&json, list, &dir);
+            runs.push(one(graph, inputs, "graph.txt", "out.mp4"));
+        } else if cut.len() > 1 {
+            let mut sound = false;
+            for (j, &part) in cut.iter().enumerate() {
+                let (args, s) = part_args(&spec, draw(&spec, &sources, &none, &dir, None, Some(part), None).unwrap(), &dir, j, Encoder::Software).unwrap();
+                sound = s;
+                runs.push(args);
+            }
+            runs.push(join_args(&spec, cut.len(), sound, &dir, &dir.join(if gif { "video.mkv" } else { "out.mp4" }), total).unwrap());
+        } else {
+            let d = draw(&spec, &sources, &none, &dir, None, None, None).unwrap();
+            runs.push(one(d.graph, d.inputs, "graph.txt", if gif { "video.mkv" } else { "out.mp4" }));
+        }
+        if gif { runs.extend(gif_args(&dir.join("out.gif"))); }
+        std::fs::write(dir.join("runs.json"), serde_json::to_string(&runs).unwrap()).unwrap();
+        eprintln!("{} runs, parts {cut:?}, total {total}", runs.len());
     }
 }

@@ -11,6 +11,10 @@
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
   Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
   made twice as big makes the whole picture twice as big.
+- **Your own stickers, frames and fonts**: in the Image editor, Stickers > Import and Frames > Import keep pictures from this PC
+  (or drop them there), ready for every picture you make. A frame needs a see-through middle; it stretches to fit your
+  picture while its corners keep their shape. In both editors the font list has Add your own fonts for .ttf and .otf files,
+  or drop them anywhere on the window. Craftora keeps its own copy, so nothing breaks when you delete the file.
 - **Follow a moving thing**: a text, picture or shape can stay by something that moves in a video, such as a face, a car or
   a ball. Pick it, press Edit > Follow a moving thing and drag a box round the thing. It can grow and shrink with it too.
   On a video, the same button is Cover a moving thing: it puts a blur or squares over a face or a number plate and keeps
@@ -173,11 +177,11 @@
 - **Stickers in the Image editor**: a Stickers tool (the smiley in the tools) with Badges (Sale, New, Free tag, Best
   seller, Price tag, Ribbon, Label, Seal), Doodles (arrows, circle, underline, squiggle, star, heart, sparkles, crown,
   burst lines, in your front colour) and Faces. A click puts one in the middle of the picture. A badge's words are a
-  text layer grouped with it, so you can change them and they move together. Mine makes a sticker from the picked
+  text layer grouped with it, so you can change them and they move together. Import makes a sticker from the picked
   photo: it cuts the photo out, gives it a white edge and keeps it there for next time.
 - **Frames in the Image editor**: a Frames tool puts a frame round the whole picture: Simple (thin, thick or double
   line, rounded, shadow, in your front colour), Photo (Polaroid, film strip, stamp edge, old photo), Fancy (torn
-  paper, brush edge, photo corners, gold) or Seasonal (snow, flowers, hearts, confetti). The picture grows to make
+  paper, brush edge, photo corners, gold) or Season (snow, flowers, hearts, confetti). The picture grows to make
   room for it, so nothing of your photo is hidden, and clicks on the photo go through the frame. Picking another frame
   swaps it, Remove the frame gives the room back, and each is one undo. Shapes shows the picked photo inside a circle,
   rounded square, heart, star, hexagon, cloud, speech bubble or arch, with a white line round it.

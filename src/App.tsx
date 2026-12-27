@@ -3400,9 +3400,7 @@ export default function App() {
   const keepPictures = async (kind: "stickers" | "frames", paths: string[]) => {
     const kept: string[] = [];
     for (const path of paths) {
-      const img = new Image();
-      img.src = (await openLocal(path)).previewUrl;
-      await img.decode();
+      const img = await photo((await openLocal(path)).url);
       // A sticker this big is sharp on any picture; a frame covers the whole of one.
       const k = Math.min(1, (kind === "stickers" ? 2048 : 6000) / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement("canvas");
