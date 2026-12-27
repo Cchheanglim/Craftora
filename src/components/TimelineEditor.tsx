@@ -13,6 +13,7 @@ import type { ProjectApi } from "../project/useProject";
 import type { Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
+import { useLightCopies } from "../lib/lightCopy";
 import { ContextMenu, keepInside } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
@@ -293,15 +294,18 @@ export function TimelineEditor({
   const [trimTip, setTrimTip] = useState<{ clipId: string; edge: "start" | "end" } | null>(null);
   // Each video's filmstrip, made in the background (by preview address); until then its clips show its picture.
   const [strips, setStrips] = useState<Record<string, Strip>>({});
+  const small = useLightCopies();
   useEffect(() => {
     for (const m of project.media) {
       const s = m.source;
       if (!m.hasVideo || s.image || s.live || s.previewProxy || !s.previewUrl || strips[s.previewUrl]) continue;
+      // A heavy one's come from its small copy: from the file each took a second on a good PC.
+      if (small.making(s)) continue;
       const show = (strip: Strip) => setStrips((all) => ({ ...all, [s.previewUrl]: strip }));
-      void filmstrip(s.previewUrl, s.duration, s.previewHls, show).then((strip) => strip && setStrips((all) => ({ ...all, [s.previewUrl]: strip })));
+      void filmstrip(small.urlOf(s), s.duration, s.previewHls, show).then((strip) => strip && setStrips((all) => ({ ...all, [s.previewUrl]: strip })));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.media]);
+  }, [project.media, small]);
   /** The clip whose right-click menu is open, where, and at what time it acts. */
   const [clipMenu, setClipMenu] = useState<{ clipId: string; x: number; y: number; time: number } | null>(null);
   const [coverMenu, setCoverMenu] = useState<{ x: number; y: number } | null>(null);
@@ -974,7 +978,7 @@ export function TimelineEditor({
                         pps={pps}
                         cellHeight={rowPx - 10 - LABEL_PX - waveBand}
                         duration={media.source.image ? 0 : media.source.duration}
-                        url={media.source.image || media.source.live || media.source.previewProxy ? undefined : media.source.previewUrl}
+                        url={media.source.image || media.source.live || media.source.previewProxy || small.making(media.source) ? undefined : small.urlOf(media.source)}
                         hls={media.source.previewHls}
                         left={start * pps}
                       />
@@ -1119,6 +1123,166 @@ export function TimelineEditor({
           )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, before, ghost, pps, selectedId, picks, selectedTransition, fadeDrag, trimTip, strips, aiMode, aiPick, recording],
+  );
+
+  // The tracks' buttons: drawn again when the project or their menus change, not on every step of playback.
+  const heads = useMemo(
+    () =>
+      project.tracks.map((track) => {
+        const clipCount = project.clips.filter((c) => c.trackId === track.id).length;
+        const name = trackLabel(project, track);
+        const menuOpen = menu?.trackId === track.id;
+        return (
+          <div key={track.id} className={track.id === main?.id ? "tl__head is-main" : "tl__head"} style={{ height: ROW_PX[rowSize(track, overMain(track))] }} role="group" aria-label={name}>
+            {track.id === main?.id ? (
+              <button
+                type="button"
+                className="tl__cover"
+                aria-label="Cover"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(coverMenu)}
+                title="The project's cover: shown for it in Craftora and built into exported videos"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setCoverMenu(coverMenu ? null : { x: r.left, y: r.bottom + 4 });
+                }}
+              >
+                {project.cover ? <img src={project.cover} alt="" /> : <Icon name="image" size={13} />}
+              </button>
+            ) : (
+              <span className="tl__head-gap" aria-hidden="true" />
+            )}
+            {track.id === main?.id && <span className="tl__head-gap" aria-hidden="true" />}
+            <button
+              type="button"
+              className="tl__head-btn is-state"
+              aria-pressed={Boolean(track.locked)}
+              aria-label={track.locked ? `Unlock ${name}` : `Lock ${name}`}
+              title={track.locked ? "Locked: its clips can't be moved or changed. Click to unlock." : "Lock this track"}
+              onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { locked: !track.locked || undefined } })}
+            >
+              <Icon name={track.locked ? "lock" : "unlock"} size={12} />
+            </button>
+            {/* Every track has the same three buttons. */}
+            <button
+              type="button"
+              className="tl__head-btn is-state"
+              aria-pressed={Boolean(track.hidden)}
+              aria-label={track.hidden ? `Show ${name}` : `Hide ${name}`}
+              title={track.hidden ? "Hidden from the preview and the export. Click to show." : "Hide its pictures, text and effects (the sound still plays)"}
+              onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { hidden: !track.hidden || undefined } })}
+            >
+              <Icon name={track.hidden ? "eyeOff" : "eye"} size={12} />
+            </button>
+            <button
+              type="button"
+              className="tl__head-btn is-state"
+              aria-pressed={Boolean(track.muted)}
+              aria-label={track.muted ? `Unmute ${name}` : `Mute ${name}`}
+              title={track.muted ? "Track is muted. Click to unmute." : "Mute this track"}
+              onClick={() => api.edit({ type: "setTrackMuted", trackId: track.id, muted: !track.muted })}
+            >
+              <Icon name={track.muted ? "volumeOff" : "volume"} size={12} />
+            </button>
+            <div
+              className="tl__head-more"
+              onBlur={(e) => {
+                // The menu is drawn on the page itself (a portal), outside this box in the page.
+                if (!e.currentTarget.contains(e.relatedTarget) && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".tl__track-menu"))) setMenu(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setMenu(null);
+              }}
+            >
+              <button
+                type="button"
+                className="tl__head-btn"
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label={`More for ${name}`}
+                title="Track height, waveform size and more"
+                onPointerEnter={(e) => {
+                  // A plain mouse hover; not while dragging something across the heads.
+                  if (e.pointerType !== "mouse" || e.buttons) return;
+                  keepMenu();
+                  if (!menuOpen) openTrackMenu(track.id, e.currentTarget);
+                }}
+                onPointerLeave={hideMenuSoon}
+                onClick={(e) => {
+                  // Keyboard (and touch) still toggle it; a mouse click keeps the menu the hover opened.
+                  if (e.detail > 0 && menuOpen) return;
+                  if (menuOpen) setMenu(null);
+                  else openTrackMenu(track.id, e.currentTarget);
+                }}
+              >
+                <Icon name="more" size={12} />
+              </button>
+              {menuOpen && createPortal(
+                // On the page itself, so the timeline's scrolling box (and a glass theme's blur) can't cut it off.
+                <div className="tl__menu tl__track-menu" role="menu" onPointerEnter={keepMenu} onPointerLeave={hideMenuSoon} style={{ position: "fixed", left: menu.x, ...(menu.up ? { top: "auto", bottom: menu.y } : { top: menu.y }) }}>
+                  <p className="tl__menu-label">Track height</p>
+                  <div className="tl__sizes" role="group" aria-label="Track height">
+                    {SIZES.map(({ size, label }) => (
+                      <button
+                        key={size}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={rowSize(track, overMain(track)) === size}
+                        autoFocus={rowSize(track, overMain(track)) === size}
+                        onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { height: size } })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="tl__menu-label">Waveform size</p>
+                  <div className="tl__sizes" role="group" aria-label="Waveform size">
+                    {SIZES.map(({ size, label }) => (
+                      <button
+                        key={size}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={(track.wave ?? "m") === size}
+                        onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { wave: size === "m" ? undefined : size } })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={Boolean(track.magnetic)}
+                    title="Clips stay back to back and can have transitions"
+                    onClick={() => {
+                      setMenu(null);
+                      api.edit({ type: "setMagnetic", trackId: track.id, magnetic: !track.magnetic });
+                    }}
+                  >
+                    <Icon name="magnet" size={13} />
+                    {track.magnetic ? "Magnet on" : "Magnet off"}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title={clipCount ? `Removes its ${clipCount} clip${clipCount === 1 ? "" : "s"} too (Ctrl+Z brings it back)` : undefined}
+                    onClick={() => {
+                      setMenu(null);
+                      api.edit({ type: "removeTrack", trackId: track.id });
+                    }}
+                  >
+                    <Icon name="trash" size={13} />
+                    Remove track
+                  </button>
+                </div>,
+                document.body,
+              )}
+            </div>
+          </div>
+        );
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, menu, coverMenu],
   );
 
   return (
@@ -1266,159 +1430,7 @@ export function TimelineEditor({
         <div className={headsWidth < (HEADS_FULL + HEADS_COMPACT) / 2 ? "tl__heads is-compact" : "tl__heads"} style={{ width: headsWidth, paddingBottom: scrollbar }}>
           <div className="tl__ruler-spacer" />
           <div className="tl__lanes">
-          {project.tracks.map((track) => {
-            const clipCount = project.clips.filter((c) => c.trackId === track.id).length;
-            const name = trackLabel(project, track);
-            const menuOpen = menu?.trackId === track.id;
-            return (
-              <div key={track.id} className={track.id === main?.id ? "tl__head is-main" : "tl__head"} style={{ height: ROW_PX[rowSize(track, overMain(track))] }} role="group" aria-label={name}>
-                {track.id === main?.id ? (
-                  <button
-                    type="button"
-                    className="tl__cover"
-                    aria-label="Cover"
-                    aria-haspopup="menu"
-                    aria-expanded={Boolean(coverMenu)}
-                    title="The project's cover: shown for it in Craftora and built into exported videos"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setCoverMenu(coverMenu ? null : { x: r.left, y: r.bottom + 4 });
-                    }}
-                  >
-                    {project.cover ? <img src={project.cover} alt="" /> : <Icon name="image" size={13} />}
-                  </button>
-                ) : (
-                  <span className="tl__head-gap" aria-hidden="true" />
-                )}
-                {track.id === main?.id && <span className="tl__head-gap" aria-hidden="true" />}
-                <button
-                  type="button"
-                  className="tl__head-btn is-state"
-                  aria-pressed={Boolean(track.locked)}
-                  aria-label={track.locked ? `Unlock ${name}` : `Lock ${name}`}
-                  title={track.locked ? "Locked: its clips can't be moved or changed. Click to unlock." : "Lock this track"}
-                  onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { locked: !track.locked || undefined } })}
-                >
-                  <Icon name={track.locked ? "lock" : "unlock"} size={12} />
-                </button>
-                {/* Every track has the same three buttons. */}
-                <button
-                  type="button"
-                  className="tl__head-btn is-state"
-                  aria-pressed={Boolean(track.hidden)}
-                  aria-label={track.hidden ? `Show ${name}` : `Hide ${name}`}
-                  title={track.hidden ? "Hidden from the preview and the export. Click to show." : "Hide its pictures, text and effects (the sound still plays)"}
-                  onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { hidden: !track.hidden || undefined } })}
-                >
-                  <Icon name={track.hidden ? "eyeOff" : "eye"} size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="tl__head-btn is-state"
-                  aria-pressed={Boolean(track.muted)}
-                  aria-label={track.muted ? `Unmute ${name}` : `Mute ${name}`}
-                  title={track.muted ? "Track is muted. Click to unmute." : "Mute this track"}
-                  onClick={() => api.edit({ type: "setTrackMuted", trackId: track.id, muted: !track.muted })}
-                >
-                  <Icon name={track.muted ? "volumeOff" : "volume"} size={12} />
-                </button>
-                <div
-                  className="tl__head-more"
-                  onBlur={(e) => {
-                    // The menu is drawn on the page itself (a portal), outside this box in the page.
-                    if (!e.currentTarget.contains(e.relatedTarget) && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".tl__track-menu"))) setMenu(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setMenu(null);
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="tl__head-btn"
-                    aria-expanded={menuOpen}
-                    aria-haspopup="menu"
-                    aria-label={`More for ${name}`}
-                    title="Track height, waveform size and more"
-                    onPointerEnter={(e) => {
-                      // A plain mouse hover; not while dragging something across the heads.
-                      if (e.pointerType !== "mouse" || e.buttons) return;
-                      keepMenu();
-                      if (!menuOpen) openTrackMenu(track.id, e.currentTarget);
-                    }}
-                    onPointerLeave={hideMenuSoon}
-                    onClick={(e) => {
-                      // Keyboard (and touch) still toggle it; a mouse click keeps the menu the hover opened.
-                      if (e.detail > 0 && menuOpen) return;
-                      if (menuOpen) setMenu(null);
-                      else openTrackMenu(track.id, e.currentTarget);
-                    }}
-                  >
-                    <Icon name="more" size={12} />
-                  </button>
-                  {menuOpen && createPortal(
-                    // On the page itself, so the timeline's scrolling box (and a glass theme's blur) can't cut it off.
-                    <div className="tl__menu tl__track-menu" role="menu" onPointerEnter={keepMenu} onPointerLeave={hideMenuSoon} style={{ position: "fixed", left: menu.x, ...(menu.up ? { top: "auto", bottom: menu.y } : { top: menu.y }) }}>
-                      <p className="tl__menu-label">Track height</p>
-                      <div className="tl__sizes" role="group" aria-label="Track height">
-                        {SIZES.map(({ size, label }) => (
-                          <button
-                            key={size}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={rowSize(track, overMain(track)) === size}
-                            autoFocus={rowSize(track, overMain(track)) === size}
-                            onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { height: size } })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="tl__menu-label">Waveform size</p>
-                      <div className="tl__sizes" role="group" aria-label="Waveform size">
-                        {SIZES.map(({ size, label }) => (
-                          <button
-                            key={size}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={(track.wave ?? "m") === size}
-                            onClick={() => api.edit({ type: "updateTrack", trackId: track.id, patch: { wave: size === "m" ? undefined : size } })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={Boolean(track.magnetic)}
-                        title="Clips stay back to back and can have transitions"
-                        onClick={() => {
-                          setMenu(null);
-                          api.edit({ type: "setMagnetic", trackId: track.id, magnetic: !track.magnetic });
-                        }}
-                      >
-                        <Icon name="magnet" size={13} />
-                        {track.magnetic ? "Magnet on" : "Magnet off"}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title={clipCount ? `Removes its ${clipCount} clip${clipCount === 1 ? "" : "s"} too (Ctrl+Z brings it back)` : undefined}
-                        onClick={() => {
-                          setMenu(null);
-                          api.edit({ type: "removeTrack", trackId: track.id });
-                        }}
-                      >
-                        <Icon name="trash" size={13} />
-                        Remove track
-                      </button>
-                    </div>,
-                    document.body,
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          {heads}
           {/* The new track a voice-over being recorded will get: an empty head (tracks are unnamed). */}
           {recording?.trackId === null && <div className="tl__head is-recording" style={{ height: ROW_PX.m }} role="group" aria-label="Voice-over" />}
           </div>
@@ -1569,7 +1581,7 @@ export function TimelineEditor({
             })()}
 
             {box && <div className="tl__box" style={box} aria-hidden="true" />}
-            <div className="tl__playhead" style={{ left: playback.time * pps }} aria-hidden="true" />
+            <div className="tl__playhead" style={{ transform: `translateX(${Math.round(playback.time * pps * devicePixelRatio) / devicePixelRatio}px)` }} aria-hidden="true" />
             {project.clips.length === 0 && (
               <p className="tl__empty">Drag media here from the left, or press + on a file to add it.</p>
             )}

@@ -303,6 +303,7 @@ pub fn run() {
             local::allow_local,
             local::open_local,
             local::make_preview,
+            local::light_copy,
             local::local_thumbnail,
             local::audio_peaks,
             local::voice_track,

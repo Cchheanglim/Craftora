@@ -250,6 +250,7 @@ import { EnhanceDialog, type EnhanceTarget } from "./components/EnhanceDialog";
 import { enhanceWanted, makeEnhanced } from "./lib/enhance";
 import { IconTabs } from "./components/IconTabs";
 import { addFonts, loadFont } from "./lib/fonts";
+import { makeLightCopy } from "./lib/lightCopy";
 import { Icon, type IconName } from "./components/Icon";
 import { SoundPanel } from "./components/SoundPanel";
 import { LEVEL_STEP, VoicePanel } from "./components/VoicePanel";
@@ -1168,9 +1169,10 @@ export default function App() {
   // A selected transition belongs to the selected clip, while it still has one.
   const transitionClip = selected && selectedTransition === selected.id && selected.transition ? selected : null;
 
-  /** Makes the preview copy for a file the player can't open, then swaps it in. */
+  /** Makes the preview copy for a file the player can't open, then swaps it in; a small one for a heavy video. */
   const prepare = useCallback(
     (mediaId: string, source: MediaSource) => {
+      void makeLightCopy(source);
       if (!source.previewProxy) return;
       setPreparing((s) => new Set(s).add(mediaId));
       makePreview(source)

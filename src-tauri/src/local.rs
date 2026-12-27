@@ -322,15 +322,23 @@ pub async fn make_preview(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
     if kind == Proxy::None {
         return Ok(preview_files(&path, kind, None, has_video));
     }
+    let out = small_copy(&app, &path, &probe, kind, None).await?;
+    Ok(preview_files(&path, kind, Some(&out), has_video))
+}
+
+/// The preview copy `kind` of the file `path`, made if there's none; `threads`: on no more than so many.
+async fn small_copy(app: &AppHandle, path: &Path, probe: &Probe, kind: Proxy, threads: Option<usize>) -> Result<PathBuf, String> {
     let hdr = probe.streams.iter().any(|s| s.is_video() && s.is_hdr());
-    let mono = is_mono(&probe);
-    let out = proxy_path(&app, &path, kind, hdr, mono)?;
+    let mono = is_mono(probe);
+    let out = proxy_path(app, path, kind, hdr, mono)?;
     if !out.is_file() {
         let tmp = out.with_extension("part");
         let input = path.to_string_lossy();
         let tmp_text = tmp.to_string_lossy();
-        let mut args = vec!["-y", "-hide_banner", "-v", "error", "-i", &input];
-        let vf = format!("{}scale=-2:'trunc(min(720,ih)/2)*2'", if hdr { format!("{HDR_TO_SDR},") } else { String::new() });
+        let threads = threads.map(|n| n.to_string());
+        let few: Vec<&str> = threads.iter().flat_map(|n| ["-threads", n]).collect();
+        let mut args = [&["-y", "-hide_banner", "-v", "error"], few.as_slice(), &["-i", &input], few.as_slice()].concat();
+        let vf = format!("{}{SMALL}", if hdr { format!("{HDR_TO_SDR},") } else { String::new() });
         let stereo = if mono { ["-af", BOTH_SIDES] } else { ["-ac", "2"] };
         match kind {
             Proxy::Audio => args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "160k", stereo[0], stereo[1]]),
@@ -343,7 +351,7 @@ pub async fn make_preview(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
             ]),
         }
         args.extend(["-movflags", "+faststart", "-f", "mp4", &tmp_text]);
-        let output = run_to_end(&app, FFMPEG, &args).await?;
+        let output = run_to_end(app, FFMPEG, &args).await?;
         if !output.status.success() {
             let _ = std::fs::remove_file(&tmp);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -352,8 +360,32 @@ pub async fn make_preview(app: AppHandle, opened: State<'_, OpenedFiles>, path: 
         }
         std::fs::rename(&tmp, &out).map_err(|e| format!("Couldn't save the preview copy: {e}"))?;
     }
-    allow_preview(&app, &out)?;
-    Ok(preview_files(&path, kind, Some(&out), has_video))
+    allow_preview(app, &out)?;
+    Ok(out)
+}
+
+/// 720 lines at most on its short side, so a tall phone video isn't left 405 wide.
+const SMALL: &str = "scale='if(gt(ih,iw),trunc(min(720,iw)/2)*2,-2)':'if(gt(ih,iw),-2,trunc(min(720,ih)/2)*2)'";
+
+/// One at a time: several at once stop a slow PC.
+static MAKING_LIGHT: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+
+/// The small copy the editor plays a heavy video from (lib/lightCopy.ts), with half the processor, so the editor keeps
+/// moving meanwhile; none when the video's short side has no more than `over` lines.
+#[tauri::command]
+pub async fn light_copy(app: AppHandle, opened: State<'_, OpenedFiles>, path: String, over: u32) -> Result<Option<String>, String> {
+    let path = normalize(Path::new(&path))?;
+    if !opened.contains(&path) {
+        return Err("Open the file again; Craftora only works on files you've opened.".into());
+    }
+    let _one = MAKING_LIGHT.lock().await;
+    let probe = run_probe(&app, &path).await?;
+    if !probe.streams.iter().any(|s| s.is_video() && s.width.zip(s.height).is_some_and(|(w, h)| w.min(h) > over)) {
+        return Ok(None);
+    }
+    let half = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(1);
+    let copy = small_copy(&app, &path, &probe, Proxy::Video, Some(half)).await?;
+    Ok(Some(copy.to_string_lossy().into_owned()))
 }
 
 /// How long a still image may be shown: effectively unlimited (clips start at 5 seconds).

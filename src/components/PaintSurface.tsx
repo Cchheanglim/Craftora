@@ -203,7 +203,8 @@ function copyOf(source: HTMLCanvasElement) {
 export function pngOf(canvas: HTMLCanvasElement) {
   const copy = new OffscreenCanvas(canvas.width, canvas.height);
   copy.getContext("2d")!.drawImage(canvas, 0, 0);
-  return copy.convertToBlob({ type: "image/png" });
+  // Let go once it's a file: a copy per stroke piled up otherwise.
+  return copy.convertToBlob({ type: "image/png" }).finally(() => (copy.width = 0));
 }
 
 /** Sharpen's filter: a 3 × 3 sharpening of the colours by `amount` (alpha kept, edges repeated), put on the page once. */

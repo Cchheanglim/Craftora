@@ -131,13 +131,13 @@ export function MediaPanel({
     // The Image editor: a click adds the photo as a layer.
     if (still)
       return (
-        <button type="button" className="media-panel__picture" aria-label={`Add ${item.name} as a layer`} onClick={() => onAddMedia(item.id)}>
+        <button type="button" className="media-panel__picture" aria-label={`Add ${item.name} as a layer`} onClick={() => live.current.onAddMedia(item.id)}>
           {thumb}
         </button>
       );
     if (!onChangePicture) return thumb;
     return (
-      <button type="button" className="media-panel__picture" aria-label={`Change the picture of ${item.name}`} onClick={() => onChangePicture(item.id)}>
+      <button type="button" className="media-panel__picture" aria-label={`Change the picture of ${item.name}`} onClick={() => live.current.onChangePicture?.(item.id)}>
         {thumb}
       </button>
     );
@@ -150,6 +150,10 @@ export function MediaPanel({
     beginMediaDrag(item.id, e);
   };
 
+  // The cards are drawn again when a file or its state changes, not on every step of playback; a press does what these are by then.
+  const live = useRef({ onDownload, onAddMedia, onRemoveMedia, onChangePicture });
+  live.current = { onDownload, onAddMedia, onRemoveMedia, onChangePicture };
+
   const actions = (item: MediaItem) => (
     <span className="media-panel__actions">
       {onDownload && !item.source.local && !downloading.has(item.id) && (
@@ -158,20 +162,41 @@ export function MediaPanel({
           className="btn btn--icon"
           aria-label={`Download ${item.name} for editing`}
           title="Download the whole video, so it edits smoothly and works offline"
-          onClick={() => onDownload(item.id)}
+          onClick={() => live.current.onDownload?.(item.id)}
         >
           <Icon name="download" size={14} />
         </button>
       )}
-      <button type="button" className="btn btn--icon" aria-label={still ? `Add ${item.name} as a layer` : `Add ${item.name} to the timeline`} title={still ? "Add as a layer" : "Add to the timeline"} onClick={() => onAddMedia(item.id)}>
+      <button type="button" className="btn btn--icon" aria-label={still ? `Add ${item.name} as a layer` : `Add ${item.name} to the timeline`} title={still ? "Add as a layer" : "Add to the timeline"} onClick={() => live.current.onAddMedia(item.id)}>
         <Icon name="plus" size={14} />
       </button>
       {!usedMedia.has(item.id) && (
-        <button type="button" className="btn btn--icon" aria-label={`Remove ${item.name} from media`} title="Remove" onClick={() => onRemoveMedia(item.id)}>
+        <button type="button" className="btn btn--icon" aria-label={`Remove ${item.name} from media`} title="Remove" onClick={() => live.current.onRemoveMedia(item.id)}>
           <Icon name="x" size={13} />
         </button>
       )}
     </span>
+  );
+
+  const cards = useMemo(
+    () =>
+      visuals.map((item) => (
+        <li
+          key={item.id}
+          className={`media-panel__card${downloading.has(item.id) ? " is-downloading" : ""}${item.id === landed ? " is-landed" : ""}`}
+          onPointerDown={drag(item)}
+        >
+          <span className="media-panel__pic">
+            {picture(item)}
+            <span className="media-panel__badge mono">{item.source.image ? "Image" : formatClock(item.source.duration)}</span>
+            {actions(item)}
+          </span>
+          <span className="media-panel__name truncate">{item.name}</span>
+          <span className="media-panel__meta">{status(item)}</span>
+        </li>
+      )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [media, landed, preparing, captioning, previewReady, downloading, Boolean(still), Boolean(onDownload), Boolean(onChangePicture), visuals.filter((m) => usedMedia.has(m.id)).length],
   );
 
   return (
@@ -215,21 +240,7 @@ export function MediaPanel({
                 <>
                 {still && <p className="media-panel__hint">Drag a photo onto the picture, or click it to put it in the middle.</p>}
                 <ul className="media-panel__grid">
-                  {visuals.map((item) => (
-                    <li
-                      key={item.id}
-                      className={`media-panel__card${downloading.has(item.id) ? " is-downloading" : ""}${item.id === landed ? " is-landed" : ""}`}
-                      onPointerDown={drag(item)}
-                      >
-                      <span className="media-panel__pic">
-                        {picture(item)}
-                        <span className="media-panel__badge mono">{item.source.image ? "Image" : formatClock(item.source.duration)}</span>
-                        {actions(item)}
-                      </span>
-                      <span className="media-panel__name truncate">{item.name}</span>
-                      <span className="media-panel__meta">{status(item)}</span>
-                    </li>
-                  ))}
+                  {cards}
                 </ul>
                 </>
               )}

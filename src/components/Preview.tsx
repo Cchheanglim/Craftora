@@ -10,6 +10,7 @@ import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBo
 import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
+import { useLightCopies } from "../lib/lightCopy";
 import { lightPicture } from "../lib/lightOverlay";
 import { newShapeClip, shapeBox, shapeSvg, wholeShape } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
@@ -591,6 +592,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const parked = useRef(new WeakMap<Clip, { of: unknown[]; layer: ReactNode }>());
   /** Preview files that failed to load (refused by their server, or unplayable). */
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const { urlOf } = useLightCopies(playback.playing);
+  const playUrl = (source: MediaItem["source"]) => (failed.has(urlOf(source)) ? source.previewUrl : urlOf(source));
   const fail = useCallback((src: string) => setFailed((all) => (all.has(src) ? all : new Set(all).add(src))), []);
   const loadingCbs = useRef(new Map<string, (on: boolean) => void>());
   const onMediaLoading = (key: string) => {
@@ -1464,7 +1467,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const reversed = reversedUrl(clip);
             // The picture plays from: its reversed copy, its steadied or enhanced copy (sound still its own), or the file.
             const copy = copyOf(clip);
-            const pictureUrl = reversed ?? copy?.url ?? media?.source.previewUrl;
+            // A heavy video plays from its small copy.
+            const pictureUrl = reversed ?? copy?.url ?? (media && playUrl(media.source));
             const canPlay = Boolean(reversed || (media?.source.previewUrl && !failed.has(media.source.previewUrl)));
             const poster = media?.source.thumbnail && !media.source.thumbnail.includes("#t=") ? media.source.thumbnail : undefined;
             if (!media || (!canPlay && !poster)) return null;
@@ -1621,7 +1625,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const media = mediaOf(clip);
             const voiced = voicedUrl(clip);
             const reversed = reversedUrl(clip);
-            const src = reversed || voiced || media?.source.previewAudioUrl || media?.source.previewUrl;
+            const src = reversed || voiced || media?.source.previewAudioUrl || (media && playUrl(media.source));
             if (!src || failed.has(src)) return null;
             return (
               <SyncedMedia
