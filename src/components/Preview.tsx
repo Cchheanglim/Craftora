@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project, type MediaItem } from "../project/model";
 import type { Box } from "../project/follow";
 import { FollowPicker, type FollowHow } from "./FollowPicker";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBox, type Arrange, type PixelBox } from "../project/layerBox";

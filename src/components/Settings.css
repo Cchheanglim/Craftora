@@ -51,6 +51,56 @@
   flex-shrink: 0;
 }
 
+/* The looks: a small picture of each to pick from. */
+.set-looks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.set-looks__card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  text-align: left;
+}
+
+.set-looks__card:hover {
+  border-color: var(--line-hover);
+}
+
+.set-looks__card[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.set-looks__card img {
+  width: 100%;
+  height: auto;
+  margin-bottom: 5px;
+}
+
+.set-looks__name,
+.set-looks__about {
+  padding: 0 4px;
+}
+
+.set-looks__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.set-looks__about {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
 /* The speech model: as wide as the choices above it, the delete button under it. */
 .set-speech {
   display: flex;

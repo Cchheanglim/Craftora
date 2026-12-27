@@ -203,7 +203,7 @@ import {
 } from "./lib/selection";
 import { pngOf, type Painting } from "./components/PaintSurface";
 import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
-import { stickerCanvas, stickerEdge, type Sticker } from "./lib/stickers";
+import { stickerCanvas, wholeSticker, stickerEdge, type Sticker } from "./lib/stickers";
 import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, ownFrameCanvas, type FrameStyle } from "./lib/frames";
@@ -3385,6 +3385,23 @@ export default function App() {
       copy.getContext("2d")!.drawImage(canvas, 0, 0);
       await addStickerLayer(await copy.convertToBlob({ type: "image/png" }), s.label, s.aspect < 0.5 ? 0.45 : 0.3, s.text);
     })().catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`));
+  /** The video editor's: `png` (or a file Craftora keeps) over the video at the playhead, `share` of the frame's width across, picked. One undo step. */
+  const addVideoSticker = async (png: Blob | string, name: string, share: number) => {
+    const source = await openLocal(typeof png === "string" ? png : await savePicture(png));
+    const shown = await photo(source.url);
+    const aspect = shown.naturalHeight / shown.naturalWidth;
+    // The same one again: its picture is in the project already.
+    const had = projectRef.current.media.find((m) => m.source.url === source.url);
+    const item = had ?? { ...mediaFromSource(source), name };
+    const clipId = crypto.randomUUID();
+    let next = had ? projectRef.current : applyEdit(projectRef.current, { type: "importMedia", item });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: playback.time, above: true });
+    const frame = frameOf(effective);
+    next = applyEdit(next, { type: "updateClip", clipId, patch: { size: (share * frame.width) / Math.min(frame.width, frame.height / aspect), x: 0.5, y: 0.5 } });
+    api.commit(next, false, `Add ${name}`);
+    setSelectedId(clipId);
+  };
+  const stickerFailed = (err: unknown) => setError(`Couldn't add the sticker: ${errorText(err)}`);
   /** Stickers > Import: the picked photo cut out (Remove background's model, on this PC) with a white edge, kept and added. */
   const stickerPhoto = imageMode && inDesktopApp ? project.media.find((m) => m.id === selected?.mediaId && m.source.image && m.source.local) : undefined;
   const makeSticker = async () => {
@@ -3471,13 +3488,15 @@ export default function App() {
   };
   /** Bakes a photo layer's mask into its pixels at the photo's own size and removes the mask. */
   /** Layer mask > Invert (Ctrl+I with the mask targeted): what it showed it hides, one undo step. */
-  const invertLayerMask = async (layer: Clip) => {
-    const { clip } = await painted(layer);
-    if (!clip.mask) return;
-    api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
-  };
-  const applyLayerMask = async (layer: Clip) => {
-    const { clip } = await painted(layer);
+  /** Changes a layer after the strokes before it, as the line's next step: a stroke made meanwhile waits, so it isn't lost. */
+  const afterStrokes = (layer: Clip, change: (clip: Clip) => Promise<void>) =>
+    new Promise<void>((resolve, reject) => saves.step(() => change(projectRef.current.clips.find((c) => c.id === layer.id) ?? layer).then(resolve, reject)));
+  const invertLayerMask = (layer: Clip) =>
+    afterStrokes(layer, async (clip) => {
+      if (clip.mask) api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
+    });
+  const applyLayerMask = (layer: Clip) => afterStrokes(layer, maskIntoPicture);
+  const maskIntoPicture = async (clip: Clip) => {
     const media = projectRef.current.media.find((m) => m.id === clip.mediaId);
     if (!clip.mask || !media?.source.image || !media.source.local || !inDesktopApp) return;
     // With its Density and Feather, as it shows.
@@ -4706,6 +4725,16 @@ export default function App() {
           onImport={() => void importSoundFx()}
           onDownload={downloadSound}
           onForget={(path) => changeLibrary((entries) => entries.map((e) => (e.path === path ? { ...e, sfx: undefined } : e)))}
+        />
+      }
+      stickers={
+        <StickersPanel
+          video
+          mine={myStickers}
+          onAdd={(s, words, ink) => void pngOf(wholeSticker(s, 1200, ink, words)).then((png) => addVideoSticker(png, s.label, s.aspect < 0.5 ? 0.4 : 0.25)).catch(stickerFailed)}
+          onAddMine={(path) => void addVideoSticker(path, "My sticker", 0.3).catch(stickerFailed)}
+          onForget={(path) => setMyStickers((list) => list.filter((p) => p !== path))}
+          onImport={inDesktopApp ? () => importPictures("stickers") : undefined}
         />
       }
       split={

@@ -1,4 +1,4 @@
-import { useState, type PointerEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { MediaItem } from "../project/model";
 import { formatClock } from "../lib/timecode";
 import { Icon } from "./Icon";
@@ -39,6 +39,8 @@ export interface MediaPanelProps {
   gifs?: ReactNode;
   /** The user's Sound FX tab (SoundFxPanel), next to GIFs. */
   soundFx?: ReactNode;
+  /** The video editor's Stickers tab (StickersPanel). */
+  stickers?: ReactNode;
   /** Split screen (SplitPanel), the video editor's last tab. */
   split?: ReactNode;
   /** The Image editor: its own Text, Size and Stickers tabs instead of Audio and Transitions. */
@@ -57,6 +59,7 @@ const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "gifs", label: "GIFs", icon: "gif" },
   { id: "sfx", label: "Sound FX", icon: "waveform" },
   { id: "shapes", label: "Shapes", icon: "star" },
+  { id: "stickers", label: "Stickers", icon: "smile" },
   { id: "split", label: "Split screen", icon: "grid" },
 ];
 const STILL_TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -88,6 +91,7 @@ export function MediaPanel({
   fx,
   gifs,
   soundFx,
+  stickers,
   split,
   still,
   only,
@@ -196,7 +200,7 @@ export function MediaPanel({
         </li>
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [media, landed, preparing, captioning, previewReady, downloading, Boolean(still), Boolean(onDownload), Boolean(onChangePicture), visuals.filter((m) => usedMedia.has(m.id)).length],
+    [media, landed, Boolean(still), Boolean(onDownload), Boolean(onChangePicture), visuals.map((m) => [status(m), downloading.has(m.id), usedMedia.has(m.id)].join()).join("|")],
   );
 
   return (
@@ -205,7 +209,7 @@ export function MediaPanel({
 
       {(tab === "text" || tab === "size" || tab === "stickers" || tab === "frames" || tab === "collage" || tab === "portrait") && (
         <div className="media-panel__fx" id="media-panel-body" role="tabpanel" aria-labelledby={`media-panel-tab-${tab}`}>
-          {still?.[tab]}
+          {tab === "stickers" && !still ? stickers : still?.[tab]}
         </div>
       )}
 

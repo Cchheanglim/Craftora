@@ -1,5 +1,5 @@
 import { SAME_MOMENT, keyMoments } from "../project/keyframes";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { store, stored } from "../lib/stored";
 import { preference } from "../lib/preferences";
 import { createPortal } from "react-dom";
@@ -904,6 +904,8 @@ export function TimelineEditor({
   live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt, time: playback.time };
   // Lower while someone talks: each lowered clip's dips, drawn in its sound wave.
   const ducks = useMemo(() => new Map(project.clips.filter((c) => c.duck).map((c) => [c.id, duckKeys(project, c)])), [project]);
+  // Each clip's last drawing, kept until something it shows changes: a drag drew every clip again on each step, to move one.
+  const drawnClips = useRef(new WeakMap<Clip, { of: unknown[]; drawn: ReactNode }>());
   const lanes = useMemo(
     () =>
           project.tracks.map((track) => (
@@ -946,7 +948,12 @@ export function TimelineEditor({
                     media?.missing && "is-missing",
                     strip && "has-frames",
                   ].filter(Boolean);
-                  return (
+                  const url = !media || media.source.image || media.source.live || media.source.previewProxy || small.making(media.source) ? undefined : small.urlOf(media.source);
+                  const own = <T extends { clipId: string }>(x: T | null) => (x?.clipId === clip.id ? x : null);
+                  const of = [media, classes.join(" "), start, pps, rowPx, waveBand, strip?.url, strip?.frames, url, overlap(clip), selectedTransition === clip.id, own(fadeDrag), own(trimTip), trackSilent(track), ducks.get(clip.id), aiMode, lookLabel(clip.look)];
+                  const kept = drawnClips.current.get(clip);
+                  if (kept?.of.every((v, i) => v === of[i])) return kept.drawn;
+                  const drawn = (
                     <div
                       key={clip.id}
                       role="button"
@@ -978,7 +985,7 @@ export function TimelineEditor({
                         pps={pps}
                         cellHeight={rowPx - 10 - LABEL_PX - waveBand}
                         duration={media.source.image ? 0 : media.source.duration}
-                        url={media.source.image || media.source.live || media.source.previewProxy || small.making(media.source) ? undefined : small.urlOf(media.source)}
+                        url={url}
                         hls={media.source.previewHls}
                         left={start * pps}
                       />
@@ -1100,6 +1107,8 @@ export function TimelineEditor({
                       <span className="tl__trim is-end" title="Drag to change duration" onPointerDown={(e) => live.current.beginDrag(clip, "end")(e)} aria-hidden="true" />
                     </div>
                   );
+                  drawnClips.current.set(clip, { of, drawn });
+                  return drawn;
                 })}
               {recording && recording.trackId === track.id && <RecordingClip recording={recording} pps={pps} />}
               {aiMode && aiPick && (() => {

@@ -203,8 +203,7 @@ function copyOf(source: HTMLCanvasElement) {
 export function pngOf(canvas: HTMLCanvasElement) {
   const copy = new OffscreenCanvas(canvas.width, canvas.height);
   copy.getContext("2d")!.drawImage(canvas, 0, 0);
-  // Let go once it's a file: a copy per stroke piled up otherwise.
-  return copy.convertToBlob({ type: "image/png" }).finally(() => (copy.width = 0));
+  return copy.convertToBlob({ type: "image/png" });
 }
 
 /** Sharpen's filter: a 3 × 3 sharpening of the colours by `amount` (alpha kept, edges repeated), put on the page once. */
@@ -804,7 +803,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     ctx.globalAlpha = settings.bucket.opacity;
     ctx.drawImage(keepTo(paint, s.keep), 0, 0);
     ctx.globalAlpha = 1;
-    paint.width = 0;
     return true;
   };
 
@@ -825,7 +823,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     live.globalAlpha = settings.gradient.opacity;
     live.drawImage(keepTo(paint, s.keep), 0, 0);
     live.globalAlpha = 1;
-    paint.width = 0;
   };
 
   /** The layer's pixels arrived: catch up with the pointer, and finish if it already let go. */
@@ -892,14 +889,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (o.ended) finish(o);
   };
 
-  /**
-   * Lets go of a finished stroke's working canvases now, not when the page next cleans up: each is as big as the layer
-   * (48 MB at 12 megapixels), and ten quick strokes held over 700 MB.
-   */
-  const letGo = (s: Session) => {
-    for (const c of [s.dabs, s.kept, s.grained, s.patterned, s.copy, s.keep, s.from, s.work]) if (c && c !== s.live) c.width = 0;
-  };
-
   const finish = (o: Op) => {
     const s = o.session;
     window.clearInterval(o.timer);
@@ -914,11 +903,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       liveMaskTimer.current = 0;
       s.done = true;
       redraw(s, o.tool);
-      // Healing copies what it needs of the stroke before it first waits.
-      if (mends(o.tool)) void healStroke(s, o.tool);
-      else if (o.tool === "healbrush") healBrushStroke(s);
-      else save(s);
-      return letGo(s);
+      if (mends(o.tool)) return void healStroke(s, o.tool);
+      if (o.tool === "healbrush") return healBrushStroke(s);
+      return save(s);
     }
     if (o.tool === "bucket") {
       if (!fill(s, o.start)) return s.mask ? undefined : onLive(null);
@@ -931,7 +918,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     s.done = true;
     if (!s.mask) show(s);
     save(s);
-    letGo(s);
   };
 
   /** The whole picture as it shows, in the session's layer's pixels (Sample all layers). */
@@ -939,9 +925,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     await now.current.painting.saves.landed();
     const [shown, sctx] = canvasOf(s.base.width, s.base.height);
     sctx.setTransform(...s.toLayer);
-    const picture = await composeCanvas(now.current.project, { width: W, height: H });
-    sctx.drawImage(picture, 0, 0);
-    picture.width = 0;
+    sctx.drawImage(await composeCanvas(now.current.project, { width: W, height: H }), 0, 0);
     return shown;
   };
 
@@ -1270,7 +1254,6 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const ctx = s.live.getContext("2d")!;
     ctx.globalCompositeOperation = "copy";
     ctx.drawImage(s.base, 0, 0);
-    letGo(s);
     // Still shown from here while the strokes before it are being saved.
     show(s);
     void now.current.painting.saves.landed().then(() => shownNow.current === s.live && onLive({ clipId: s.clipId, canvas: s.live, settled: true, place: s.place }));

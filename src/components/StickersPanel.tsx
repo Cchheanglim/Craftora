@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { playableFile } from "../lib/engine";
 import { STICKERS, STICKER_GROUPS, stickerTile, type Sticker, type StickerGroup } from "../lib/stickers";
 import { Icon } from "./Icon";
+import { ColorField } from "./Inspector";
 import "./StickersPanel.css";
 
 type Kind = StickerGroup | "My stickers";
@@ -12,9 +13,10 @@ const SHORT: Record<Kind, string> = { "Badges and labels": "Badges", "Doodles an
 const INK = "#1f1f1f";
 
 /**
- * The Image editor's Stickers tool: badges and labels (their words a text layer), doodles and arrows (in the front
- * colour), faces, and the user's own: pictures they import (or drop here: `data-my-stickers`), or made from a photo. A
- * click adds one in the middle of the picture, picked.
+ * Stickers, in both editors: badges and labels (their words a text layer; in the video editor typed here first), doodles
+ * and arrows (in the front colour; in the video editor one picked here), faces, and the user's own: pictures they import
+ * (or drop here: `data-my-stickers`), or made from a photo. A click adds one in the middle of the picture, picked; in the
+ * video editor over the video at the playhead.
  */
 export function StickersPanel({
   mine,
@@ -24,10 +26,12 @@ export function StickersPanel({
   onImport,
   onMake,
   making,
+  video,
 }: {
   /** The user's stickers (PNG files Craftora keeps), oldest first. */
   mine: string[];
-  onAdd: (sticker: Sticker) => void;
+  /** `words` and `ink`: the video editor's words for a badge (empty: its own) and colour for a doodle. */
+  onAdd: (sticker: Sticker, words: string, ink: string) => void;
   onAddMine: (path: string) => void;
   onForget: (path: string) => void;
   /** Asks for picture files to keep as stickers; absent outside the desktop app. */
@@ -35,10 +39,14 @@ export function StickersPanel({
   /** Makes a sticker from the picked photo; absent when no photo layer is picked. */
   onMake?: () => void;
   /** What making one is doing now. */
-  making: string | null;
+  making?: string | null;
+  /** The video editor's. */
+  video?: boolean;
 }) {
   const [kind, setKind] = useState<Kind>("Badges and labels");
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [words, setWords] = useState("");
+  const [ink, setInk] = useState("#ffffff");
 
   useEffect(() => {
     let stop = false;
@@ -62,8 +70,16 @@ export function StickersPanel({
           </button>
         ))}
       </div>
-      {kind === "Doodles and arrows" && <p className="stickers__hint">Doodles come in your front colour.</p>}
-      {kind === "Badges and labels" && <p className="stickers__hint">Their words are text you can change.</p>}
+      {kind === "Doodles and arrows" && (video ? <ColorField color={ink} onChange={setInk} onCheckpoint={() => {}} /> : <p className="stickers__hint">Doodles come in your front colour.</p>)}
+      {kind === "Badges and labels" &&
+        (video ? (
+          <div className="insp__field">
+            <label htmlFor="sticker-words">Words on the badge</label>
+            <input id="sticker-words" className="field" type="text" value={words} maxLength={40} placeholder="Your own, or the ones you see" onChange={(e) => setWords(e.target.value)} />
+          </div>
+        ) : (
+          <p className="stickers__hint">Their words are text you can change.</p>
+        ))}
       {kind === "My stickers" ? (
         <>
           <button type="button" className="btn btn--secondary stickers__make" disabled={!onImport} onClick={onImport}>
@@ -71,13 +87,17 @@ export function StickersPanel({
             Import stickers
           </button>
           <p className="stickers__hint">Or drop pictures here. See-through ones (PNG) look best.</p>
-          <button type="button" className="btn btn--secondary stickers__make" disabled={!onMake || Boolean(making)} onClick={onMake}>
-            <Icon name="scissors" size={14} />
-            Make a sticker from the picked photo
-          </button>
-          <p className="stickers__hint" role={making ? "status" : undefined}>
-            {making ?? (onMake ? "Cuts the photo out and gives it a white edge." : "Pick a photo layer first.")}
-          </p>
+          {!video && (
+            <>
+              <button type="button" className="btn btn--secondary stickers__make" disabled={!onMake || Boolean(making)} onClick={onMake}>
+                <Icon name="scissors" size={14} />
+                Make a sticker from the picked photo
+              </button>
+              <p className="stickers__hint" role={making ? "status" : undefined}>
+                {making ?? (onMake ? "Cuts the photo out and gives it a white edge." : "Pick a photo layer first.")}
+              </p>
+            </>
+          )}
           <div className="fx__grid">
             {mine.map((path, i) => (
               <div key={path} className="stickers__mine">
@@ -98,9 +118,9 @@ export function StickersPanel({
       ) : (
         <div className="fx__grid">
           {STICKERS.filter((s) => s.group === kind).map((s) => (
-            <button key={s.id} type="button" className="fx-tile is-filter" onClick={() => onAdd(s)}>
+            <button key={s.id} type="button" className="fx-tile is-filter" onClick={() => onAdd(s, words, ink)}>
               <span className="fx-tile__stage stickers__stage">
-                <img src={stickerTile(s, 160, INK)} alt="" draggable={false} />
+                <img src={stickerTile(s, 160, video && ink !== "#ffffff" ? ink : INK, words)} alt="" draggable={false} />
               </span>
               <span className="fx-tile__name">{s.label}</span>
               <span className="fx-tile__add" aria-hidden="true">
@@ -110,6 +130,7 @@ export function StickersPanel({
           ))}
         </div>
       )}
+      {video && <p className="stickers__hint">It goes over your video at the playhead. To make it bounce, spin or pop in, pick Animation on the right.</p>}
     </section>
   );
 }

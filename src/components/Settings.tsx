@@ -8,7 +8,12 @@ import { AiConnections } from "./AiConnections";
 import { Links, UpdateControls, type LinkSettings } from "./Home";
 import { PageSearch, PageTabs } from "./PictureCard";
 import type { Updates } from "../lib/updates";
-import type { Colour, Theme } from "../lib/theme";
+import { LOOKS, type Colour, type Look, type Theme } from "../lib/theme";
+import blackPicture from "../assets/looks/black.webp";
+import blocksPicture from "../assets/looks/blocks.webp";
+import classicPicture from "../assets/looks/classic.webp";
+import greyPicture from "../assets/looks/grey.webp";
+import leftPicture from "../assets/looks/left.webp";
 import { MAX_RUNNING } from "../state/useQueue";
 import { formatSize } from "../project/exportPlan";
 import { captionsModel, preference, resetPreference, setCaptionsModel, setPreference, SPEECH_MODEL_INFO, SPEECH_MODELS, usePreference, type Preference } from "../lib/preferences";
@@ -19,10 +24,21 @@ import { setWelcomeHidden, welcomeHidden } from "./WelcomeDialog";
 import { SHORTCUTS, comboOf, keysOf, refusal, resetKeys, setKeys, shortcutsNow } from "../lib/shortcuts";
 import "./Settings.css";
 
+/** Each look's name, picture and what sets it apart. */
+const LOOK_CARDS: Record<Look, [string, string, string]> = {
+  blocks: ["Separate blocks", blocksPicture, "Every panel is its own block. Tools stand two side by side."],
+  black: ["Black room", blackPicture, "Almost black, without lines, so your picture stands out most."],
+  grey: ["Studio grey", greyPicture, "Lighter grey, a title bar on every panel, raised buttons."],
+  left: ["Layers on the left", leftPicture, "Layers left, settings along the whole right side."],
+  classic: ["Classic", classicPicture, "How Craftora looked before. The Image editor is always dark."],
+};
+
 const COLOURS: [Colour, string][] = [
   ["dark", "Dark"],
   ["light", "Light"],
 ];
+
+const LOOK_HINT = "How Craftora is laid out and coloured, on every page. Each one works in Dark and in Light, and you can switch any time: nothing in your projects changes.";
 
 /** Interface sizes in percent of the standard look; Rust (lib.rs) reads the same key at start. */
 const SIZES: [number, string][] = [
@@ -235,6 +251,33 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
     },
     {
       category: "look",
+      label: "Look",
+      hint: LOOK_HINT,
+      words: `theme layout style panels ${LOOKS.map((id) => LOOK_CARDS[id][0]).join(" ")}`,
+      show: () => (
+        <div className="set-row set-row--stack">
+          <div className="set-row__text">
+            <span className="set-row__label">Look</span>
+            <div className="set-row__hint">{LOOK_HINT}</div>
+          </div>
+          <div className="set-looks" role="group" aria-label="Look">
+            {LOOKS.map((id) => {
+              const [name, picture, about] = LOOK_CARDS[id];
+              return (
+                <button key={id} type="button" className="set-looks__card" aria-pressed={theme.look === id} onClick={() => onTheme({ ...theme, look: id })}>
+                  <img src={picture} alt="" width={360} height={202} loading="lazy" draggable={false} />
+                  <span className="set-looks__name">{name}</span>
+                  <span className="set-looks__about">{about}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ),
+      reset: () => onTheme({ look: LOOKS[0], colour: "dark", glass: false, followWindows: false }),
+    },
+    {
+      category: "look",
       label: "Colours",
       hint: "Dark is easier on the eyes in a dim room; Light is white, for bright rooms. Both give videos, pictures and links their own colours.",
       words: "theme dark light red",
@@ -243,7 +286,8 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           <Choice label="Colours" options={COLOURS} value={theme.colour} off={theme.followWindows ? ["light"] : []} onChange={(colour) => onTheme({ ...theme, colour })} />
         </Row>
       ),
-      reset: () => onTheme({ colour: "dark", glass: false, followWindows: false }),
+      // Look's reset puts it back too.
+      reset: () => {},
     },
     {
       category: "look",
@@ -263,7 +307,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           />
         </Row>
       ),
-      // Colour's reset puts it back too.
+      // Look's reset puts it back too.
       reset: () => {},
     },
     {
@@ -284,7 +328,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           />
         </Row>
       ),
-      // Colour's reset puts the glass back too (both are one look, set together).
+      // Look's reset puts it back too.
       reset: () => {},
     },
     {

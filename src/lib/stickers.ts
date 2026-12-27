@@ -1,8 +1,9 @@
 import { randomFrom } from "./brushTextures";
 
 /**
- * Stickers (the Image editor's Stickers tool), drawn by code in Craftora's own flat style: badges and labels (their
- * words are a text layer put on them, so they can be changed), doodles and arrows (in the front colour), and faces.
+ * Stickers (both editors), drawn by code in Craftora's own flat style: badges and labels (their words are a text layer
+ * put on them in the Image editor, and typed first and drawn on them in the video editor), doodles and arrows (in a colour
+ * the user picks), and faces.
  */
 export type StickerGroup = "Badges and labels" | "Doodles and arrows" | "Faces";
 export const STICKER_GROUPS: readonly StickerGroup[] = ["Badges and labels", "Doodles and arrows", "Faces"];
@@ -449,27 +450,30 @@ export function stickerCanvas(s: Sticker, width: number, ink = "#1f1f1f"): HTMLC
   return c;
 }
 
-/** A sticker's look for its tile (doodles in `ink`), as a data URL, kept. */
-const tiles = new Map<string, string>();
-export function stickerTile(s: Sticker, size: number, ink: string) {
-  const key = `${s.id} ${size} ${ink}`;
-  let url = tiles.get(key);
-  if (!url) {
-    const k = Math.min(1, 1 / s.aspect);
-    const c = stickerCanvas(s, size * k, ink);
-    // A badge's tile shows its words (on the picture they're a text layer of their own).
-    if (s.text) {
-      const g = c.getContext("2d")!;
-      const lines = s.text.words.split("\n");
-      const px = c.height * s.text.size;
-      g.fillStyle = s.text.colour;
-      g.font = `${Math.round(px)}px Impact, "Arial Black", sans-serif`;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      lines.forEach((line, i) => g.fillText(line, c.width / 2, c.height * (s.text!.y ?? 0.5) + (i - (lines.length - 1) / 2) * px * 1.1, c.width * 0.8));
-    }
-    tiles.set(key, (url = c.toDataURL()));
+/** Sticker `s` with its words on it (a badge's), `words` in place of its own when there are any. */
+export function wholeSticker(s: Sticker, width: number, ink: string, words = ""): HTMLCanvasElement {
+  const c = stickerCanvas(s, width, ink);
+  if (s.text) {
+    const g = c.getContext("2d")!;
+    const lines = (words.trim() || s.text.words).split("\n");
+    const px = c.height * s.text.size;
+    g.fillStyle = s.text.colour;
+    g.font = `${Math.round(px)}px Impact, "Arial Black", sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    lines.forEach((line, i) => g.fillText(line, c.width / 2, c.height * (s.text!.y ?? 0.5) + (i - (lines.length - 1) / 2) * px * 1.1, c.width * 0.8));
   }
+  return c;
+}
+
+/** A sticker's look for its tile (doodles in `ink`), as a data URL; kept, but for a badge with the user's own `words`. */
+const tiles = new Map<string, string>();
+export function stickerTile(s: Sticker, size: number, ink: string, words = "") {
+  const draw = () => wholeSticker(s, size * Math.min(1, 1 / s.aspect), ink, words).toDataURL();
+  if (s.text && words.trim()) return draw();
+  const key = `${s.id} ${size} ${s.inked ? ink : ""}`;
+  let url = tiles.get(key);
+  if (!url) tiles.set(key, (url = draw()));
   return url;
 }
 

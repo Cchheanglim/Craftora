@@ -1379,6 +1379,19 @@ mod tests {
         }
     }
 
+    /// `cargo test --lib a_small_copy -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn a_small_copy_is_720_lines_at_most_on_its_short_side() {
+        for (size, small) in [("3840x2160", (1280, 720)), ("2160x3840", (720, 1280)), ("2160x2160", (720, 720)), ("641x361", (640, 360))] {
+            let out = std::process::Command::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bin/ffmpeg/ffmpeg.exe"))
+                .args(["-v", "error", "-f", "lavfi", "-i", &format!("color=s={size}:d=0.04:r=25"), "-vf", super::SMALL, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+                .output()
+                .unwrap();
+            assert_eq!(out.stdout.len(), small.0 * small.1, "{size}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
     #[test]
     fn encodes_bytes_to_base64() {
         assert_eq!(base64_encode(b"Craftora"), "Q3JhZnRvcmE=");
