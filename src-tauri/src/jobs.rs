@@ -1246,5 +1246,8 @@ mod tests {
         assert!(still_used("song (2).mp4", &texts));
         assert!(still_used(r#"A "quoted" \ clip.mp4"#, &texts));
         assert!(!still_used("old-export.mp4", &texts));
+        // The user's own stickers, as settings.json has them: a list written as text inside the text.
+        let settings = serde_json::json!({ "prefs": { "craftora.myStickers": r#"["C:\\data\\cutouts\\cutout-0a1b.png"]"# } }).to_string();
+        assert!(still_used("cutout-0a1b.png", &[settings]));
     }
 }

@@ -227,6 +227,12 @@ export function filteredPicture(clip: Clip, img: HTMLImageElement | HTMLCanvasEl
 export function drawnFx(input: HTMLCanvasElement, f: LayerFx, faces: FacePoints[] = [], parts?: HTMLCanvasElement): HTMLCanvasElement {
   // A reshape moves the see-through edge too (a cut-out's jaw): neither laid over the original nor kept to its shape.
   if (isWarp(f.kind)) return portraitLook(input, f, faces, parts);
+  if (isArt(f.kind) && f.amount >= 1) {
+    // At full strength there's nothing to mix, and an artistic look is solid already.
+    const art = artPicture(input, f);
+    keepWhere(art.getContext("2d")!, input);
+    return art;
+  }
   const { width: w, height: h } = input;
   let look: HTMLCanvasElement;
   if (isArt(f.kind) || isPortrait(f.kind)) {

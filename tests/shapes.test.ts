@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { isShape, isText } from "../src/project/model";
-import { SHAPES, colourName, newShapeClip, shapeBox, shapeSvg, starPath } from "../src/project/shapes";
+import { SHAPES, colourName, newShapeClip, shapeBox, shapeSvg, starPath, wholeShape } from "../src/project/shapes";
 
 test("every shape has a unique id and a non-empty SVG path", () => {
   expect(SHAPES.length).toBeGreaterThan(0);
@@ -63,4 +63,18 @@ test("colourName gives an everyday word for a shape's colour", () => {
   expect(colourName("#808080")).toBe("grey");
   expect(colourName("#ec4899")).toBe("pink");
   expect(colourName(undefined)).toBe("");
+});
+
+test("a shape that keyframes move is drawn whole: smaller, its line with it, when it's bigger than the frame", () => {
+  const small = { shape: "circle" as const, size: 0.25, aspect: 1, outline: 0.01 };
+  expect(wholeShape(small, 1920, 1080)).toBe(small);
+  for (const shape of [{ shape: "circle" as const, size: 2, aspect: 1 }, { shape: "rect" as const, size: 1.6, aspect: 0.1, outline: 0.02 }, { shape: "line" as const, size: 0.4, aspect: 5 }]) {
+    const whole = wholeShape(shape, 1920, 1080);
+    const { width, height } = shapeBox(whole, 1920, 1080);
+    const line = (whole.outline ?? 0) * 1080;
+    expect(Math.max((width + line) / 1920, (height + line) / 1080)).toBeCloseTo(1, 6);
+    // Grown back to its size, its line is as thick as it was set (a line shape's own is 1% of the frame's height).
+    const thick = { circle: 0, rect: 0.02, line: 0.01 }[shape.shape];
+    expect((whole.outline ?? 0) * (shape.size / whole.size)).toBeCloseTo(thick, 6);
+  }
 });

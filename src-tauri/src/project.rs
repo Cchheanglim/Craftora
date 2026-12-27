@@ -826,8 +826,8 @@ fn curve_from(points: &[(f64, f64)], from: usize) -> Option<(usize, [f64; 4])> {
         let b = e - c * p - d * p * p;
         let near = |k: usize| {
             let (x, v) = at(k);
-            // The points' times are rounded to a ten-thousandth of a second: what the curve goes in that is no corner. (Degrees
-            // go hundreds a second. Without it a turn stayed all its points, and an 8 second export took minutes.)
+            // The points' times are rounded to a ten-thousandth of a second, so a fast curve is off by what it goes in that:
+            // a turn, hundreds of degrees a second, stayed all its points.
             let speed = (b + x * (2.0 * c + x * 3.0 * d)).abs() / long;
             (x * (b + x * (c + x * d)) - v).abs() < 0.0002 + 0.0001 * speed
         };
@@ -1181,10 +1181,11 @@ impl ClipSpec {
     /// A posed clip that moves: the filters that shift each of its frames by part of a pixel, and the even pixel the overlay
     /// puts it on (4:2:0 colour needs even ones, and a slow move on those alone went 2, 0, 2 pixels a frame), as steps from
     /// a frame number on. None when it stays put. `canvas`: the see-through one `pose` centres it on, at least this big.
+    /// `layer`: a drawn picture's size, as `pose` crops it.
     /// The shift is `convolution` by commands: perspective reads its expressions again for every frame, and those of a
     /// long way took a quarter of a second each.
-    #[allow(clippy::type_complexity)]
-    fn moved(&self, i: usize, (w, h, fps): (u32, u32, u32), own: (f64, f64), canvas: Option<(u32, u32)>, motion: &Motion, work: &Path) -> Result<Option<(String, Vec<(u64, f64)>, Vec<(u64, f64)>)>, String> {
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    fn moved(&self, i: usize, (w, h, fps): (u32, u32, u32), own: (f64, f64), layer: (f64, f64), canvas: Option<(u32, u32)>, motion: &Motion, work: &Path) -> Result<Option<(String, Vec<(u64, f64)>, Vec<(u64, f64)>)>, String> {
         let keys = self.keys.clone().unwrap_or_default();
         let looped = motion.cycle.as_ref();
         let slides = !motion.dx.is_empty() || !motion.dy.is_empty() || looped.is_some_and(|c| !c.dx.is_empty() || !c.dy.is_empty());
@@ -1193,12 +1194,12 @@ impl ClipSpec {
         }
         let frames = (self.length() * f64::from(fps)).ceil().max(1.0) as u64;
         // Where the layer's left (or top) goes in each frame, in pixels.
-        let way = |side: u32, own: f64, canvas: Option<u32>, points: &[(f64, f64)], rest: f64, slide: &[(f64, f64)], sway: &[(f64, f64)]| -> Vec<f64> {
+        let way = |side: u32, own: f64, drawn: f64, canvas: Option<u32>, points: &[(f64, f64)], rest: f64, slide: &[(f64, f64)], sway: &[(f64, f64)]| -> Vec<f64> {
             let side = f64::from(side);
             let even = 2.0 * (own / 2.0).round();
-            // The box, and its layer: itself, cropped to the frame on a canvas, or the frame-sized picture it's drawn in.
+            // The box, and its layer: itself, cropped to the frame on a canvas, or the picture it's drawn in.
             let (whole, layer) = match (self.reference.is_some(), canvas.is_some()) {
-                (true, _) => (own, side),
+                (true, _) => (own, drawn),
                 (false, true) => (own.min(side), even.min(side)),
                 (false, false) => (own, even),
             };
@@ -1220,8 +1221,8 @@ impl ClipSpec {
                 .collect()
         };
         let none = Vec::new();
-        let across = way(w, own.0, canvas.map(|c| c.0), &keys.x, self.x, &motion.dx, looped.map_or(&none, |c| &c.dx));
-        let down = way(h, own.1, canvas.map(|c| c.1), &keys.y, self.y, &motion.dy, looped.map_or(&none, |c| &c.dy));
+        let across = way(w, own.0, layer.0, canvas.map(|c| c.0), &keys.x, self.x, &motion.dx, looped.map_or(&none, |c| &c.dx));
+        let down = way(h, own.1, layer.1, canvas.map(|c| c.1), &keys.y, self.y, &motion.dy, looped.map_or(&none, |c| &c.dy));
         if across.iter().all(|x| *x == across[0]) && down.iter().all(|y| *y == down[0]) {
             return Ok(None);
         }
@@ -1328,7 +1329,21 @@ impl ClipSpec {
         }
     }
 
-    /// A posed clip, its layer `bw` × `bh` centred in a see-through canvas (frame-sized, or its diagonal when it turns): the filters that size, turn and
+    /// How much of the frame-sized picture the page drew (`reference`) has anything on it, as far to both sides of its middle:
+    /// only that is turned, sized and moved (as whole frames, a title and a shape took an export three times as long). None
+    /// for all of it, also a typewriter's: each of its steps is a picture of its own.
+    fn drawn_part(&self, w: u32, h: u32) -> Option<(u32, u32)> {
+        self.reference.filter(|_| self.steps.is_empty())?;
+        let picture = image::load_from_memory(&shape_bytes(&self.picture)?).ok()?.into_rgba8();
+        if picture.dimensions() != (w, h) {
+            return None;
+        }
+        // Each pixel's far edge from the middle, twice: the side that takes it in.
+        let (across, down) = picture.enumerate_pixels().filter(|(_, _, p)| p[3] > 0).fold((0_u32, 0_u32), |(across, down), (x, y, _)| (across.max((2 * x + 1).abs_diff(w) + 1), down.max((2 * y + 1).abs_diff(h) + 1)));
+        Some((across.max(16).min(w), down.max(16).min(h)))
+    }
+
+    /// A posed clip, its layer centred in a see-through canvas (as big as it gets, or its diagonal when it turns): the filters that size, turn and
     /// fade it for each of its frames (`in` counts them from its first), and the overlay's x and y (timeline `t`) that
     /// put it where its keyframes say, as the preview's box (`x` is a share of the room left round the box). Opacity
     /// keyframes are commands (`keyed_fade`). A text's own animation (`motion`) adds
@@ -1361,16 +1376,23 @@ impl ClipSpec {
             let own: String = animated(&motion.turn, |c| &c.turn, u).iter().map(|t| format!("+{t}")).collect();
             format!("(({}{own})*PI/180)", at(&keys.angle, u, self.angle))
         };
-        // At least the frame (the layer is cropped to it); as wide and tall as its diagonal when it turns, so a corner
-        // of the box, turned and moved off the middle, is never cut by the canvas's edge.
+        // The layer, and what of it stays in sight as it turns: a picture that couldn't be cropped to what's drawn on it is a
+        // whole frame round its box.
+        let drawn = self.drawn_part(w, h).map(|(dw, dh)| (f64::from(dw), f64::from(dh)));
+        let seen = drawn.unwrap_or((bw, bh));
+        let layer = if self.reference.is_some() { drawn.unwrap_or((f64::from(w), f64::from(h))) } else { seen };
+        // The canvas takes in the layer; it's as wide and tall as its diagonal when it turns, so a corner, turned and moved
+        // off the middle, is never cut by the canvas's edge.
         let looped = motion.cycle.as_ref();
         let turns = self.angle.abs() > 0.01 || !keys.angle.is_empty() || !motion.turn.is_empty() || looped.is_some_and(|c| !c.turn.is_empty());
-        let reach = if turns { (bw.hypot(bh).ceil() as u32).div_ceil(2) * 2 } else { 0 };
         // One that also grows while it's moved off the middle: as big as it gets, or the canvas's edge would show.
         let most = |points: &[(f64, f64)]| points.iter().map(|p| p.1).fold(1.0, f64::max);
         let grown = most(&motion.scale) * looped.map_or(1.0, |c| most(&c.scale));
-        let room_for = |side: f64| if grown > 1.0 { ((if turns { bw.hypot(bh) } else { side }) * grown).ceil() as u32 / 2 * 2 + 2 } else { reach };
-        let (cw, ch) = (w.max(reach).max(room_for(bw)) + 2 * POSE_MARGIN, h.max(reach).max(room_for(bh)) + 2 * POSE_MARGIN);
+        let room_for = |layer: f64, seen_side: f64| {
+            let reach = if turns { seen.0.hypot(seen.1) } else { seen_side };
+            (layer.max(reach * grown) / 2.0).ceil() as u32 * 2 + 2 * POSE_MARGIN
+        };
+        let (cw, ch) = (room_for(layer.0, seen.0), room_for(layer.1, seen.1));
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         // perspective's `in` is 1 on the first frame.
         let own = format!("((in-1)/{fps})");
@@ -1392,7 +1414,7 @@ impl ClipSpec {
         // Only animated, not sized or turned otherwise: left alone (and quicker) while the animation rests.
         let steady = keys.size.is_empty() && keys.angle.is_empty() && self.angle.abs() <= 0.01 && looped.is_none_or(|c| c.scale.is_empty() && c.turn.is_empty());
         let only_when = if steady { format!(":enable='{}'", busy(&[(&motion.scale, 1.0), (&motion.turn, 0.0)], self.length())) } else { String::new() };
-        let (mut filters, resized) = match (canvas, deep) {
+        let (posed, resized) = match (canvas, deep) {
             (false, _) => (String::new(), String::new()),
             (true, false) => (format!("{room},perspective={perspective}:interpolation=linear:eval=frame{only_when}"), String::new()),
             (true, true) => {
@@ -1403,7 +1425,8 @@ impl ClipSpec {
                 (format!("{room}{turned}"), resized)
             }
         };
-        let moved = if deep && sized { None } else { self.moved(i, (w, h, fps), own_box, canvas.then_some((cw, ch)), motion, work)? };
+        let mut filters = drawn.map_or(String::new(), |(dw, dh)| format!(",crop={dw}:{dh}")) + &posed;
+        let moved = if deep && sized { None } else { self.moved(i, (w, h, fps), own_box, layer, canvas.then_some((cw, ch)), motion, work)? };
         if let Some((shift, _, _)) = &moved {
             filters.push_str(shift);
         }
@@ -1424,7 +1447,7 @@ impl ClipSpec {
         let (bw, bh) = (step_tree(&typing, bw, |s| s.reference.0, &u), step_tree(&typing, bh, |s| s.reference.1, &u));
         if !canvas {
             return Ok(match self.reference {
-                // Drawn centred on a frame-sized picture: that picture moved so the box's middle is where the preview's is.
+                // Drawn centred on a picture of its own: that picture moved so the box's middle is where the preview's is.
                 Some(_) => (filters, format!("({kx})*(W-{bw})+({bw})/2-w/2{right}"), format!("({ky})*(H-{bh})+({bh})/2-h/2{down}")),
                 None => (filters, format!("({kx})*(W-w){right}"), format!("({ky})*(H-h){down}")),
             });
@@ -4400,6 +4423,22 @@ mod tests {
         let canvas = |w: u32, h: u32| format!("pad=w='iw+4*ceil(({w}-iw)/4)':h='ih+4*ceil(({h}-ih)/4)':x=(ow-iw)/2:y=(oh-ih)/2:color=black@0");
         // Only sized: frame-sized, as before.
         assert!(pad(clip(r#""keys":{"size":[[0,1],[2,0.5]]}"#)).ends_with(&canvas(1928, 1088)));
+        // A drawn picture, cropped to what's on it, as far to both sides of the middle (a 40 × 20 mark, 100 right of it): the
+        // same place on the frame as a whole one.
+        let mark = image::RgbaImage::from_fn(1920, 1080, |x, y| image::Rgba([255, 0, 0, if (1040..1080).contains(&x) && (530..550).contains(&y) { 255 } else { 0 }]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        mark.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(png.into_inner()) };
+        let shape = |picture: &str| clip(&format!(r#""reference":[240,20],"x":0.2,"y":0.5,"picture":"data:image/png;base64,{picture}","keys":{{"angle":[[0,0],[2,90]],"x":[[0,0.2],[2,0.4]]}}"#));
+        assert_eq!((shape(&png).drawn_part(1920, 1080), shape("iVBORw0KGgo=").drawn_part(1920, 1080)), (Some((240, 20)), None));
+        let place = |picture: &str| {
+            let (filters, x, y) = shape(picture).pose(0, (1920, 1080, 30), (240.0, 20.0), &work, false, false).unwrap();
+            (filters, x.trim_end_matches(')').rsplit(',').next().unwrap().parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+        };
+        let ((small, sx, sy), (whole, wx, wy)) = (place(&png), place("iVBORw0KGgo="));
+        // hypot(240, 20) = 240.8 → 242, plus the margin; from the frame's middle, half of each layer's own size.
+        assert!(small.starts_with(",crop=240:20,") && small.contains(&canvas(250, 250)) && whole.contains(&canvas(1928, 1088)), "{small} {whole}");
+        assert_eq!((sx + 252.0 / 2.0, sy + 252.0 / 2.0), (wx + 1928.0 / 2.0, wy + 1088.0 / 2.0));
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
         assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
         assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
@@ -4475,9 +4514,9 @@ mod tests {
         assert!(filters.contains("pad=w=iw+4") && filters.contains("convolution@v1=enable='between(t,0.0000,0.4833)'"), "{filters}");
         // From (1920 - 300) / 2 + 0.33 × 1920, less the margin, to its place.
         assert!(x.starts_with("if(lt((round(t*30)-30),") && x.contains(",1442,") && x.trim_end_matches(')').ends_with(",808"), "{x}");
-        // Turned as it comes in and while it plays: both on a canvas its corners can't leave.
+        // Turned as it comes in and while it plays: both on a canvas its corners can't leave (hypot(300, 100) = 316.2).
         let (filters, _, _) = pose(2, &clip(r#""turn":[[0,-90],[0.5,0]],"loop":{"period":1,"turn":[[0,0],[1,360]]}"#));
-        assert!(filters.contains("ceil((1928-iw)/4)':h='ih+4*ceil((1088-ih)/4)") &&filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
+        assert!(filters.contains("ceil((326-iw)/4)':h='ih+4*ceil((326-ih)/4)") && filters.contains("((0.0000+if(lt(((in-1)/30),0.5000)") && filters.contains("+if(lt(mod(((in-1)/30),1.0000),1.0000)"), "{filters}");
         // Fades over and over: the third round as the first, each frame's half a frame before it.
         pose(3, &clip(r#""loop":{"period":1,"alpha":[[0,1],[0.5,0.4],[1,1]]}"#));
         let cmd = std::fs::read_to_string(work.join("alpha3.cmd")).unwrap();
