@@ -635,7 +635,7 @@ fn sources_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Deletes files in `sources` (links downloaded for an export) and `cutouts` (the Image editor's brush strokes and
 /// cut-outs: each stroke saves a picture, kept while undo may need it) that are over 24 hours old and no longer used by
-/// any saved project or export.
+/// any saved project or export, nor kept by the user as a sticker or frame.
 pub(crate) fn clean_sources(app: &AppHandle) {
     let dirs = [app.path().app_local_data_dir().map(|d| d.join("sources")), app.path().app_data_dir().map(|d| d.join("cutouts"))];
     for dir in dirs.into_iter().flatten() {
@@ -645,7 +645,13 @@ pub(crate) fn clean_sources(app: &AppHandle) {
 
 fn clean_unused(app: &AppHandle, dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let Some(texts) = crate::store::project_texts(app) else { return };
+    let Some(mut texts) = crate::store::project_texts(app) else { return };
+    // The user's own stickers and frames are named only in the settings (`craftora.myStickers`, `craftora.myFrames`).
+    match app.path().app_data_dir().map(|d| std::fs::read_to_string(d.join("settings.json"))) {
+        Ok(Ok(settings)) => texts.push(settings),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return,
+    }
     for entry in entries.flatten() {
         let old = entry
             .metadata()

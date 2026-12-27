@@ -1,4 +1,4 @@
-import { angleField, isKeyed, keyedClip } from "../project/keyframes";
+import { angleField, isKeyed, keyedClip, largestSize } from "../project/keyframes";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
@@ -11,7 +11,7 @@ import { straightenZoom } from "../project/crop";
 import { fxFilter, fxRuns, isDrawn } from "../project/layerFx";
 import { filteredPicture, partsOf, photo } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
-import { newShapeClip, shapeBox, shapeSvg } from "../project/shapes";
+import { newShapeClip, shapeBox, shapeSvg, wholeShape } from "../project/shapes";
 import { motionAt, textMotion } from "../project/textMotion";
 import { clipMotion } from "../project/clipMotion";
 import type { FxItem } from "../project/effects";
@@ -276,7 +276,10 @@ const isMoving = (clip: Clip) => !clip.cell && isKeyed(clip, ["x", "y", "size", 
 
 /** The size it's laid out at (its `data-laid`): while it plays at its largest, as in the export, and only scaled: letters
  *  laid out anew at every size wobbled. */
-const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) && clip.keys?.size?.length ? Math.max(...clip.keys.size.map((k) => k.v)) : clip.size);
+const laidSize = (clip: Clip, playing: boolean) => (playing && isMoving(clip) ? largestSize(clip) : clip.size);
+
+/** How much a moving clip's box is scaled on the page now: its layout size is `laidSize`. */
+const growOf = (el: HTMLElement) => Number(el.style.getPropertyValue("--grow")) || 1;
 
 const moveVars = (clip: Clip, laid: number) => ({ "--at-x": clip.x, "--at-y": clip.y, "--grow": clip.size / laid, "--turn": `${clip[angleField(clip)] ?? 0}deg` });
 
@@ -434,24 +437,24 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   // While it plays, what keyframes move goes on by itself between two ticks of the clock (usePlayback `TICK_MS`).
   const movers = useMemo(() => saved.clips.filter(isMoving), [saved]);
   const clockAt = playback.at;
+  const drawn = useRef(project);
+  drawn.current = project;
   useEffect(() => {
     if (!playback.playing || !movers.length) return;
-    const place = (t: number) => {
-      for (const clip of movers) {
-        if (t < clip.start || t > clipEnd(clip) || pending.current[clip.id]) continue;
-        const now = keyedClip(clip, t - clip.start);
-        for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${clip.id}"]`) ?? [])
-          for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
-      }
+    const place = (now: Clip) => {
+      for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${now.id}"]`) ?? [])
+        for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
     };
     let frame = requestAnimationFrame(function move(now) {
-      place(clockAt(now));
+      const t = clockAt(now);
+      for (const clip of movers) if (t >= clip.start && t <= clipEnd(clip) && !pending.current[clip.id]) place(keyedClip(clip, t - clip.start));
       frame = requestAnimationFrame(move);
     });
     return () => {
       cancelAnimationFrame(frame);
-      // Where the page has it, which won't set again what it hasn't changed.
-      place(clockAt());
+      // Where the page has it, which won't set again what it hasn't changed: as it is now, not as `movers` had it (an edit
+      // may have come with the pause).
+      drawn.current.clips.filter(isMoving).forEach(place);
     };
   }, [playback.playing, movers, clockAt]);
   const handOver = useCallback((all: Record<string, ClipPatch>) => {
@@ -1037,7 +1040,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     }
     if (isShape(clip) || !(clip.mediaId ? clip.angle : clip.rotate)) return r;
     const k = stage.width / Math.max(1, stageRef.current!.offsetWidth);
-    const [width, height] = [el.offsetWidth * k, el.offsetHeight * k];
+    const [width, height] = [el.offsetWidth * k * growOf(el), el.offsetHeight * k * growOf(el)];
     return new DOMRect(r.left + (r.width - width) / 2, r.top + (r.height - height) / 2, width, height);
   };
   /** Image editor: moves `clip` by (`dx`, `dy`) screen px, past the picture's edges too. */
@@ -1164,7 +1167,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     if (e.button !== 0 || !start || !el || !stageRef.current) return;
     e.stopPropagation();
     e.preventDefault();
-    const k = stageRef.current.getBoundingClientRect().width / Math.max(1, stageRef.current.offsetWidth);
+    const k = (growOf(el) * stageRef.current.getBoundingClientRect().width) / Math.max(1, stageRef.current.offsetWidth);
     const [W, H, S] = [el.offsetWidth, el.offsetHeight, Math.min(el.offsetWidth, el.offsetHeight)];
     const r = el.getBoundingClientRect();
     const [mx, my] = [r.left + r.width / 2, r.top + r.height / 2];
@@ -1700,7 +1703,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             }
             // Its animation at this moment, as the export draws it (textMotion.ts). Picked and paused, it shows as set: a
             // text added at the playhead would otherwise sit at its own first moment, invisible, and couldn't be dragged.
-            const lines = layerText(clip, frame.width, frame.height);
+            const lines = layerText({ ...clip, size: largestSize(clip) }, frame.width, frame.height);
             // A caption's lit word hides nothing: it stays lit then, so its look can be picked.
             const anim = !isSelected || playing ? clip.anim : clip.anim?.in?.kind === "lit" ? { in: { kind: "lit" as const, length: 1 } } : undefined;
             const pose = motionAt(textMotion({ ...clip, anim }, lines), time - clip.start, lines);
@@ -2848,14 +2851,14 @@ interface ShapeLayerProps {
 
 /** One shape on the stage: a full-frame SVG picture with a hit box over its bounding box. */
 function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal, selected, framed, onPointerDown, onContextMenu, handles, z, still, viewingMask, clipId }: ShapeLayerProps) {
-  // One that moves is drawn once, upright in the middle at its largest, as the export has it, and put in its place whole:
-  // drawn anew for every step, it came a moment late.
+  // One that moves is drawn once, upright in the middle as large as it fits, as the export has it, and put in its place
+  // whole: drawn anew for every step, it came a moment late.
   const moves = isMoving(clip);
-  const laid = laidSize(clip, true);
+  const { size: laid, outline } = moves ? wholeShape({ ...clip, size: largestSize(clip) }, frame.width, frame.height) : clip;
   const [x, y, rotate] = moves ? [0.5, 0.5, 0] : [clip.x, clip.y, clip.rotate];
   const src = useMemo(
-    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid }, frame.width, frame.height))}`,
-    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, clip.outline, rotate, clip.points, frame.width, frame.height],
+    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid, outline }, frame.width, frame.height))}`,
+    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, outline, rotate, clip.points, frame.width, frame.height],
   );
   const box = shapeBox(clip, frame.width, frame.height);
   const middle = (at: string, unit: string, share: number) => `calc((var(${at}) * (1 - ${share} * var(--grow)) + ${share / 2} * var(--grow) - 0.5) * 100${unit})`;

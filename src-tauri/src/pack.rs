@@ -19,8 +19,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 const PROJECT: &str = "project.json";
 /// A packed file's path in `project.json`: this, then its place in the pack.
 const IN_PACK: &str = "craftora-pack:";
-/// No saved project is bigger (store.rs saves at most 20 MB).
-const MAX_PROJECT: u64 = 20_000_000;
+/// No saved project is bigger (store.rs saves no more).
+const MAX_PROJECT: u64 = crate::store::MAX_FILE_BYTES as u64;
 const NOT_A_PACK: &str = "That isn't a packed Craftora project, or it's damaged.";
 
 #[derive(Serialize)]
@@ -195,7 +195,10 @@ fn unpack(pack: &Path, root: &Path, target: &Path, id: &str, lut_dir: &Path) -> 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
     saved["id"] = Value::String(id.to_string());
     saved["savedAt"] = now.into();
-    crate::store::write_json(target, &saved.to_string())?;
+    crate::store::write_json(target, &saved.to_string()).inspect_err(|_| {
+        // No project uses its files.
+        let _ = std::fs::remove_dir_all(&folder);
+    })?;
     Ok(Unpacked { id: id.to_string(), name, folder: folder.to_string_lossy().into_owned(), files })
 }
 
@@ -206,6 +209,8 @@ fn safe_name(name: &str) -> String {
     let clean = clean.trim().trim_end_matches(['.', ' ']).to_string();
     let (stem, ext) = split_ext(&clean);
     let stem: String = stem.chars().take(100 - ext.len()).collect();
+    // Cut right after a space: Windows makes the folder without it, and then nothing can be saved in "name \".
+    let stem = stem.trim_end_matches(['.', ' ']);
     let device = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
         .contains(&stem.to_ascii_uppercase().as_str());
     match (stem.is_empty(), device) {
@@ -350,6 +355,7 @@ mod tests {
         assert_eq!(unpack(&d.join("not.craftora"), &root, &d.join("q.json"), "q", &d).err().as_deref(), Some(NOT_A_PACK));
         assert_eq!(safe_name("CON.txt"), "_CON.txt");
         assert_eq!(safe_name("a/b:c?.png"), "a_b_c_.png");
+        assert_eq!(safe_name(&format!("{} and more words", "a".repeat(99))), "a".repeat(99));
         assert_eq!(safe_name(" . "), "file");
         assert_eq!(free_path(&d, "v1.2 final"), d.join("v1.2 final"));
         std::fs::create_dir_all(d.join("v1.2 final")).unwrap();

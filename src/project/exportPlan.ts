@@ -4,7 +4,7 @@
  * preview the Export panel shows.
  */
 import { behindOf, behindPicture } from "./behind";
-import { isKeyed, keyPoints } from "./keyframes";
+import { isKeyed, keyPoints, largestSize } from "./keyframes";
 import { maskParams } from "./maskShapes";
 import type { ExportSettings, Frame, JobSpec, RenderClip, RenderSpec } from "../types";
 import { layerText } from "../lib/textPicture";
@@ -244,7 +244,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
     // Keyframes (video editor): drawn at the clip's largest size, sizes sent as shares of it; opacity and volume keys are
     // the values themselves (the clip's own then counts as 1).
     const keys = !still && c.keys ? c.keys : undefined;
-    const largest = Math.max(c.size, ...(keys?.size?.map((k) => k.v) ?? []));
+    const largest = largestSize(c);
     const keyed = keys && {
       ...Object.fromEntries(Object.entries(keys).map(([prop, list]) => [prop, keyPoints(list)])),
       ...(keys.size && { size: keyPoints(keys.size.map((k) => ({ ...k, v: k.v / largest }))) }),
@@ -291,20 +291,20 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       transitionInVolume: c.transition?.volume ?? 1,
       transitionOutVolume: next?.transition?.volume ?? 1,
       // A shape's size is drawn into its picture; it may be wider than the frame, which the export's check refuses.
-      size: c.shape ? 1 : keys?.size ? largest : c.size,
+      size: c.shape ? 1 : largest,
       fill: Boolean(c.fill),
       aspect: c.shape ? undefined : c.aspect,
       opacity: keys?.opacity ? 1 : c.opacity,
       x: c.x,
       y: c.y,
-      text: layerText(c, frame.width, frame.height),
-      motion: role === "text" ? textMotion(c, textLines(c.text ?? "", c.size, frame, c.font)) : role === "video" ? clipMotion(c) : undefined,
+      text: layerText({ ...c, size: largest }, frame.width, frame.height),
+      motion: role === "text" ? textMotion(c, textLines(c.text ?? "", largest, frame, c.font)) : role === "video" ? clipMotion(c) : undefined,
       // Videos and pictures in the video editor: their mask (Video → Mask), worked out by project.rs as maskShapes.ts does.
       shapeMask: !still && role === "video" ? maskParams(c) : undefined,
       // And how they mix with what's under them (Video → Edit → Blend).
       blend: !still && role === "video" && c.blend && c.blend !== "normal" ? c.blend : undefined,
       behind: role === "video" ? behindOf(project, c) : undefined,
-      shape: c.shape ? { shape: c.shape, color: c.color, size: keys?.size ? largest : c.size, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
+      shape: c.shape ? { shape: c.shape, color: c.color, size: largest, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,
       edge: c.edge,

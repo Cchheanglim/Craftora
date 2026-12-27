@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// Larger than any real project; stops a runaway write from filling the disk.
-const MAX_FILE_BYTES: usize = 20_000_000;
+/// Larger than any real project (one layer's mask can be 20 MB: 4096 px a side, painted with a textured brush); stops a
+/// runaway write from filling the disk.
+pub(crate) const MAX_FILE_BYTES: usize = 200_000_000;
 
 pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| format!("Couldn't find the app data folder: {e}"))?;
@@ -32,6 +33,19 @@ pub(crate) fn project_path(app: &AppHandle, id: &str) -> Result<PathBuf, String>
     Ok(projects_dir(app)?.join(format!("{id}.json")))
 }
 
+/// Does `act` again for up to half a second while another program has the file: virus scanners and backups hold a new
+/// file for a moment.
+fn while_busy<T>(act: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..10 {
+        match act() {
+            // Windows' "access denied", "used by another process" and "locked".
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+    act()
+}
+
 /// Writes through a temporary file, so a crash mid-save never leaves half a file.
 pub(crate) fn write_json(path: &Path, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_FILE_BYTES {
@@ -46,11 +60,15 @@ pub(crate) fn write_json(path: &Path, contents: &str) -> Result<(), String> {
         file.sync_all()?;
         std::fs::rename(&tmp, path)
     };
-    write().map_err(|e| crate::jobs::couldnt_save(&e))
+    while_busy(write).map_err(|e| {
+        // Half a file on a full disk only takes more of it.
+        let _ = std::fs::remove_file(&tmp);
+        crate::jobs::couldnt_save(&e)
+    })
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::read_to_string(path) {
+    match while_busy(|| std::fs::read_to_string(path)) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Couldn't read {}: {e}", path.display())),
@@ -96,7 +114,7 @@ fn project_entries(dir: &Path) -> Result<Vec<ProjectEntry>, String> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|path| {
-            let read = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<ProjectEntry>(&text).ok());
+            let read = read_text(&path).ok().flatten().and_then(|text| serde_json::from_str::<ProjectEntry>(&text).ok());
             let entry = read.unwrap_or_else(|| {
                 let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
                 let ms = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64);
@@ -139,15 +157,7 @@ pub fn delete_project(app: AppHandle, id: String) -> Result<(), String> {
 /// Finished exports, as the UI wrote them; `[]` before the first one.
 #[tauri::command]
 pub fn load_history(app: AppHandle) -> Result<String, String> {
-    Ok(history_at(&data_dir(&app)?.join("history.json")))
-}
-
-fn history_at(path: &Path) -> String {
-    let text = list_at(path).unwrap_or_else(|_| {
-        set_aside(path);
-        None
-    });
-    text.unwrap_or_else(|| "[]".into())
+    Ok(list_at(&data_dir(&app)?.join("history.json"))?.unwrap_or_else(|| "[]".into()))
 }
 
 #[tauri::command]
@@ -188,12 +198,17 @@ pub(crate) fn paused_downloads(app: &AppHandle) -> Option<String> {
     read_text(&data_dir(app).ok()?.join("paused-downloads.json")).ok()?
 }
 
-/// A list's text; one that isn't JSON is set aside (the page's own copy answers instead, or it starts empty).
+/// A list's text; one that isn't JSON, or not even text, is set aside (the page's own copy answers instead, or it starts
+/// empty). An error when the file can't be read now: it may be fine, so nothing may be saved over it.
 fn list_at(path: &Path) -> Result<Option<String>, String> {
-    let text = read_text(path)?;
-    if text.as_deref().is_some_and(|t| serde_json::from_str::<serde_json::Value>(t).is_err()) {
+    let bytes = match while_busy(|| std::fs::read(path)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
+    };
+    let text = String::from_utf8(bytes).ok().filter(|t| serde_json::from_str::<serde_json::Value>(t).is_ok());
+    if text.is_none() {
         set_aside(path);
-        return Ok(None);
     }
     Ok(text)
 }
@@ -204,18 +219,29 @@ fn set_aside(path: &Path) {
     let _ = std::fs::rename(path, path.with_extension(format!("broken-{ms}.json")));
 }
 
-/// Every saved project file (and `history.json`), to check which files in `sources` are still used;
-/// `None` if the folder or any file in it couldn't be read, so nothing is deleted on a guess.
+/// Every saved project file, `history.json` and what the user keeps in the Media library, to check which files in
+/// `sources` are still used; `None` if any of it couldn't be read, so nothing is deleted on a guess.
 pub(crate) fn project_texts(app: &AppHandle) -> Option<Vec<String>> {
+    projects_dir(app).ok()?;
+    texts_in(&data_dir(app).ok()?)
+}
+
+fn texts_in(dir: &Path) -> Option<Vec<String>> {
     let mut texts = Vec::new();
-    for entry in std::fs::read_dir(projects_dir(app).ok()?).ok()? {
+    for entry in std::fs::read_dir(dir.join("projects")).ok()? {
         let entry = entry.ok()?;
         if entry.file_type().ok()?.is_file() {
             texts.push(std::fs::read_to_string(entry.path()).ok()?);
         }
     }
-    if let Some(history) = read_text(&data_dir(app).ok()?.join("history.json")).ok()? {
-        texts.push(history);
+    // library-folders.json: the files in collections and folders.
+    for file in ["history.json", "library-folders.json"] {
+        texts.extend(read_text(&dir.join(file)).ok()?);
+    }
+    // The rest of the library only says what was used once: those files may go.
+    if let Some(library) = read_text(&dir.join("media-library.json")).ok()? {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&library).ok()?;
+        texts.extend(entries.iter().filter(|e| e["saved"] == true).map(|e| e.to_string()));
     }
     Some(texts)
 }
@@ -312,17 +338,17 @@ fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 }
 
 fn read_settings(app: &AppHandle) -> Settings {
-    data_dir(app).map(|dir| settings_at(&dir.join("settings.json"))).unwrap_or_default()
+    data_dir(app).and_then(|dir| settings_at(&dir.join("settings.json"))).unwrap_or_default()
 }
 
-/// The settings in `path`; one that can't be read is set aside as `settings.broken-<ms>.json`, so the next change
-/// doesn't write the defaults over it.
-fn settings_at(path: &Path) -> Settings {
-    let Ok(text) = std::fs::read_to_string(path) else { return Settings::default() };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
+/// The settings in `path`; a damaged one is set aside as `settings.broken-<ms>.json`, so the next change doesn't write
+/// the defaults over it. An error when it can't be read now (`list_at`).
+fn settings_at(path: &Path) -> Result<Settings, String> {
+    let Some(text) = list_at(path)? else { return Ok(Settings::default()) };
+    Ok(serde_json::from_str(&text).unwrap_or_else(|_| {
         set_aside(path);
         Settings::default()
-    })
+    }))
 }
 
 /// One change of settings.json at a time: the page's choices and the folder, proxy and ad commands each read, change
@@ -331,7 +357,7 @@ static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn change_settings(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     let _one_at_a_time = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut settings = read_settings(app);
+    let mut settings = settings_at(&data_dir(app)?.join("settings.json"))?;
     change(&mut settings);
     write_settings(app, &settings)
 }
@@ -344,9 +370,9 @@ pub struct Prefs {
 
 /// The page's choices and their layout's version (0: never kept here yet, the page moves its own copy in).
 #[tauri::command]
-pub fn load_prefs(app: AppHandle) -> Prefs {
-    let settings = read_settings(&app);
-    Prefs { version: settings.prefs_version, prefs: settings.prefs }
+pub fn load_prefs(app: AppHandle) -> Result<Prefs, String> {
+    let settings = settings_at(&data_dir(&app)?.join("settings.json"))?;
+    Ok(Prefs { version: settings.prefs_version, prefs: settings.prefs })
 }
 
 /// Keeps the page's choices, all of them, in place of the ones before.
@@ -776,7 +802,7 @@ pub async fn save_voice(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, converted, deleted_files, history_at, image_kind, is_media, list_at, on_screen, project_entries, settings_at, write_json};
+    use super::{Place, converted, deleted_files, image_kind, is_media, list_at, on_screen, project_entries, settings_at, texts_in, write_json};
 
     #[test]
     fn plays_and_deletes_every_kind_of_file_it_exports() {
@@ -791,15 +817,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("craftora-history-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.json");
-        assert_eq!(history_at(&path), "[]");
+        assert_eq!(list_at(&path), Ok(None));
         for damaged in [&b"[{\"id\":"[..], &b"\xff\xfe"[..]] {
             std::fs::write(&path, damaged).unwrap();
-            assert_eq!(history_at(&path), "[]");
+            assert_eq!(list_at(&path), Ok(None));
             write_json(&path, "[1]").unwrap();
             let kept: Vec<Vec<u8>> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name() != "history.json").map(|e| std::fs::read(e.path()).unwrap()).collect();
             assert!(kept.iter().any(|k| k == damaged), "{kept:?}");
         }
-        assert_eq!(history_at(&path), "[1]");
+        assert_eq!(list_at(&path).unwrap().as_deref(), Some("[1]"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -908,14 +934,69 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{"prefsVersion": 1, "prefs": {"craftora.colour": "light"}, "proxy": "http://a:1"}"#).unwrap();
-        let read = settings_at(&path);
+        let read = settings_at(&path).unwrap();
         assert_eq!((read.prefs_version, read.prefs["craftora.colour"].as_str(), read.proxy.as_deref()), (1, Some("light"), Some("http://a:1")));
-        std::fs::write(&path, "{ not json").unwrap();
-        let broken = settings_at(&path);
-        let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        // Cut off, empty, and not even text (that one was written over with the defaults).
+        for damaged in [&b"{ not json"[..], &b""[..], &b"{\"proxy\":\"\xff\xfe"[..]] {
+            std::fs::write(&path, damaged).unwrap();
+            let broken = settings_at(&path).unwrap();
+            assert!(broken.prefs.is_empty() && broken.prefs_version == 0);
+            let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+            assert!(aside.iter().all(|(name, _)| name.starts_with("settings.broken-")) && aside.iter().any(|(_, kept)| kept == damaged), "{aside:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_from_0_7_1_are_kept() {
+        let dir = std::env::temp_dir().join(format!("craftora-old-settings-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"outputDir": "D:\\Out", "downloadsDir": "D:\\Down", "proxy": "http://a:1", "blockAds": false}"#).unwrap();
+        let read = settings_at(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(broken.prefs.is_empty() && broken.prefs_version == 0);
-        assert!(!aside.contains(&"settings.json".to_string()) && aside.iter().any(|n| n.starts_with("settings.broken-")), "{aside:?}");
+        assert_eq!((read.output_dir.as_deref(), read.downloads_dir.as_deref()), (Some("D:\\Out"), Some("D:\\Down")));
+        assert_eq!((read.proxy.as_deref(), read.block_ads, read.prefs_version), (Some("http://a:1"), Some(false), 0));
+    }
+
+    /// Another program holding the file: a moment is waited out; longer is an error, and the file stays as it was.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_waited_for_and_never_lost() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("craftora-busy-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        write_json(&path, r#"{"proxy": "http://a:1"}"#).unwrap();
+        let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let held = hold();
+        assert!(settings_at(&path).is_err() && list_at(&path).is_err());
+        assert!(write_json(&path, "{}").is_err() && !dir.join("settings.tmp").exists());
+        drop(held);
+        assert_eq!(settings_at(&path).unwrap().proxy.as_deref(), Some("http://a:1"));
+        let held = hold();
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        write_json(&path, r#"{"proxy": "http://b:2"}"#).unwrap();
+        scan.join().unwrap();
+        assert_eq!(settings_at(&path).unwrap().proxy.as_deref(), Some("http://b:2"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn files_kept_in_the_media_library_count_as_used() {
+        let dir = std::env::temp_dir().join(format!("craftora-texts-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("projects")).unwrap();
+        assert_eq!(texts_in(&dir), Some(vec![]));
+        std::fs::write(dir.join("projects").join("a.json"), "in-project.mp4").unwrap();
+        std::fs::write(dir.join("library-folders.json"), r#"{"collections": [{"paths": ["C:\\sources\\collected.mp4"]}]}"#).unwrap();
+        std::fs::write(dir.join("media-library.json"), r#"[{"path": "C:\\sources\\starred.mp4", "saved": true}, {"path": "C:\\sources\\used-once.mp4"}]"#).unwrap();
+        let texts = texts_in(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let used = |name: &str| texts.iter().any(|t| t.contains(name));
+        assert!(used("in-project.mp4") && used("collected.mp4") && used("starred.mp4") && !used("used-once.mp4"));
     }
 
     #[test]

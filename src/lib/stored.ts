@@ -53,6 +53,14 @@ export function flushStored(): Promise<void> {
   return saving;
 }
 
+/**
+ * `value` as JSON for a file in Craftora's folder (store.rs). Half an emoji, left where a long text was cut, becomes "�":
+ * store.rs can't read it, and the project couldn't be saved any more.
+ */
+export const jsonText = (value: unknown): string =>
+  // JSON.stringify writes only a lone half as \ud83d; a backslash someone typed comes doubled, and is passed over.
+  JSON.stringify(value).replace(/\\\\|\\ud[89a-f][0-9a-f]{2}/g, (found) => (found === "\\\\" ? found : "\ufffd"));
+
 export async function loadStored(): Promise<void> {
   if (!inDesktopApp) return;
   try {

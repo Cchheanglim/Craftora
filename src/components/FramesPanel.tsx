@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { playableFile } from "../lib/engine";
 import { FRAMES, FRAME_GROUPS, frameTile, type FrameGroup, type FrameStyle } from "../lib/frames";
 import { SHAPES } from "../project/shapes";
 import { Icon } from "./Icon";
 import "./StickersPanel.css";
 
-type Kind = FrameGroup | "Shapes";
-const KINDS: readonly Kind[] = [...FRAME_GROUPS, "Shapes"];
+type Kind = FrameGroup | "Shapes" | "Import";
+const KINDS: readonly Kind[] = [...FRAME_GROUPS, "Shapes", "Import"];
 
 /** Frames > Shapes: the shapes a photo can be shown inside (shapes.ts paths, and an arch of our own). */
 export const SHAPE_FRAMES: readonly { id: string; label: string; path: string }[] = [
@@ -20,27 +21,75 @@ function shapeTile(path: string) {
 
 /**
  * The Image editor's Frames tool: frames round the whole picture (it grows by their room; one at a time, picking
- * another swaps it) in Simple / Photo / Decorative / Seasonal, and Shapes for the picked photo.
+ * another swaps it) in Simple / Photo / Decorative / Seasonal, Shapes for the picked photo, and the user's own frames
+ * (Import, or dropped here: `data-my-frames`), which go over the picture as it is.
  */
-export function FramesPanel({ framed, onFrame, onShape }: {
+export function FramesPanel({ framed, onFrame, onShape, mine, onMine, onImport, onForget }: {
   /** The frame on the picture now (its style id), if any. */
   framed: string | null;
   /** Puts frame `f` on (swapping the one there), or takes it off (`null`). */
   onFrame: (f: FrameStyle | null) => void;
   /** Shows the picked photo inside shape `id`; absent when no photo layer is picked. */
   onShape?: (id: string) => void;
+  /** The user's own frames (PNG files Craftora keeps), oldest first. */
+  mine: string[];
+  onMine: (path: string) => void;
+  /** Asks for picture files to keep as frames; absent outside the desktop app. */
+  onImport?: () => void;
+  onForget: (path: string) => void;
 }) {
   const [kind, setKind] = useState<Kind>("Simple");
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  useEffect(() => {
+    for (const path of mine)
+      if (!urls[path])
+        playableFile(path)
+          .then((url) => setUrls((old) => ({ ...old, [path]: url })))
+          .catch(() => {});
+    // Only new frames need their address.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine]);
+  const remove = framed && (
+    <button type="button" className="btn btn--secondary stickers__make" onClick={() => onFrame(null)}>
+      <Icon name="x" size={14} />
+      Remove the frame
+    </button>
+  );
   return (
-    <section className="fx-panel stickers" aria-label="Frames">
+    <section className="fx-panel stickers" aria-label="Frames" data-my-frames={kind === "Import" || undefined}>
       <div className="segmented fx-panel__presets" role="group" aria-label="Kind of frame">
         {KINDS.map((k) => (
           <button key={k} type="button" aria-pressed={k === kind} onClick={() => setKind(k)}>
-            {k === "Decorative" ? "Fancy" : k}
+            {k === "Decorative" ? "Fancy" : k === "Seasonal" ? "Season" : k}
           </button>
         ))}
       </div>
-      {kind === "Shapes" ? (
+      {kind === "Import" ? (
+        <>
+          <button type="button" className="btn btn--secondary stickers__make" disabled={!onImport} onClick={onImport}>
+            <Icon name="upload" size={14} />
+            Import frames
+          </button>
+          <p className="stickers__hint">Or drop them here: pictures with a see-through middle (PNG). They stretch to fit, their corners don't.</p>
+          {remove}
+          <div className="fx__grid">
+            {mine.map((path, i) => (
+              <div key={path} className="stickers__mine">
+                <button type="button" className="fx-tile is-filter" aria-pressed={path === framed} onClick={() => onMine(path)}>
+                  <span className="fx-tile__stage stickers__stage">{urls[path] && <img src={urls[path]} alt="" draggable={false} />}</span>
+                  <span className="fx-tile__name">My frame {i + 1}</span>
+                  <span className="fx-tile__add" aria-hidden="true">
+                    <Icon name="plus" size={14} />
+                  </span>
+                </button>
+                <button type="button" className="btn btn--ghost stickers__forget" aria-label={`Delete my frame ${i + 1}`} onClick={() => onForget(path)}>
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : kind === "Shapes" ? (
         <>
           <p className="stickers__hint">{onShape ? "Shows the picked photo inside the shape, with a white line round it." : "Pick a photo layer first."}</p>
           <div className="fx__grid">
@@ -60,12 +109,7 @@ export function FramesPanel({ framed, onFrame, onShape }: {
       ) : (
         <>
           <p className="stickers__hint">{kind === "Simple" ? "In your front colour. The picture grows to make room for it." : "The picture grows to make room for it."}</p>
-          {framed && (
-            <button type="button" className="btn btn--secondary stickers__make" onClick={() => onFrame(null)}>
-              <Icon name="x" size={14} />
-              Remove the frame
-            </button>
-          )}
+          {remove}
           <div className="fx__grid">
             {FRAMES.filter((f) => f.group === kind).map((f) => (
               <button key={f.id} type="button" className="fx-tile is-filter" aria-pressed={f.id === framed} onClick={() => onFrame(f)}>

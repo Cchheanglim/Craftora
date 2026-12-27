@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Job } from "../types";
 import { isWorkingFile, type Project } from "../project/model";
 import { errorText, inDesktopApp } from "./engine";
-import { store, stored } from "./stored";
+import { jsonText, store, stored } from "./stored";
 import { EMPTY_ORGANIZE, type Organize } from "./libraryOrganize";
 
 /** What the project list shows. */
@@ -57,7 +57,7 @@ function browserRead<T>(key: string, fallback: T): T {
 }
 
 function browserWrite(key: string, value: unknown) {
-  const text = JSON.stringify(value);
+  const text = jsonText(value);
   try {
     localStorage.setItem(key, text);
   } catch {
@@ -139,7 +139,7 @@ export async function loadProject(id: string): Promise<SavedProject> {
 }
 
 export async function saveProject(saved: SavedProject): Promise<void> {
-  if (inDesktopApp) return call("save_project", { id: saved.id, contents: JSON.stringify(saved) });
+  if (inDesktopApp) return call("save_project", { id: saved.id, contents: jsonText(saved) });
   browserWrite(BROWSER_PROJECTS, { ...browserRead<Record<string, SavedProject>>(BROWSER_PROJECTS, {}), [saved.id]: saved });
 }
 
@@ -156,19 +156,25 @@ export async function deleteProject(id: string): Promise<void> {
   browserWrite(BROWSER_PROJECTS, all);
 }
 
+/** The exports list is there but couldn't be read this time (another program had it): nothing is saved over it. */
+let historyUnread = false;
+
 /** Finished exports, newest first. */
 export async function loadHistory(): Promise<Job[]> {
   if (!inDesktopApp) return browserRead<Job[]>(BROWSER_HISTORY, []);
   try {
     const jobs = JSON.parse(await call<string>("load_history"));
     return Array.isArray(jobs) ? (jobs as Job[]) : [];
-  } catch {
+  } catch (err) {
+    historyUnread = true;
+    console.error("Couldn't read the exports list", err);
     return [];
   }
 }
 
 export async function saveHistory(jobs: Job[]): Promise<void> {
-  if (inDesktopApp) return call("save_history", { contents: JSON.stringify(jobs) });
+  if (historyUnread) return;
+  if (inDesktopApp) return call("save_history", { contents: jsonText(jobs) });
   browserWrite(BROWSER_HISTORY, jobs);
 }
 

@@ -535,6 +535,8 @@ export interface PcFont {
   video: boolean;
   /** Pictures instead of letters (Wingdings…). */
   symbol: boolean;
+  /** A font file the user added (fonts.rs `add_font`), called by its file's name. */
+  own?: boolean;
 }
 /** A PC font in `Clip.font`: its family and its face's weight (fonts.rs `pc_file` finds the same face's file). */
 export type PcFontId = `pc:${number}:${string}`;

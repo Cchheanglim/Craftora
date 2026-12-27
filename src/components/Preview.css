@@ -330,7 +330,8 @@
 .preview__picture.is-selected,
 .preview__shape-box.is-selected,
 .preview__text.is-selected {
-  outline: 1.5px solid var(--text);
+  /* As thick on a clip that keyframes make smaller (Preview.tsx `moveVars`). */
+  outline: calc(1.5px / var(--grow, 1)) solid var(--text);
   outline-offset: -1px;
 }
 

@@ -7,7 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { Caption, JobSpec, MediaSource, RenderClip, RenderSpec } from "../types";
-import { shapePng } from "../project/shapes";
+import { shapeBox, shapePng, wholeShape } from "../project/shapes";
 import { captureThumbnail } from "./thumbnail";
 import { loadFont } from "./fonts";
 import { fades, litRuns, needsPage, textLayout, textPng } from "./textPicture";
@@ -406,6 +406,15 @@ export async function pickGifFiles(): Promise<string[]> {
   return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
 }
 
+const FONT_EXTENSIONS = ["ttf", "otf"];
+export const isFontFile = (path: string) => FONT_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
+export const isImageFile = (path: string) => IMAGE_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
+
+export async function pickFonts(): Promise<string[]> {
+  const picked = await open({ multiple: true, directory: false, title: "Add fonts", filters: [{ name: "Fonts", extensions: FONT_EXTENSIONS }] });
+  return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+}
+
 export async function pickLuts(): Promise<string[]> {
   const picked = await open({ multiple: true, directory: false, title: "Add LUTs", filters: [{ name: "LUTs", extensions: ["cube"] }] });
   return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
@@ -506,30 +515,6 @@ export async function startJob(spec: JobSpec): Promise<void> {
   }
 }
 
-/** The drawn part of a picture (its see-through edges left out): width and height in pixels. */
-async function inkBox(png: string): Promise<[number, number] | undefined> {
-  const img = new Image();
-  img.src = png;
-  await img.decode();
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
-  const g = canvas.getContext("2d", { willReadFrequently: true })!;
-  g.drawImage(img, 0, 0);
-  const { data, width, height } = g.getImageData(0, 0, canvas.width, canvas.height);
-  let [left, top, right, bottom] = [width, height, -1, -1];
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (data[(y * width + x) * 4 + 3] > 8) {
-        if (x < left) left = x;
-        if (x > right) right = x;
-        if (y < top) top = y;
-        if (y > bottom) bottom = y;
-      }
-    }
-  }
-  return right < left ? undefined : [right - left + 1, bottom - top + 1];
-}
-
 /** Renders a whole timeline in one FFmpeg pass. */
 export async function startRender(spec: RenderSpec): Promise<void> {
   try {
@@ -580,11 +565,9 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   const paged = (c: RenderClip) => c.role === "text" && (alone(c) || (few && offHere(c)) || (fewFading && fading(c)));
   // An animation places a video, picture or shape by itself too; a text only when it turns or is `paged`.
   const posed = (c: RenderClip) => video && (turns(c.motion) || (c.motion && paged(c)) || (c.role === "shape" && Boolean(c.motion)) || Boolean(c.keys && (["x", "y", "size", "angle", "opacity"] as const).some((p) => c.keys![p]?.length)) || Math.abs(c.angle ?? 0) > 0.01);
-  // `box`: the box the preview places (a text's line box, taller than its letters); a shape's drawn part otherwise.
-  const referenced = async (c: RenderClip, picture: string | undefined, box?: [number, number]) => {
-    box = picture ? (box ?? (await inkBox(picture))) : undefined;
-    return box ? { ...c, role: "shape" as const, size: 1, rotate: 0, picture, reference: box } : { ...c, picture };
-  };
+  // `box`: the box the preview places (a text's line box, taller than its letters; a shape's, which its drawing may not fill).
+  const referenced = (c: RenderClip, picture: string | undefined, box?: [number, number]) =>
+    picture && box ? { ...c, role: "shape" as const, size: 1, rotate: 0, picture, reference: box } : { ...c, picture };
   const textBox = (c: RenderClip): [number, number] | undefined => {
     const { width, height } = textLayout({ ...c, x: 0.5, y: 0.5 }, spec.width, spec.height);
     return width > 0 && height > 0 ? [width, height] : undefined;
@@ -596,7 +579,7 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
   const drawCentred = (c: Parameters<typeof textPng>[0]) => textPng({ ...c, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
   const blank = () => Object.assign(document.createElement("canvas"), { width: spec.width, height: spec.height }).toDataURL("image/png");
   const posedText = async (c: RenderClip) => {
-    const whole = await referenced(c, drawCentred(c), textBox(c));
+    const whole = referenced(c, drawCentred(c), textBox(c));
     const box = whole.reference;
     // A lit caption: a picture for each word's turn, and one for before the first. The last word's stays till the end.
     // shortcut: over 64 words (project.rs takes no more steps) it shows unlit; group words into steps if that's ever met.
@@ -613,11 +596,19 @@ async function drawnByPage(spec: RenderSpec): Promise<RenderSpec> {
     if (!box || !c.motion?.typing?.length) return whole;
     return { ...whole, steps: c.motion.typing.map((s) => ({ picture: s.text ? drawCentred({ ...c, text: s.text }) : blank(), reference: (s.text && textBox({ ...c, text: s.text })) || box })) };
   };
+  // Drawn as large as it fits the picture whole; its size keys make up for the rest.
+  const posedShape = async (c: RenderClip, shape: NonNullable<RenderClip["shape"]>) => {
+    const whole = wholeShape({ ...shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height);
+    const { width, height } = shapeBox(whole, spec.width, spec.height);
+    const grow = (shape.size ?? 1) / (whole.size ?? 1);
+    const size = grow > 1 ? (c.keys?.size ?? [[0, 1]]).map(([t, v]): [number, number] => [t, v * grow]) : c.keys?.size;
+    return referenced({ ...c, keys: { ...c.keys, size } }, await shapePng(whole, spec.width, spec.height), [width, height]);
+  };
   const clips = await Promise.all(
     spec.clips.map(async (c) =>
       c.role === "shape" && c.shape
         ? posed(c)
-          ? referenced(c, await shapePng({ ...c.shape, x: 0.5, y: 0.5, rotate: 0 }, spec.width, spec.height))
+          ? posedShape(c, c.shape)
           : { ...c, picture: await shapePng(c.shape, spec.width, spec.height) }
         : c.role === "text" && posed(c)
           ? posedText(c)
