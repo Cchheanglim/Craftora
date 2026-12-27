@@ -31,9 +31,9 @@ export function useGroupBar(kind: GroupKind, all: string[]) {
       icon: "folder",
       items: [
         ...groups.map((g): MenuItem => ({ label: g.name, current: g.name === now, onClick: () => changeGroups(kind, (list) => putInGroup(list, [path], g.name)) })),
-        ...(now ? [{ label: "No group", onClick: () => changeGroups(kind, (list) => putInGroup(list, [path])) }] : []),
+        ...(now ? [{ label: "No category", onClick: () => changeGroups(kind, (list) => putInGroup(list, [path])) }] : []),
         ...(groups.length ? (["sep"] as const) : []),
-        { label: "New group…", icon: "plus", onClick: () => setNaming({ text: "", path }) },
+        { label: "Add category…", icon: "plus", onClick: () => setNaming({ text: "", path }) },
       ],
     };
   };
@@ -56,12 +56,12 @@ export function useGroupBar(kind: GroupKind, all: string[]) {
   const bar = (
     // App reads the open one here, so whatever is imported or dropped meanwhile goes in it.
     <div className="group-bar" data-groups={kind} data-open={open?.name}>
-      <div className="group-bar__tabs" role="group" aria-label="Groups">
+      <div className="group-bar__tabs" role="group" aria-label="Categories">
         {tab(null, all.length)}
         {groups.map((g) => tab(g.name, all.filter((path) => g.paths.includes(path)).length))}
         <button type="button" className="group-bar__tab" onClick={() => setNaming({ text: "" })}>
           <Icon name="plus" size={12} />
-          New group
+          Add category
         </button>
       </div>
       {naming ? (
@@ -75,8 +75,8 @@ export function useGroupBar(kind: GroupKind, all: string[]) {
           <input
             className="field"
             type="text"
-            aria-label="Group name"
-            placeholder="Group name"
+            aria-label="Category name"
+            placeholder="Category name"
             maxLength={30}
             autoFocus
             value={naming.text}
@@ -99,7 +99,7 @@ export function useGroupBar(kind: GroupKind, all: string[]) {
             </button>
             {/* What's in it stays, under All. */}
             <button type="button" className="btn btn--ghost" onClick={() => changeGroups(kind, (list) => list.filter((g) => g.name !== open.name))}>
-              Delete group
+              Delete category
             </button>
           </div>
         )
@@ -110,4 +110,4 @@ export function useGroupBar(kind: GroupKind, all: string[]) {
 }
 
 /** What an open group with nothing in it says. */
-export const EMPTY_GROUP = "This group is empty. Import while it's open, or right-click something under All and pick Move to.";
+export const EMPTY_GROUP = "Nothing in this category yet. Import while it's open, or right-click something under All and pick Move to.";

@@ -204,7 +204,7 @@ import {
 import { pngOf, type Painting } from "./components/PaintSurface";
 import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
 import { stickerEdge } from "./lib/stickers";
-import { changeGroups, putInGroup, type GroupKind } from "./lib/groups";
+import { changeGroups, openGroup, putInGroup } from "./lib/groups";
 import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, ownFrameCanvas, type FrameStyle } from "./lib/frames";
@@ -324,7 +324,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "wand", label: "Magic wand", icon: "wand", hint: "Click a colour to select it", group: "select", key: "W" },
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
-  { id: "stickers", label: "Stickers", icon: "smile", hint: "Add your own stickers, in groups you name", group: "content" },
+  { id: "stickers", label: "Stickers", icon: "smile", hint: "Add your own stickers, sorted your way", group: "content" },
   { id: "frames", label: "Frames", icon: "frame", hint: "Put a frame round the picture, or a photo in a shape", group: "content" },
   { id: "collage", label: "Collage", icon: "grid", hint: "Lay the photos out in a grid, or scatter them", group: "content" },
   { id: "media", label: "Photos", icon: "image", hint: "Add photos from this PC as layers", group: "content" },
@@ -464,9 +464,6 @@ function useKeptPictures(key: string) {
   useEffect(() => store(key, JSON.stringify(list)), [key, list]);
   return [list, setList] as const;
 }
-
-/** The group open in a panel now (GroupBar.tsx), if one is: what's brought in goes in it. */
-const openGroup = (kind: GroupKind) => document.querySelector<HTMLElement>(`[data-groups="${kind}"]`)?.dataset.open;
 
 function remember(key: string, value: boolean) {
   try {

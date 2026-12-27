@@ -1,4 +1,4 @@
-/* The user's groups (GroupBar.tsx): All, theirs, and New group, in as many lines as they need. */
+/* The user's groups (GroupBar.tsx): All, theirs, and Add category, in as many lines as they need. */
 .group-bar {
   display: flex;
   flex-direction: column;

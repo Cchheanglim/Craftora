@@ -9,6 +9,7 @@ import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../pr
 import { drawnFx } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
+import { EMPTY_GROUP, useGroupBar } from "./GroupBar";
 import { LutTiles, useLuts } from "./LutTiles";
 import { Slider } from "./Inspector";
 import { PanelHead } from "./SoundPanel";
@@ -141,7 +142,8 @@ export function FxPanel({
   const subTabs: readonly { id: string; label: string }[] = { filters: still || !inDesktopApp ? FILTER_TABS : [...FILTER_TABS, { id: "lut", label: "LUTs" }], effects: EFFECT_TABS, transitions: TRANSITION_TABS, shapes: SHAPE_TABS }[tab];
   const showing = (inSub: boolean, label: string, id: string) => (query ? matches(label, id) : inSub);
   const { luts, error: lutError, add: addLuts, remove: forgetLut } = useLuts(tab === "filters" && !still && inDesktopApp);
-  const shownLuts = luts.filter((l) => showing(sub === "lut", l.name, l.name));
+  const { bar: lutGroups, moveTo: moveLut, inOpen } = useGroupBar("looks", luts.map((l) => l.id));
+  const shownLuts = luts.filter((l) => showing(sub === "lut", l.name, l.name) && (sub !== "lut" || Boolean(query) || inOpen(l.id)));
   const showAdjust = !still && showing(sub === "simple", "Adjust layer", "layer");
   // Filters: the Image editor's presets are in its Effects tab instead.
   const looks = (query ? FILTER_TABS.flatMap((t) => t.looks) : (FILTER_TABS.find((t) => t.id === sub)?.looks ?? []))
@@ -493,15 +495,16 @@ export function FxPanel({
             !still && <p className="fx-panel__hint">Drag a filter onto a video, or above or below it: it goes inside that clip. Drop it at a time with no video or photo for a block of its own, and stretch it over the clips it should colour (not text). Click it on the timeline for its settings.</p>
           )}
           {(sub !== "lut" || query || luts.length > 0) && searchBox}
+          {sub === "lut" && !query && luts.length > 0 && lutGroups}
           {showAdjust || looks.length || shownLuts.length ? (
             <div className="fx__grid">
               {/* Its own Adjust sliders (its settings panel) for every picture under it; the tile hints at a change. */}
               {showAdjust && tile({ kind: "adjust", id: "layer" }, "Adjust layer", "brightness(1.1) contrast(1.1) saturate(1.3)")}
               {looks.map((look) => tile({ kind: "filter", id: look.id }, look.label, lookFilter(look.id)))}
-              <LutTiles luts={shownLuts} frame={frame} onRemove={(lut) => void forgetLut(lut)} tile={(id, name, picture) => tile({ kind: "filter", id }, name, undefined, undefined, picture)} />
+              <LutTiles luts={shownLuts} frame={frame} onRemove={(lut) => void forgetLut(lut)} moveTo={moveLut} tile={(id, name, picture) => tile({ kind: "filter", id }, name, undefined, undefined, picture)} />
             </div>
           ) : (
-            (sub !== "lut" || query) && <p className="fx-panel__hint">No filters match</p>
+            (sub !== "lut" || query || luts.length > 0) && <p className="fx-panel__hint">{sub === "lut" && !query ? EMPTY_GROUP : "No filters match"}</p>
           )}
         </>
       )}
