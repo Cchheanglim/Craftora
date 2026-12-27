@@ -4489,7 +4489,8 @@ mod tests {
             .collect();
         turn.extend([(7.9999, 200.0), (8.0, 20.0)]);
         let way = lerp(&turn, "u").unwrap();
-        assert!(way.len() < 1200 && way.trim_end_matches(')').ends_with(",20.0000"), "{} {way}", way.len());
+        // Two curves a way; its points are over 10,000 letters.
+        assert!(way.len() < 2000 && way.trim_end_matches(')').ends_with(",20.0000"), "{} {way}", way.len());
         let (mut from, mut last) = (0, 0);
         while let Some((to, _)) = curve_from(&turn, from) {
             (from, last) = (to, to);
@@ -5521,10 +5522,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A clip moving about a pixel a frame, really exported, frame by frame where the preview has it, and sharp before and
+    /// A clip, and a shape the page drew, moving about a pixel a frame, really exported, frame by frame where the preview has it, and sharp before and
     /// after. `cargo test --lib a_slow_move -- --ignored --nocapture`.
     #[test]
-    #[ignore = "exports with FFmpeg for about 15 seconds"]
+    #[ignore = "exports with FFmpeg for about 30 seconds"]
     fn a_slow_move_goes_by_parts_of_a_pixel() {
         let dir = std::env::temp_dir().join(format!("craftora-move-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -5532,6 +5533,9 @@ mod tests {
         // A white square in the middle of a dark clip, and a light one (labelled: an unlabelled SD clip comes out 2 levels darker).
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=0x303030:s=640x360:r=30:d=4,drawbox=x=270:y=130:w=100:h=100:c=white:t=fill,format=yuv420p,setparams=colorspace=bt709:range=tv -c:v libx264 -qp 1 box.mp4"), &dir);
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=640x360:r=30:d=4,format=yuv420p,setparams=colorspace=bt709:range=tv -c:v libx264 -qp 1 light.mp4"), &dir);
+        // The same square as the page draws a shape: in the middle of a frame that's see-through round it.
+        run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black@0:s=1920x1080,format=rgba,drawbox=x=640:y=360:w=640:h=360:c=0x303030@1:t=fill:replace=1,drawbox=x=910:y=490:w=100:h=100:c=white@1:t=fill:replace=1 -frames:v 1 box.png"), &dir);
+        let png = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(std::fs::read(dir.join("box.png")).unwrap()) };
         let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false };
         let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: info() };
         let sources = HashMap::from([("a", source("box.mp4")), ("l", source("light.mp4"))]);
@@ -5555,14 +5559,18 @@ mod tests {
         // Resting for half a second, then on its way for two, slowly across and slower down. Starting between two frames.
         let keys = r#""x":[[0,0.3],[0.5,0.3],[2.5,0.35]],"y":[[0,0.4],[0.5,0.4],[2.5,0.42]]"#;
         let plain = format!(r#"{{"role":"video","mediaId":"a","layer":1,"x":0.3,"y":0.4,"size":0.3333,"start":0.517,"in":0,"out":3,"keys":{{{keys}}}}}"#);
-        for (name, clip) in [("moved", plain.clone()), ("sized too", plain.replace("\"y\":[[0,0.4]", "\"size\":[[0,1],[3,0.98]],\"y\":[[0,0.4]")), ("turned", plain.replace("\"size\"", "\"angle\":20,\"size\""))] {
+        let sized = plain.replace("\"y\":[[0,0.4]", "\"size\":[[0,1],[3,0.98]],\"y\":[[0,0.4]");
+        let turned = plain.replace("\"size\"", "\"angle\":20,\"size\"");
+        let drawn = |clip: &str| clip.replace(r#""role":"video","mediaId":"a""#, &format!(r#""role":"shape","reference":[640,360],"picture":"data:image/png;base64,{png}""#));
+        let shapes = [("a drawn one moved", drawn(&plain)), ("a drawn one sized too", drawn(&sized)), ("a drawn one turned", drawn(&turned))];
+        for (name, clip) in [("moved", plain.clone()), ("sized too", sized), ("turned", turned)].into_iter().chain(shapes) {
             let out = frames(&clip, None);
             let first = frame_at(0.517, 30) as usize;
             let (mut worst, mut before): (f64, Option<(f64, f64)>) = (0.0, None);
             let mut steps = Vec::new();
             for n in 0..88 {
                 let u = n as f64 / 30.0;
-                let z = if name == "sized too" { 1.0 - 0.02 * u / 3.0 } else { 1.0 };
+                let z = if name.ends_with("sized too") { 1.0 - 0.02 * u / 3.0 } else { 1.0 };
                 let along = ((u - 0.5) / 2.0).clamp(0.0, 1.0);
                 let want = ((0.3 + 0.05 * along) * (1920.0 - 640.0 * z) + 320.0 * z, (0.4 + 0.02 * along) * (1080.0 - 360.0 * z) + 180.0 * z);
                 let is = middle(&out[(first + n) * FRAME..][..FRAME]);
