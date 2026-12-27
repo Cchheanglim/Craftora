@@ -11,8 +11,13 @@
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
   Export has a switch that does it to every video and photo. It all runs on your PC. The Image editor has it too: a photo
   made twice as big makes the whole picture twice as big.
-- **Your own stickers, frames and fonts**: in the Image editor, Stickers > Import and Frames > Import keep pictures from this PC
-  (or drop them there), ready for every picture you make. A frame needs a see-through middle; it stretches to fit your
+- **Four new looks**: Separate blocks (the new usual one), Black room, Studio grey and Layers on the left, or Classic for the look
+  you know. Pick one in Settings > Appearance > Look; each works in Dark and in Light.
+- **Your own categories**: sort what you brought in the way you like. Stickers, GIFs, Sound FX, frames and LUTs each have Add
+  category; import while one is open and it goes in there, or right-click something and pick Move to.
+- **Your own stickers, frames and fonts**: both editors have a Stickers tab, and the Image editor has Frames > Import. They keep
+  pictures from this PC (or drop them there), ready for everything you make. In a video, a sticker goes over the picture at the
+  playhead. A frame needs a see-through middle; it stretches to fit your
   picture while its corners keep their shape. In both editors the font list has Add your own fonts for .ttf and .otf files,
   or drop them anywhere on the window. Craftora keeps its own copy, so nothing breaks when you delete the file.
 - **Follow a moving thing**: a text, picture or shape can stay by something that moves in a video, such as a face, a car or
@@ -174,11 +179,8 @@
 - **Brushes from a picture**: select part of your picture and use Edit > Make brush from selection, or press Brush
   from a picture in the brush picker and choose a file. The dark parts paint, the light parts don't, and the new brush
   waits under My brushes.
-- **Stickers in the Image editor**: a Stickers tool (the smiley in the tools) with Badges (Sale, New, Free tag, Best
-  seller, Price tag, Ribbon, Label, Seal), Doodles (arrows, circle, underline, squiggle, star, heart, sparkles, crown,
-  burst lines, in your front colour) and Faces. A click puts one in the middle of the picture. A badge's words are a
-  text layer grouped with it, so you can change them and they move together. Import makes a sticker from the picked
-  photo: it cuts the photo out, gives it a white edge and keeps it there for next time.
+- **Make a sticker from a photo**: in the Image editor, Stickers > Make one from the picked photo cuts it out, gives it a white
+  edge and keeps it with your stickers for next time.
 - **Frames in the Image editor**: a Frames tool puts a frame round the whole picture: Simple (thin, thick or double
   line, rounded, shadow, in your front colour), Photo (Polaroid, film strip, stamp edge, old photo), Fancy (torn
   paper, brush edge, photo corners, gold) or Season (snow, flowers, hearts, confetti). The picture grows to make
@@ -399,6 +401,9 @@
 
 **Faster**
 
+- **Big videos play smoothly on slow PCs**: Craftora makes a small copy of a very big video to play from while you edit. A jump in
+  a 4K video took 0.8 seconds and now takes about 0.02. The saved video always comes from your own file. Settings > Video
+  editor has the switch.
 - **Craftora is much lighter on your PC**: with the pets on Home and in the editor it used to keep most of a processor core
   busy even while you did nothing; now it's about a quarter of one. Playing a video takes about a quarter less too, so
   laptops stay cooler and quieter. It all looks the same.
@@ -421,6 +426,7 @@
 
 **Fixed**
 
+- Applying or turning round a layer mask right after a brush stroke no longer loses that stroke.
 - **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
   frames (screen recordings).
 - **Speed curves keep sound and picture together** in saved videos. In slow parts the sound came up to a quarter of a second
