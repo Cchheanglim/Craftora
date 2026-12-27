@@ -121,7 +121,8 @@ export function FxPanel({
   /** The Image editor's Effects tab: which presets show (Simple, Fx, B&W). */
   const [presetTab, setPresetTab] = useState<PresetTab | "light" | "blur" | "art">("simple");
   // Light & texture tiles: each effect on a tile-sized photo (its own SVG filter, as layerFx.ts sizes one).
-  const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, lightPicture) })), []);
+  // Only the Image editor's Effects tab shows them.
+  const lightTiles = useMemo(() => LAYER_FX.map((l) => ({ ...l, filter: still && tab === "effects" ? fxFilter([newLayerFx(l.kind, "tile")], ...LIGHT_TILE, (piece) => lightPicture(piece, true)) : undefined })), [still, tab === "effects"]);
   // Radial and zoom blur and the artistic effects are drawn, not filtered: their tiles are the photo drawn with them.
   const [drawnTiles, setDrawnTiles] = useState<Partial<Record<LayerFxKind, string>>>({});
   // Their tone, sharpen and posterize steps are SVG filters: defined once for the tiles' pictures.

@@ -2,7 +2,7 @@ import { GHOSTS, type LightPiece } from "../project/layerFx";
 
 /** A piece's longer side, in pixels: soft light needs no more (the rays a little more, they reach far). */
 const SIDE = 512;
-const made = new Map<LightPiece, string>();
+const made = new Map<string, string>();
 
 /** The same numbers every time (the rays never change). */
 function random(seed: number) {
@@ -17,13 +17,14 @@ function random(seed: number) {
  * One piece of a light effect, light on see-through, drawn to fill its own box (project/layerFx.ts `lightPieces` places
  * and sizes it): a WebP data: URL, drawn once. Rays: thin beams all round from the middle, softened, with a glow there;
  * a flare: its light, its thin blue streak, and coloured rings for its ghosts. The rays and the light are white: the
- * filter gives them the light's colour.
+ * filter gives them the light's colour. `tile`: small, for an Effects tile (full size takes over a second to pack).
  */
-export function lightPicture(piece: LightPiece): string {
-  const kept = made.get(piece);
+export function lightPicture(piece: LightPiece, tile = false): string {
+  const name = tile ? `tile ${piece}` : piece;
+  const kept = made.get(name);
   if (kept) return kept;
-  if (piece === "spot" || piece.startsWith("band:")) return keep(piece, sharpPart(piece));
-  const [W, H] = piece === "rays" ? [1536, 1536] : piece === "streak" ? [SIDE, 16] : [SIDE, SIDE];
+  if (piece === "spot" || piece.startsWith("band:")) return keep(name, sharpPart(piece));
+  const [W, H] = piece === "streak" ? [SIDE, 16] : tile ? [SIDE / 2, SIDE / 2] : piece === "rays" ? [1536, 1536] : [SIDE, SIDE];
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [W, H];
   const ctx = canvas.getContext("2d")!;
@@ -75,15 +76,15 @@ export function lightPicture(piece: LightPiece): string {
     const rgb = GHOSTS[Number(piece.slice(6))]?.[2] ?? "255, 255, 255";
     glow(ctx, cx, [[0, `rgba(${rgb}, 0.05)`], [0.75, `rgba(${rgb}, 0.12)`], [0.9, `rgba(${rgb}, 0.2)`], [1, `rgba(${rgb}, 0)`]]);
   }
-  return keep(piece, canvas.toDataURL("image/webp", 0.92));
+  return keep(name, canvas.toDataURL("image/webp", 0.92));
 }
 
 /** Pieces kept: the lights' few, and the bands a tilt-shift's angle and width made lately. */
-function keep(piece: LightPiece, url: string) {
-  made.set(piece, url);
+function keep(name: string, url: string) {
+  made.set(name, url);
   for (const old of made.keys()) {
     if (made.size <= 48) break;
-    if (old.startsWith("band:") && old !== piece) made.delete(old);
+    if (old.includes("band:") && old !== name) made.delete(old);
   }
   return url;
 }
