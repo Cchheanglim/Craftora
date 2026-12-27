@@ -118,11 +118,11 @@ pub async fn pc_fonts() -> Vec<PcFont> {
 }
 
 /// Bigger than Chinese, Japanese and Korean fonts, the largest there are.
-const MAX_OWN: u64 = 60_000_000;
+pub(crate) const MAX_OWN: u64 = 60_000_000;
 /// The one weight an added font has: its file is one face, drawn as it is.
 const OWN_WEIGHT: i32 = 400;
 
-fn own_dir() -> Option<PathBuf> {
+pub(crate) fn own_dir() -> Option<PathBuf> {
     Some(DIR.get()?.join("own"))
 }
 
@@ -150,12 +150,17 @@ fn add_in(dir: &Path, path: &Path, taken: impl Fn(&str) -> bool) -> Result<PcFon
         return Err("That font is too big for Craftora.".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open the font: {e}"))?;
-    if !is_font(&bytes) {
+    keep(dir, &path.file_stem().unwrap_or_default().to_string_lossy(), &bytes, taken)
+}
+
+/// Keeps the font `bytes` in `dir`, called `name` unless another font is (`taken`: one of Windows').
+fn keep(dir: &Path, name: &str, bytes: &[u8], taken: impl Fn(&str) -> bool) -> Result<PcFont, String> {
+    if !is_font(bytes) {
         return Err("Craftora can't use that font file. It needs a .ttf or .otf one.".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make a folder for fonts: {e}"))?;
     // With its ending, or a name with a dot in it ("Neue 2.0") would lose what's after it.
-    let stem = crate::jobs::safe_stem(&format!("{}.ttf", path.file_stem().unwrap_or_default().to_string_lossy()));
+    let stem = crate::jobs::safe_stem(&format!("{name}.ttf"));
     let font = |family: String, file| PcFont { family, weight: OWN_WEIGHT, video: true, symbol: false, own: true, file };
     for n in 1..1000 {
         let name = if n == 1 { stem.clone() } else { format!("{stem} {n}") };
@@ -168,17 +173,37 @@ fn add_in(dir: &Path, path: &Path, taken: impl Fn(&str) -> bool) -> Result<PcFon
             Err(_) => {}
         }
         let part = dir.join(format!("{name}.part"));
-        std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, &file)).map_err(|e| format!("Couldn't save the font: {e}"))?;
+        std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &file)).map_err(|e| format!("Couldn't save the font: {e}"))?;
         return Ok(font(name, file));
     }
     Err("There are too many fonts with that name.".into())
+}
+
+fn on_this_pc(family: &str) -> bool {
+    pc_list().iter().any(|f| f.family.eq_ignore_ascii_case(family))
+}
+
+/// The family of a font a project names that may be one of the user's own (pack.rs).
+pub(crate) fn own_name(font: &str) -> Option<&str> {
+    font.strip_prefix("pc:")?.strip_prefix(&format!("{OWN_WEIGHT}:"))
+}
+
+/// The user's own font a project names, in `dir`: its family and file.
+pub(crate) fn own_file(dir: &Path, font: &str) -> Option<(String, PathBuf)> {
+    let family = own_name(font)?;
+    own_in(dir).into_iter().find(|f| f.family == family).map(|f| (f.family, f.file))
+}
+
+/// Keeps a font that came in a packed project; what projects call it here.
+pub(crate) fn add_bytes(dir: &Path, family: &str, bytes: &[u8]) -> Result<String, String> {
+    keep(dir, family, bytes, on_this_pc).map(|f| format!("pc:{OWN_WEIGHT}:{}", f.family))
 }
 
 /// Adds the font file at `path` (picked or dropped by the user).
 #[tauri::command]
 pub async fn add_font(path: String) -> Result<PcFont, String> {
     let dir = own_dir().ok_or("Craftora can't find its data folder.")?;
-    tauri::async_runtime::spawn_blocking(move || add_in(&dir, Path::new(&path), |name| pc_list().iter().any(|f| f.family.eq_ignore_ascii_case(name)))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || add_in(&dir, Path::new(&path), on_this_pc)).await.map_err(|e| e.to_string())?
 }
 
 /// An added font's bytes; none when `family` isn't one (a font Windows has, or one taken away).
@@ -200,10 +225,8 @@ pub async fn remove_font(family: String) -> Result<(), String> {
 /// if the export can draw it.
 pub(crate) fn pc_file(font: &str) -> Option<PathBuf> {
     let (weight, family) = font.strip_prefix("pc:")?.split_once(':')?;
-    if weight == OWN_WEIGHT.to_string()
-        && let Some(own) = own_fonts().into_iter().find(|f| f.family == family)
-    {
-        return Some(own.file);
+    if let Some((_, file)) = own_dir().and_then(|dir| own_file(&dir, font)) {
+        return Some(file);
     }
     pc_list().iter().find(|f| f.video && f.family == family && f.weight.to_string() == weight).map(|f| f.file.clone())
 }

@@ -439,11 +439,15 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const clockAt = playback.at;
   const drawn = useRef(project);
   drawn.current = project;
+  // What's placed so on the page, looked up once after each drawing: for every clip and frame it was a tenth of the time.
+  const placed = useRef<HTMLElement[] | null>(null);
+  useLayoutEffect(() => void (placed.current = null));
   useEffect(() => {
     if (!playback.playing || !movers.length) return;
     const place = (now: Clip) => {
-      for (const el of stageRef.current?.querySelectorAll<HTMLElement>(`[data-moves="${now.id}"]`) ?? [])
-        for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
+      placed.current ??= [...(stageRef.current?.querySelectorAll<HTMLElement>("[data-moves]") ?? [])];
+      for (const el of placed.current)
+        if (el.dataset.moves === now.id) for (const [name, value] of Object.entries(moveVars(now, Number(el.dataset.laid)))) el.style.setProperty(name, String(value));
     };
     let frame = requestAnimationFrame(function move(now) {
       const t = clockAt(now);
@@ -582,6 +586,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
     setTyping(null);
     if (!text.trim()) api.editLive({ type: "deleteClip", clipId: clip.id });
   };
+  /** Pictures far from their turn, as they were last drawn (hidden, waiting) and what from: a long project's were all drawn
+   *  again on every tick of the clock. */
+  const parked = useRef(new WeakMap<Clip, { of: unknown[]; layer: ReactNode }>());
   /** Preview files that failed to load (refused by their server, or unplayable). */
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const fail = useCallback((src: string) => setFailed((all) => (all.has(src) ? all : new Set(all).add(src))), []);
@@ -1466,12 +1473,17 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const shift = !reversed && copy ? copy.from : 0;
             const cue = playCue(clip);
             const voiced = voicedUrl(clip);
+            const far = t === null && cue === undefined;
+            const of = [media, pictureUrl, canPlay, voiced];
+            const kept = far ? parked.current.get(clip) : undefined;
+            if (kept?.of.every((v, i) => v === of[i])) return kept.layer;
+            const m = mix(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
             const isSelected = clip.id === selectedId && t !== null;
             // Its animation at this moment; picked and paused it shows as set, so it can be placed (as a text does).
             const pose = !clip.anim || still || t === null || (isSelected && !playing) ? undefined : motionAt(clipMotion(clip), time - clip.start, "");
             const rate = playback.speed * speedAt(clip, time);
-            return (
+            const layer = (
               <PictureLayer
                 key={clip.id}
                 z={stack?.get(clip.id)}
@@ -1482,16 +1494,16 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 stageAspect={stageAspect}
                 stageWidth={stageRef.current?.clientWidth ?? frame.width}
                 visible={t !== null && !trackHidden(clip)}
-                opacity={t === null ? 0 : mix(clip).picture * (clip.opacity ?? 1) * ownFill(clip)}
+                opacity={t === null ? 0 : m.picture * (clip.opacity ?? 1) * ownFill(clip)}
                 pose={pose}
-                white={t === null ? 0 : mix(clip).white}
-                shift={t === null ? 0 : mix(clip).shift}
-                lift={t === null ? 0 : mix(clip).lift}
-                zoom={t === null ? 1 : mix(clip).zoom}
-                turn={t === null ? 0 : mix(clip).turn}
-                reveal={t === null ? "" : mix(clip).reveal}
-                scaleX={t === null ? 1 : (mix(clip).scaleX ?? 1)}
-                transFilter={t === null ? "" : (mix(clip).filter ?? "")}
+                white={t === null ? 0 : m.white}
+                shift={t === null ? 0 : m.shift}
+                lift={t === null ? 0 : m.lift}
+                zoom={t === null ? 1 : m.zoom}
+                turn={t === null ? 0 : m.turn}
+                reveal={t === null ? "" : m.reveal}
+                scaleX={t === null ? 1 : (m.scaleX ?? 1)}
+                transFilter={t === null ? "" : (m.filter ?? "")}
                 selected={isSelected || (t !== null && picks.includes(clip.id))}
                 framed={Boolean(frameOn) && isSelected}
                 poster={poster}
@@ -1558,7 +1570,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                         time={t === null ? null : onFrame(t - shift)}
                         cue={cue === undefined ? undefined : cue - shift}
                         playing={running}
-                        volume={clip.volume * mix(clip).sound * level}
+                        volume={clip.volume * m.sound * level}
                         muted={muted || trackMuted(clip) || separateSound}
                         rate={rate}
                         reverse={clip.reverse && !reversed}
@@ -1580,7 +1592,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                         time={t}
                         cue={cueOf(clip)}
                         playing={running}
-                        volume={clip.volume * mix(clip).sound * level}
+                        volume={clip.volume * m.sound * level}
                         muted={muted || trackMuted(clip)}
                         rate={rate}
                         reverse={clip.reverse}
@@ -1594,6 +1606,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 }
               </PictureLayer>
             );
+            if (far) parked.current.set(clip, { of, layer });
+            return layer;
           })}
           <FxLayers layers={blocks.layers} />
           </div>

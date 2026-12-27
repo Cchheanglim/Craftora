@@ -2049,14 +2049,14 @@ export default function App() {
           setDragging(false);
           // Sounds dropped while a Sound FX tab shows go in Sound FX; everything else is imported as before.
           const sfx = document.querySelector("[data-sound-fx]") ? state.dropped.filter(isSoundFile) : [];
-          // The same for pictures while the stickers' or frames' Import group shows. Font files are always fonts to add.
+          // The same for pictures while the stickers' or frames' Import group shows. Font files are always fonts to add; the next new text uses the last.
           const group = document.querySelector("[data-my-stickers]") ? "stickers" : document.querySelector("[data-my-frames]") ? "frames" : null;
           const own = group ? state.dropped.filter(isImageFile) : [];
           const fonts = state.dropped.filter(isFontFile);
           const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p));
           if (sfx.length) void soundFxRef.current(sfx);
           if (group && own.length) importPicturesRef.current(group, own);
-          if (fonts.length) addFonts(fonts).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
+          if (fonts.length) addFonts(fonts).then((font) => font && setNewTextFont(font)).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
           if (rest.length && viewRef.current === "batch" && batchDrop.current) batchDrop.current(rest);
           else if (rest.length) void importRef.current(rest);
         }
