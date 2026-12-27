@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Icon, type IconName } from "./Icon";
 import "./IconTabs.css";
 
@@ -47,31 +47,40 @@ export function IconTabs<T extends string>({
     const frame = requestAnimationFrame(() => setLive(true));
     return () => cancelAnimationFrame(frame);
   }, [glow, live]);
+  // Drawn again only when a tab changes, not on every step of playback; a press does what `onPick` is by then.
+  const pick = useRef(onPick);
+  pick.current = onPick;
+  const drawn = useMemo(
+    () =>
+      tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          id={`${idPrefix}-${t.id}`}
+          aria-selected={t.id === picked}
+          className="icon-tabs__tab"
+          disabled={t.disabled && !t.why}
+          aria-disabled={t.disabled && t.why ? true : undefined}
+          title={t.disabled ? t.why : undefined}
+          onClick={() => {
+            if (t.disabled) return;
+            setPicked(t.id);
+            startTransition(() => pick.current(t.id));
+          }}
+        >
+          <Icon name={t.icon} size={15} />
+          <span>{t.label}</span>
+        </button>
+      )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [JSON.stringify(tabs), picked, idPrefix],
+  );
   return (
     <div className="icon-tabs-box">
       <div ref={list} className="icon-tabs" role="tablist" aria-label={label} data-count={tabs.length} style={{ "--narrow": tabs.length <= 5 ? tabs.length : Math.ceil(tabs.length / 2) } as CSSProperties}>
         {glow && <span className={`icon-tabs__glow${live ? " is-live" : ""}`} style={glow} aria-hidden="true" />}
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`${idPrefix}-${t.id}`}
-            aria-selected={t.id === picked}
-            className="icon-tabs__tab"
-            disabled={t.disabled && !t.why}
-            aria-disabled={t.disabled && t.why ? true : undefined}
-            title={t.disabled ? t.why : undefined}
-            onClick={() => {
-              if (t.disabled) return;
-              setPicked(t.id);
-              startTransition(() => onPick(t.id));
-            }}
-          >
-            <Icon name={t.icon} size={15} />
-            <span>{t.label}</span>
-          </button>
-        ))}
+        {drawn}
       </div>
     </div>
   );

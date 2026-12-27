@@ -490,7 +490,7 @@ export function FxPanel({
               )}
             </>
           ) : (
-            !still && <p className="fx-panel__hint">Drag a filter onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that colours every picture under it (not text). Click it on the timeline for its settings.</p>
+            !still && <p className="fx-panel__hint">Drag a filter onto a video, or above or below it: it goes inside that clip. Drop it at a time with no video or photo for a block of its own, and stretch it over the clips it should colour (not text). Click it on the timeline for its settings.</p>
           )}
           {(sub !== "lut" || query || luts.length > 0) && searchBox}
           {showAdjust || looks.length || shownLuts.length ? (
@@ -563,7 +563,7 @@ export function FxPanel({
               in the export, so it takes longer to export.
             </p>
           ) : (
-            <p className="fx-panel__hint">Drag an effect onto a video: it goes inside that clip. Drop it on empty track space for a block of its own that you can stretch over several clips. Click it on the timeline for its settings.</p>
+            <p className="fx-panel__hint">Drag an effect onto a video, or above or below it: it goes inside that clip. Drop it at a time with no video or photo for a block of its own that you can stretch over several clips. Click it on the timeline for its settings.</p>
           )}
           {searchBox}
           {videoEffects.length || timeEffects.length ? (

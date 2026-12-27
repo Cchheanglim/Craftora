@@ -241,6 +241,14 @@ void main() {
   o = vec4(mix(at(u_pad, p, 0.0), c.rgb, c.a), 1.0);
 }`;
 
+/** The least solid pixel of each 16 x 16 block (`seeThrough`). */
+const LEAST = `void main() {
+  ivec2 from = ivec2(gl_FragCoord.xy) * 16, last = textureSize(u_img, 0) - 1;
+  float a = 1.0;
+  for (int j = 0; j < 16; j++) for (int i = 0; i < 16; i++) a = min(a, texelFetch(u_img, min(from + ivec2(i, j), last), 0).a);
+  o = vec4(a);
+}`;
+
 /** Pop art: the photo four times in a 2 x 2 grid, each in three flat tones of its own loud colours. */
 const POP = `const vec3 PAL[12] = vec3[12](
   vec3(0.106, 0.078, 0.392), vec3(1.0, 0.180, 0.533), vec3(1.0, 0.910, 0.102),
@@ -248,14 +256,13 @@ const POP = `const vec3 PAL[12] = vec3[12](
   vec3(0.69, 0.0, 0.125), vec3(0.0, 0.784, 0.325), vec3(1.0, 0.953, 0.69),
   vec3(0.0, 0.0, 0.0), vec3(0.0, 0.702, 1.0), vec3(1.0, 0.302, 0.824));
 uniform float u_mean;
-uniform sampler2D u_soft;
 void main() {
   vec2 p = here();
   vec2 half_ = u_size * 0.5;
   vec2 cell = step(half_, p);
   vec2 local = (p - cell * half_) * 2.0;
   float mean = u_mean;
-  float l = luma(at(u_soft, local, 1.0));
+  float l = luma(at(u_img, local, 1.0));
   int k = 3 * int(cell.x + 2.0 * cell.y);
   float aa = 0.012;
   vec3 c = mix(PAL[k], PAL[k + 1], smoothstep(mean - 0.12 - aa, mean - 0.12 + aa, l));
@@ -688,7 +695,24 @@ function canvas(width: number, height: number) {
   return c;
 }
 
-/** `fragment` run over a drawing `img`'s size, with `more` pictures as samplers of their own: a new canvas. */
+/** The photo a look is made of, sent to the graphics card once for every step that reads it (`seeThrough`). */
+let sent: { picture: HTMLCanvasElement; texture: WebGLTexture } | undefined;
+
+/** `source` on the graphics card as texture `unit`, with its smaller copies when it's read at a lod over 0 (`smaller`). */
+function texture(g: WebGL2RenderingContext, unit: number, source: HTMLCanvasElement, smaller: boolean): WebGLTexture {
+  const t = g.createTexture();
+  g.activeTexture(g.TEXTURE0 + unit);
+  g.bindTexture(g.TEXTURE_2D, t);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, source);
+  if (smaller) g.generateMipmap(g.TEXTURE_2D);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, smaller ? g.LINEAR_MIPMAP_LINEAR : g.LINEAR);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+  return t;
+}
+
+/** `fragment` run over a drawing `img`'s size, with `more` pictures as samplers of their own (read at lod 0 only): a new canvas. */
 function run(fragment: string, img: HTMLCanvasElement, numbers: Record<string, number> = {}, more: Record<string, HTMLCanvasElement> = {}): HTMLCanvasElement {
   const g = context();
   const { width: w, height: h } = img;
@@ -701,17 +725,14 @@ function run(fragment: string, img: HTMLCanvasElement, numbers: Record<string, n
   const p = program(g, fragment);
   g.useProgram(p);
   const textures = Object.entries({ u_img: img, ...more }).map(([name, source], unit) => {
-    const t = g.createTexture();
+    // Many looks read only blurred copies: what the shader doesn't use isn't sent (0.1 to 0.2 s each at 24 megapixels).
+    const at = g.getUniformLocation(p, name);
+    if (!at) return null;
+    g.uniform1i(at, unit);
+    if (source !== sent?.picture) return texture(g, unit, source, name === "u_img");
     g.activeTexture(g.TEXTURE0 + unit);
-    g.bindTexture(g.TEXTURE_2D, t);
-    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, source);
-    g.generateMipmap(g.TEXTURE_2D);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
-    g.uniform1i(g.getUniformLocation(p, name), unit);
-    return t;
+    g.bindTexture(g.TEXTURE_2D, sent.texture);
+    return null;
   });
   g.uniform2f(g.getUniformLocation(p, "u_size"), w, h);
   for (const [name, value] of Object.entries(numbers)) g.uniform1f(g.getUniformLocation(p, name), value);
@@ -730,6 +751,22 @@ function run(fragment: string, img: HTMLCanvasElement, numbers: Record<string, n
   }
   for (const t of textures) g.deleteTexture(t);
   return out;
+}
+
+/** Whether any pixel of `img` is see-through: looked at on the graphics card (reading a big photo back is slow), where it stays (`sent`). */
+function seeThrough(img: HTMLCanvasElement): boolean {
+  const g = context();
+  const [w, h] = [Math.ceil(img.width / 16), Math.ceil(img.height / 16)];
+  [g.canvas.width, g.canvas.height] = [w, h];
+  g.viewport(0, 0, w, h);
+  g.useProgram(program(g, LEAST));
+  sent = { picture: img, texture: texture(g, 0, img, true) };
+  g.enableVertexAttribArray(0);
+  g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+  g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+  const px = new Uint8Array(w * h * 4);
+  g.readPixels(0, 0, w, h, g.RGBA, g.UNSIGNED_BYTE, px);
+  return px.some((v) => v < 255);
 }
 
 /** `img` through a canvas filter (CSS functions, in this drawing's own pixels): a new canvas. */
@@ -752,6 +789,8 @@ export function artPicture(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasEl
   } finally {
     for (const c of scratch) if (c !== out) [c.width, c.height] = [0, 0];
     scratch = undefined;
+    if (sent) gl?.deleteTexture(sent.texture);
+    sent = undefined;
     if (gl) [gl.canvas.width, gl.canvas.height] = [1, 1];
   }
 }
@@ -770,7 +809,8 @@ function drawLook(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
     return big;
   }
   const w = picture.width;
-  const input = run(PAD, picture, {}, { u_pad: filtered(picture, `blur(${(0.02 * w).toFixed(2)}px)`) });
+  // A solid photo has nothing to fill: a third of a look's time.
+  const input = seeThrough(picture) ? run(PAD, picture, {}, { u_pad: filtered(picture, `blur(${(0.02 * w).toFixed(2)}px)`) }) : picture;
   const size = f.size;
   if (f.kind === "oil") {
     const r = (0.003 + 0.012 * size) * w;
@@ -855,7 +895,7 @@ function drawLook(picture: HTMLCanvasElement, f: LayerFx): HTMLCanvasElement {
     const s = Math.max(2, (0.003 + 0.017 * size) * w);
     return run(COMIC, input, { u_s: s }, { u_soft: filtered(input, `blur(${(0.4 * s).toFixed(2)}px)`) });
   }
-  return run(POP, input, { u_mean: meanBrightness(input) }, { u_soft: filtered(input, `blur(${(0.004 * w).toFixed(2)}px)`) });
+  return run(POP, filtered(input, `blur(${(0.004 * w).toFixed(2)}px)`), { u_mean: meanBrightness(input) });
 }
 
 /** The shapes' directions for strokes to follow (FLOWMAP), looked at over about `r` px of `input` and blurred as much:

@@ -52,7 +52,8 @@ function drawRuler(canvas: HTMLCanvasElement, across: boolean, box: StageBox, pi
       ctx.moveTo(from, at);
       ctx.lineTo(RULER * dpr, at);
     }
-    if (step % per !== 0) continue;
+    // (Under the corner square a number would show only its end.)
+    if (step % per !== 0 || origin + v * k + 3 < RULER) continue;
     const label = String(Math.round(v * 1000) / 1000);
     if (across) ctx.fillText(label, at + 3 * dpr, 9 * dpr);
     else {
@@ -143,7 +144,8 @@ export function Rulers({
     if (top.current) drawRuler(top.current, true, box, picture.width);
     if (left.current) drawRuler(left.current, false, box, picture.width);
     if (gridRef.current) drawGrid(gridRef.current, box, picture);
-  }, [box, picture.width, picture.height, rulers, grid]);
+    // The rulers are painted in the theme's colours: again when another is picked.
+  }, [box, picture.width, picture.height, rulers, grid, document.documentElement.dataset.colour, document.documentElement.dataset.look]);
 
   const k = box.width / Math.max(picture.width, 1);
   const screen = (axis: "x" | "y", v: number) => (axis === "x" ? box.left : box.top) + v * k;

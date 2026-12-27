@@ -379,6 +379,12 @@ export async function makePreview(source: MediaSource): Promise<MediaSource> {
   }
 }
 
+/** The address of a small copy of the video at `path`, made now if there's none; null when its short side has no more than `over` lines. */
+export async function lightCopy(path: string, over: number): Promise<string | null> {
+  const copy = await invoke<string | null>("light_copy", { path, over });
+  return copy && assetUrl(copy);
+}
+
 /** Shows the Windows Open dialog; empty when the user cancels. `pictures`: the Image editor, pictures only. */
 export async function pickMediaFiles(pictures = false): Promise<string[]> {
   const picked = await open({

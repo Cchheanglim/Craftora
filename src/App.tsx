@@ -203,7 +203,8 @@ import {
 } from "./lib/selection";
 import { pngOf, type Painting } from "./components/PaintSurface";
 import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
-import { stickerCanvas, stickerEdge, type Sticker } from "./lib/stickers";
+import { stickerEdge } from "./lib/stickers";
+import { changeGroups, putInGroup, type GroupKind } from "./lib/groups";
 import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
 import { frameCanvas, frameRoom, ownFrameCanvas, type FrameStyle } from "./lib/frames";
@@ -250,6 +251,7 @@ import { EnhanceDialog, type EnhanceTarget } from "./components/EnhanceDialog";
 import { enhanceWanted, makeEnhanced } from "./lib/enhance";
 import { IconTabs } from "./components/IconTabs";
 import { addFonts, loadFont } from "./lib/fonts";
+import { makeLightCopy } from "./lib/lightCopy";
 import { Icon, type IconName } from "./components/Icon";
 import { SoundPanel } from "./components/SoundPanel";
 import { LEVEL_STEP, VoicePanel } from "./components/VoicePanel";
@@ -322,7 +324,7 @@ const IMAGE_TOOLS: ImageTool[] = [
   { id: "wand", label: "Magic wand", icon: "wand", hint: "Click a colour to select it", group: "select", key: "W" },
   { id: "text", label: "Text", icon: "text", hint: "Add and edit text", group: "content", key: "T" },
   { id: "shapes", label: "Shapes", icon: "star", hint: "Add stars, arrows and other shapes", group: "content", key: "U" },
-  { id: "stickers", label: "Stickers", icon: "smile", hint: "Add badges, doodles and faces", group: "content" },
+  { id: "stickers", label: "Stickers", icon: "smile", hint: "Add your own stickers, in groups you name", group: "content" },
   { id: "frames", label: "Frames", icon: "frame", hint: "Put a frame round the picture, or a photo in a shape", group: "content" },
   { id: "collage", label: "Collage", icon: "grid", hint: "Lay the photos out in a grid, or scatter them", group: "content" },
   { id: "media", label: "Photos", icon: "image", hint: "Add photos from this PC as layers", group: "content" },
@@ -462,6 +464,9 @@ function useKeptPictures(key: string) {
   useEffect(() => store(key, JSON.stringify(list)), [key, list]);
   return [list, setList] as const;
 }
+
+/** The group open in a panel now (GroupBar.tsx), if one is: what's brought in goes in it. */
+const openGroup = (kind: GroupKind) => document.querySelector<HTMLElement>(`[data-groups="${kind}"]`)?.dataset.open;
 
 function remember(key: string, value: boolean) {
   try {
@@ -1168,9 +1173,10 @@ export default function App() {
   // A selected transition belongs to the selected clip, while it still has one.
   const transitionClip = selected && selectedTransition === selected.id && selected.transition ? selected : null;
 
-  /** Makes the preview copy for a file the player can't open, then swaps it in. */
+  /** Makes the preview copy for a file the player can't open, then swaps it in; a small one for a heavy video. */
   const prepare = useCallback(
     (mediaId: string, source: MediaSource) => {
+      void makeLightCopy(source);
       if (!source.previewProxy) return;
       setPreparing((s) => new Set(s).add(mediaId));
       makePreview(source)
@@ -1985,6 +1991,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     const failed: string[] = [];
+    const [group, gifs] = [openGroup("gifs"), [] as string[]];
     // Settings → Preferences: onto the timeline one after another, or waiting under In this project. In the Image editor
     // imported or dropped pictures always become layers (owner: like Photoshop's Place).
     // A picture project counts even when the file comes from another page (Media library's Add to project).
@@ -1994,6 +2001,7 @@ export default function App() {
       if (res.status === "fulfilled") {
         try {
           importSource(res.value, place);
+          if (res.value.animated) gifs.push(res.value.url);
         } catch (err) {
           failed.push(errorText(err));
         }
@@ -2001,6 +2009,7 @@ export default function App() {
         failed.push(`${paths[i].split(/[\\/]/).pop()}: ${errorText(res.reason)}`);
       }
     });
+    if (group && gifs.length) changeGroups("gifs", (list) => putInGroup(list, gifs, group));
     if (failed.length) setError(failed.join("  "));
     setBusy(false);
   };
@@ -2049,14 +2058,14 @@ export default function App() {
           setDragging(false);
           // Sounds dropped while a Sound FX tab shows go in Sound FX; everything else is imported as before.
           const sfx = document.querySelector("[data-sound-fx]") ? state.dropped.filter(isSoundFile) : [];
-          // The same for pictures while the stickers' or frames' Import group shows. Font files are always fonts to add.
-          const group = document.querySelector("[data-my-stickers]") ? "stickers" : document.querySelector("[data-my-frames]") ? "frames" : null;
+          // The same for pictures while the user's stickers or frames show. Font files are always fonts to add; the next new text uses the last.
+          const group = (["stickers", "frames"] as const).find((kind) => document.querySelector(`[data-groups="${kind}"]`));
           const own = group ? state.dropped.filter(isImageFile) : [];
           const fonts = state.dropped.filter(isFontFile);
           const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p));
           if (sfx.length) void soundFxRef.current(sfx);
           if (group && own.length) importPicturesRef.current(group, own);
-          if (fonts.length) addFonts(fonts).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
+          if (fonts.length) addFonts(fonts).then((font) => font && setNewTextFont(font)).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
           if (rest.length && viewRef.current === "batch" && batchDrop.current) batchDrop.current(rest);
           else if (rest.length) void importRef.current(rest);
         }
@@ -2450,6 +2459,7 @@ export default function App() {
   };
   /** Sound FX: sounds on this PC go in the Sound FX library (marked `sfx`), not the project until one is added. */
   const addSoundFx = async (paths: string[]) => {
+    const group = openGroup("sounds");
     const failed: string[] = [];
     const found: { path: string; duration: number }[] = [];
     for (const path of paths) {
@@ -2463,6 +2473,7 @@ export default function App() {
       }
     }
     if (found.length) {
+      if (group) changeGroups("sounds", (list) => putInGroup(list, found.map((f) => f.path), group));
       const now = Date.now();
       changeLibrary((entries) => {
         const old = new Map(entries.map((e) => [e.path, e]));
@@ -3339,10 +3350,9 @@ export default function App() {
   };
   /**
    * Stickers tool: picture `png` (or a file Craftora keeps) as a new layer named `name` in the middle, `share` of the
-   * picture's width across, picked. A badge's `words` go on it as a text layer, the two grouped and picked together (they
-   * move as one). One undo step.
+   * picture's width across, picked. One undo step.
    */
-  const addStickerLayer = async (png: Blob | string, name: string, share: number, words?: Sticker["text"]) => {
+  const addStickerLayer = async (png: Blob | string, name: string, share: number) => {
     const image = projectRef.current.image;
     if (!image) return;
     const source = await openLocal(typeof png === "string" ? png : await savePicture(png));
@@ -3357,47 +3367,45 @@ export default function App() {
     // A picture's size 1 fits the frame.
     const fit = Math.min(image.width, image.height / aspect);
     next = applyEdit(next, { type: "updateClip", clipId, patch: { name, size: (share * image.width) / fit, x: 0.5, y: 0.5 } });
-    let textId: string | undefined;
-    if (words) {
-      textId = crypto.randomUUID();
-      // Letters `words.size` of the badge's height, their middle where the badge leaves room for them.
-      const tall = share * image.width * aspect;
-      const letters = tall * words.size;
-      const box = letters * 1.25 * words.words.split("\n").length;
-      const middle = image.height / 2 + ((words.y ?? 0.5) - 0.5) * tall;
-      next = applyEdit(next, { type: "addText", clipId: textId, at: 0, text: words.words });
-      const y = Math.min(1, Math.max(0, (middle - box / 2) / Math.max(1, image.height - box)));
-      next = applyEdit(next, { type: "updateClip", clipId: textId, patch: { size: letters / image.height, x: 0.5, y, color: words.colour, font: "impact" } });
-      const tracks = [clipId, textId].map((id) => next.clips.find((c) => c.id === id)!.trackId);
-      next = applyEdit(next, { type: "groupLayers", trackIds: tracks, groupId: crypto.randomUUID(), name });
-    }
     api.commit(next, false, `Add ${name}`);
-    setSelectedId(textId ?? clipId);
-    setLayerPicks(textId ? [clipId, textId] : []);
+    setSelectedId(clipId);
+    setLayerPicks([]);
   };
-  const addSticker = (s: Sticker) =>
-    void (async () => {
-      // Doodles in the front colour; wide ones (a ribbon, an underline) a bit wider.
-      const canvas = stickerCanvas(s, 1200, paintColours.fg);
-      const copy = new OffscreenCanvas(canvas.width, canvas.height);
-      copy.getContext("2d")!.drawImage(canvas, 0, 0);
-      await addStickerLayer(await copy.convertToBlob({ type: "image/png" }), s.label, s.aspect < 0.5 ? 0.45 : 0.3, s.text);
-    })().catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`));
+  /** The video editor's: sticker `path` over the video at the playhead, picked. One undo step. */
+  const addVideoSticker = async (path: string) => {
+    const source = await openLocal(path);
+    const shown = await photo(source.url);
+    const aspect = shown.naturalHeight / shown.naturalWidth;
+    // The same one again: its picture is in the project already.
+    const had = projectRef.current.media.find((m) => m.source.url === source.url);
+    const item = had ?? { ...mediaFromSource(source), name: "Sticker" };
+    const clipId = crypto.randomUUID();
+    let next = had ? projectRef.current : applyEdit(projectRef.current, { type: "importMedia", item });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: playback.time, above: true });
+    const frame = frameOf(effective);
+    next = applyEdit(next, { type: "updateClip", clipId, patch: { size: (0.3 * frame.width) / Math.min(frame.width, frame.height / aspect), x: 0.5, y: 0.5 } });
+    api.commit(next, false, "Add sticker");
+    setSelectedId(clipId);
+  };
+  const stickerFailed = (err: unknown) => setError(`Couldn't add the sticker: ${errorText(err)}`);
   /** Stickers > Import: the picked photo cut out (Remove background's model, on this PC) with a white edge, kept and added. */
   const stickerPhoto = imageMode && inDesktopApp ? project.media.find((m) => m.id === selected?.mediaId && m.source.image && m.source.local) : undefined;
   const makeSticker = async () => {
     if (!stickerPhoto || !selected) return;
+    const group = openGroup("stickers");
     const img = await photo(await removeBackground((await painted(selected)).path, setStickerNote));
     setStickerNote("Adding the white edge…");
     const path = await savePicture(await stickerEdge(img));
     setMyStickers((list) => [...list, path]);
-    await addStickerLayer(path, "My sticker", 0.4);
+    if (group) changeGroups("stickers", (list) => putInGroup(list, [path], group));
+    await addStickerLayer(path, "Sticker", 0.4);
   };
   /**
    * The user's own pictures `paths` (picked, or dropped on the group) as stickers or frames: a copy Craftora keeps, so
    * they stay when the files go.
    */
   const keepPictures = async (kind: "stickers" | "frames", paths: string[]) => {
+    const group = openGroup(kind);
     const kept: string[] = [];
     for (const path of paths) {
       const img = await photo((await openLocal(path)).url);
@@ -3414,6 +3422,12 @@ export default function App() {
       c.width = 0;
     }
     (kind === "stickers" ? setMyStickers : setMyFrames)((list) => [...list, ...kept.filter((p, i) => !list.includes(p) && kept.indexOf(p) === i)]);
+    if (group && kept.length) changeGroups(kind, (list) => putInGroup(list, [...new Set(kept)], group));
+  };
+  const forgetPicture = (kind: "stickers" | "frames", path: string) => {
+    (kind === "stickers" ? setMyStickers : setMyFrames)((list) => list.filter((p) => p !== path));
+    // Out of its group too: Craftora keeps every file its settings name.
+    changeGroups(kind, (list) => putInGroup(list, [path]));
   };
   const importPictures = (kind: "stickers" | "frames", paths?: string[]) =>
     void (async () => keepPictures(kind, paths ?? (await pickMediaFiles(true))))().catch((err) => setError(`Couldn't import that: ${errorText(err)}`));
@@ -3469,13 +3483,15 @@ export default function App() {
   };
   /** Bakes a photo layer's mask into its pixels at the photo's own size and removes the mask. */
   /** Layer mask > Invert (Ctrl+I with the mask targeted): what it showed it hides, one undo step. */
-  const invertLayerMask = async (layer: Clip) => {
-    const { clip } = await painted(layer);
-    if (!clip.mask) return;
-    api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
-  };
-  const applyLayerMask = async (layer: Clip) => {
-    const { clip } = await painted(layer);
+  /** Changes a layer after the strokes before it, as the line's next step: a stroke made meanwhile waits, so it isn't lost. */
+  const afterStrokes = (layer: Clip, change: (clip: Clip) => Promise<void>) =>
+    new Promise<void>((resolve, reject) => saves.step(() => change(projectRef.current.clips.find((c) => c.id === layer.id) ?? layer).then(resolve, reject)));
+  const invertLayerMask = (layer: Clip) =>
+    afterStrokes(layer, async (clip) => {
+      if (clip.mask) api.edit({ type: "setMask", clipId: clip.id, mask: await invertedMask(clip.mask) });
+    });
+  const applyLayerMask = (layer: Clip) => afterStrokes(layer, maskIntoPicture);
+  const maskIntoPicture = async (clip: Clip) => {
     const media = projectRef.current.media.find((m) => m.id === clip.mediaId);
     if (!clip.mask || !media?.source.image || !media.source.local || !inDesktopApp) return;
     // With its Density and Feather, as it shows.
@@ -4626,7 +4642,7 @@ export default function App() {
           mine={myFrames}
           onMine={(path) => void applyFrame({ id: path, label: "My frame", room: NO_ROOM }, path).catch((err) => setError(`Couldn't put the frame on: ${errorText(err)}`))}
           onImport={inDesktopApp ? () => importPictures("frames") : undefined}
-          onForget={(path) => setMyFrames((list) => list.filter((p) => p !== path))}
+          onForget={(path) => forgetPicture("frames", path)}
           onShape={
             imageMode && selected?.mediaId && !selected.frame
               ? (shape) => void frameShape(SHAPE_FRAMES.find((f) => f.id === shape)!.path).catch((err) => setError(`Couldn't frame the photo: ${errorText(err)}`))
@@ -4650,9 +4666,8 @@ export default function App() {
       ), stickers: (
         <StickersPanel
           mine={myStickers}
-          onAdd={addSticker}
-          onAddMine={(path) => void addStickerLayer(path, "My sticker", 0.4).catch((err) => setError(`Couldn't add the sticker: ${errorText(err)}`))}
-          onForget={(path) => setMyStickers((list) => list.filter((p) => p !== path))}
+          onAdd={(path) => void addStickerLayer(path, "Sticker", 0.4).catch(stickerFailed)}
+          onForget={(path) => forgetPicture("stickers", path)}
           onImport={inDesktopApp ? () => importPictures("stickers") : undefined}
           onMake={stickerPhoto ? () => void makeSticker().catch((err) => setError(`Couldn't make the sticker: ${errorText(err)}`)).finally(() => setStickerNote(null)) : undefined}
           making={stickerNote}
@@ -4704,6 +4719,15 @@ export default function App() {
           onImport={() => void importSoundFx()}
           onDownload={downloadSound}
           onForget={(path) => changeLibrary((entries) => entries.map((e) => (e.path === path ? { ...e, sfx: undefined } : e)))}
+        />
+      }
+      stickers={
+        <StickersPanel
+          video
+          mine={myStickers}
+          onAdd={(path) => void addVideoSticker(path).catch(stickerFailed)}
+          onForget={(path) => forgetPicture("stickers", path)}
+          onImport={inDesktopApp ? () => importPictures("stickers") : undefined}
         />
       }
       split={

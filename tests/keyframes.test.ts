@@ -115,3 +115,14 @@ test("volume keyframes on a clip turned down to 0 are heard in the export; Mute 
   expect(heard(mute(mute(p)))).toEqual([1, 1]);
   expect(mute(mute(p)).clips[0]).toMatchObject({ volume: 0.8, keys: { volume: keys([0, 0], [2, 1]) } });
 });
+
+test("a growing title is sent at the most it gets, its lines broken where they fit then", async () => {
+  const { planExport } = await import("../src/project/exportPlan");
+  const { textLines } = await import("../src/project/model");
+  const text = "A quiet morning by the lake with a cup of tea";
+  const title = { ...clip({ text, size: 0.3, keys: { size: keys([0, 0.04], [4, 0.16]) } }), trackId: "track-1", crop: { left: 0, top: 0, right: 0, bottom: 0 } } as Clip;
+  const plan = planExport({ ...emptyProject(), clips: [title] }, { output: "video", videoContainer: "mp4", audioContainer: "mp3", cutMode: "precise", frameId: "1080p", quality: "best" });
+  const sent = plan.kind === "render" ? plan.spec.clips[0] : undefined;
+  expect([sent?.size, sent?.text]).toEqual([0.16, textLines(text, 0.16, { width: 1920, height: 1080 })]);
+  expect(sent?.keys?.size?.at(-1)).toEqual([4, 1]);
+});

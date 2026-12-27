@@ -913,11 +913,13 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 17px;
   margin-left: -8.5px;
   pointer-events: none;
   z-index: 4;
-  /* A layer of its own: moving, it had the clips' pictures under it painted again. */
+  /* A layer of its own, moved by a transform (whole screen pixels, so the line stays sharp): moved by `left`, it had the page
+     laid out and its layers worked out again on every step. */
   will-change: transform;
 }
 

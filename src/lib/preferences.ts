@@ -3,7 +3,7 @@ import type { SpeechModelId } from "./engine";
 import { store, stored } from "./stored";
 
 /** Settings → Preferences: small on/off choices, remembered on this PC. */
-export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap" | "homePets" | "petsInBackground";
+export type Preference = "finishSound" | "importToTimeline" | "captionsOnGpu" | "lightPlayback" | "showCat" | "imageEnhance" | "imageAi" | "fxFromAnywhere" | "imageRulers" | "imageGuides" | "imageGuidesLocked" | "imageSnap" | "imageGrid" | "imageSmartGuides" | "imageAutoSelect" | "notifyWindows" | "exportOnGpu" | "startOnHome" | "lessMotion" | "timelineSnap" | "homePets" | "petsInBackground";
 
 const DEFAULTS: Record<Preference, boolean> = {
   // Craftora's sound when a download or export finishes (off unless turned on: owner 2026-12-18).
@@ -12,6 +12,8 @@ const DEFAULTS: Record<Preference, boolean> = {
   notifyWindows: true,
   // Files imported from this PC go straight onto the timeline (else they wait under In this project).
   importToTimeline: false,
+  // The editor plays heavy videos from a small copy (lib/lightCopy.ts).
+  lightPlayback: true,
   // whisper uses the graphics card when there is one (speech.rs); off: the processor only.
   captionsOnGpu: true,
   // Fast exports use the graphics card's encoder when there is one (encoders.rs reads it from settings.json); off: the processor.

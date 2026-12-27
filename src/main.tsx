@@ -10,6 +10,8 @@ import { showMotion } from "./lib/preferences";
 import { loadLists } from "./lib/storage";
 import App from "./App";
 import { CrashGuard } from "./components/CrashGuard";
+// Last: the look wins over every part's own styles.
+import "./styles/looks.css";
 
 // A touchpad pinch (it arrives as Ctrl + wheel) or Ctrl + wheel never zooms the whole window; the timeline zooms itself.
 window.addEventListener("wheel", (e) => e.ctrlKey && e.preventDefault(), { passive: false });

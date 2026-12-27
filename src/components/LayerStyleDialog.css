@@ -101,7 +101,7 @@
 }
 
 .layer-style-dialog__row.is-picked {
-  background: #4a4a4a;
+  background: var(--bg-selected);
   color: var(--text);
 }
 
@@ -233,6 +233,6 @@
 
 .layer-style-dialog .btn--icon:hover:not(:disabled),
 :root[data-theme] .layer-style-dialog .btn--icon:hover:not(:disabled) {
-  background: #4a4a4a;
+  background: var(--bg-selected);
   color: var(--text);
 }

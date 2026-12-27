@@ -148,6 +148,10 @@ function updateText(status: Updates["status"]): string {
   }
 }
 
+// Made once: a new one for every card took most of the time of opening the Media library.
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DAY_AND_YEAR = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
 export function ago(ms: number): string {
   const minutes = Math.round((Date.now() - ms) / 60_000);
   if (minutes < 1) return "just now";
@@ -156,7 +160,7 @@ export function ago(ms: number): string {
   if (hours < 24) return `${hours} h ago`;
   // This year's without the year: on a card the date was what got cut off.
   const thisYear = new Date(ms).getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(undefined, thisYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" }).format(ms);
+  return (thisYear ? DAY : DAY_AND_YEAR).format(ms);
 }
 
 /** Saved projects, most recent first, to open or delete (Home and the Projects page). */

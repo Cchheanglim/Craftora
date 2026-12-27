@@ -9,8 +9,8 @@ export const SEASONS: Season[] = ["spring", "summer", "autumn", "winter"];
 
 export const seasonOf = (day: Date): Season => SEASONS[Math.floor(((day.getMonth() + 10) % 12) / 3)];
 
-/** Puts a pixel down; colours are #rrggbb, or #rrggbbaa for see-through ones. */
-type Dot = (x: number, y: number, colour: string) => void;
+/** Puts a pixel down, or a column `tall` of them; colours are #rrggbb, or #rrggbbaa for see-through ones. */
+type Dot = (x: number, y: number, colour: string, tall?: number) => void;
 /** Fills a box; its place and sides can be parts of a pixel. */
 type Box = (x: number, y: number, width: number, height: number, colour: string) => void;
 type Art = string[];
@@ -91,7 +91,8 @@ export function drawSeason(season: Season, width: number, height: number, dot: D
     for (let x = 0; x < width; x++) {
       const wave = Math.sin(x / (near ? 23 : 37) + near * 2) + 0.6 * Math.sin(x / (near ? 11 : 17) + 1);
       const top = Math.round(height - 2 - ((near ? 4 : 8) + wave * (near ? 2 : 3)) * end(x));
-      for (let y = top; y < height - 2; y++) dot(x, y, colour);
+      // A column at a time: pixel by pixel they were most of the drawing, a visible pause on a slow PC.
+      if (top < height - 2) dot(x, top, colour, height - 2 - top);
     }
   });
   for (let x = between ? 24 : 6, i = 0; x < width - 34; i++) {

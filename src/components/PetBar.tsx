@@ -13,9 +13,10 @@ const pixelSize = () => Math.max(1, Math.round(2 * window.devicePixelRatio));
 
 /** Every picture drawn once, a pixel each, with a thin dark edge so pale pets show on Light too. */
 const pictures = new Map<string, HTMLCanvasElement>();
-function drawn(key: string, rows: string[], colours: Record<string, string>): HTMLCanvasElement {
+function drawn(key: string, art: () => string[], colours: Record<string, string>): HTMLCanvasElement {
   const made = pictures.get(key);
   if (made) return made;
+  const rows = art();
   const canvas = document.createElement("canvas");
   canvas.width = rows[0].length + 2;
   canvas.height = rows.length + 2;
@@ -32,8 +33,8 @@ function drawn(key: string, rows: string[], colours: Record<string, string>): HT
   pictures.set(key, canvas);
   return canvas;
 }
-const picture = (kind: PetKind, colour: string, pose: Pose) => drawn(`${kind} ${colour} ${pose}`, petPicture(kind, pose), PETS[kind].colours[colour]);
-const giftPicture = (kind: GiftKind) => drawn(kind, GIFTS[kind].art, GIFTS[kind].colours);
+const picture = (kind: PetKind, colour: string, pose: Pose) => drawn(`${kind} ${colour} ${pose}`, () => petPicture(kind, pose), PETS[kind].colours[colour]);
+const giftPicture = (kind: GiftKind) => drawn(kind, () => GIFTS[kind].art, GIFTS[kind].colours);
 
 /** Puts a picture on a canvas of its own size, `size` screen pixels each. */
 function show(canvas: HTMLCanvasElement, art: HTMLCanvasElement, size = pixelSize()) {
@@ -49,9 +50,9 @@ function show(canvas: HTMLCanvasElement, art: HTMLCanvasElement, size = pixelSiz
 type Carried = { pet: PetKind } | { gift: Gift };
 
 /** Puts pixels down on a canvas `size` screen pixels each. */
-const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y: number, colour: string) => {
+const dots = (context: CanvasRenderingContext2D, size: number) => (x: number, y: number, colour: string, tall = 1) => {
   context.fillStyle = colour;
-  context.fillRect(x * size, y * size, size, size);
+  context.fillRect(x * size, y * size, size, size * tall);
 };
 
 /**
