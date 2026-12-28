@@ -433,6 +433,12 @@
 - **Shapes that grow bigger than the video with keyframes** show whole in the saved video. They came out cut off.
 - **Looks**: with Separate blocks or Black room and light glass, the picked tab is readable again (it was white on white), and
   faint hints, counts and the playhead's time are easier to read.
+- **Khmer after English words** on the same line of a text keeps its shape in the saved video. The small letters under the
+  others used to come apart.
+- **Khmer in your own font**: when the font has no Khmer letters, only those are drawn in another font, as in the preview.
+  The whole text used to change font in the saved video.
+- **Tab names in the video editor** (Transitions, Split screen) are no longer cut off on a small laptop, and the menu column
+  in the Black room look is lighter than the page, so it's easy to see.
 - **LUT files dropped on Filters > LUTs** are added there, in the category that's open.
 - Applying or turning round a layer mask right after a brush stroke no longer loses that stroke.
 - **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip

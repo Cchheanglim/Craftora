@@ -196,6 +196,12 @@
 }
 :root[data-look="black"] .app:not(.app--image) .toolbar { border-bottom-color: transparent; }
 :root[data-look="black"] .side.is-rail { border-right: 0; }
+/* The menu column is a shade lighter than the page: black on black, it had no edge and its names looked faint. */
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail { background: #1a1a1c; }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__item:not([aria-current="page"]) { color: #dededf; }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__item:not([aria-current="page"]):hover { background: #2a2a2d; color: var(--text); }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .section-label { color: var(--text-2); }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__bottom { border-top-color: var(--line-strong); }
 :root[data-look="black"] .side__item[aria-current="page"] { background: var(--sel); color: var(--sel-ink); }
 :root[data-look="black"] .side__item[aria-current="page"] svg { color: inherit; }
 :root[data-look="black"] .home__start { padding: 0; background: transparent; border: 0; gap: 12px; }
