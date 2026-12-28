@@ -445,6 +445,10 @@
   and Escape closes it and keeps your clip picked.
 - **The video editor's left panel**: an empty GIFs or Sound FX tab is no longer cut off at the top on a small screen, and nothing
   jumps sideways from one tab to the next.
+- **The video editor's right panel**: the picked voice no longer looks like an error, names and buttons line up, and "Angle",
+  "Leading" and "Encoding with FFmpeg" are now "Rotation", "Line gap" and "Exporting".
+- **The Image editor on a small screen**: the background's colour shows whole and the panel no longer scrolls sideways, and the
+  Brush's name and icon are no longer squeezed.
 - **Zooming the timeline with the wheel** follows every notch. On a slow PC with many clips a quick spin lost some, and took about
   twice as long.
 - **The Black room look**: the option that's picked in a switch, such as As it is / Longest side / Percent, is easy to see now.

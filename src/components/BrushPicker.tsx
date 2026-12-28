@@ -8,9 +8,9 @@ import { Icon } from "./Icon";
 import { PaintSlider, PaintToggle } from "./PaintOptions";
 import "./BrushPicker.css";
 
-/** The theme's text colour, for sample strokes that show on the panel (the paint colour may be the panel's own). */
+/** The Image editor's text colour (dark there in Classic's Light too), for sample strokes that show on the panel (the paint colour may be the panel's own). */
 function inkColour() {
-  const text = getComputedStyle(document.documentElement).getPropertyValue("--text").trim();
+  const text = getComputedStyle(document.querySelector(".image-ws") ?? document.documentElement).getPropertyValue("--text").trim();
   return /^#[0-9a-f]{6}$/i.test(text) ? text : "#e6e6e6";
 }
 

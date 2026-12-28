@@ -187,6 +187,8 @@
 }
 
 .image-ws__opt-tool {
+  /* Never squeezed: with the brush's full bar its divider ran through the name. */
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;

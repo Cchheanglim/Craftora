@@ -21,7 +21,7 @@ interface ToolbarProps {
   /** What the running fetch is doing, shown under the link box. */
   fetchStep?: string | null;
   error: string | null;
-  /** A button next to the error, such as "Sign in to youtube.com". */
+  /** A button next to the error, such as "Log in to youtube.com". */
   errorAction?: { label: string; onClick: () => void };
   /** Takes the error away (its X). */
   onDismissError: () => void;

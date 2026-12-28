@@ -128,6 +128,7 @@
 
 .doc-summary__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 24px;
@@ -140,11 +141,8 @@
   line-height: 1.45;
 }
 
-.doc-summary__end {
-  margin-left: auto;
-}
-
 .doc-summary__swatch {
+  flex: none;
   width: 18px;
   height: 18px;
   border: 1px solid var(--line-strong);

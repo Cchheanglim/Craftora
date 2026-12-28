@@ -660,7 +660,7 @@ export function Links({ links }: { links: LinkSettings }) {
     const ok = await ask({
       title: `Forget ${site}?`,
       message: `Craftora forgets what ${site} remembered about you inside Craftora, your login included. Videos there that need a login can't be fetched until you log in again.`,
-      confirmLabel: "Sign out",
+      confirmLabel: "Log out",
       danger: true,
     });
     if (!ok) return;
@@ -712,9 +712,9 @@ export function Links({ links }: { links: LinkSettings }) {
   };
   const signOut = async () => {
     const ok = await ask({
-      title: "Sign out of all websites?",
+      title: "Log out of all websites?",
       message: "Craftora forgets every website login made inside it. Videos that need a login can't be fetched until you log in again.",
-      confirmLabel: "Sign out",
+      confirmLabel: "Log out",
       danger: true,
     });
     if (ok) {
@@ -744,7 +744,7 @@ export function Links({ links }: { links: LinkSettings }) {
               </button>
             )}
             <button type="button" className="btn btn--ghost" onClick={() => void signOut()}>
-              Sign out of all
+              Log out of all
             </button>
           </div>
         </div>

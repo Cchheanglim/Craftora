@@ -1961,7 +1961,7 @@ export default function App() {
       );
       const site = siteOf(link);
       if (inDesktopApp && site && (needsLogin || unsupported)) {
-        setPageAction({ label: needsLogin ? `Sign in to ${site}` : "Find the video on the page", link });
+        setPageAction({ label: needsLogin ? `Log in to ${site}` : "Find the video on the page", link });
       }
     } finally {
       setBusy(false);
@@ -4477,7 +4477,7 @@ export default function App() {
     ? {
         onSignOut: () =>
           void signOutEverywhere()
-            .then(() => setSignInMessage("Signed out of all websites."))
+            .then(() => setSignInMessage("Logged out of all websites."))
             .catch((err) => setSignInMessage(errorText(err))),
         signInMessage,
         siteChecks,
