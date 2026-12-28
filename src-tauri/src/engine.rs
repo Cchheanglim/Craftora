@@ -207,6 +207,8 @@ impl Drop for Tied {
 
 /// Puts the process `pid` in a job of its own that ends everything in it when the job is closed.
 /// One job each: a single shared one could fail when Craftora itself runs inside a job (MSIX).
+/// It also runs at full speed: programs without a window in front are kept on a processor's slow cores by Windows, where
+/// an export took three times as long.
 #[cfg(windows)]
 pub(crate) fn tie(pid: u32) -> Tied {
     use windows_sys::Win32::{
@@ -216,7 +218,11 @@ pub(crate) fn tie(pid: u32) -> Tied {
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             },
-            Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
+            Threading::{
+                OpenProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+                PROCESS_TERMINATE,
+            },
         },
     };
     // SAFETY: plain Win32 calls on handles created here; `info` outlives the call that reads it.
@@ -229,9 +235,15 @@ pub(crate) fn tie(pid: u32) -> Tied {
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         let size = std::mem::size_of_val(&info) as u32;
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size);
-        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SET_INFORMATION, 0, pid);
         if !process.is_null() {
             AssignProcessToJobObject(job, process);
+            let full_speed = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                StateMask: 0,
+            };
+            SetProcessInformation(process, ProcessPowerThrottling, (&raw const full_speed).cast(), std::mem::size_of_val(&full_speed) as u32);
             CloseHandle(process);
         }
         Tied(job)
@@ -540,6 +552,13 @@ mod tests {
         let mut child = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let tied = super::tie(child.id());
         assert!(child.try_wait().unwrap().is_none());
+        // Asked to run at full speed: Windows may not slow it down.
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Threading::{GetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_STATE};
+        let mut speed = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: 0, StateMask: 9 };
+        // SAFETY: the child's own handle, and `speed` is as big as said.
+        assert_ne!(unsafe { GetProcessInformation(child.as_raw_handle(), ProcessPowerThrottling, (&raw mut speed).cast(), std::mem::size_of_val(&speed) as u32) }, 0);
+        assert_eq!((speed.ControlMask, speed.StateMask), (1, 0));
         drop(tied);
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(child.try_wait().unwrap().is_some(), "still running after its job was closed");

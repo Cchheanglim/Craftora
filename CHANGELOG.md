@@ -445,6 +445,8 @@
   and Escape closes it and keeps your clip picked.
 - **The video editor's left panel**: an empty GIFs or Sound FX tab is no longer cut off at the top on a small screen, and nothing
   jumps sideways from one tab to the next.
+- **Exports run at full speed while Craftora is minimised**: Windows used to move them to the processor's slow cores, and a video
+  that took 14 seconds with the window open took 44. Captions, previews and downloads run at full speed too.
 - **Exports use less memory**: when the processor makes the video, a 1080p one takes about 300 MB less on a PC with many cores and a
   4K one about 1.1 GB less, in the same time. When little memory is free, projects with many clips open fewer videos at once.
 - **Background removal and AI sharpen give their memory back** a minute after you last used them. They used to keep it until you
