@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../lib/engine";
+import { formatClock } from "../lib/timecode";
 import { listMicrophones, openMicrophone, startRecording, type Microphone } from "../lib/voice";
+import { useTime, type Playback } from "../project/usePlayback";
 import { PanelHead } from "./SoundPanel";
 import { Select } from "./Select";
 import "./VoicePanel.css";
@@ -20,15 +22,15 @@ const HEARD = 0.1;
 
 /** Record a voice-over: pick the microphone, watch its level, count in, record while the video plays, stop. */
 export function VoicePanel({
-  startAt,
+  playback,
   onStart,
   onStop,
   onLevel,
   onBack,
   onClose,
 }: {
-  /** Where the take will start (the playhead), already formatted, e.g. "00:01:12". */
-  startAt: string;
+  /** The take will start at the playhead. */
+  playback: Playback;
   /** The take begins (after the countdown): App notes the playhead, mutes the preview if `mute`, and plays. */
   onStart: (mute: boolean) => void;
   /** The take ended: App saves it and puts it on the timeline where it started. Rejects with an Error whose message is a sentence. */
@@ -38,6 +40,7 @@ export function VoicePanel({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const startAt = useTime(playback, formatClock);
   const [phase, setPhase] = useState<Phase>("ready");
   const [count, setCount] = useState(3);
   const [deviceId, setDeviceId] = useState("");

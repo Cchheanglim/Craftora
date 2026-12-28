@@ -1,5 +1,5 @@
 import { SAME_MOMENT, keyMoments } from "../project/keyframes";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { store, stored } from "../lib/stored";
 import { preference } from "../lib/preferences";
 import { createPortal } from "react-dom";
@@ -10,7 +10,7 @@ import { withGroups, HALF_FRAME, MIN_CLIP, SPEEDS, TRANSITION_KINDS, averageSpee
 import { PICTURE_EFFECTS, blockLabel, lookLabel, type FxItem } from "../project/effects";
 import { applyEdit, packedTrack, slotOn, type EditAction } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
-import type { Playback } from "../project/usePlayback";
+import { useTime, type Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
 import { useLightCopies } from "../lib/lightCopy";
@@ -476,16 +476,7 @@ export function TimelineEditor({
     scrollTo.current = null;
   }, [pps]);
 
-  // Keep the playhead in view while playing.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !playback.playing) return;
-    const x = playback.time * pps;
-    if (x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = x - 80;
-    else if (x < el.scrollLeft) el.scrollLeft = Math.max(0, x - 80);
-  }, [playback.time, playback.playing, pps]);
-
-  const contentWidth = Math.max(viewWidth, (Math.max(duration, 10, playback.time, recording?.end ?? 0) + 10) * pps);
+  const contentWidth = Math.max(viewWidth, (useTime(playback, (t) => Math.max(duration, 10, t, recording?.end ?? 0)) + 10) * pps);
   const timeAt = (clientX: number) => {
     const rect = contentRef.current!.getBoundingClientRect();
     return Math.max(0, (clientX - rect.left) / pps);
@@ -788,7 +779,7 @@ export function TimelineEditor({
 
   const selected = project.clips.find((c) => c.id === selectedId);
   const selectedMedia = selected?.mediaId ? project.media.find((m) => m.id === selected.mediaId) : undefined;
-  const canSplit = (picks.length ? project.clips.filter((c) => picks.includes(c.id)) : selected ? [selected] : []).some((c) => playback.time > c.start && playback.time < clipEnd(c));
+  const canSplit = useTime(playback, (t) => (picks.length ? project.clips.filter((c) => picks.includes(c.id)) : selected ? [selected] : []).some((c) => t > c.start && t < clipEnd(c)));
   const canCutSilences = Boolean(selected && selectedMedia?.hasAudio && !selectedMedia.source.image);
 
   // The Beats menu: a marker goes on the picked clip under the playhead, or on the timeline (`clipToMark`). "Here" is
@@ -900,8 +891,8 @@ export function TimelineEditor({
 
   // The clips only change with these, not with the playhead: while it plays they aren't drawn again every frame (536
   // clips took a quarter of each frame). Presses go through `live`, so they see the latest props and time.
-  const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt, time: playback.time });
-  live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt, time: playback.time };
+  const live = useRef({ beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt });
+  live.current = { beginDrag, beginPick, beginTransition, onMediaDrop, onSelect, picks, onOpenFx, onOpenSound, timeAt };
   // Lower while someone talks: each lowered clip's dips, drawn in its sound wave.
   const ducks = useMemo(() => new Map(project.clips.filter((c) => c.duck).map((c) => [c.id, duckKeys(project, c)])), [project]);
   // Each clip's last drawing, kept until something it shows changes: a drag drew every clip again on each step, to move one.
@@ -967,7 +958,7 @@ export function TimelineEditor({
                         e.preventDefault();
                         if (!live.current.picks.includes(clip.id)) live.current.onSelect(clip.id);
                         // Inside it, not on its very edge, where Split has nothing to cut: there, where it was clicked.
-                        const { time } = live.current;
+                        const { time } = playback;
                         const onClip = time > clip.start + MIN_CLIP && time < clipEnd(clip) - MIN_CLIP;
                         setClipMenu({ clipId: clip.id, x: e.clientX, y: e.clientY, time: onClip ? time : live.current.timeAt(e.clientX) });
                       }}
@@ -1590,7 +1581,7 @@ export function TimelineEditor({
             })()}
 
             {box && <div className="tl__box" style={box} aria-hidden="true" />}
-            <div className="tl__playhead" style={{ transform: `translateX(${Math.round(playback.time * pps * devicePixelRatio) / devicePixelRatio}px)` }} aria-hidden="true" />
+            <Playhead playback={playback} pps={pps} scrollRef={scrollRef} />
             {project.clips.length === 0 && (
               <p className="tl__empty">Drag media here from the left, or press + on a file to add it.</p>
             )}
@@ -1612,6 +1603,18 @@ export function TimelineEditor({
       </div>
     </section>
   );
+}
+
+/** The red line where the playhead is; the timeline scrolls along with it while it plays. */
+function Playhead({ playback, pps, scrollRef }: { playback: Playback; pps: number; scrollRef: RefObject<HTMLDivElement | null> }) {
+  const x = useTime(playback) * pps;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !playback.playing) return;
+    if (x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = x - 80;
+    else if (x < el.scrollLeft) el.scrollLeft = Math.max(0, x - 80);
+  }, [x, playback.playing, scrollRef]);
+  return <div className="tl__playhead" style={{ transform: `translateX(${Math.round(x * devicePixelRatio) / devicePixelRatio}px)` }} aria-hidden="true" />;
 }
 
 /** Markers: a dot at each place (pixels), all in one drawing however many beats there are. */

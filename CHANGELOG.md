@@ -401,6 +401,9 @@
 
 **Faster**
 
+- **Painting on big photos no longer fills your PC's memory**: 40 quick strokes on a 12 megapixel photo used to take over 8 GB, and
+  the app could close itself. Now it stays around 2.5 GB, and the strokes are saved sooner.
+- **The video editor does less work while a video plays**: only what follows the playhead is drawn again, not the whole window.
 - **Big videos play smoothly on slow PCs**: Craftora makes a small copy of a very big video to play from while you edit. A jump in
   a 4K video took 0.8 seconds and now takes about 0.02. The saved video always comes from your own file. Settings > Video
   editor has the switch.
@@ -426,6 +429,11 @@
 
 **Fixed**
 
+- **Strokes painted while a big photo is still loading** are drawn as soon as it's in. The second and later ones used to be lost.
+- **Shapes that grow bigger than the video with keyframes** show whole in the saved video. They came out cut off.
+- **Looks**: with Separate blocks or Black room and light glass, the picked tab is readable again (it was white on white), and
+  faint hints, counts and the playhead's time are easier to read.
+- **LUT files dropped on Filters > LUTs** are added there, in the category that's open.
 - Applying or turning round a layer mask right after a brush stroke no longer loses that stroke.
 - **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
   frames (screen recordings).

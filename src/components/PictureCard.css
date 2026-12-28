@@ -150,6 +150,11 @@
   font-size: 13px;
 }
 
+/* The browser's own hint grey is too faint on the dark box. */
+.pc-search input::placeholder {
+  color: var(--text-3);
+}
+
 .pc-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

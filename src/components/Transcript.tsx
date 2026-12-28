@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { CAPTIONS, cutRanges, findSaid, speakerName, speakerOwnColour, timelineTimeAt, transcript, wordsOf, type Project } from "../project/model";
 import { applyEdit } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
+import { useTime, type Playback } from "../project/usePlayback";
 import type { SiteCaption } from "../types";
 import { formatClock } from "../lib/timecode";
 import { CAPTION_LANGUAGES, captionsLanguage, setCaptionsLanguage } from "../lib/preferences";
@@ -14,7 +15,7 @@ interface TranscriptProps {
   project: Project;
   api: ProjectApi;
   /** The playhead, timeline seconds. */
-  time: number;
+  playback: Playback;
   seek: (t: number) => void;
   /** How making captions from the sound is going, while it is. */
   captionStatus?: string;
@@ -167,7 +168,8 @@ const keyOf = (line: number, word: number) => `${line}:${word}`;
  * What's said on the timeline, to edit by text: click a sentence or word to jump there, select words
  * and press Delete (or the button) to cut them out of the video.
  */
-export function Transcript({ project, api, time, seek, captionStatus, onMakeCaptions, onCancelCaptions, onSaveSrt, onOpenCaptions, siteCaptions, onSiteCaptions, siteCaption }: TranscriptProps) {
+export function Transcript({ project, api, playback, seek, captionStatus, onMakeCaptions, onCancelCaptions, onSaveSrt, onOpenCaptions, siteCaptions, onSiteCaptions, siteCaption }: TranscriptProps) {
+  const time = useTime(playback);
   const lines = useMemo(() => transcript(project), [project]);
   const words = useMemo(() => lines.map(wordsOf), [lines]);
   const clips = useMemo(() => new Map(project.clips.map((c) => [c.id, c])), [project]);

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { isLutFile } from "../src/lib/engine";
 import { freeGroupName, putInGroup, readGroups } from "../src/lib/groups";
 
 const groups = [
@@ -28,4 +29,9 @@ test("saved groups come back, and a damaged list is no list", () => {
   expect(readGroups(JSON.stringify(groups))).toEqual(groups);
   expect(readGroups('[{"name":"Cats","paths":["a",1]},null,{"name":2},"x"]')).toEqual([{ name: "Cats", paths: ["a"] }]);
   for (const bad of [null, undefined, "", "{", '{"name":"Cats"}']) expect(readGroups(bad)).toEqual([]);
+});
+
+test("a dropped .cube file is told apart as a LUT, whatever its case", () => {
+  expect(isLutFile("C:/looks/Warm.CUBE")).toBe(true);
+  expect(isLutFile("C:/looks/cube.png")).toBe(false);
 });

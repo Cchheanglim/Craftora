@@ -15,11 +15,11 @@ export function useLuts(on: boolean) {
   const [error, setError] = useState<string>();
   const refresh = () => listLuts().then(setLuts, (e) => setError(errorText(e)));
   useEffect(() => void (on && refresh()), [on]);
-  const add = async () => {
+  const add = async (dropped?: string[]) => {
     setError(undefined);
     const problems: string[] = [];
     const added: string[] = [];
-    const paths = await pickLuts();
+    const paths = dropped ?? (await pickLuts());
     const group = openGroup("looks");
     for (const path of paths) await addLut(path).then((lut) => added.push(lut.id)).catch((e) => problems.push(`${path.split(/[\\/]/).pop()}: ${errorText(e)}`));
     if (group && added.length) changeGroups("looks", (list) => putInGroup(list, added, group));
