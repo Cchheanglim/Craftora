@@ -87,21 +87,28 @@ export function loadPcFonts(): Promise<PcFont[]> {
 /** Adds font files the user picked or dropped; the last one's id. One the page can't draw isn't kept. */
 export async function addFonts(paths: string[]): Promise<PcFontId | undefined> {
   let last: PcFontId | undefined;
+  const failed: string[] = [];
   try {
     for (const path of paths) {
-      const font = await invoke<PcFont>("add_font", { path });
-      const id = pcFontId(font);
-      // A font of that name taken away before is still on the page.
-      loading.delete(id);
-      await loadFont(id).catch(async () => {
-        await invoke("remove_font", { family: font.family });
-        throw new Error(`Craftora can't read “${font.family}”. The file may be damaged.`);
-      });
-      last = id;
+      // A bad one is named at the end; the others are still added.
+      try {
+        const font = await invoke<PcFont>("add_font", { path });
+        const id = pcFontId(font);
+        // A font of that name taken away before is still on the page.
+        loading.delete(id);
+        await loadFont(id).catch(async () => {
+          await invoke("remove_font", { family: font.family });
+          throw new Error(`Craftora can't read “${font.family}”. The file may be damaged.`);
+        });
+        last = id;
+      } catch (err) {
+        failed.push(`${path.split(/[\\/]/).pop()}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   } finally {
     pcFonts = undefined;
   }
+  if (failed.length) throw new Error(failed.join("  "));
   return last;
 }
 
