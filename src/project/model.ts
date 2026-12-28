@@ -1252,7 +1252,7 @@ export function mediaFromSource(source: MediaSource): MediaItem {
   const file = source.url.split(/[\\/]/).pop() ?? "";
   return {
     id: crypto.randomUUID(),
-    name: source.local && file.startsWith(source.title) ? file : source.title,
+    name: source.local && file && !(isWorkingFile(source.url) && !file.startsWith(source.title)) ? file : source.title,
     source,
     hasVideo: video.length > 0,
     hasAudio: audio.length > 0 || source.previewHasAudio !== false,
