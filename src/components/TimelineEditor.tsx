@@ -392,6 +392,7 @@ export function TimelineEditor({
     const to = fitPps;
     scrollTo.current = 0;
     ppsNow.current = to;
+    waiting.current = null;
     setPps(to);
     if (scrollRef.current) scrollRef.current.scrollLeft = 0;
   };
@@ -402,29 +403,65 @@ export function TimelineEditor({
   const scrollTo = useRef<number | null>(null);
   // The zoom asked for last, which may not be drawn yet (a pinch sends many steps a frame).
   const ppsNow = useRef(pps);
-  ppsNow.current = pps;
+  /** A wheel zoom held back for the notches after it (`onWheel`). */
+  const waiting = useRef<number | null>(null);
+  const drawnPps = useRef(pps);
+  drawnPps.current = pps;
+  ppsNow.current = waiting.current ?? pps;
   // Ctrl + wheel and a touchpad pinch (which arrives as Ctrl + wheel) zoom the timeline about the pointer: the moment
   // under it stays under it. Our own listener: React's can't stop the window zooming itself instead.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    let timer = 0;
+    let drawing = false;
+    // One step at a time: the notches that come while it's drawn are the next one. With many clips on a slow PC each took
+    // a step of its own, and a spin of the wheel seconds.
+    const draw = () => {
+      const to = waiting.current;
+      waiting.current = null;
+      if (to === null) return;
+      // Back where it was: nothing is drawn again, so nothing would scroll it either.
+      if (to === drawnPps.current) {
+        if (scrollTo.current !== null) el.scrollLeft = Math.max(0, scrollTo.current);
+        scrollTo.current = null;
+        return;
+      }
+      drawing = true;
+      const from = performance.now();
+      setPps(to);
+      const shown = () => {
+        // Slow: a moment more, for the rest of the spin.
+        timer = window.setTimeout(() => {
+          drawing = false;
+          draw();
+        }, performance.now() - from > 60 ? 100 : 0);
+      };
+      requestAnimationFrame(() => (timer = window.setTimeout(shown)));
+    };
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey || !contentRef.current) return;
       e.preventDefault();
       // A pinch follows the fingers (its steps add up to the pinch's scale); a wheel notch (about 100) zooms 1.2×.
       const delta = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
+      // The browser may hand over several notches as one.
+      const most = 1.2 ** Math.max(1, Math.abs(delta) / 100);
       const from = ppsNow.current;
-      const next = Math.min(MAX_PPS, Math.max(minPpsRef.current, from * Math.min(1.2, Math.max(1 / 1.2, Math.exp(-delta / 100)))));
+      const next = Math.min(MAX_PPS, Math.max(minPpsRef.current, from * Math.min(most, Math.max(1 / most, Math.exp(-delta / 100)))));
       if (next === from) return;
       // The pointer's place in the view, and the scroll still waiting to be applied (from an earlier step this frame).
       const x = e.clientX - contentRef.current.getBoundingClientRect().left - el.scrollLeft;
       const at = ((scrollTo.current ?? el.scrollLeft) + x) / from;
       scrollTo.current = at * next - x;
       ppsNow.current = next;
-      setPps(next);
+      waiting.current = next;
+      if (!drawing) draw();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   /** Zoom to `next` about the playhead when it's in view, else the middle of the view (the buttons and the slider). */
@@ -438,6 +475,7 @@ export function TimelineEditor({
     const x = playhead >= 0 && playhead <= el.clientWidth ? playhead : el.clientWidth / 2;
     scrollTo.current = ((scroll + x) / from) * to - x;
     ppsNow.current = to;
+    waiting.current = null;
     setPps(to);
   };
   // Shift+Z (App's shortcuts) zooms to fit.
@@ -466,6 +504,7 @@ export function TimelineEditor({
     if (!clip || viewWidth === 0 || clipLength(clip) * pps >= REVEAL_PX) return;
     const next = Math.min(MAX_PPS, viewWidth / 5 / clipLength(clip));
     scrollTo.current = (clip.start + clipLength(clip) / 2) * next - viewWidth / 2;
+    waiting.current = null;
     setPps(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealed]);
