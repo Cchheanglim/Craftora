@@ -139,7 +139,7 @@ export function PictureSizeDialog({
         )}
 
         <div className="size-dialog__actions">
-          <button type="button" className="btn btn--secondary" onClick={onCancel}>
+          <button type="button" className="btn btn--ghost" onClick={onCancel}>
             Cancel
           </button>
           <button type="button" className="btn btn--primary" onClick={done}>

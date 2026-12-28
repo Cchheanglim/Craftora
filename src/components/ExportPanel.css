@@ -289,6 +289,11 @@
   color: var(--text);
 }
 
+/* A name on two lines pushed its logos higher than its neighbours'. */
+.export__preset:has(.export__brands) {
+  justify-content: flex-start;
+}
+
 .export__brands svg {
   flex: none;
 }

@@ -326,7 +326,7 @@ export function NewImageDialog({ open, recent, openId, onCreate, onOpenPhoto, on
       <div className="new-image__foot">
         <button
           type="button"
-          className="btn btn--secondary"
+          className="btn btn--ghost"
           onClick={onClose}
         >
           Cancel

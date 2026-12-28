@@ -299,7 +299,7 @@ export function CropDialog({
             Reset
           </button>
           <span className="crop-dialog__spacer" />
-          <button type="button" className="btn btn--secondary" onClick={onCancel}>
+          <button type="button" className="btn btn--ghost" onClick={onCancel}>
             Cancel
           </button>
           <button ref={doneRef} type="button" className="btn btn--primary" disabled={waiting} onClick={() => onDone(cropOf(box), cut ?? undefined, angle)}>

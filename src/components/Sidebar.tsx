@@ -272,7 +272,7 @@ function EngineRow({
   pick: (e: EngineStatus) => string | null;
 }) {
   const version = typeof engines === "object" ? pick(engines) : null;
-  const state = version ?? (engines === "checking" ? "Checking…" : "Not connected");
+  const state = version ?? (engines === "checking" ? "Checking…" : engines === "browser" ? "Not connected" : "Missing");
   return (
     <div className="side__engine">
       <span className={version ? "side__dot is-ok" : engines === "checking" ? "side__dot is-checking" : "side__dot"} aria-hidden="true" />

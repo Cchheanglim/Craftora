@@ -6103,7 +6103,7 @@ export default function App() {
             "sep",
             // Size 1 is full frame for a photo or video; for text or a shape it would blow it up, so they only get Center.
             ...(picture ? [{ label: "Reset size and position", icon: "rotate" as const, onClick: () => patch({ size: 1, x: 0.5, y: 0.5, aspect: undefined, fill: false }) }] : []),
-            { label: "Center in frame", icon: "fit", onClick: () => patch({ x: 0.5, y: 0.5 }) },
+            { label: "Centre in frame", icon: "fit", onClick: () => patch({ x: 0.5, y: 0.5 }) },
             ...(picture ? [{ label: "Fill the frame", icon: "maximize" as const, onClick: () => patch({ fill: !clip.fill }) }] : []),
             "sep",
             ...(picture

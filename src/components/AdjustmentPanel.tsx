@@ -193,7 +193,7 @@ export function AdjustmentPanel({ project, clip, onCheckpoint, onChange }: Props
                 onChange({ ...adj, colorize: e.target.checked || undefined, hue: 0, saturation: e.target.checked ? 25 : 0 });
               }}
             />
-            <span>Colorize</span>
+            <span>Colourize</span>
           </label>
         </fieldset>
       )}
