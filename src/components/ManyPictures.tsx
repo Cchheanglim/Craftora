@@ -113,8 +113,10 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
     }
     if (skipped.length) setProblem(`Left out (not a picture Craftora can open): ${skipped.join(", ")}`);
   };
-  dropTo.current = running ? null : (paths) => void add(paths);
-  useEffect(() => () => void (dropTo.current = null), [dropTo]);
+  useEffect(() => {
+    dropTo.current = running ? null : (paths) => void add(paths);
+    return () => void (dropTo.current = null);
+  });
 
   const cutOut = async (p: Picture, onStatus: (text: string) => void): Promise<MediaSource> => {
     const kept = cuts.current.get(p.path);

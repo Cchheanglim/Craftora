@@ -439,6 +439,9 @@
   The whole text used to change font in the saved video.
 - **Tab names in the video editor** (Transitions, Split screen) are no longer cut off on a small laptop, and the menu column
   in the Black room look is lighter than the page, so it's easy to see.
+- **Zooming the timeline with the wheel** follows every notch. On a slow PC with many clips a quick spin lost some, and took about
+  twice as long.
+- **The Black room look**: the option that's picked in a switch, such as As it is / Longest side / Percent, is easy to see now.
 - **LUT files dropped on Filters > LUTs** are added there, in the category that's open.
 - **TIFF photos** open at full size, in the Image editor and in Many pictures too. Open a photo used to refuse them, and one
   dropped in looked blurry.

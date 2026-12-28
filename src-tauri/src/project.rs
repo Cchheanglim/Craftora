@@ -3532,7 +3532,7 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
             // The whole text's box is drawn already; on its own box, a word is plain.
             let edges = if boxed.is_some() || clip.edge == "box" { "box=0".to_string() } else { edge(false) };
             let letters = color(boxed.map_or(if r.lit { &lit.color } else { &clip.color }, |b| &b.ink));
-            parts.push(Part { text: r.text.clone(), from, until, style: format!("fontcolor={letters}:{edges}:{at}{alpha}"), glow_style: format!("fontcolor=white:{}:{at}{alpha}", edge(true)) });
+            parts.push(Part { text: shaped(&r.text), from, until, style: format!("fontcolor={letters}:{edges}:{at}{alpha}"), glow_style: format!("fontcolor=white:{}:{at}{alpha}", edge(true)) });
         }
         return Letters { size, font, parts };
     }
@@ -3544,7 +3544,7 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     let own_edge = if shadowed || boxed { "box=0".into() } else { edge(false) };
     let part = |text: &str, from, until| {
         let rows = text.split('\n').count();
-        let drawn = |style: String, glow_style: String| Part { text: text.into(), from, until, style: format!("{style}{alpha}"), glow_style };
+        let drawn = |style: String, glow_style: String| Part { text: shaped(text), from, until, style: format!("{style}{alpha}"), glow_style };
         // The box too: drawtext's is as tall as the letters used, so it's drawn round the same words unseen, from its top.
         let under = if shadowed {
             Some(place(shade, "box=0", away, rows, false))
@@ -3568,6 +3568,13 @@ fn letters(clip: &ClipSpec, h: u32, hdr: bool) -> Letters {
     }
     parts.extend(part(&clip.text, from, clip.end()));
     Letters { size, font, parts }
+}
+
+/// `text` as drawtext is given it. It shapes each line by its first letter's script, so Khmer after Latin words came apart:
+/// such a line gets a Khmer letter in front that shows nothing and takes no room (U+17B4).
+fn shaped(text: &str) -> String {
+    let khmer = |c: char| ('\u{1780}'..='\u{17FF}').contains(&c);
+    text.split('\n').map(|line| if line.contains(khmer) && !line.starts_with(khmer) { format!("\u{17B4}{line}") } else { line.into() }).collect::<Vec<_>>().join("\n")
 }
 
 fn segoe_rise() -> f64 {
@@ -5979,6 +5986,31 @@ mod tests {
         assert!(before.iter().zip(&plain).filter(|(a, b)| a != b).count() > 120);
         let differ: Vec<usize> = (0..before.len()).filter(|&n| before[n] != after[n]).collect();
         assert!(differ.is_empty(), "frames {differ:?}");
+    }
+
+    /// Khmer after Latin words is as wide as before them: its letters stay together. `cargo test --lib khmer_after -- --ignored`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn khmer_after_latin_words_stays_together() {
+        let work = std::env::temp_dir().join(format!("craftora-khmer-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        let wide = |text: &str| {
+            let clip: ClipSpec = serde_json::from_str(&format!(r##"{{"role":"text","start":0,"in":0,"out":1,"x":0.5,"y":0.5,"size":0.2,"color":"#ffffff","edge":"outline","text":"{text}"}}"##)).unwrap();
+            let mut graph = vec!["color=black:s=960x540:r=30:d=0.04[base]".to_string()];
+            let last = super::draw_text(&mut graph, 0, &clip, "base", &work, (960, 540, 30), "", false, 0.0).unwrap();
+            std::fs::write(work.join("graph.txt"), graph.join(";")).unwrap();
+            run_bundled("ffmpeg", &format!("-y -v error -/filter_complex graph.txt -map [{last}] -pix_fmt gray -f rawvideo out.raw").split(' ').map(String::from).collect::<Vec<_>>(), &work);
+            let lit: Vec<usize> = std::fs::read(work.join("out.raw")).unwrap().iter().enumerate().filter(|(_, v)| **v > 128).map(|(i, _)| i % 960).collect();
+            lit.iter().max().unwrap() - lit.iter().min().unwrap()
+        };
+        let (after, before, lines) = (wide("Hello សួស្តី"), wide("សួស្តី Hello"), wide("One\\nHello សួស្តី"));
+        std::fs::remove_dir_all(&work).unwrap();
+        assert!(after.abs_diff(before) <= 8 && lines == after, "{after} {before} {lines}");
+    }
+
+    #[test]
+    fn tells_drawtext_a_lines_khmer_from_its_first_letter() {
+        assert_eq!(super::shaped("Hello សួស្តី\nសួស្តី Hello\nHello"), "\u{17B4}Hello សួស្តី\nសួស្តី Hello\nHello");
     }
 
     #[test]

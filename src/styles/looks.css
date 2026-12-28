@@ -183,6 +183,8 @@
 :root[data-look="black"] .image-ws .layers-panel__list { padding: 0 6px; }
 :root[data-look="black"] .image-ws .layers-panel__row { height: 32px; min-height: 32px; max-height: 32px; border-radius: 3px; background: transparent; }
 :root[data-look="black"] .image-ws :is(.layers-panel__thumb, .layers-panel__thumb-bg) { width: 36px; height: 24px; border-radius: 2px; border-color: transparent; }
+/* A white thumbnail on the white panel needs its edge back. */
+:root[data-look="black"][data-colour="light"] .image-ws :is(.layers-panel__thumb, .layers-panel__thumb-bg) { border-color: var(--line-strong); }
 :root[data-look="black"] .image-ws .layers-panel__row.is-selected .layers-panel__thumb.is-editing { outline-color: var(--sel-ink); outline-offset: 0; }
 :root[data-look="black"] .image-ws__dock .icon-tabs__tab { border-bottom: 2px solid transparent; }
 :root[data-look="black"] .image-ws__dock .icon-tabs__tab[aria-selected="true"] { box-shadow: none; border-bottom-color: var(--mark); }
@@ -220,6 +222,11 @@
 :root[data-look="black"] .icon-tabs__glow { background: var(--sel); }
 :root[data-look="black"] .app:not(.app--image) .icon-tabs__tab[aria-selected="true"] { color: var(--sel-ink); }
 :root[data-look="black"] .segmented { border-color: transparent; }
+/* The track was the dialogs' own colour and the picked pane nearly the track's: a shade for one, white for the other. */
+:root[data-look="black"]:not([data-theme]) .segmented { background: var(--bg-hover); }
+:root[data-look="black"]:not([data-theme]) .segmented::before,
+:root[data-look="black"]:not([data-theme]) .export-dialog.is-picture .image-export .segmented::before { background: var(--sel); }
+:root[data-look="black"]:not([data-theme]) .segmented > [aria-pressed="true"] { color: var(--sel-ink); }
 :root[data-look="black"] .tl__toolbar { border-bottom-color: transparent; }
 :root[data-look="black"] .tl__lane, :root[data-look="black"] .tl__head { background-color: rgb(255 255 255 / 0.045); }
 :root[data-look="black"][data-colour="light"] .tl__lane, :root[data-look="black"][data-colour="light"] .tl__head { background-color: rgb(0 0 0 / 0.045); }

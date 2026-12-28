@@ -190,15 +190,13 @@ export const exportFont = ({ text, font }: Pick<TextLook, "text" | "font">): Tex
 
 /** Letters no one Windows font has together: the export draws a text in one font (project.rs `font_path`), without emoji. */
 const ALONE = [/[\u1780-\u17FF]/, /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/, /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/, /[\u2190-\u2BFF]/];
-/** A line with Latin words before Khmer ones: FFmpeg shapes it all as Latin, and the Khmer letters come apart. */
-const LATIN_THEN_KHMER = /^[^\n\u1780-\u17FF]*\p{Script=Latin}[^\n]*[\u1780-\u17FF]/mu;
 /** Whether only the page can draw all of `text`, in as many fonts as it takes (engine.ts `drawnByPage`): the picked one for
  * its Latin words too, when it has none of the other letters.
  * One of the user's own (weight 400) may have only some of them, and the page draws the rest in a font as thin as it.
  * shortcut: any other PC font isn't asked which it has, so Latin words beside letters it lacks are drawn in those letters' font. */
 export const needsPage = (text: string, font?: string) => {
   const alone = ALONE.filter((letters) => letters.test(text)).length;
-  return /\p{Emoji_Presentation}|\uFE0F/u.test(text) || alone > 1 || LATIN_THEN_KHMER.test(text) || Boolean(alone && font && (font.startsWith("pc:400:") || (!font.startsWith("pc:") && /[\p{Script=Latin}\d]/u.test(text))));
+  return /\p{Emoji_Presentation}|\uFE0F/u.test(text) || alone > 1 || Boolean(alone && font && (font.startsWith("pc:400:") || (!font.startsWith("pc:") && /[\p{Script=Latin}\d]/u.test(text))));
 };
 
 /** Whether a text is see-through for a while: it fades in or out, or its animation does. */

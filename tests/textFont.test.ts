@@ -16,13 +16,11 @@ test("a PC font's id keeps its family and face weight, and the page draws that f
 });
 
 test("a text goes to the page's fonts only when no Windows font has all its letters", () => {
-  expect(["Hello 2026 ©", "សួស្តី Hello", "♪ Hello", "你好 Hello", "안녕 Hello", "日本語です"].filter((t) => needsPage(t))).toEqual([]);
+  expect(["Hello 2026 ©", "សួស្តី Hello", "Hello សួស្តី", "♪ Hello", "你好 Hello", "안녕 Hello", "日本語です"].filter((t) => needsPage(t))).toEqual([]);
   expect(["Wow 😀", "I ❤️ it", "សួស្តី ♪", "សួស្តី 你好", "안녕 你好"].filter((t) => !needsPage(t))).toEqual([]);
   // A picked font draws the Latin words beside letters it hasn't got; one of the PC's may have them all.
   expect(["សួស្តី Hello", "សួស្តី 2026", "Step 1 → 2"].filter((t) => !needsPage(t, "impact"))).toEqual([]);
   expect([needsPage("Hello", "impact"), needsPage("សួស្តី", "impact"), needsPage("សួស្តី Hello", "pc:700:Khmer UI")]).toEqual([false, false, false]);
-  // Khmer after Latin words on its line comes apart in FFmpeg; before them, or on a line of its own, it doesn't.
-  expect(["Hello សួស្តី", "One\nHello សួស្តី", "Hello\nសួស្តី", "2026 សួស្តី"].map((t) => needsPage(t))).toEqual([true, true, false, false]);
   // One of the user's own may lack them: all of it came out in Khmer UI Bold.
   expect([needsPage("សួស្តី Hello", "pc:400:Made-up Hand"), needsPage("សួស្តី", "pc:400:Made-up Hand"), needsPage("Hello", "pc:400:Made-up Hand")]).toEqual([true, true, false]);
 });
