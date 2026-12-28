@@ -123,7 +123,7 @@ export function Downloads({ queue, folderPath, onChooseFolder, onAdd }: Download
           </div>
         </div>
         {active.length === 0 ? (
-          <p className="pc-muted">Nothing downloading. Fetch a link, then press ⬇ next to it under In this project.</p>
+          <p className="pc-muted">Nothing downloading. Fetch a link, then press <Icon name="download" size={12} /> next to it under In this project.</p>
         ) : (
           <div className="queue__list">
             <ul>

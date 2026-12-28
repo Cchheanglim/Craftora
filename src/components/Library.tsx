@@ -6,7 +6,8 @@ import { formatSize } from "../project/exportPlan";
 import { errorText, openFile, playableFile, revealFile } from "../lib/engine";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
-import { formatClock, formatWhen, parseTimecode } from "../lib/timecode";
+import { formatClock, parseTimecode } from "../lib/timecode";
+import { ago } from "./Home";
 import { QueueRow } from "./QueueDock";
 import { useConfirm } from "./ConfirmDialog";
 import { HiddenFold } from "./Hidden";
@@ -56,8 +57,9 @@ function exportBadge(job: Job, kindId: Exclude<ExportTab, "all">): string | unde
     // Summaries start with the part kept: "06:10 → 06:25 · MP4 · …".
     const [from, to] = (job.summary.match(/^([\d:.]+)\s*→\s*([\d:.]+)/) ?? []).slice(1).map(parseTimecode);
     if (from != null && to != null && to > from) return formatClock(to - from);
+    // Or with the whole length: "00:42 · MP4 · …".
+    return job.summary.match(/^\d+(:\d\d)+(?= · )/)?.[0];
   }
-  // The size is already in the line under the card.
   return undefined;
 }
 
@@ -115,7 +117,9 @@ export function Library({ jobs, queue, outputDir, onChooseOutputDir, onOpenWorks
   const renderCard = (job: Job, isHidden: boolean) => {
     const name = jobName(job);
     const kind = exportKind(job, name);
-    const meta = [job.summary, formatSize(job.sizeMb), job.finishedAt ? formatWhen(job.finishedAt) : ""].filter(Boolean).join(" · ");
+    // Short enough to show whole: the length (or a picture's size) is on the picture, the type in the name.
+    const dims = kind.id === "video" ? job.summary.match(/\b(\d+)×(\d+)\b/) : null;
+    const meta = [formatSize(job.sizeMb), job.finishedAt ? ago(job.finishedAt) : "", dims && `${Math.min(+dims[1], +dims[2])}p`].filter(Boolean).join(" · ");
     return (
       <PictureCard
         key={job.id}
@@ -221,7 +225,7 @@ export function Library({ jobs, queue, outputDir, onChooseOutputDir, onOpenWorks
             <p className="pc-muted">No finished files yet.</p>
             <button type="button" className="btn btn--secondary" onClick={onOpenWorkspace}>
               <Icon name="scissors" size={14} />
-              Go to Workspace
+              Open the editor
             </button>
           </div>
         ) : (

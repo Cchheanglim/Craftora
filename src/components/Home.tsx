@@ -1,6 +1,7 @@
 import type { Job } from "../types";
 import { store, stored } from "../lib/stored";
 import { loadProject, type ProjectEntry } from "../lib/storage";
+import { formatSize } from "../project/exportPlan";
 import { formatClock, formatWhen } from "../lib/timecode";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { errorText, hoverVideo, inDesktopApp, playableFile, revealFile } from "../lib/engine";
@@ -203,7 +204,7 @@ export function ProjectList({
                 <span className="home__project-text">
                   <span className="truncate">{p.name}</span>
                   <span className="home__project-meta">
-                    {p.broken ? "Can't open" : p.image ? "Image" : <>{p.clips} clip{p.clips === 1 ? "" : "s"} · <span className="mono">{formatClock(p.duration)}</span></>} · {ago(p.savedAt)}
+                    {p.broken ? "Can't open" : p.image ? "Picture" : <>{p.clips} clip{p.clips === 1 ? "" : "s"} · <span className="mono">{formatClock(p.duration)}</span></>} · {ago(p.savedAt)}
                   </span>
                 </span>
               </label>
@@ -214,7 +215,7 @@ export function ProjectList({
               <span className="home__project-text">
                 <span className="truncate">{p.name}</span>
                 <span className="home__project-meta">
-                  {p.broken ? "Can't open" : p.image ? "Image" : <>{p.clips} clip{p.clips === 1 ? "" : "s"} · <span className="mono">{formatClock(p.duration)}</span></>} · {ago(p.savedAt)}
+                  {p.broken ? "Can't open" : p.image ? "Picture" : <>{p.clips} clip{p.clips === 1 ? "" : "s"} · <span className="mono">{formatClock(p.duration)}</span></>} · {ago(p.savedAt)}
                 </span>
               </span>
               {p.id === currentId && <span className="home__open">Open now</span>}
@@ -429,7 +430,7 @@ export function Home({
                 </span>
                 <span className="home__start-text">
                   <span className="home__start-label">Import files</span>
-                  <span className="home__start-sub">Videos, music or voice-overs from this PC</span>
+                  <span className="home__start-sub">Videos, music or voice-overs</span>
                 </span>
               </button>
             )}
@@ -477,7 +478,7 @@ export function Home({
                     tagOpen={isOpen}
                     badge={p.image || p.broken ? undefined : formatClock(p.duration)}
                     name={p.name}
-                    meta={`Edited ${ago(p.savedAt)}`}
+                    meta={`${isOpen ? (p.image ? "Picture · " : "Video · ") : ""}Edited ${ago(p.savedAt)}`}
                     onOpen={() => onOpenProject(p.id)}
                     {...cardProps(p)}
                   />
@@ -493,7 +494,7 @@ export function Home({
               Recent exports
             </h2>
             {recent.length > 0 && (
-              <button type="button" className="btn btn--ghost" aria-pressed={hideRecent} onClick={() => toggleRecent(!hideRecent)}>
+              <button type="button" className="home__see-all" aria-pressed={hideRecent} onClick={() => toggleRecent(!hideRecent)}>
                 {hideRecent ? "Show" : "Hide"}
               </button>
             )}
@@ -520,7 +521,7 @@ export function Home({
                       <span className="home__export-name truncate">{name}</span>
                       <span className="home__export-meta">
                         <span className={`home__export-kind is-${kind.tone}`}>{kind.label}</span>
-                        <span className="truncate">{job.summary}</span>
+                        <span className="truncate">{[formatSize(job.sizeMb), job.finishedAt ? ago(job.finishedAt) : ""].filter(Boolean).join(" · ")}</span>
                       </span>
                     </span>
                     {job.outputPath && (

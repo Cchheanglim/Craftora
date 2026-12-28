@@ -1160,7 +1160,7 @@ export function MediaLibrary({ entries, said = [], onUsePart, onAdd, onSave, onT
             )}
             <button type="button" className="btn btn--secondary" onClick={() => setNewCollectionName(freeName("New collection", organize.collections.map((c) => c.name)))}>
               <Icon name="plus" size={14} />
-              New Collection
+              New collection
             </button>
             <button type="button" className="btn btn--secondary" onClick={openNewFolder}>
               <Icon name="folder" size={14} />

@@ -439,6 +439,8 @@
   The whole text used to change font in the saved video.
 - **Tab names in the video editor** (Transitions, Split screen) are no longer cut off on a small laptop, and the menu column
   in the Black room look is lighter than the page, so it's easy to see.
+- **The pages are tidier**: on a small laptop the menu column fits without scrolling, cards under Exports and Recent exports show
+  the size and the date whole instead of a line that was cut off, and headings, tabs and buttons line up.
 - **Zooming the timeline with the wheel** follows every notch. On a slow PC with many clips a quick spin lost some, and took about
   twice as long.
 - **The Black room look**: the option that's picked in a switch, such as As it is / Longest side / Percent, is easy to see now.

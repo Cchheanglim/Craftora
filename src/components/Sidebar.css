@@ -216,6 +216,11 @@
   margin-bottom: 2px;
 }
 
+/* In line with the dots above it. */
+.side__engines .side__hint {
+  padding: 0;
+}
+
 .side__engine {
   display: flex;
   align-items: center;
@@ -265,6 +270,36 @@
   color: var(--accent);
 }
 
+/* On a short window the column scrolls; the box keeps its height, so what's running always shows. */
+.side.is-rail .side__activity {
+  flex-shrink: 0;
+}
+
+/* A 768-high laptop: tighter rows, so Settings and the engines fit without scrolling. */
+@media (max-height: 700px) {
+  .side.is-rail {
+    gap: 4px;
+    padding-block: var(--space-2);
+  }
+
+  .side.is-rail .side__item {
+    height: 28px;
+  }
+
+  .side.is-rail .side__group,
+  .side.is-rail .side__nav {
+    gap: 1px;
+  }
+
+  .side.is-rail .side__engines {
+    gap: 3px;
+  }
+
+  .side.is-rail .side__current {
+    margin-bottom: 0;
+  }
+}
+
 /* "Working on": the project open in the editor, one click back to it. */
 .side__current {
   width: 100%;
@@ -302,6 +337,9 @@
 }
 
 .side__current-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-3);
   font-size: var(--text-xs);
   font-weight: 400;

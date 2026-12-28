@@ -60,8 +60,9 @@
 /* In the drop-down each item is compact, beside a small picture: name and details with the size
    on the right, then its progress (or "Finished") with its buttons on the right. */
 .queue__panel .queue__head {
-  height: 36px;
-  padding: 0 6px 0 12px;
+  height: auto;
+  min-height: 36px;
+  padding: 5px 6px 5px 12px;
   border-bottom: 1px solid var(--line-soft);
 }
 
@@ -91,7 +92,8 @@
   padding: 7px 6px 7px 12px;
 }
 
-.queue__panel .queue__row:first-child {
+.queue__panel .queue__row:first-child,
+.pc-page .queue__row:first-child {
   border-top: 0;
 }
 
