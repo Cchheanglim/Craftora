@@ -391,6 +391,16 @@ pub async fn light_copy(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
 /// How long a still image may be shown: effectively unlimited (clips start at 5 seconds).
 pub const IMAGE_DURATION: f64 = 24.0 * 3600.0;
 
+/// A picture as a PNG at its full size, see-through areas kept, in Craftora's own folder; its path (the same for the same picture).
+async fn png_of(app: &AppHandle, path: &str) -> Result<String, String> {
+    let args = ["-v", "error", "-i", path, "-frames:v", "1", "-vf", "format=rgb24|rgba", "-c:v", "png", "-f", "image2pipe", "-"];
+    let made = run_to_end(app, FFMPEG, &args).await?;
+    if !made.status.success() || made.stdout.is_empty() {
+        return Err("Craftora can't read this picture. It may be damaged.".into());
+    }
+    crate::cutout::save_png_bytes(app, &made.stdout)
+}
+
 /// The picture stream of a still image file (PNG, JPEG, WebP, BMP), if this is one. FFmpeg
 /// reads these as a one-frame "video" with no length. Animated GIFs aren't included.
 fn still_image<'a>(probe: &'a Probe, path: &Path) -> Option<&'a ProbeStream> {
@@ -463,8 +473,19 @@ pub async fn open_local(app: AppHandle, opened: State<'_, OpenedFiles>, path: St
     let probe = run_probe(&app, &path).await?;
 
     if let Some(image) = still_image(&probe, &path) {
-        allow_preview(&app, &path)?;
-        opened.0.lock().unwrap().insert(path.clone());
+        // A damaged picture still counts as one for ffprobe, 0 wide.
+        if image.width == Some(0) {
+            return Err("Craftora can't read this picture. It may be damaged.".into());
+        }
+        // The page can't draw a TIFF: from here on it's a PNG of it, in Craftora's own folder.
+        let (shown, path_text) = if image.codec_name.as_deref() == Some("tiff") {
+            let png = png_of(&app, &path_text).await?;
+            (PathBuf::from(&png), png)
+        } else {
+            (path.clone(), path_text)
+        };
+        allow_preview(&app, &shown)?;
+        opened.0.lock().unwrap().insert(shown);
         let size_mb = probe.format.size.as_deref().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) / 1_000_000.0;
         let label = match (image.width, image.height) {
             (Some(w), Some(h)) => format!("Image · {w}×{h}"),

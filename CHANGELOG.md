@@ -440,6 +440,11 @@
 - **Tab names in the video editor** (Transitions, Split screen) are no longer cut off on a small laptop, and the menu column
   in the Black room look is lighter than the page, so it's easy to see.
 - **LUT files dropped on Filters > LUTs** are added there, in the category that's open.
+- **TIFF photos** open at full size, in the Image editor and in Many pictures too. Open a photo used to refuse them, and one
+  dropped in looked blurry.
+- **One damaged file among good ones**: dropped stickers, frames and fonts are all added, and the damaged one is named. It used to
+  stop the others. A damaged picture no longer becomes an empty layer.
+- **Caption files** (.srt, .vtt, .lrc) dropped on the window go to the video on the timeline.
 - Applying or turning round a layer mask right after a brush stroke no longer loses that stroke.
 - **Little pictures on the timeline** no longer flicker between two moments, or stay empty for a while, in recordings that skip
   frames (screen recordings).

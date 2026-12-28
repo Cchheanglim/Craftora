@@ -120,7 +120,7 @@ export function ManyPictures({ saveFolder, copied, dropTo, onProgress }: ManyPic
     const kept = cuts.current.get(p.path);
     // Made again when its file is gone (unused cut-outs are cleaned up after a day).
     if (kept) return openLocal(await kept).catch(() => (cuts.current.delete(p.path), cutOut(p, onStatus)));
-    const cut = removeBackground(p.path, onStatus);
+    const cut = removeBackground(p.source.url, onStatus);
     cuts.current.set(p.path, cut);
     cut.catch(() => cuts.current.delete(p.path));
     return openLocal(await cut);

@@ -231,8 +231,8 @@ export async function saveSrt(lines: Caption[], name: string): Promise<boolean> 
 }
 
 /** Asks for a caption file (.srt, .vtt or .lrc) and reads its timed lines; null when the dialog was closed. */
-export async function openCaptionsFile(): Promise<{ name: string; lines: Caption[] } | null> {
-  const path = await open({ multiple: false, directory: false, title: "Open captions", filters: [{ name: "Captions", extensions: ["srt", "vtt", "lrc"] }] });
+export async function openCaptionsFile(dropped?: string): Promise<{ name: string; lines: Caption[] } | null> {
+  const path = dropped ?? (await open({ multiple: false, directory: false, title: "Open captions", filters: [{ name: "Captions", extensions: ["srt", "vtt", "lrc"] }] }));
   if (typeof path !== "string") return null;
   const lines = await invoke<Caption[]>("open_captions", { path });
   const name = (path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "") || "Captions";
@@ -317,8 +317,8 @@ export async function openLocal(path: string): Promise<MediaSource> {
     const previewUrl = assetUrl(quick.path);
     const detail = quick.ext.toUpperCase() || "Local";
     if (quick.kind === "image") {
-      // Animated GIFs need ffprobe (`open_local`) for their loop length so they land in My GIFs.
-      if (quick.ext === "gif") return await probeLocal(quick.path);
+      // Animated GIFs need ffprobe (`open_local`) for their loop length so they land in My GIFs; a TIFF becomes a PNG there.
+      if (["gif", "tif", "tiff"].includes(quick.ext)) return await probeLocal(quick.path);
       return {
         url: quick.path,
         title: quick.title,
@@ -364,6 +364,21 @@ export async function openLocal(path: string): Promise<MediaSource> {
   } catch (err) {
     throw new Error(message(err));
   }
+}
+
+/** `openLocal` for files being brought in: a damaged picture is refused, not added as an empty clip. Not when a project
+ * opens: it would read every picture in it. */
+export async function openPicked(path: string): Promise<MediaSource> {
+  const source = await openLocal(path);
+  if (!source.image) return source;
+  const drawn = await new Promise<boolean>((done) => {
+    const img = new Image();
+    img.onload = () => done(true);
+    img.onerror = () => done(false);
+    img.src = source.previewUrl;
+  });
+  if (!drawn) await probeLocal(path);
+  return source;
 }
 
 /**
@@ -414,7 +429,6 @@ export async function pickGifFiles(): Promise<string[]> {
 
 const FONT_EXTENSIONS = ["ttf", "otf"];
 export const isFontFile = (path: string) => FONT_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
-export const isLutFile = (path: string) => path.toLowerCase().endsWith(".cube");
 export const isImageFile = (path: string) => IMAGE_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
 
 export async function pickFonts(): Promise<string[]> {

@@ -31,6 +31,7 @@ import {
   detectSilences,
   findBeats,
   openLocal,
+  openPicked,
   renameDownload,
   deleteFile,
   deletedFiles,
@@ -53,7 +54,6 @@ import {
   pickSoundFiles,
   isFontFile,
   isImageFile,
-  isLutFile,
   isSoundFile,
   saveSoundFrom,
   pickMediaFile,
@@ -205,6 +205,7 @@ import {
 import { pngOf, type Painting } from "./components/PaintSurface";
 import { keepPictureBrush, pictureTipCode } from "./lib/brushes";
 import { stickerEdge } from "./lib/stickers";
+import { isCaptionFile, isLutFile } from "./lib/dropKind";
 import { changeGroups, openGroup, putInGroup } from "./lib/groups";
 import { StickersPanel } from "./components/StickersPanel";
 import { FramesPanel, SHAPE_FRAMES } from "./components/FramesPanel";
@@ -1986,6 +1987,8 @@ export default function App() {
       .finally(() => void engineStatus().then(setEngines));
   };
 
+  /** Said with what's there: one drop can go several ways, and each has its own bad files to name. */
+  const addError = (message: string) => setError((old) => (old ? `${old}  ${message}` : message));
   /** Files from this PC: picked in the dialog, or dropped on the window. */
   const importFiles = async (dropped?: string[]) => {
     const paths = dropped ?? (await pickMediaFiles(Boolean(projectRef.current.image)));
@@ -1998,7 +2001,7 @@ export default function App() {
     // imported or dropped pictures always become layers (owner: like Photoshop's Place).
     // A picture project counts even when the file comes from another page (Media library's Add to project).
     const place = Boolean(projectRef.current.image) || preference("importToTimeline");
-    const results = await Promise.allSettled(paths.map((path) => openLocal(path)));
+    const results = await Promise.allSettled(paths.map((path) => openPicked(path)));
     results.forEach((res, i) => {
       if (res.status === "fulfilled") {
         try {
@@ -2012,7 +2015,7 @@ export default function App() {
       }
     });
     if (group && gifs.length) changeGroups("gifs", (list) => putInGroup(list, gifs, group));
-    if (failed.length) setError(failed.join("  "));
+    if (failed.length) addError(failed.join("  "));
     setBusy(false);
   };
 
@@ -2059,6 +2062,7 @@ export default function App() {
           void soundFxRef.current(state.sounds);
         } else {
           setDragging(false);
+          setError(null);
           // Sounds dropped while a Sound FX tab shows go in Sound FX; everything else is imported as before.
           const sfx = document.querySelector("[data-sound-fx]") ? state.dropped.filter(isSoundFile) : [];
           // The same for pictures while the user's stickers or frames show. Font files are always fonts to add; the next new text uses the last.
@@ -2068,12 +2072,16 @@ export default function App() {
           // LUT files while Filters > LUTs shows: it listens (FxPanel.tsx) and says so by taking the event.
           const luts = state.dropped.filter(isLutFile);
           const taken = luts.length && !window.dispatchEvent(new CustomEvent("craftora-luts", { detail: luts, cancelable: true })) ? luts : [];
-          const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p) && !taken.includes(p));
+          const captions = viewRef.current === "batch" ? [] : state.dropped.filter(isCaptionFile);
+          const rest = state.dropped.filter((p) => ![sfx, own, fonts, taken, captions].some((list) => list.includes(p)));
           if (sfx.length) void soundFxRef.current(sfx);
           if (group && own.length) importPicturesRef.current(group, own);
-          if (fonts.length) addFonts(fonts).then((font) => font && setNewTextFont(font)).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
+          if (fonts.length) addFonts(fonts).then((font) => font && setNewTextFont(font)).catch((err) => addError(`Couldn't add the font: ${errorText(err)}`));
+          let imported = Promise.resolve();
           if (rest.length && viewRef.current === "batch" && batchDrop.current) batchDrop.current(rest);
-          else if (rest.length) void importRef.current(rest);
+          else if (rest.length) imported = importRef.current(rest);
+          // After the rest, so a video dropped with its captions is there to take them (once it's drawn).
+          if (captions.length) void imported.then(() => window.setTimeout(() => void captionsRef.current(captions)));
         }
       },
       (msg) => setError(msg),
@@ -2187,7 +2195,7 @@ export default function App() {
     const path = await pickMediaFile();
     if (!path) return;
     try {
-      const source = await openLocal(path);
+      const source = await openPicked(path);
       if (!source.image) throw new Error("that isn't a picture");
       const img = new Image();
       img.src = source.previewUrl;
@@ -2491,11 +2499,12 @@ export default function App() {
         return [...added, ...entries.filter((e) => !found.some((f) => f.path === e.path))];
       });
     }
-    if (failed.length) setError(failed.join("  "));
+    if (failed.length) addError(failed.join("  "));
   };
   const soundFxRef = useRef(addSoundFx);
   soundFxRef.current = addSoundFx;
   const importSoundFx = async () => {
+    setError(null);
     try {
       const paths = await pickSoundFiles();
       if (paths.length) await addSoundFx(paths);
@@ -2936,21 +2945,31 @@ export default function App() {
       setError(errorText(err));
     }
   };
-  const openCaptions = async () => {
+  /** `dropped`: caption files dropped on the window; the first is used. */
+  const openCaptions = async (dropped?: string[]) => {
+    if (!dropped) setError(null);
+    if (projectRef.current.image) return addError("The Image editor doesn't take captions.");
     const target = captionTarget();
-    if (!target) {
-      setError("Select the clip these captions belong to.");
-      return;
-    }
-    setError(null);
+    if (!target)
+      return addError(
+        projectRef.current.clips.some((c) => c.mediaId) ? "Select the clip these captions belong to." : "Put the video on the timeline first, then add its captions.",
+      );
     try {
-      const opened = await openCaptionsFile();
+      const opened = await openCaptionsFile(dropped?.[0]);
       if (!opened) return;
       api.refreshMedia(target.id, { captions: { label: opened.name, lines: opened.lines } });
+      // Dropped: shown where they are.
+      if (dropped) {
+        setView("editor");
+        setRightTab("captions");
+      }
+      if (dropped && dropped.length > 1) addError(`A video takes one caption file: used “${opened.name}”.`);
     } catch (err) {
-      setError(errorText(err));
+      addError(dropped ? `${dropped[0].split(/[\\/]/).pop()}: ${errorText(err)}` : errorText(err));
     }
   };
+  const captionsRef = useRef(openCaptions);
+  captionsRef.current = openCaptions;
   const takeSnapshot = async (plain: () => Promise<Uint8Array | null>) => {
     setError(null);
     try {
@@ -3416,30 +3435,41 @@ export default function App() {
   const keepPictures = async (kind: "stickers" | "frames", paths: string[]) => {
     const group = openGroup(kind);
     const kept: string[] = [];
+    const failed: string[] = [];
     for (const path of paths) {
-      const img = await photo((await openLocal(path)).url);
-      // A sticker this big is sharp on any picture; a frame covers the whole of one.
-      const k = Math.min(1, (kind === "stickers" ? 2048 : 6000) / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement("canvas");
-      [c.width, c.height] = [Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k))];
-      const g = c.getContext("2d")!;
-      g.imageSmoothingQuality = "high";
-      g.drawImage(img, 0, 0, c.width, c.height);
-      if (kind === "frames" && g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] > 127)
-        throw new Error(`“${path.split(/[\\/]/).pop()}” has no see-through middle, so it would cover your picture.`);
-      kept.push(await savePicture(await pngOf(c)));
-      c.width = 0;
+      try {
+        const { url } = await openLocal(path);
+        const img = await photo(url).catch(() => {
+          throw new Error("Craftora can't read this picture. It may be damaged.");
+        });
+        // A sticker this big is sharp on any picture; a frame covers the whole of one.
+        const k = Math.min(1, (kind === "stickers" ? 2048 : 6000) / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement("canvas");
+        [c.width, c.height] = [Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k))];
+        const g = c.getContext("2d")!;
+        g.imageSmoothingQuality = "high";
+        g.drawImage(img, 0, 0, c.width, c.height);
+        if (kind === "frames" && g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] > 127)
+          throw new Error("it has no see-through middle, so it would cover your picture.");
+        kept.push(await savePicture(await pngOf(c)));
+        c.width = 0;
+      } catch (err) {
+        failed.push(`${path.split(/[\\/]/).pop()}: ${errorText(err)}`);
+      }
     }
     (kind === "stickers" ? setMyStickers : setMyFrames)((list) => [...list, ...kept.filter((p, i) => !list.includes(p) && kept.indexOf(p) === i)]);
     if (group && kept.length) changeGroups(kind, (list) => putInGroup(list, [...new Set(kept)], group));
+    if (failed.length) throw new Error(failed.join("  "));
   };
   const forgetPicture = (kind: "stickers" | "frames", path: string) => {
     (kind === "stickers" ? setMyStickers : setMyFrames)((list) => list.filter((p) => p !== path));
     // Out of its group too: Craftora keeps every file its settings name.
     changeGroups(kind, (list) => putInGroup(list, [path]));
   };
-  const importPictures = (kind: "stickers" | "frames", paths?: string[]) =>
-    void (async () => keepPictures(kind, paths ?? (await pickMediaFiles(true))))().catch((err) => setError(`Couldn't import that: ${errorText(err)}`));
+  const importPictures = (kind: "stickers" | "frames", paths?: string[]) => {
+    if (!paths) setError(null);
+    void (async () => keepPictures(kind, paths ?? (await pickMediaFiles(true))))().catch((err) => addError(`Couldn't add ${errorText(err)}`));
+  };
   const importPicturesRef = useRef(importPictures);
   importPicturesRef.current = importPictures;
   /**
