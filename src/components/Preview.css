@@ -20,6 +20,15 @@
   cursor: pointer;
 }
 
+/* The video editor: a shade lighter around the frame and a line at its edge, so a dark video or its black bars show where it ends. */
+.app__top :where(.preview:not(.is-fullscreen)) .preview__screen {
+  background: var(--bg-hover);
+}
+
+.app__top :where(.preview:not(.is-fullscreen)) .preview__stage {
+  outline: 1px solid var(--line-hover);
+}
+
 /* The output frame's own shape, centred: clips and text land where they will in the export. */
 /* Every picture layer, so filter and effect blocks change them together (not the text over them). */
 .preview__pictures,
