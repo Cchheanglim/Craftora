@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project, type MediaItem } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, clipLength, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project, type MediaItem } from "../project/model";
 import type { Box } from "../project/follow";
 import { FollowPicker, type FollowHow } from "./FollowPicker";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBox, type Arrange, type PixelBox } from "../project/layerBox";
@@ -19,7 +19,7 @@ import type { FxItem } from "../project/effects";
 import { fxDrag, mediaDrag } from "./TimelineEditor";
 import { SHOWN_CAPTIONS, TEXT_SIZE, withShownCaptions, type ClipPatch } from "../project/actions";
 import type { ProjectApi } from "../project/useProject";
-import type { Playback } from "../project/usePlayback";
+import { useTime, type Playback } from "../project/usePlayback";
 import { formatTimecode } from "../lib/timecode";
 import { BURN_SIZE, HALFTONE_MAX, PIXEL_MAX, RGB_SHARE, adjustSteps, blocksStyle, clarityDefs, colourSteps, duotoneMatrix, effectStrength, filmBurn, isLut, keyLine, lastLut, splitDefs, stepDefs, stepsFilter, tearDefs, tintMatrix, trailKept, warmthMatrix, type FxLayer, type LookStep, type LutLook } from "../project/effects";
 import { behindOf, behindPicture } from "../project/behind";
@@ -427,10 +427,19 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const pending = useRef(moving);
   const pause = useRef(0);
   // Keyframed clips as they are at the playhead (keyframes.ts), then a drag's live changes over them.
-  const keyTime = saved.clips.some((c) => c.keys) ? playback.time : 0;
+  const time = useTime(playback);
+  const keyTime = saved.clips.some((c) => c.keys) ? time : 0;
+  const keyedAt = useRef(new WeakMap<Clip, { t: number; at: Clip }>());
   const project = useMemo(() => {
     const clips = saved.clips.map((c) => {
-      const at = c.keys ? keyedClip(c, keyTime - c.start) : c;
+      let at = c;
+      if (c.keys) {
+        // Before and after its turn it stays the same one: nothing kept for it (`parked`) is made again on every step.
+        const t = Math.min(clipLength(c), Math.max(0, keyTime - c.start));
+        const last = keyedAt.current.get(c);
+        at = last?.t === t ? last.at : keyedClip(c, t);
+        keyedAt.current.set(c, { t, at });
+      }
       return moving[c.id] ? { ...at, ...moving[c.id] } : at;
     });
     return clips.some((c, i) => c !== saved.clips[i]) ? { ...saved, clips } : saved;
@@ -645,7 +654,8 @@ export function Preview({ project: saved, api, playback, frame, duration, select
         });
       }
     }
-    setFrameOn((old) => (old?.outlined === on?.outlined ? old : on));
+    // Asked for only when it changes: even the same again had React work the whole player out twice on every step.
+    if (frameOn?.outlined !== on?.outlined) setFrameOn(on);
   };
   useLayoutEffect(() => placeFrame.current());
   useEffect(() => {
@@ -668,7 +678,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
   const gestureRef = useRef<Gesture | null>(null);
   /** Set when a drag ends, so the click that follows doesn't count as a click on the screen. */
   const justDragged = useRef(false);
-  const { time, playing } = playback;
+  const { playing } = playback;
   // While a clip loads, everything holds together: sound must not run on under a stuck picture.
   const running = playing && !playback.waiting;
 
@@ -1477,9 +1487,9 @@ export function Preview({ project: saved, api, playback, frame, duration, select
             const shift = !reversed && copy ? copy.from : 0;
             const cue = playCue(clip);
             const voiced = voicedUrl(clip);
-            const far = t === null && cue === undefined;
-            const of = [media, pictureUrl, canPlay, voiced];
-            const kept = far ? parked.current.get(clip) : undefined;
+            // `cue` and playing: one whose turn comes soon waits on its first frame, with the filters over it on already.
+            const of = [media, pictureUrl, canPlay, voiced, cue, cue !== undefined && running, over, trailOver];
+            const kept = t === null ? parked.current.get(clip) : undefined;
             if (kept?.of.every((v, i) => v === of[i])) return kept.layer;
             const m = mix(clip);
             const separateSound = !reversed && Boolean(media.source.previewAudioUrl || voiced);
@@ -1610,7 +1620,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
                 }
               </PictureLayer>
             );
-            if (far) parked.current.set(clip, { of, layer });
+            if (t === null) parked.current.set(clip, { of, layer });
             return layer;
           })}
           <FxLayers layers={blocks.layers} />

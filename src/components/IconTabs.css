@@ -116,6 +116,19 @@
   white-space: nowrap;
 }
 
+/* The left panel is narrow: smaller names, and "Split screen" on two lines, so none is cut on a small laptop. */
+.media-panel .icon-tabs__tab {
+  gap: 2px;
+  font-size: 10.5px;
+  letter-spacing: -0.1px;
+}
+
+.media-panel .icon-tabs__tab span {
+  white-space: normal;
+  line-height: 1.15;
+  text-align: center;
+}
+
 .icon-tabs__tab:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-hover);
   color: var(--text-2);

@@ -6,6 +6,7 @@ import { VIDEO_ADJUSTMENTS, strengthMax, EFFECT_SETTINGS, EFFECT_TABS, FILTER_TA
 import { TRANSITION_KINDS, TRANSITION_TABS, clipEnd, clipLength, mediaTimeAt, showsPicture, type Clip, type Project, type Transition } from "../project/model";
 import { SHAPES, SHAPE_TABS } from "../project/shapes";
 import { LAYER_FX, fxFilter, isDrawn, newLayerFx, type LayerFxKind } from "../project/layerFx";
+import { useTime, type Playback } from "../project/usePlayback";
 import { drawnFx } from "../lib/compose";
 import { lightPicture } from "../lib/lightOverlay";
 import { Icon } from "./Icon";
@@ -74,8 +75,7 @@ export const STILL_EFFECTS = ["blur", "mirror", "bars", "vignette", "rgb-split",
 export function FxPanel({
   tab,
   project,
-  time = 0,
-  playing = false,
+  playback,
   onPick,
   block,
   transition,
@@ -93,8 +93,7 @@ export function FxPanel({
 }: {
   tab: FxTab;
   project?: Project;
-  time?: number;
-  playing?: boolean;
+  playback: Playback;
   onPick: (item: FxItem) => void;
   /** The selected filter, effect or Adjust-layer block (a clip with no media and `look`, `effect` or `adjust`). */
   block?: Clip;
@@ -144,6 +143,17 @@ export function FxPanel({
   const showing = (inSub: boolean, label: string, id: string) => (query ? matches(label, id) : inSub);
   const { luts, error: lutError, add: addLuts, remove: forgetLut } = useLuts(tab === "filters" && !still && inDesktopApp);
   const { bar: lutGroups, moveTo: moveLut, inOpen } = useGroupBar("looks", luts.map((l) => l.id));
+  // LUT files dropped on the window while this tab shows are added here, as picked ones are (App.tsx sends them).
+  const lutTab = tab === "filters" && sub === "lut" && !still && inDesktopApp;
+  useEffect(() => {
+    if (!lutTab) return;
+    const drop = (e: Event) => {
+      e.preventDefault();
+      void addLuts((e as CustomEvent<string[]>).detail);
+    };
+    window.addEventListener("craftora-luts", drop);
+    return () => window.removeEventListener("craftora-luts", drop);
+  });
   const shownLuts = luts.filter((l) => showing(sub === "lut", l.name, l.name) && (sub !== "lut" || Boolean(query) || inOpen(l.id)));
   const showAdjust = !still && showing(sub === "simple", "Adjust layer", "layer");
   // Filters: the Image editor's presets are in its Effects tab instead.
@@ -185,6 +195,8 @@ export function FxPanel({
     };
   }, [still, presetTab, frame]);
   const capturedKey = useRef("");
+  const { playing } = playback;
+  const time = useTime(playback, (t) => (playing ? 0 : t));
 
   // Grab one small frame when Filters is opened and when the playhead settles; never while playing.
   useEffect(() => {

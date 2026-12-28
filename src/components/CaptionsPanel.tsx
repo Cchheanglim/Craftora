@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CAPTIONS, clipEnd, coloursUnder, LIT_COLOUR, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
+import { useTime, type Playback } from "../project/usePlayback";
 import type { CaptionLook } from "../types";
 import { ColorField, FontLibrary, Slider, TextStyles } from "./Inspector";
 import { Icon } from "./Icon";
@@ -10,15 +11,16 @@ import "./CaptionsPanel.css";
  * Captions tab: everything about how captions look, for all of them or the one at the playhead ("This line"), their
  * speakers, and their .srt file. Clicking captions on the preview opens it.
  */
-export function CaptionsPanel({ project, api, time, onSaveSrt, onOpenCaptions }: {
+export function CaptionsPanel({ project, api, playback, onSaveSrt, onOpenCaptions }: {
   project: Project;
   api: ProjectApi;
   /** The playhead, timeline seconds: "This line" is the caption showing there. */
-  time: number;
+  playback: Playback;
   /** Absent in the browser preview. */
   onSaveSrt?: () => void;
   onOpenCaptions?: () => void;
 }) {
+  const time = useTime(playback);
   const [scope, setScope] = useState<"all" | "line">("all");
   const layout = project.captionLayout ?? CAPTIONS;
   const captionTracks = new Set(project.tracks.filter((t) => t.name === "Captions").map((t) => t.id));

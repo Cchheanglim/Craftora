@@ -1388,11 +1388,25 @@ impl ClipSpec {
         // One that also grows while it's moved off the middle: as big as it gets, or the canvas's edge would show.
         let most = |points: &[(f64, f64)]| points.iter().map(|p| p.1).fold(1.0, f64::max);
         let grown = most(&motion.scale) * looped.map_or(1.0, |c| most(&c.scale));
-        let room_for = |layer: f64, seen_side: f64| {
-            let reach = if turns { seen.0.hypot(seen.1) } else { seen_side };
-            (layer.max(reach * grown) / 2.0).ceil() as u32 * 2 + 2 * POSE_MARGIN
+        // A shape bigger than the frame comes as large as it fits, its size keys past 1 (engine.ts `posedShape`): room for all
+        // of that too, but no more than reaches the frame's far edge from the box's middle, wherever that goes.
+        let largest = most(&keys.size);
+        let farthest = |points: &[(f64, f64)], rest: f64| points.iter().map(|p| (p.1 - rest).abs()).fold(0.0, f64::max);
+        let far_edge = |side: u32, own: f64, points: &[(f64, f64)], at: f64, slide: &[(f64, f64)], sway: &[(f64, f64)]| {
+            let side = f64::from(side);
+            let off = farthest(points, 0.5).max((at - 0.5).abs()) * side.max(own * largest - side);
+            side + 2.0 * (off + (farthest(slide, 0.0) + farthest(sway, 0.0)) * side)
         };
-        let (cw, ch) = (room_for(layer.0, seen.0), room_for(layer.1, seen.1));
+        let none = Vec::new();
+        let edges = (
+            far_edge(w, bw, &keys.x, self.x, &motion.dx, looped.map_or(&none, |c| &c.dx)),
+            far_edge(h, bh, &keys.y, self.y, &motion.dy, looped.map_or(&none, |c| &c.dy)),
+        );
+        let room_for = |layer: f64, seen_side: f64, edge: f64| {
+            let reach = if turns { seen.0.hypot(seen.1) } else { seen_side } * grown;
+            (layer.max(reach).max((reach * largest).min(edge)) / 2.0).ceil() as u32 * 2 + 2 * POSE_MARGIN
+        };
+        let (cw, ch) = (room_for(layer.0, seen.0, edges.0), room_for(layer.1, seen.1, edges.1));
         // Each output corner shows the canvas point the turn and size, undone about the middle, take it to.
         // perspective's `in` is 1 on the first frame.
         let own = format!("((in-1)/{fps})");
@@ -4442,6 +4456,9 @@ mod tests {
         // Turned (a key or a free angle): hypot(1920, 1080) = 2202.9 → 2204, plus the margin.
         assert!(pad(clip(r#""keys":{"angle":[[0,0],[2,30]]}"#)).ends_with(&canvas(2212, 2212)));
         assert!(pad(clip(r#""angle":10"#)).ends_with(&canvas(2212, 2212)));
+        // A shape bigger than the frame (its size keys go past 1): room for all of it, or for what the frame shows of it.
+        let grows = |x: f64| clip(&format!(r#""reference":[240,20],"x":{x},"y":0.5,"picture":"data:image/png;base64,{png}","keys":{{"size":[[0,1],[2,12]]}}"#)).pose(0, (1920, 1080, 30), (240.0, 20.0), &work, false, false).unwrap().0;
+        assert!(grows(0.0).contains(&canvas(2888, 248)) && grows(0.5).contains(&canvas(1928, 248)), "{} {}", grows(0.0), grows(0.5));
         // Only moved: no canvas. By even pixels, from an even one to an even one, and the rest by commands while it moves.
         let moved = clip(r#""keys":{"x":[[0,0],[1,0],[2,0.11]]}"#);
         let (filters, x, _) = moved.pose(0, (1920, 1080, 30), (960.0, 540.0), &work, false, false).unwrap();
@@ -5601,6 +5618,68 @@ mod tests {
         let both = frames(&format!(r#"{{"role":"video","mediaId":"l","layer":0,"x":0.5,"y":0.5,"start":0,"in":0,"out":4}},{light}"#), None);
         let darkest = both[FRAME * 32..][..FRAME * 40].iter().min().unwrap();
         assert!(*darkest > 225, "a line along the edges: {darkest}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A shape growing past the frame shows whole, frame by frame where the preview has it: the page draws it as large as it
+    /// fits, its size keys do the rest. `cargo test --lib a_shape_grows -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "exports with FFmpeg for a few seconds"]
+    fn a_shape_grows_past_the_frame() {
+        let dir = std::env::temp_dir().join(format!("craftora-grow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        const W: usize = 320;
+        const H: usize = 180;
+        // A white bar as the page draws one too big for the frame: in the middle, as wide as it fits.
+        let bar = image::RgbaImage::from_fn(W as u32, H as u32, |_, y| image::Rgba([255, 255, 255, if (70..110).contains(&y) { 255 } else { 0 }]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        bar.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(png.into_inner()) };
+        let sources = HashMap::new();
+        for (name, x, y, size, angle, own) in [
+            ("grows", (0.5, 0.5), 0.5, (0.5, 3.0), (0.0, 0.0), (1.0, 0.0)),
+            ("grows out of a corner", (0.0, 0.0), 1.0, (0.3, 2.0), (0.0, 0.0), (1.0, 0.0)),
+            ("grows as it moves", (0.0, 1.0), 0.2, (0.5, 2.0), (0.0, 0.0), (1.0, 0.0)),
+            ("grows as it turns", (0.5, 0.5), 0.5, (0.5, 3.0), (0.0, 90.0), (1.0, 0.0)),
+            ("grows out of a side as it turns", (1.0, 1.0), 0.3, (0.5, 2.0), (30.0, 200.0), (1.0, 0.0)),
+            ("shrinks", (0.9, 0.9), 0.5, (3.0, 0.2), (0.0, 0.0), (1.0, 0.0)),
+            ("shrinks as it turns", (0.2, 0.6), 0.5, (3.0, 0.2), (0.0, 120.0), (1.0, 0.0)),
+            ("grows with an animation's own size", (0.3, 0.3), 0.5, (0.5, 2.0), (0.0, 0.0), (1.5, 0.0)),
+            ("grows slid aside", (0.5, 0.5), 0.5, (0.5, 3.0), (0.0, 0.0), (1.0, 0.7)),
+            ("stays inside", (0.2, 0.7), 0.5, (0.3, 1.0), (0.0, 0.0), (1.0, 0.0)),
+        ] {
+            // Its animation's own size and slide, the same all along.
+            let (grown, slid) = own;
+            let motion = if own == (1.0, 0.0) { String::new() } else { format!(r#","motion":{{"scale":[[0,{grown}]],"dx":[[0,{slid}]]}}"#) };
+            let turn = if angle == (0.0, 0.0) { String::new() } else { format!(r#","angle":[[0,{}],[1,{}]]"#, angle.0, angle.1) };
+            let key = |(from, to): (f64, f64)| format!("[[0,{from}],[1,{to}]]");
+            let clip = format!(
+                r#"{{"role":"shape","start":0,"in":0,"out":1,"x":{},"y":{y},"reference":[{W},40],"picture":"data:image/png;base64,{png}","keys":{{"x":{},"size":{}{turn}}}{motion}}}"#,
+                x.0, key(x), key(size)
+            );
+            let spec: RenderSpec = serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clip}],"width":{W},"height":{H},"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap();
+            let drawing = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
+            std::fs::write(dir.join("graph.txt"), drawing.graph.join(";")).unwrap();
+            let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+            run_bundled("ffmpeg", &[args("-y -v error"), drawing.inputs, args("-/filter_complex graph.txt -map [outv] -pix_fmt gray -f rawvideo out.raw")].concat(), &dir);
+            let raw = std::fs::read(dir.join("out.raw")).unwrap();
+            assert!(raw.len() >= 30 * W * H, "{name}: {} frames", raw.len() / (W * H));
+            // Pixels inside the preview's box that aren't white, and outside it that aren't black: past the soft edge a picture
+            // drawn three times as big has.
+            let (mut cut, mut over) = (0, 0);
+            for (i, v) in raw[..30 * W * H].iter().enumerate() {
+                let u = (i / (W * H)) as f64 / 30.0;
+                let at = |(from, to): (f64, f64)| from + (to - from) * u;
+                let (w, h) = (W as f64 * at(size), 40.0 * at(size));
+                let (dx, dy) = ((i % W) as f64 + 0.5 - at(x) * (W as f64 - w) - w / 2.0 - slid * W as f64, (i % (W * H) / W) as f64 + 0.5 - y * (H as f64 - h) - h / 2.0);
+                let (sin, cos) = at(angle).to_radians().sin_cos();
+                let past = ((dx * cos + dy * sin).abs() - w * grown / 2.0).max((dy * cos - dx * sin).abs() - h * grown / 2.0);
+                cut += i32::from(past < -4.0 && *v < 200);
+                over += i32::from(past > 4.0 && *v > 50);
+            }
+            eprintln!("{name}: {cut} pixels cut off, {over} where it shouldn't be");
+            assert!(cut + over == 0, "{name}: {cut} pixels cut off, {over} where it shouldn't be");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

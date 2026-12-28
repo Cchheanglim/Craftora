@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /** Loading longer than this is reported as slow, so the preview can say so and suggest a download. */
 const SLOW_MS = 8000;
 /** Waits this close together count as one: a slow link plays a moment, then waits again. */
 const CALM_MS = 3000;
 /** The clock ticks 37 to 60 times a second, whatever the screen: a saved video has 30 pictures a second, and every tick
- *  draws the whole editor again (a 144 Hz screen asked for 144). The videos themselves play on their own, and what
+ *  draws the player again (a 144 Hz screen asked for 144). The videos themselves play on their own, and what
  *  keyframes move goes by `at` in between. */
 const TICK_MS = 15;
 
@@ -14,9 +14,11 @@ const TICK_MS = 15;
  * by time itself and every clip's media element follows it. While a playing clip is still
  * loading (after a jump, or on a slow link) the clock waits for it, so the picture never
  * falls behind the time display.
+ *
+ * A tick doesn't draw the component that has this again, only what follows the time with `useTime`: it was the whole app.
+ * `time` is always the time now, so read it when something is clicked, not into what's drawn.
  */
 export function usePlayback(duration: number) {
-  const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [waiting, setWaiting] = useState(false);
@@ -24,6 +26,13 @@ export function usePlayback(duration: number) {
   const slowTimer = useRef<number | undefined>(undefined);
   const calmTimer = useRef<number | undefined>(undefined);
   const timeRef = useRef(0);
+  const playingNow = useRef(playing);
+  playingNow.current = playing;
+  const followers = useRef(new Set<() => void>());
+  const moveTo = useCallback((t: number) => {
+    timeRef.current = t;
+    followers.current.forEach((follow) => follow());
+  }, []);
   /** When the clock ticked last (the page's own time, as requestAnimationFrame gives it). */
   const tickedAt = useRef(0);
   /**
@@ -48,36 +57,25 @@ export function usePlayback(duration: number) {
       }
       const next = timeRef.current + (elapsed / 1000) * speed;
       if (next >= duration) {
-        timeRef.current = duration;
-        setTime(duration);
+        moveTo(duration);
         setPlaying(false);
         return;
       }
-      timeRef.current = next;
-      setTime(next);
+      moveTo(next);
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [playing, speed, duration]);
+  }, [playing, speed, duration, moveTo]);
 
   // The playhead goes anywhere on the timeline, past the last clip too (even with no clips).
-  const seek = useCallback((t: number) => {
-    const next = Math.max(0, t);
-    timeRef.current = next;
-    setTime(next);
-  }, []);
+  const seek = useCallback((t: number) => moveTo(Math.max(0, t)), [moveTo]);
 
   const toggle = useCallback(() => {
     if (duration <= 0) return;
-    setPlaying((p) => {
-      // At the end, Play starts over.
-      if (!p && timeRef.current >= duration - 0.01) {
-        timeRef.current = 0;
-        setTime(0);
-      }
-      return !p;
-    });
-  }, [duration]);
+    // At the end, Play starts over.
+    if (!playingNow.current && timeRef.current >= duration - 0.01) moveTo(0);
+    setPlaying((p) => !p);
+  }, [duration, moveTo]);
 
   /** Media elements report here while they can't play yet (see SyncedMedia's onLoading). */
   const setLoading = useCallback((id: string, on: boolean) => {
@@ -100,7 +98,14 @@ export function usePlayback(duration: number) {
   }, []);
 
   return {
-    time: playing ? timeRef.current : time,
+    get time() {
+      return timeRef.current;
+    },
+    /** Calls back each time the time changes (`useTime`). */
+    follow: useCallback((follow: () => void) => {
+      followers.current.add(follow);
+      return () => void followers.current.delete(follow);
+    }, []),
     /** The time at `now` on the page's clock while it plays, between two ticks too; without `now`, the last tick's. */
     at: useCallback((now?: number) => {
       const since = now === undefined || loading.current.size > 0 ? 0 : Math.max(0, now - tickedAt.current);
@@ -121,3 +126,11 @@ export function usePlayback(duration: number) {
 }
 
 export type Playback = ReturnType<typeof usePlayback>;
+
+const same = (t: number) => t;
+/** The time, or what `of` makes of it: the component is drawn again only when that changes. */
+export function useTime(playback: Playback): number;
+export function useTime<T extends string | number | boolean>(playback: Playback, of: (t: number) => T): T;
+export function useTime(playback: Playback, of: (t: number) => string | number | boolean = same) {
+  return useSyncExternalStore(playback.follow, () => of(playback.time));
+}

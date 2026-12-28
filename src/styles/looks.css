@@ -120,6 +120,8 @@
 :root[data-look] .home__start-sub { font-size: 12.5px; }
 :root[data-look] .home__tab { font-size: 13.5px; }
 :root[data-look] .preview__transport { min-height: 32px; }
+/* The number beside a picked page is in the picked row's ink: its own grey is lost on the blue. */
+:root[data-look] .side__item[aria-current="page"] .side__count { color: inherit; }
 
 /* Black room: near-black, no lines between panels, white marks what's picked. */
 :root[data-look="black"] .app.app--image {
@@ -194,6 +196,12 @@
 }
 :root[data-look="black"] .app:not(.app--image) .toolbar { border-bottom-color: transparent; }
 :root[data-look="black"] .side.is-rail { border-right: 0; }
+/* The menu column is a shade lighter than the page: black on black, it had no edge and its names looked faint. */
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail { background: #1a1a1c; }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__item:not([aria-current="page"]) { color: #dededf; }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__item:not([aria-current="page"]):hover { background: #2a2a2d; color: var(--text); }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .section-label { color: var(--text-2); }
+:root[data-look="black"]:not([data-theme]):not([data-colour="light"]) .side.is-rail .side__bottom { border-top-color: var(--line-strong); }
 :root[data-look="black"] .side__item[aria-current="page"] { background: var(--sel); color: var(--sel-ink); }
 :root[data-look="black"] .side__item[aria-current="page"] svg { color: inherit; }
 :root[data-look="black"] .home__start { padding: 0; background: transparent; border: 0; gap: 12px; }
@@ -297,7 +305,7 @@
 :root[data-look="blocks"] { --mark: #5aa2f5; --sel: #1f5fae; --sel-ink: #ffffff; }
 :root[data-look="blocks"][data-colour="light"] { --mark: #1d62b8; --sel: #1d62b8; }
 /* Light's own page grey is nearly the blocks' white: the gaps between them need a darker one. */
-:root[data-look="blocks"][data-colour="light"]:not([data-theme]) { --bg-canvas: #dcdfe2; }
+:root[data-look="blocks"][data-colour="light"]:not([data-theme]) { --bg-canvas: #dcdfe2; --text-3: #5f5f68; }
 :root[data-look="blocks"]:not([data-theme]):not([data-colour="light"]) {
   --bg-input: #17181a; --bg-canvas: #131415; --bg-rail: #202224; --bg-panel: #242628; --bg-raised: #2c2e31; --bg-hover: #33363a; --bg-selected: #3a3d41;
   --line-soft: #2b2d30; --line: #34373b; --line-strong: #43474c; --line-hover: #5b5f65; --text: #eceded; --text-2: #b8babd; --text-3: #989b9f;
@@ -307,10 +315,12 @@
 :root[data-look="blocks"] .side__item[aria-current="page"] { background: var(--sel); color: var(--sel-ink); }
 :root[data-look="blocks"] .side__item[aria-current="page"] svg { color: inherit; }
 :root[data-look="blocks"]:not([data-theme]) .home { padding: 0 5px 5px; }
-:root[data-look="blocks"] .home__wrap { max-width: none; gap: 5px; }
+:root[data-look="blocks"] .home__wrap { max-width: none; }
+/* The tight gap is between the blocks; with glass the sections have no block, and their headings need the usual room. */
+:root[data-look="blocks"]:not([data-theme]) .home__wrap { gap: 5px; }
 :root[data-look="blocks"] .home__title { display: none; }
 :root[data-look="blocks"]:not([data-theme]) :is(.home__wrap > section, .home__footer) { background: var(--bg-panel); border: 0; border-radius: 4px; padding: 20px 24px; }
-:root[data-look="blocks"] .home__footer { padding: 12px 24px; }
+:root[data-look="blocks"]:not([data-theme]) .home__footer { padding: 12px 24px; }
 :root[data-look="blocks"] .home__start .home__heading { font-size: 22px; }
 :root[data-look="blocks"] .home__start-btn { background: var(--bg-raised); }
 :root[data-look="blocks"] .home__export-card { background: var(--bg-raised); border-color: transparent; }
@@ -327,6 +337,10 @@
 :root[data-look="blocks"] .segmented::before { background: var(--sel); }
 :root[data-look="blocks"] .app .segmented > [aria-pressed="true"] { color: var(--sel-ink); }
 :root[data-look="blocks"] .home { scrollbar-gutter: auto; }
+/* Glass puts its own pale pane on the picked tab: it hid the look's highlight, and light glass had white words on white. */
+:root:is([data-look="blocks"], [data-look="black"])[data-theme] .app:not(.app--image) .icon-tabs__tab[aria-selected="true"] { background: transparent; box-shadow: none; }
+/* The playhead's time in a red that still reads on these panels. */
+:root[data-look="blocks"]:not([data-colour="light"]) .preview__now { color: #ff6b7d; }
 
 /* Studio grey: lighter mid grey, every panel framed with its own title bar, raised buttons, the picture on dark. */
 :root[data-look="grey"] .app.app--image {
@@ -437,10 +451,12 @@
 :root[data-look="grey"] .app__divider { height: 6px; margin: -6px 0; }
 :root[data-look="grey"] .app__edge.is-side, :root[data-look="grey"] .app__edge.is-panel { margin: 0 -7px; }
 :root[data-look="grey"] .app__top .preview__screen { background: #1c1c1c; }
-:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs { padding: 0; gap: 1px; background: var(--line); }
-:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs__tab { height: 40px; border-radius: 0; background: var(--bg-rail); color: var(--text-2); }
+:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs { padding: 0; gap: 1px; background: var(--bg-rail); }
+:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs__tab { height: 40px; border-radius: 0; background: var(--bg-rail); color: var(--text-2); box-shadow: 0 0 0 1px var(--line); }
 :root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs__glow { display: none; }
-:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs__tab[aria-selected="true"] { background: var(--bg-panel); color: var(--text); box-shadow: inset 0 2px 0 var(--mark); }
+:root[data-look="grey"] :is(.media-panel, .app__panel) .icon-tabs__tab[aria-selected="true"] { background: var(--bg-panel); color: var(--text); box-shadow: inset 0 2px 0 var(--mark), 0 0 0 1px var(--line); }
+/* Grey's dialog is mid grey: the hint needs the brighter ink. */
+:root[data-look="grey"]:not([data-colour="light"]) .new-image__hint { color: var(--text-2); }
 :root[data-look="grey"] .app__groups { margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 :root[data-look="grey"] .segmented::before { background: var(--sel); }
 :root[data-look="grey"] .app .segmented > [aria-pressed="true"] { color: var(--sel-ink); }

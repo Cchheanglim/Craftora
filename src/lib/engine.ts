@@ -414,6 +414,7 @@ export async function pickGifFiles(): Promise<string[]> {
 
 const FONT_EXTENSIONS = ["ttf", "otf"];
 export const isFontFile = (path: string) => FONT_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
+export const isLutFile = (path: string) => path.toLowerCase().endsWith(".cube");
 export const isImageFile = (path: string) => IMAGE_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
 
 export async function pickFonts(): Promise<string[]> {

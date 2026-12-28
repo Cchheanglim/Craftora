@@ -53,6 +53,7 @@ import {
   pickSoundFiles,
   isFontFile,
   isImageFile,
+  isLutFile,
   isSoundFile,
   saveSoundFrom,
   pickMediaFile,
@@ -121,7 +122,7 @@ import { behindAll, behindOf, behindPicture } from "./project/behind";
 import { useProject } from "./project/useProject";
 import { applyEdit, SHOWN_CAPTIONS, timelineCaptions, voiceTrack, withShownCaptions, type ClipPatch, type EditAction } from "./project/actions";
 import { stepName } from "./project/stepName";
-import { usePlayback } from "./project/usePlayback";
+import { usePlayback, useTime } from "./project/usePlayback";
 import { cutModeApplies, formatSize, frameOf, inPlayOrder, planExport, sizeSamples, specAt, videosFolder, videoSizeMb, type ExportPlan, type SizeSample } from "./project/exportPlan";
 import { editsOf, type CopiedEdits } from "./lib/batch";
 import { ManyPictures } from "./components/ManyPictures";
@@ -888,10 +889,9 @@ export default function App() {
   projectRef.current = project;
   // While a slider changes how long a clip takes (`retime`), the project before it.
   const retimeHeld = useRef<{ key: string; from: Project; shown: Project } | null>(null);
-  const timeRef = useRef(playback.time);
-  timeRef.current = playback.time;
   const currentProject = useCallback(() => projectRef.current, []);
-  const currentTime = useCallback(() => timeRef.current, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const currentTime = useCallback(() => playback.time, []);
   const queue = useQueue(inDesktopApp ? [] : DEMO_JOBS, inDesktopApp, maxRunning);
   /** Media being downloaded for editing. */
   const downloadingIds = new Set(queue.jobs.filter((j) => j.prefetch && j.status !== "finished" && j.status !== "failed").map((j) => j.prefetch!.mediaId));
@@ -1055,9 +1055,14 @@ export default function App() {
   // Only while the Export window shows it: planned on every move of a drag, it made dragging lag.
   const plan = useMemo(() => (exportOpen ? planExport(toExport, effective) : null), [exportOpen, toExport, effective]);
   const selected = project.clips.find((c) => c.id === selectedId) ?? null;
+  // The app isn't drawn again as the playhead moves (`useTime`), only when one of these changes: what's showing there (Split
+  // screen), whether it's on or inside the picked clip, and what keyframes make of that one. A click reads the time itself.
+  const onPicked = (t: number) => Boolean(selected) && !imageMode && t - selected!.start >= -SAME_MOMENT && t <= clipEnd(selected!) + SAME_MOMENT;
+  const inPicked = (t: number) => Boolean(selected) && t > selected!.start && t < clipEnd(selected!);
+  useTime(playback, (t) => (imageMode ? 0 : selected?.keys ? t : `${showingAt(project, t).map((c) => c.id)} ${onPicked(t)} ${inPicked(t)}`));
   // Keyframes (video editor): the picked clip at the playhead, for the right panel's ◇ and the timeline's ◇ button.
   const keyU = selected ? playback.time - selected.start : 0;
-  const keyOnClip = Boolean(selected) && !imageMode && keyU >= -SAME_MOMENT && keyU <= (selected ? clipLength(selected) : 0) + SAME_MOMENT;
+  const keyOnClip = onPicked(playback.time);
   const keyClip = selected?.keys && !imageMode ? keyedClip(selected, keyU) : selected;
   const keyGroupsOf = (clip: Clip): KeyGroup[] => {
     const m = project.media.find((x) => x.id === clip.mediaId);
@@ -1074,7 +1079,7 @@ export default function App() {
           state: (group) => {
             const props = KEY_GROUPS[group];
             const on = keyOnClip && props.some((p) => keyAt(selected, p, keyU));
-            return { on, has: isKeyed(selected, props), toggle: keyOnClip ? () => setClipKeys(selected, on ? removeKeys(selected, props, keyU) : addKeys(selected, props, keyU)) : undefined };
+            return { on, has: isKeyed(selected, props), toggle: keyOnClip ? () => setClipKeys(selected, on ? removeKeys(selected, props, keyU) : addKeys(selected, props, playback.time - selected.start)) : undefined };
           },
           any: Boolean(selected.keys),
           here: keyHere
@@ -1098,7 +1103,7 @@ export default function App() {
   const toggleKeyframe = () => {
     if (!selected || !keyOnClip || !keying) return;
     const props = keyGroupsOf(selected).flatMap((g) => KEY_GROUPS[g]);
-    setClipKeys(selected, keyHere ? removeKeys(selected, KEY_PROPS, keyU) : addKeys(selected, props, keyU));
+    setClipKeys(selected, keyHere ? removeKeys(selected, KEY_PROPS, keyU) : addKeys(selected, props, playback.time - selected.start));
   };
   const editingMask = Boolean(imageMode && selected && maskEdit === selected.id && selected.mask);
   const savedColours = useRef<PaintColours | null>(null);
@@ -2013,11 +2018,12 @@ export default function App() {
 
   /** Media library: the part where a searched line is said (a moment either side) onto the timeline at the playhead. */
   const placeSaidPart = async (hit: SaidHit) => {
+    const at = playback.time;
     setError(null);
     try {
       const media = projectRef.current.media.find((m) => m.source.url === hit.source.url) ?? importSource(await openLocal(hit.source.url), false);
       const clipId = crypto.randomUUID();
-      api.edit({ type: "addClip", clipId, mediaId: media.id, at: playback.time, part: [hit.start - 0.5, hit.end + 0.5] });
+      api.edit({ type: "addClip", clipId, mediaId: media.id, at, part: [hit.start - 0.5, hit.end + 0.5] });
       setSelectedId(clipId);
       setView("editor");
     } catch (err) {
@@ -2059,7 +2065,10 @@ export default function App() {
           const group = (["stickers", "frames"] as const).find((kind) => document.querySelector(`[data-groups="${kind}"]`));
           const own = group ? state.dropped.filter(isImageFile) : [];
           const fonts = state.dropped.filter(isFontFile);
-          const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p));
+          // LUT files while Filters > LUTs shows: it listens (FxPanel.tsx) and says so by taking the event.
+          const luts = state.dropped.filter(isLutFile);
+          const taken = luts.length && !window.dispatchEvent(new CustomEvent("craftora-luts", { detail: luts, cancelable: true })) ? luts : [];
+          const rest = state.dropped.filter((p) => !sfx.includes(p) && !own.includes(p) && !fonts.includes(p) && !taken.includes(p));
           if (sfx.length) void soundFxRef.current(sfx);
           if (group && own.length) importPicturesRef.current(group, own);
           if (fonts.length) addFonts(fonts).then((font) => font && setNewTextFont(font)).catch((err) => setError(`Couldn't add the font: ${errorText(err)}`));
@@ -2425,10 +2434,11 @@ export default function App() {
     return pending;
   };
   const addGif = async (path: string) => {
+    const at = playback.time;
     try {
       const mediaId = await ensureGifMedia(path);
       const clipId = crypto.randomUUID();
-      api.edit({ type: "addClip", clipId, mediaId, at: playback.time });
+      api.edit({ type: "addClip", clipId, mediaId, at });
       setSelectedId(clipId);
     } catch (err) {
       setError(errorText(err));
@@ -2821,10 +2831,10 @@ export default function App() {
     const { width: W, height: H } = frameOf(effective);
     api.commit(laySplit(change(projectRef.current), id, W, H, shapes, true), live, name);
   };
-  const fillBox = (box: number, mediaId: string) => {
+  const fillBox = (box: number, mediaId: string, at = playback.time) => {
     if (!splitNow) return;
     const clipId = crypto.randomUUID();
-    void changeSplit(splitNow.cell.id, (p) => addToBox(p, playback.time, box, mediaId, clipId)).then(() => setSelectedId(clipId));
+    void changeSplit(splitNow.cell.id, (p) => addToBox(p, at, box, mediaId, clipId)).then(() => setSelectedId(clipId));
   };
   /** Behind the video → Picture: one from this PC, in the project's media too. One undo step. */
   const pickBehind = async (clipId: string) => {
@@ -2843,6 +2853,7 @@ export default function App() {
   };
   /** + in an empty box → Import: a video or picture from this PC straight into it. */
   const importIntoBox = async (box: number) => {
+    const at = playback.time;
     const [path] = await pickMediaFiles();
     if (!path) return;
     try {
@@ -2850,7 +2861,7 @@ export default function App() {
       if (!item.hasVideo) return setError("That file has no picture. Pick a video or a photo for the box.");
       // `changeSplit` works from the project as last drawn: before that has the new file, it would save over it.
       for (let i = 0; i < 100 && !projectRef.current.media.some((m) => m.id === item.id); i++) await new Promise((next) => window.setTimeout(next, 20));
-      fillBox(box, item.id);
+      fillBox(box, item.id, at);
     } catch (err) {
       setError(errorText(err));
     }
@@ -3370,6 +3381,7 @@ export default function App() {
   };
   /** The video editor's: sticker `path` over the video at the playhead, picked. One undo step. */
   const addVideoSticker = async (path: string) => {
+    const at = playback.time;
     const source = await openLocal(path);
     const shown = await photo(source.url);
     const aspect = shown.naturalHeight / shown.naturalWidth;
@@ -3378,7 +3390,7 @@ export default function App() {
     const item = had ?? { ...mediaFromSource(source), name: "Sticker" };
     const clipId = crypto.randomUUID();
     let next = had ? projectRef.current : applyEdit(projectRef.current, { type: "importMedia", item });
-    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: playback.time, above: true });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at, above: true });
     const frame = frameOf(effective);
     next = applyEdit(next, { type: "updateClip", clipId, patch: { size: (0.3 * frame.width) / Math.min(frame.width, frame.height / aspect), x: 0.5, y: 0.5 } });
     api.commit(next, false, "Add sticker");
@@ -3792,12 +3804,13 @@ export default function App() {
       return saves.step(async () => {
         if (pixels.path) await newPaintLayer({ path: pixels.path, step: "Paste", above: selected ?? undefined }).catch((err) => setError(`Couldn't paste: ${errorText(err)}`));
       });
-    if (clipboard.current.length > 1) return pasteAll(clipboard.current, playback.time);
+    const at = playback.time;
+    if (clipboard.current.length > 1) return pasteAll(clipboard.current, at);
     saves.step(() => {
       const clip = clipboard.current[0];
       if (!clip) return;
       const newClipId = crypto.randomUUID();
-      api.edit({ type: "pasteClip", clip, newClipId, at: playback.time });
+      api.edit({ type: "pasteClip", clip, newClipId, at });
       setSelectedId(newClipId);
     });
   };
@@ -4459,8 +4472,7 @@ export default function App() {
       still={imageMode}
       onAddFx={fxLayer ? addLayerFx : undefined}
       project={project}
-      time={playback.time}
-      playing={playback.playing}
+      playback={playback}
       // A filter or effect block, or a clip with a filter or effect inside it.
       block={selected && (isBlock(selected) || (selected.mediaId && (selected.look || selected.effect))) ? selected : undefined}
       transition={
@@ -4736,7 +4748,8 @@ export default function App() {
           aspect={frameOf(effective).width / frameOf(effective).height}
           onLayout={(layout) => {
             const id = splitNow?.cell.id ?? crypto.randomUUID();
-            void changeSplit(id, (p) => withLayout(p, playback.time, layout, id));
+            const at = playback.time;
+            void changeSplit(id, (p) => withLayout(p, at, layout, id));
           }}
           onGrab={api.checkpoint}
           onGap={(gap) => splitNow && void changeSplit(splitNow.cell.id, (p) => rebox(p, (c) => (c.cell?.id === splitNow.cell.id ? { ...c.cell, gap } : undefined)), true)}
@@ -5410,7 +5423,7 @@ export default function App() {
         <Transcript
           project={project}
           api={api}
-          time={playback.time}
+          playback={playback}
           seek={playback.seek}
           captionStatus={project.media.map((m) => captioning[m.id]).find(Boolean)}
           onMakeCaptions={uncaptioned.length ? makeSpokenCaptions : undefined}
@@ -5425,7 +5438,7 @@ export default function App() {
         <CaptionsPanel
           project={project}
           api={api}
-          time={playback.time}
+          playback={playback}
           onSaveSrt={inDesktopApp ? () => void saveCaptionsFile() : undefined}
           onOpenCaptions={inDesktopApp ? () => void openCaptions() : undefined}
         />
@@ -5442,7 +5455,7 @@ export default function App() {
         </KeyContext.Provider>
       ) : rightTab === "voice" ? (
         <VoicePanel
-          startAt={formatClock(playback.time)}
+          playback={playback}
           onStart={(mute) => {
             voiceAt.current = playback.time;
             setVoiceLevels([]);
@@ -5592,7 +5605,7 @@ export default function App() {
                   : undefined
               }
               onDelete={remove}
-              canSplit={playback.time > selected.start && playback.time < clipEnd(selected)}
+              canSplit={inPicked(playback.time)}
             />
             </KeyContext.Provider>
           )}
