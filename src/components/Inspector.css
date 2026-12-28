@@ -36,6 +36,7 @@
 }
 
 .insp__field > label,
+.insp__field-head > label,
 .insp__field > legend,
 .insp__volume > label {
   font-size: var(--text-xs);
@@ -104,6 +105,7 @@
 
 .insp__swatches {
   display: flex;
+  align-items: center;
   gap: 6px;
   margin-top: 2px;
 }
@@ -963,8 +965,8 @@
 }
 
 .insp__voice[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-wash);
+  border-color: var(--text-2);
+  background: var(--bg-selected);
   color: var(--text);
 }
 
@@ -976,6 +978,11 @@
   stroke: currentColor;
   stroke-width: 0.06;
   stroke-linejoin: round;
+}
+
+/* None's cross is 18 high: as much room as the frames, so the names line up. */
+.insp__mask-none {
+  margin: 2px 0;
 }
 
 .insp__mask-sample rect {

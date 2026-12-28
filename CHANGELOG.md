@@ -441,6 +441,10 @@
   in the Black room look is lighter than the page, so it's easy to see.
 - **The pages are tidier**: on a small laptop the menu column fits without scrolling, cards under Exports and Recent exports show
   the size and the date whole instead of a line that was cut off, and headings, tabs and buttons line up.
+- **The timeline's right-click menu works with the keyboard**: arrows move through it, left and right close and open its lists,
+  and Escape closes it and keeps your clip picked.
+- **The video editor's left panel**: an empty GIFs or Sound FX tab is no longer cut off at the top on a small screen, and nothing
+  jumps sideways from one tab to the next.
 - **Zooming the timeline with the wheel** follows every notch. On a slow PC with many clips a quick spin lost some, and took about
   twice as long.
 - **The Black room look**: the option that's picked in a switch, such as As it is / Longest side / Percent, is easy to see now.

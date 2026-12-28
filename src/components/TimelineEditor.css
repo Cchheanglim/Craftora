@@ -96,6 +96,7 @@
 
 .tl__zoom-pct {
   min-width: 46px;
+  margin-right: 6px;
   font-size: var(--text-xs);
   color: var(--text-2);
   text-align: right;
@@ -579,6 +580,7 @@
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
+  align-items: baseline;
   column-gap: 6px;
   height: 16px;
   line-height: 16px;

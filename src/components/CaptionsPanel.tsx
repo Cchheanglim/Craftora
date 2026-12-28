@@ -37,7 +37,7 @@ export function CaptionsPanel({ project, api, playback, onSaveSrt, onOpenCaption
         <div className="panel-empty">
           <Icon name="captions" size={28} />
           <h3>No captions yet</h3>
-          <p>Make them from the sound in the Transcript tab, or open a caption file.</p>
+          <p>Make them from the sound in the Transcript tab, or open a captions file.</p>
           {onOpenCaptions && (
             <button type="button" className="btn btn--secondary" onClick={onOpenCaptions}>
               <Icon name="upload" size={14} />
@@ -222,7 +222,7 @@ export function CaptionsPanel({ project, api, playback, onSaveSrt, onOpenCaption
                 </button>
               )}
               {onOpenCaptions && (
-                <button type="button" className="btn btn--secondary" onClick={onOpenCaptions} title="Use an .srt, .vtt or .lrc caption file from this PC">
+                <button type="button" className="btn btn--secondary" onClick={onOpenCaptions} title="Use an .srt, .vtt or .lrc captions file from this PC">
                   <Icon name="upload" size={14} />
                   Open captions file
                 </button>

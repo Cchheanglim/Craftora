@@ -2651,7 +2651,7 @@ export default function App() {
           ? await detectSilences(media.source.url, clip.in, clip.out)
           : silencesFromPeaks(media, clip.in, clip.out);
       if (ranges.length === 0) {
-        setError(media.source.local || !inDesktopApp ? "No silent pauses were found in this clip." : "Download this link first (⬇ under In this project) so Craftora can scan its sound for silences.");
+        setError(media.source.local || !inDesktopApp ? "No silent pauses were found in this clip." : "Download this link first (its download button is under In this project) so Craftora can scan its sound for silences.");
         return;
       }
       api.edit({ type: "cutSilences", clipId: clip.id, ranges });
@@ -2667,7 +2667,7 @@ export default function App() {
     const media = clip && project.media.find((m) => m.id === clip.mediaId);
     if (!clip || !media || findingBeats) return;
     if (!inDesktopApp || !media.source.local) {
-      setError(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can listen for its beats." : "Finding beats needs the desktop app.");
+      setError(inDesktopApp ? "Download this link first (its download button is under In this project) so Craftora can listen for its beats." : "Finding beats needs the desktop app.");
       return;
     }
     setFindingBeats(true);
@@ -2693,7 +2693,7 @@ export default function App() {
     const media = clip && project.media.find((m) => m.id === clip.mediaId);
     if (!clip || !media) return;
     if (!inDesktopApp || !media.source.local) {
-      setError(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can look for people in it." : "Auto reframe needs the desktop app.");
+      setError(inDesktopApp ? "Download this link first (its download button is under In this project) so Craftora can look for people in it." : "Auto reframe needs the desktop app.");
       return;
     }
     const run = ++reframeRun.current;
@@ -2772,7 +2772,7 @@ export default function App() {
       if (!going()) return;
       if (!found) return fail(cover ? "Drag the box round something in the video's picture." : "There's no video under the box. Put the playhead where both show, then drag the box round something in the video.");
       const { source, media, picture, inPicture } = found;
-      if (!inDesktopApp || !media.source.local) return fail(inDesktopApp ? "Download this link first (⬇ under In this project) so Craftora can follow things in it." : "Following things needs the desktop app.");
+      if (!inDesktopApp || !media.source.local) return fail(inDesktopApp ? "Download this link first (its download button is under In this project) so Craftora can follow things in it." : "Following things needs the desktop app.");
       const copy = copyOf(source);
       if (source.steady && !copy) return fail("Stabilize is still working on this video. Try again when it's done.");
       // Only while both show; the copy that plays may hold just the clip's part of the file.
@@ -2963,7 +2963,7 @@ export default function App() {
         setView("editor");
         setRightTab("captions");
       }
-      if (dropped && dropped.length > 1) addError(`A video takes one caption file: used “${opened.name}”.`);
+      if (dropped && dropped.length > 1) addError(`A video takes one captions file: used “${opened.name}”.`);
     } catch (err) {
       addError(dropped ? `${dropped[0].split(/[\\/]/).pop()}: ${errorText(err)}` : errorText(err));
     }
@@ -4235,7 +4235,7 @@ export default function App() {
       setError(
         media?.source.image
           ? "Couldn't read the colour in this picture. Try picking again, or use one of the colours under Remove a colour."
-          : "Couldn't read the colour there. Download this video first (⬇ in Media), then pick again.",
+          : "Couldn't read the colour there. Download this video first (its download button is in Media), then pick again.",
       );
     }
   };

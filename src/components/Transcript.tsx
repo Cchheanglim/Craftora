@@ -73,7 +73,7 @@ function CancelCaptions({ onCancel }: { onCancel: () => void }) {
 
 function OpenCaptions({ onOpen }: { onOpen: () => void }) {
   return (
-    <button type="button" className="btn btn--secondary" onClick={onOpen} title="Use an .srt, .vtt or .lrc caption file from this PC">
+    <button type="button" className="btn btn--secondary" onClick={onOpen} title="Use an .srt, .vtt or .lrc captions file from this PC">
       <Icon name="upload" size={14} />
       Open captions file
     </button>

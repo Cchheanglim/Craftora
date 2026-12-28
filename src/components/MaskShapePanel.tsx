@@ -41,7 +41,7 @@ export function MaskShapePanel({ clip, onChange, onCheckpoint }: { clip: Clip; o
       </legend>
       <div className="insp__styles">
         <button type="button" className="insp__style" aria-pressed={!mask} onClick={() => pick()}>
-          <Icon name="x" size={18} />
+          <Icon name="x" size={18} className="insp__mask-none" />
           <span>None</span>
         </button>
         {MASKS.map((m) => (

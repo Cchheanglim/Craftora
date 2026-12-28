@@ -424,7 +424,7 @@ export function FxPanel({
                 />
               ))}
             {isLut(selectedBlock.look) && selectedBlock.mediaId && !project?.media.find((m) => m.id === selectedBlock.mediaId)?.source.local && (
-              <p className="fx-panel__hint">If this link plays without its LUT here, download it first (⬇ under In this project). The export has it either way.</p>
+              <p className="fx-panel__hint">If this link plays without its LUT here, download it first (its download button is under In this project). The export has it either way.</p>
             )}
             <button
               type="button"
@@ -505,7 +505,7 @@ export function FxPanel({
               )}
             </>
           ) : (
-            !still && <p className="fx-panel__hint">Drag a filter onto a video, or above or below it: it goes inside that clip. Drop it at a time with no video or photo for a block of its own, and stretch it over the clips it should colour (not text). Click it on the timeline for its settings.</p>
+            !still && <p className="fx-panel__hint">Drag one onto a clip. Where there's no clip it becomes a block you can stretch. Click it on the timeline for its settings.</p>
           )}
           {(sub !== "lut" || query || luts.length > 0) && searchBox}
           {sub === "lut" && !query && luts.length > 0 && lutGroups}
@@ -579,7 +579,7 @@ export function FxPanel({
               in the export, so it takes longer to export.
             </p>
           ) : (
-            <p className="fx-panel__hint">Drag an effect onto a video, or above or below it: it goes inside that clip. Drop it at a time with no video or photo for a block of its own that you can stretch over several clips. Click it on the timeline for its settings.</p>
+            <p className="fx-panel__hint">Drag one onto a clip. Where there's no clip it becomes a block you can stretch. Click it on the timeline for its settings.</p>
           )}
           {searchBox}
           {videoEffects.length || timeEffects.length ? (
@@ -595,7 +595,7 @@ export function FxPanel({
       {tab === "transitions" && (
         <>
           {subBar}
-          <p className="fx-panel__hint">Drag one onto a clip or a cut, or click one to add it at the playhead. Click a transition on the timeline for its settings.</p>
+          <p className="fx-panel__hint">Drag one onto a clip or a cut, or click one to add it at the playhead. Click it on the timeline for its settings.</p>
           {searchBox}
           {betweenTransitions.length > 0 && <div className="fx__grid">{betweenTransitions.map((t) => tile({ kind: "transition", id: t.kind }, t.label))}</div>}
           {fades.length > 0 && (
@@ -613,7 +613,7 @@ export function FxPanel({
           {subBar}
           {!still && (
             <p className="fx-panel__hint">
-              Drag a shape onto the timeline; select it to change its colour, outline, see-through and angle; drag it in the preview to move or resize it.
+              Drag one onto the timeline, then move or resize it in the preview. Click it to change its colours.
             </p>
           )}
           {searchBox}

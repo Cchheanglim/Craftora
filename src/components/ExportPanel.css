@@ -341,6 +341,10 @@
   color: var(--text-3);
 }
 
+.panel-empty > .btn {
+  margin-top: 8px;
+}
+
 .panel-empty dl {
   display: grid;
   grid-template-columns: auto 1fr;

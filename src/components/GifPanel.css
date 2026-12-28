@@ -1,6 +1,7 @@
 .gif-panel.is-empty {
   flex: 1;
-  justify-content: center;
+  /* `safe`: in a low panel it starts at the top and scrolls, instead of losing its first lines above the edge. */
+  justify-content: safe center;
 }
 
 .gif-panel__empty {

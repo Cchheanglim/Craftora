@@ -34,7 +34,7 @@ export function BehindField({ now, picture, onPick, onAll, onAllNow, onChange, o
           </button>
         ))}
       </div>
-      {!now && <p className="insp__hint">Fills the black bars where this video doesn't reach the edges.</p>}
+      {!now && <p className="insp__hint">Fills the black bars where the picture doesn't reach the edges.</p>}
       {now?.kind === "blur" && (
         <Slider id="insp-behind-blur" label="Blur" min={10} max={100} step={1} value={now.amount} format={(v) => String(v)} onCheckpoint={onCheckpoint} onChange={(amount) => onChange({ behind: { kind: "blur", amount } }, true)} />
       )}

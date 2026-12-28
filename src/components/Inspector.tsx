@@ -370,7 +370,7 @@ export function Inspector({
                 </fieldset>
                 <Slider
                   id="insp-text-leading"
-                  label="Leading"
+                  label={still ? "Leading" : "Line gap"}
                   min={0.8}
                   max={2.5}
                   step={0.05}
@@ -571,7 +571,9 @@ export function Inspector({
                   ? "Select a video or sound clip with sound on the timeline to change its voice."
                 : section === "text"
                   ? "Select a text on the timeline to change its font and style, or add one."
-                  : "Select a video or picture on the timeline."}
+                  : section === "animation" && isText && track.name !== "Captions"
+                    ? "A text's animations are in the Text tab."
+                    : "Select a video or picture on the timeline."}
             </p>
             {section === "text" && onAddText && <AddText onAdd={onAddText} font={textFont} onFont={onTextFont} />}
           </>
@@ -703,7 +705,7 @@ export function Inspector({
                 <>
               <Slider
                 id="insp-rotate"
-                label="Angle"
+                label={still ? "Angle" : "Rotation"}
                 min={-180}
                 max={180}
                 step={1}

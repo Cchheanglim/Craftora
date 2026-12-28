@@ -1,5 +1,5 @@
 import { SAME_MOMENT, keyMoments } from "../project/keyframes";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { store, stored } from "../lib/stored";
 import { preference } from "../lib/preferences";
 import { createPortal } from "react-dom";
@@ -14,7 +14,7 @@ import { useTime, type Playback } from "../project/usePlayback";
 import { formatClock, formatTimecode } from "../lib/timecode";
 import { askCellFrame, cellFrame, filmstrip, type Strip } from "../lib/thumbnail";
 import { useLightCopies } from "../lib/lightCopy";
-import { ContextMenu, keepInside } from "./ContextMenu";
+import { ContextMenu, keepInside, useFocusBack } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
 import "./TimelineEditor.css";
 
@@ -1230,7 +1230,10 @@ export function TimelineEditor({
                 if (!e.currentTarget.contains(e.relatedTarget) && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".tl__track-menu"))) setMenu(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Escape") setMenu(null);
+                if (e.key === "Escape" && menu) {
+                  e.preventDefault();
+                  setMenu(null);
+                }
               }}
             >
               <button
@@ -1562,7 +1565,10 @@ export function TimelineEditor({
                   onPointerDown={(e) => e.stopPropagation()}
                   style={{ position: "fixed", left: coverMenu.x, top: Math.min(coverMenu.y, window.innerHeight - 140) }}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") setCoverMenu(null);
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setCoverMenu(null);
+                    }
                   }}
                 >
                   {(
@@ -1816,6 +1822,13 @@ function ClipMenu({
   onClose: () => void;
 }) {
   const [open, setOpen] = useState<"edit" | "speed" | null>(null);
+  // It takes the keyboard as it opens: without it, Escape and the arrows did nothing.
+  const menu = useRef<HTMLDivElement>(null);
+  useFocusBack(menu);
+  useLayoutEffect(() => {
+    keepInside(menu.current);
+    menu.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }, []);
   // Closing waits a moment, so the pointer can cut across the rows below on its way into the list.
   const closing = useRef(0);
   const hold = (which: "edit" | "speed", show: boolean) => {
@@ -1824,6 +1837,12 @@ function ClipMenu({
     else closing.current = window.setTimeout(() => setOpen((o) => (o === which ? null : o)), 350);
   };
   useEffect(() => () => window.clearTimeout(closing.current), []);
+  const closeList = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    setOpen(null);
+    e.currentTarget.querySelector("button")?.focus();
+  };
   const item = (command: ClipCommand, label: string, icon: IconName | undefined, enabled: boolean, keys?: string, checked?: boolean) => (
     <button
       key={command}
@@ -1855,14 +1874,18 @@ function ClipMenu({
         }}
       />
       <div
-        ref={keepInside}
+        ref={menu}
         className="tl__menu tl__clip-menu"
         role="menu"
         aria-label="Clip"
         onPointerDown={(e) => e.stopPropagation()}
         style={{ position: "fixed", left: x, top: y }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
+          if (e.key === "Escape") {
+            // Or the app lets go of the clip too.
+            e.preventDefault();
+            onClose();
+          }
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             // Up and down through the menu's buttons.
             e.preventDefault();
@@ -1891,7 +1914,7 @@ function ClipMenu({
         {!several && (
         <>
         <hr />
-        <div className="tl__submenu" onMouseEnter={() => hold("edit", true)} onMouseLeave={() => hold("edit", false)}>
+        <div className="tl__submenu" onMouseEnter={() => hold("edit", true)} onMouseLeave={() => hold("edit", false)} onKeyDown={closeList}>
           <button
             type="button"
             role="menuitem"
@@ -1901,7 +1924,9 @@ function ClipMenu({
             // Hovering already opened it: a click must not close it again.
             onClick={() => setOpen("edit")}
             onKeyDown={(e) => {
-              if (e.key === "ArrowRight") setOpen("edit");
+              if (e.key !== "ArrowRight") return;
+              e.preventDefault();
+              setOpen("edit");
             }}
           >
             <Icon name="sliders" size={13} />
@@ -1914,9 +1939,6 @@ function ClipMenu({
               className="tl__menu tl__submenu-list"
               role="menu"
               aria-label="Edit"
-              onKeyDown={(e) => {
-                if (e.key === "ArrowLeft") setOpen(null);
-              }}
             >
               {item("freeze", "Freeze frame", "snowflake", video && picture)}
               {item("reverse", "Reverse", "rotate", video, undefined, clip.reverse)}
@@ -1926,7 +1948,7 @@ function ClipMenu({
             </div>
           )}
         </div>
-        <div className="tl__submenu" onMouseEnter={() => hold("speed", true)} onMouseLeave={() => hold("speed", false)}>
+        <div className="tl__submenu" onMouseEnter={() => hold("speed", true)} onMouseLeave={() => hold("speed", false)} onKeyDown={closeList}>
           <button
             type="button"
             role="menuitem"
@@ -1936,7 +1958,9 @@ function ClipMenu({
             // Hovering already opened it: a click must not close it again.
             onClick={() => setOpen("speed")}
             onKeyDown={(e) => {
-              if (e.key === "ArrowRight") setOpen("speed");
+              if (e.key !== "ArrowRight") return;
+              e.preventDefault();
+              setOpen("speed");
             }}
           >
             <Icon name="clock" size={13} />
@@ -1949,9 +1973,6 @@ function ClipMenu({
               className="tl__menu tl__submenu-list"
               role="menu"
               aria-label="Speed"
-              onKeyDown={(e) => {
-                if (e.key === "ArrowLeft") setOpen(null);
-              }}
             >
               {SPEEDS.map((s) => item(`speed-${s}`, `${s}×${s === 1 ? " (normal)" : ""}`, undefined, true, undefined, clip.speed === s))}
             </div>
