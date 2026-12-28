@@ -200,6 +200,7 @@ Confirmed rejections from the owner's brand commitments: no pill-shaped buttons,
 - Inter for words, DejaVu Sans Mono for every number, timecode, size and command (Blender 5.3's pair, owner 2026-12-17).
 - Near-square corners (3–4px), no pills, no gradients.
 - One authored motion moment; everything else is a 120ms colour change.
+- Five looks to pick from (owner 2026-12-27, Settings > Appearance > Look): Separate blocks is the usual one, with a blue for what's picked; Black room, Studio grey, Layers on the left; Classic is what this page describes. They only change colours, gaps and places (src/styles/looks.css); every one works in Dark and Light.
 
 ## Colors
 
