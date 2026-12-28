@@ -1248,9 +1248,11 @@ export const projectName = (p: Project) => p.name ?? p.media[0]?.name.replace(/\
 export function mediaFromSource(source: MediaSource): MediaItem {
   const video = source.streams.filter((s) => s.kind === "video");
   const audio = source.streams.filter((s) => s.kind === "audio");
+  // A file's whole name, but the title when the file is a copy Craftora made of it (a TIFF's PNG, local.rs).
+  const file = source.url.split(/[\\/]/).pop() ?? "";
   return {
     id: crypto.randomUUID(),
-    name: source.local ? (source.url.split(/[\\/]/).pop() ?? source.title) : source.title,
+    name: source.local && file.startsWith(source.title) ? file : source.title,
     source,
     hasVideo: video.length > 0,
     hasAudio: audio.length > 0 || source.previewHasAudio !== false,

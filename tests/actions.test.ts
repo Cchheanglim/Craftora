@@ -24,6 +24,11 @@ function moved(kind: "video" | "audio" | "image"): string | undefined {
   return p.clips.find((c) => c.id === "c")?.trackId;
 }
 
+test("a file is called by its whole name, and a copy Craftora made of one by the name it came with", () => {
+  expect(mediaFromSource({ ...source("image"), url: "C:\\photos\\lake.png", title: "lake" }).name).toBe("lake.png");
+  expect(mediaFromSource({ ...source("image"), url: "C:\\data\\cutouts\\cutout-0a1b.png", title: "lake" }).name).toBe("lake");
+});
+
 test("the export quality survives a site listing it under another format", () => {
   const read = (ids: string[]): MediaSource => ({
     ...source("video"),
