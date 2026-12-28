@@ -88,6 +88,8 @@ interface Session {
   place?: Partial<Clip>;
   base: HTMLCanvasElement;
   live: HTMLCanvasElement;
+  /** With `room`: the layer's pixels `base` was made from. */
+  was?: HTMLCanvasElement;
   // The brush: its dabs so far, its tip (one dab), its width (layer px), where it last was and the pen's pressure there.
   dabs?: HTMLCanvasElement;
   shape?: Shape;
@@ -145,6 +147,8 @@ interface Op {
   /** Brush points waiting for the layer's pixels. */
   waiting: Ink[];
   ended: boolean;
+  /** Esc or Undo took it away. */
+  dropped?: boolean;
   session?: Session;
   /** Airbrush: adds paint where the pointer holds still. */
   timer?: number;
@@ -197,13 +201,23 @@ function copyOf(source: HTMLCanvasElement) {
 }
 
 /**
+ * Frees a canvas's pixels once nothing shows it. One that was on screen keeps up to four full-size buffers (183 MB for a
+ * 12 megapixel photo), and the browser takes its time to clear away canvases that are only dropped.
+ */
+function letGo(canvas?: HTMLCanvasElement) {
+  if (!canvas) return;
+  if (canvas.isConnected) setTimeout(letGo, 100, canvas);
+  else canvas.width = canvas.height = 0;
+}
+
+/**
  * The canvas as a PNG. Not `toBlob`: it waits for the page to be idle, which right after a stroke took 7 s in the
  * test copy (an off-screen copy encodes at once).
  */
 export function pngOf(canvas: HTMLCanvasElement) {
   const copy = new OffscreenCanvas(canvas.width, canvas.height);
   copy.getContext("2d")!.drawImage(canvas, 0, 0);
-  return copy.convertToBlob({ type: "image/png" });
+  return copy.convertToBlob({ type: "image/png" }).finally(() => (copy.width = copy.height = 0));
 }
 
 /** Sharpen's filter: a 3 × 3 sharpening of the colours by `amount` (alpha kept, edges repeated), put on the page once. */
@@ -294,9 +308,15 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     }
     return read.current.pixels;
   };
+  /** A layer's newest painted pixels, while they are what its photo `url` holds. */
+  const paintedOn = (clipId: string, url: string) => {
+    const known = latest.current.get(clipId);
+    return known && (known.url === null || known.url === url) ? known : undefined;
+  };
   useEffect(() => {
-    if (!painting.mask && targetUrl && painting.tool !== "eyedropper") pixelsOf(targetUrl).catch(() => read.current?.url === targetUrl && (read.current = null));
-    // pixelsOf only reads refs.
+    // Not after each stroke: its pixels are here already, and its new file is a full-size picture to read.
+    if (!painting.mask && targetUrl && painting.tool !== "eyedropper" && !paintedOn(target!.id, targetUrl)) pixelsOf(targetUrl).catch(() => read.current?.url === targetUrl && (read.current = null));
+    // pixelsOf and paintedOn only read refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetUrl, painting.tool, painting.mask]);
 
@@ -396,8 +416,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       const base = fresh.current?.canvas ?? canvasOf(W, H)[0];
       return { clipId: null, made: fresh.current?.made, toLayer: [1, 0, 0, 1, 0, 0], base, live: copyOf(base), width: 0, carry: 0 };
     }
-    const known = latest.current.get(clip.id);
-    const base = known && (known.url === null || known.url === media.source.url) ? known.canvas : await pixelsOf(media.source.url);
+    const known = paintedOn(clip.id, media.source.url);
+    const base = known ? known.canvas : await pixelsOf(media.source.url);
     const at = (known?.url === null && known.at) || clip;
     const toLayer = invert(photoToImage(at, base, W, H, clip.effect === "mirror"));
     // Paint that lands past the layer's edges makes the layer bigger, as in other photo editors. Not for tools that only change
@@ -409,7 +429,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     if (!room) return { clipId: clip.id, at: at === clip ? undefined : at, toLayer, base, live: copyOf(base), width: 0, carry: 0 };
     const [roomy, ctx] = canvasOf(room.x1 - room.x0, room.y1 - room.y0);
     ctx.drawImage(base, -room.x0, -room.y0);
-    return { clipId: clip.id, room, at, place: placeOf(at, room), toLayer: multiply([1, 0, 0, 1, -room.x0, -room.y0], toLayer), base: roomy, live: copyOf(roomy), width: 0, carry: 0 };
+    return { clipId: clip.id, room, at, place: placeOf(at, room), toLayer: multiply([1, 0, 0, 1, -room.x0, -room.y0], toLayer), was: base, base: roomy, live: copyOf(roomy), width: 0, carry: 0 };
   };
   /** Where a canvas with `room` round layer `at` shows. Its shape is said outright: the photo shown there is still the old one. */
   const placeOf = (at: Clip, room: Room) => {
@@ -430,6 +450,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     };
     const [canvas, ctx] = canvasOf(cut.x1 - cut.x0, cut.y1 - cut.y0);
     ctx.drawImage(s.live, room.x0 - cut.x0, room.y0 - cut.y0);
+    letGo(s.live);
     s.live = canvas;
     const grew = canvas.width > room.width || canvas.height > room.height;
     s.room = grew ? cut : undefined;
@@ -445,10 +466,20 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     drawn(s);
   };
   /** Keeps a layer's newest pixels for the next stroke. Only the last few layers' are kept; the others are read from their files again. */
-  const keep = <T,>(known: Map<string, T>, clipId: string, entry: T) => {
+  const keep = <T extends { canvas: HTMLCanvasElement }>(known: Map<string, T>, clipId: string, entry: T) => {
+    letGo(known.get(clipId)?.canvas);
     known.delete(clipId);
     known.set(clipId, entry);
-    for (const old of known.keys()) if (known.size > 4) known.delete(old);
+    for (const [old, { canvas }] of known) {
+      if (known.size <= 4) break;
+      known.delete(old);
+      letGo(canvas);
+    }
+  };
+  /** A saved stroke's canvases but `live`, which the next one builds on: what it was drawn over isn't needed any more. */
+  const spend = (s: Session) => {
+    for (const canvas of [s.was, s.base, s.dabs, s.keep, s.kept, s.grained, s.patterned, s.copy, s.from]) letGo(canvas);
+    if (s.work !== s.live) letGo(s.work);
   };
 
   /** The session's result becomes the layer's photo or mask (after the saves before it). */
@@ -462,6 +493,8 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       urlPromise.catch(() => {});
       const entry = { canvas: s.live, url: null as string | null };
       keep(latestMask.current, clipId, entry);
+      readMask.current = null;
+      spend(s);
       void saves.add(async () => {
         try {
           const url = await urlPromise;
@@ -495,6 +528,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const entry = { canvas: s.live, url: null as string | null, at: s.at };
     if (s.clipId) keep(latest.current, s.clipId, entry);
     else void s.made!.then((clipId) => keep(latest.current, clipId, entry)).catch(() => {});
+    // The photo read ahead may be the canvas it was drawn over.
+    read.current = null;
+    spend(s);
     const { tool } = now.current.painting;
     void saves.add(async () => {
       let clipId: string | undefined;
@@ -803,6 +839,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     ctx.globalAlpha = settings.bucket.opacity;
     ctx.drawImage(keepTo(paint, s.keep), 0, 0);
     ctx.globalAlpha = 1;
+    letGo(paint);
     return true;
   };
 
@@ -823,12 +860,13 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     live.globalAlpha = settings.gradient.opacity;
     live.drawImage(keepTo(paint, s.keep), 0, 0);
     live.globalAlpha = 1;
+    letGo(paint);
   };
 
   /** The layer's pixels arrived: catch up with the pointer, and finish if it already let go. */
   const ready = (o: Op, s: Session) => {
     // Dropped with Esc while the layer was being read.
-    if (op.current !== o) return;
+    if (o.dropped) return;
     o.session = s;
     const { selection } = now.current.painting;
     if (selection) s.keep = selectionInLayer(selection, W, H, s.toLayer, s.base.width, s.base.height);
@@ -893,7 +931,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
     const s = o.session;
     window.clearInterval(o.timer);
     window.clearTimeout(o.hold);
-    op.current = null;
+    if (op.current === o) op.current = null;
     setGuide(null);
     if (!s) return;
     if (strokes(o.tool)) {
@@ -985,6 +1023,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       dctx.putImageData(drawn, x0, y0);
     }
     const covered = keepTo(dabs, s.keep).getContext("2d")!.getImageData(x0, y0, rw, rh).data;
+    letGo(dabs);
     const hole = new Uint8Array(rw * rh);
     for (let i = 0; i < hole.length; i++) hole[i] = covered[i * 4 + 3] > 8 ? 1 : 0;
     if (!hole.some((v) => v)) return onLive(null);
@@ -1058,7 +1097,9 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (e.button !== 0 || op.current) return;
+    // A stroke let go before its layer was read (a big photo, a slow PC) is drawn once it is, the ones after it in turn. Not after
+    // a healing one: that takes a while itself.
+    if (e.button !== 0 || (op.current && (!op.current.ended || mends(op.current.tool)))) return;
     e.preventDefault();
     const p = at(e);
     const tool = now.current.painting.tool;
@@ -1105,7 +1146,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
       }, 40);
     }
     const { saves } = now.current.painting;
-    const opening = open().then(
+    const opening = (saves.opening?.catch(() => {}).then(open) ?? open()).then(
       async (s) => {
         if (copies(o.tool)) {
           if (now.current.painting.settings[o.tool].allLayers) s.from = await shownIn(s);
@@ -1127,7 +1168,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
         ready(o, s);
       },
       (err) => {
-        op.current = null;
+        if (op.current === o) op.current = null;
         now.current.painting.onError(`Couldn't paint on this layer: ${message(err)}`);
       },
     );
@@ -1241,6 +1282,7 @@ export function PaintSurface({ painting, project, width: W, height: H, onLive }:
   const drop = (o: Op) => {
     window.clearInterval(o.timer);
     window.clearTimeout(o.hold);
+    o.dropped = true;
     op.current = null;
     setGuide(null);
     const s = o.session;

@@ -314,7 +314,7 @@
 :root[data-look="blocks"]:not([data-theme]) .home__wrap { gap: 5px; }
 :root[data-look="blocks"] .home__title { display: none; }
 :root[data-look="blocks"]:not([data-theme]) :is(.home__wrap > section, .home__footer) { background: var(--bg-panel); border: 0; border-radius: 4px; padding: 20px 24px; }
-:root[data-look="blocks"] .home__footer { padding: 12px 24px; }
+:root[data-look="blocks"]:not([data-theme]) .home__footer { padding: 12px 24px; }
 :root[data-look="blocks"] .home__start .home__heading { font-size: 22px; }
 :root[data-look="blocks"] .home__start-btn { background: var(--bg-raised); }
 :root[data-look="blocks"] .home__export-card { background: var(--bg-raised); border-color: transparent; }
