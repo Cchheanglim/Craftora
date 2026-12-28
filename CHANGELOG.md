@@ -445,6 +445,10 @@
   and Escape closes it and keeps your clip picked.
 - **The video editor's left panel**: an empty GIFs or Sound FX tab is no longer cut off at the top on a small screen, and nothing
   jumps sideways from one tab to the next.
+- **Exports use less memory**: when the processor makes the video, a 1080p one takes about 300 MB less on a PC with many cores and a
+  4K one about 1.1 GB less, in the same time. When little memory is free, projects with many clips open fewer videos at once.
+- **Background removal and AI sharpen give their memory back** a minute after you last used them. They used to keep it until you
+  closed Craftora.
 - **The video editor's right panel**: the picked voice no longer looks like an error, names and buttons line up, and "Angle",
   "Leading" and "Encoding with FFmpeg" are now "Rotation", "Line gap" and "Exporting".
 - **The Image editor on a small screen**: the background's colour shows whole and the panel no longer scrolls sideways, and the

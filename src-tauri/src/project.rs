@@ -25,10 +25,10 @@ use crate::local::{normalize, probe, OpenedFiles, ProbeInfo, HDR_TO_PQ, HDR_TO_S
 const MAX_CLIPS: usize = 5000;
 /// Inputs one FFmpeg run opens at most: with many open, each video's decoder gets two threads (`draw`), measured at
 /// ~52 MB per 1080p H.264 file (48 at once: 2.5 GB; with a thread per core it was 7.2 GB). A timeline with more is drawn
-/// in parts, each opening only the clips that show in it, and joined.
-/// shortcut: a fixed count; 4K sources take ~4× the memory each, so size it from free memory and the sources' sizes if
-/// long 4K timelines run out of memory.
+/// in parts, each opening only the clips that show in it, and joined. Fewer when little memory is free (`split`).
 const PART_INPUTS: usize = 48;
+/// What each of those takes in memory, for each pixel of the video (~52 MB at 1080p).
+const INPUT_BYTES: f64 = 25.0;
 /// Seconds of a file read before a clip and cut off again (`draw`), after it too for sound alone: after a jump, a compressed file's
 /// first packets come out silent (MP3) or not at all (AAC, Opus), which left a gap at every cut.
 const SOUND_MARGIN: f64 = 0.5;
@@ -2053,7 +2053,7 @@ fn validate(app: &AppHandle, spec: &RenderSpec) -> Result<(), String> {
                 }
                 let hex = clip.color.strip_prefix('#').unwrap_or("");
                 if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Err("A text clip has an invalid color.".into());
+                    return Err("A text clip has an invalid colour.".into());
                 }
             }
             // A filter (colour steps, checked above) or one known effect, never both.
@@ -2169,7 +2169,7 @@ fn clip_frames(clip: &ClipSpec, source: &Source, (k, i): (usize, usize), fps: u3
 /// Available physical memory in bytes, so Smooth slow-mo doesn't start more FFmpeg processes
 /// than RAM can hold.
 #[cfg(windows)]
-fn free_memory() -> Option<u64> {
+pub(crate) fn free_memory() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: `status` is zeroed with `dwLength` set to its size, as `GlobalMemoryStatusEx` requires.
     unsafe {
@@ -2180,7 +2180,7 @@ fn free_memory() -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn free_memory() -> Option<u64> {
+pub(crate) fn free_memory() -> Option<u64> {
     None
 }
 
@@ -2521,18 +2521,11 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
 
     // 2–3. The inputs and the filter graph, in one run; in parts joined after when that would open too many inputs.
     let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
-    let spans = input_spans(spec, &sources, &smoothed);
-    let window =if spans.iter().map(|s| s.2).sum::<usize>() <= PART_INPUTS {
-        None
-    } else {
-        // An image is its first frame only.
-        let frames = if still { 1 } else { export_frames(total, fps) };
-        let parts = parts(&spans, fps, frames)?;
-        if parts.len() > 1 {
-            return render_parts(app, spec, &sources, &smoothed, work, output, background, &parts, total).await;
-        }
-        Some(parts[0])
-    };
+    let parts = split(spec, &sources, &smoothed, free_memory())?;
+    if parts.len() > 1 {
+        return render_parts(app, spec, &sources, &smoothed, work, output, background, &parts, total).await;
+    }
+    let window = parts.first().copied();
     let Drawing { mut inputs, input_at, input_of, graph, sound_from, sound } = draw(spec, &sources, &smoothed, work, background, window, None)?;
 
     // The cover: a picture stream marked as the file's cover, which players and File Explorer show.
@@ -2675,14 +2668,46 @@ fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
     start * f <= last as f64 + 1.0 && end * f >= first as f64 - 1.0
 }
 
-/// Each clip that opens inputs (`draw`): its start and end in seconds and how many it opens.
-fn input_spans(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<usize>) -> Vec<(f64, f64, usize)> {
+/// The parts an export is drawn in (`parts`); none when one run can open all it needs. With less than about 4.7 GB of
+/// memory `free` a video counts as more than one input, so a run opens as many as fit: 24 of 1080p with 3 GB free, not 48.
+/// 4K counts in full only under 2 GB, where the videos wouldn't fit: more parts make such an export half as long again.
+fn split(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<usize>, free: Option<u64>) -> Result<Vec<(u64, u64)>, String> {
+    let still = spec.output == Output::Image;
+    let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
+    // An image is its first frame only.
+    let frames = if still { 1 } else { export_frames(total, spec.fps) };
+    // Not all that's free, and about 800 MB goes to the encoder and the frames being drawn.
+    let mut room = free.filter(|_| !still).map(|free| (free as f64 * 0.7 - 800e6).max(400e6));
+    let full = free.is_some_and(|free| free < 2 << 30);
+    loop {
+        let spans = input_spans(spec, sources, smoothed, room, full);
+        if spans.iter().map(|s| s.2).sum::<usize>() <= PART_INPUTS {
+            return Ok(Vec::new());
+        }
+        match (parts(&spans, spec.fps, frames), room) {
+            // Those that play at one moment have to be opened together: they get more room, no more than they need.
+            (Err(_), Some(r)) if r < 1e12 => room = Some(r * 2.0),
+            (cut, _) => return cut,
+        }
+    }
+}
+
+/// Each clip that opens inputs (`draw`): its start and end in seconds and how many it opens. `room`: bytes of memory for
+/// them; a video that takes more than its share of it counts as several, one bigger than 1080p as that unless `full`.
+fn input_spans(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<usize>, room: Option<f64>, full: bool) -> Vec<(f64, f64, usize)> {
     let is_video = spec.output != Output::Audio;
+    let weight = |c: &ClipSpec, source: &Source| match (room, source.info.size) {
+        (Some(room), Some((w, h))) if is_video && c.role == Role::Video && source.info.has_video => {
+            let pixels = (f64::from(w) * f64::from(h)).min(if full { f64::MAX } else { 1920.0 * 1080.0 });
+            (pixels * INPUT_BYTES * PART_INPUTS as f64 / room).ceil().max(1.0) as usize
+        }
+        _ => 1,
+    };
     let opens = |i: usize, c: &ClipSpec| {
         if is_video && c.role == Role::Shape {
             1
-        } else if c.media_id.as_deref().is_some_and(|id| sources.contains_key(id)) {
-            1 + usize::from(smoothed.contains(&i)) + usize::from(is_video && c.behind_picture().is_some())
+        } else if let Some(source) = c.media_id.as_deref().and_then(|id| sources.get(id)) {
+            weight(c, source) + usize::from(smoothed.contains(&i)) + usize::from(is_video && c.behind_picture().is_some())
         } else {
             0
         }
@@ -4291,7 +4316,7 @@ fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, curve_from, draw, during, effect_filter, export_frames, frame_at, frame_step, frame_tree, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
+        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, split, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR, SDR_TO_PQ};
@@ -4661,6 +4686,35 @@ mod tests {
         assert!(parts(&stacked, 30, 60).is_err());
     }
 
+    #[test]
+    fn opens_fewer_videos_at_once_when_little_memory_is_free() {
+        let most_open = |n: usize, apart: f64, size: (u32, u32), free: Option<u64>| {
+            let clips: Vec<String> = (0..n).map(|i| format!(r#"{{"role":"video","mediaId":"v","start":{},"in":0,"out":1}}"#, i as f64 * apart)).collect();
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"t","media":[],"clips":[{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#,
+                clips.join(",")
+            ))
+            .unwrap();
+            let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false };
+            let sources = HashMap::from([("v", Source { path: "v.mp4".into(), image: false, animated: None, offset: 0.0, info })]);
+            let cut = split(&spec, &sources, &HashSet::new(), free).unwrap();
+            // Every frame is in one part.
+            assert!(cut.windows(2).all(|w| w[0].1 == w[1].0) && cut.last().is_none_or(|last| last.1 == export_frames((n - 1) as f64 * apart + 1.0, 30)));
+            let open = |&part: &(u64, u64)| spec.clips.iter().filter(|c| in_part(c.start, c.end(), part, 30)).count();
+            cut.iter().map(open).max().unwrap_or(n)
+        };
+        let (hd, uhd) = ((1920, 1080), (3840, 2160));
+        // As before with enough, or when it can't be told.
+        assert_eq!([None, Some(6 << 30)].map(|free| most_open(200, 1.0, hd, free)), [48, 48]);
+        assert_eq!([3 << 30, 2 << 30].map(|free| most_open(200, 1.0, hd, Some(free))), [24, 12]);
+        assert_eq!([6 << 30, 3 << 30, 2 << 30, (2 << 30) - 1, 1 << 30].map(|free| most_open(200, 1.0, uhd, Some(free))), [48, 24, 12, 3, 3]);
+        // Five at the same moment: not all 40 for that.
+        assert!((5..=8).contains(&most_open(40, 0.25, uhd, Some(1 << 30))), "{}", most_open(40, 0.25, uhd, Some(1 << 30)));
+        // All at the same moment: together, as before, not refused.
+        assert_eq!(most_open(40, 0.0, hd, Some(1 << 30)), 40);
+        assert_eq!(most_open(1, 0.0, (7680, 4320), Some(1 << 30)), 1);
+    }
+
     /// Runs the bundled FFmpeg (or FFprobe) in `dir`; its output.
     fn run_bundled(program: &str, args: &[String], dir: &Path) -> String {
         let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("bin/ffmpeg/{program}.exe"));
@@ -5005,7 +5059,7 @@ mod tests {
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
 
         let clock = std::time::Instant::now();
-        let cut = parts(&input_spans(&spec, &sources, &none), 30, export_frames(total, 30)).unwrap();
+        let cut = parts(&input_spans(&spec, &sources, &none, None, false), 30, export_frames(total, 30)).unwrap();
         let mut sound = false;
         for (j, &part) in cut.iter().enumerate() {
             let (part_args, has_sound) = part_args(&spec, draw(&spec, &sources, &none, &dir, None, Some(part), None).unwrap(), &dir, j, Encoder::Software).unwrap();
@@ -5449,7 +5503,7 @@ mod tests {
             let spec = spec(clip);
             let drawing = draw(&spec, &sources, &HashSet::new(), &work, None, None, None).unwrap();
             // The parts of a long timeline are cut by how many files each clip opens.
-            assert_eq!(drawing.inputs.iter().filter(|a| *a == "-i").count(), input_spans(&spec, &sources, &HashSet::new())[0].2);
+            assert_eq!(drawing.inputs.iter().filter(|a| *a == "-i").count(), input_spans(&spec, &sources, &HashSet::new(), None, false)[0].2);
             assert!(gpu_picture(&spec, &drawing.input_of, 3.0).is_none());
             drawing.graph
         };

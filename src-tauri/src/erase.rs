@@ -4,7 +4,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 use ort::ep::CPU;
 use ort::session::Session;
@@ -68,15 +67,7 @@ pub async fn erase_fill(app: AppHandle, request: Request<'_>) -> Result<Response
     // The stroke before's minute doesn't end it halfway.
     USES.fetch_add(1, Ordering::Relaxed);
     let filled = tauri::async_runtime::spawn_blocking(move || fill(&app, rgba)).await.map_err(|e| e.to_string())?;
-    let mine = USES.fetch_add(1, Ordering::Relaxed) + 1;
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        if USES.load(Ordering::Relaxed) == mine {
-            let_go();
-            // Its answer was sharpened too (erase.ts).
-            crate::upscale::let_go();
-        }
-    });
+    crate::cutout::let_go_later(&USES, let_go);
     filled.map(Response::new)
 }
 
