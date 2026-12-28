@@ -27,11 +27,12 @@
   padding: 8px 4px;
 }
 
-/* Ten (the video editor's left panel): four across, in the same three rows; five once "Split screen" fits a fifth. */
+/* Ten (the video editor's left panel): four across, in the same three rows; five once "Split screen" fits a fifth.
+   The picked tab stays clear of the panel's edge. */
 .icon-tabs[data-count="10"] {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px 0;
-  padding: 8px 1px;
+  padding: 8px 6px;
 }
 
 @container (min-width: 335px) {

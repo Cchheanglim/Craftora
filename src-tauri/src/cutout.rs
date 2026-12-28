@@ -6,6 +6,7 @@
 use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -38,6 +39,29 @@ struct CachedSession {
 
 pub(crate) static ORT_ENV: OnceLock<Environment> = OnceLock::new();
 static SESSION: Mutex<Option<CachedSession>> = Mutex::new(None);
+static USES: AtomicU64 = AtomicU64::new(0);
+
+/// Gives its memory back, unless it's at work.
+fn let_go() {
+    if let Ok(mut loaded) = SESSION.try_lock() {
+        *loaded = None;
+    }
+}
+
+/// How long a network is kept after its last use.
+const KEPT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 60_000 });
+
+/// After each use of a network that's kept for the next one (loading takes seconds): `let_go` runs a while after the last.
+/// `uses` counts them.
+pub(crate) fn let_go_later(uses: &'static AtomicU64, let_go: fn()) {
+    let mine = uses.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(KEPT).await;
+        if uses.load(Ordering::Relaxed) == mine {
+            let_go();
+        }
+    });
+}
 
 #[derive(Serialize, Clone)]
 struct Progress {
@@ -374,14 +398,29 @@ pub async fn cutout_run(app: AppHandle, path: String) -> Result<String, String> 
     }
     let model = model_path(&app).await.map_err(|e| format!("Couldn't load the AI model: {e}"))?;
     let app_clone = app.clone();
-    tauri::async_runtime::spawn_blocking(move || run_cutout_blocking(&app_clone, &src_path, &model))
-        .await
-        .map_err(|e| format!("Couldn't make the cut-out: {e}"))?
+    let made = tauri::async_runtime::spawn_blocking(move || run_cutout_blocking(&app_clone, &src_path, &model)).await;
+    let_go_later(&USES, let_go);
+    made.map_err(|e| format!("Couldn't make the cut-out: {e}"))?
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed_download_host, genuine, logits_to_mask, prepare_input, BYTES, MEAN, SHA256, STD};
+    use super::{allowed_download_host, genuine, logits_to_mask, prepare_input, AtomicU64, Ordering, BYTES, MEAN, SHA256, STD};
+
+    #[test]
+    fn a_network_goes_once_after_its_last_use() {
+        static USES: AtomicU64 = AtomicU64::new(0);
+        static GONE: AtomicU64 = AtomicU64::new(0);
+        let gone = || GONE.load(Ordering::Relaxed);
+        let used = || super::let_go_later(&USES, || { GONE.fetch_add(1, Ordering::Relaxed); });
+        used();
+        std::thread::sleep(super::KEPT / 2);
+        used();
+        std::thread::sleep(super::KEPT * 3 / 4);
+        assert_eq!(gone(), 0);
+        std::thread::sleep(super::KEPT * 2);
+        assert_eq!(gone(), 1);
+    }
 
     #[test]
     fn only_the_checked_model_is_kept() {

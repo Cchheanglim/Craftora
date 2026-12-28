@@ -192,7 +192,7 @@ export function MediaPanel({
         >
           <span className="media-panel__pic">
             {picture(item)}
-            <span className="media-panel__badge mono">{item.source.image ? "Image" : formatClock(item.source.duration)}</span>
+            <span className="media-panel__badge mono">{item.source.image ? "Picture" : formatClock(item.source.duration)}</span>
             {actions(item)}
           </span>
           <span className="media-panel__name truncate">{item.name}</span>

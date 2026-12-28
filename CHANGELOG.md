@@ -439,6 +439,22 @@
   The whole text used to change font in the saved video.
 - **Tab names in the video editor** (Transitions, Split screen) are no longer cut off on a small laptop, and the menu column
   in the Black room look is lighter than the page, so it's easy to see.
+- **The pages are tidier**: on a small laptop the menu column fits without scrolling, cards under Exports and Recent exports show
+  the size and the date whole instead of a line that was cut off, and headings, tabs and buttons line up.
+- **The timeline's right-click menu works with the keyboard**: arrows move through it, left and right close and open its lists,
+  and Escape closes it and keeps your clip picked.
+- **The video editor's left panel**: an empty GIFs or Sound FX tab is no longer cut off at the top on a small screen, and nothing
+  jumps sideways from one tab to the next.
+- **Exports use less memory**: when the processor makes the video, a 1080p one takes about 300 MB less on a PC with many cores and a
+  4K one about 1.1 GB less, in the same time. When little memory is free, projects with many clips open fewer videos at once.
+- **Background removal and AI sharpen give their memory back** a minute after you last used them. They used to keep it until you
+  closed Craftora.
+- **The area around the video** in the video editor is lighter than the video's own black, with a thin line where the frame ends. It
+  used to be all black in several looks. Full screen stays black.
+- **The video editor's right panel**: the picked voice no longer looks like an error, names and buttons line up, and "Angle",
+  "Leading" and "Encoding with FFmpeg" are now "Rotation", "Line gap" and "Exporting".
+- **The Image editor on a small screen**: the background's colour shows whole and the panel no longer scrolls sideways, and the
+  Brush's name and icon are no longer squeezed.
 - **Zooming the timeline with the wheel** follows every notch. On a slow PC with many clips a quick spin lost some, and took about
   twice as long.
 - **The Black room look**: the option that's picked in a switch, such as As it is / Longest side / Percent, is easy to see now.

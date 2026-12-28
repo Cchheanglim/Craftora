@@ -51,7 +51,7 @@
 }
 
 .toolbar__form .btn {
-  height: 34px;
+  height: var(--control-h);
 }
 
 .toolbar__url {
@@ -64,7 +64,7 @@
 
 .toolbar__url .field {
   width: 100%;
-  height: 34px;
+  height: var(--control-h);
   padding-left: 34px;
   font-size: 12px;
 }

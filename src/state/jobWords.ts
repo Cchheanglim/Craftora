@@ -28,7 +28,7 @@ export function statusText(job: Job): string {
       if (job.phase === "steadying") return "Steadying the video";
       if (job.phase === "enhancing") return "Enhancing with AI";
       if (job.phase === "sharpening") return "Sharpening with AI";
-      return job.phase === "processing" ? "Finishing" : job.phase === "cutting" ? "Cutting with FFmpeg" : "Encoding with FFmpeg";
+      return job.phase === "processing" ? "Finishing" : job.phase === "cutting" ? "Cutting" : "Exporting";
     case "paused":
       // An export can't go on from the middle of a cut or an encode.
       // (Still downloading its video: that part goes on.)

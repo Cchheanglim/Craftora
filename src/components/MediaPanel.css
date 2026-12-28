@@ -272,3 +272,8 @@
 .media-panel__fx > * {
   zoom: 0.88;
 }
+
+/* As far from the edges as Media and Audio (12px, after the zoom), so nothing jumps between tabs. */
+.media-panel__fx > .fx-panel {
+  padding: 14px;
+}

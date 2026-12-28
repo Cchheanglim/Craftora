@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 import "./ContextMenu.css";
@@ -31,21 +31,27 @@ export function keepInside(el: HTMLElement | null, at?: { x: number; y: number }
 }
 
 /**
- * A right-click menu at (x, y), like the timeline's clip menu: arrows move through it, Escape or a click anywhere
- * else closes it, and picking an item closes it first. `inside`: the open window it belongs to (a modal <dialog> sits
- * above the page, so a menu on the page would be hidden under it).
+ * What had the keyboard before a menu opened gets it back when it closes, unless what was picked took it (Rename's field). Not a
+ * button the mouse pressed: Space would press it again instead of playing.
  */
-export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void; inside?: Element | null }) {
-  const menu = useRef<HTMLDivElement>(null);
-  // What had the keyboard before it opened gets it back when it closes, unless what was picked took it (Rename's field). Not a
-  // button the mouse pressed: Space would press it again instead of playing.
+export function useFocusBack(menu: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const el = menu.current;
     const before = document.querySelector<HTMLElement>(":focus-visible");
     return () => {
       if (before?.isConnected && el?.contains(document.activeElement)) before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [menu]);
+}
+
+/**
+ * A right-click menu at (x, y), like the timeline's clip menu: arrows move through it, Escape or a click anywhere
+ * else closes it, and picking an item closes it first. `inside`: the open window it belongs to (a modal <dialog> sits
+ * above the page, so a menu on the page would be hidden under it).
+ */
+export function ContextMenu({ x, y, label, items, onClose, inside }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void; inside?: Element | null }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useFocusBack(menu);
   // Only when it opens: done on every redraw (many a second while a video plays), it blinked and the highlight kept
   // jumping back to the first item.
   useLayoutEffect(() => {

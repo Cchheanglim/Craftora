@@ -9,6 +9,7 @@ import { PlayFile } from "./PlayFile";
 import { Thumb } from "./Thumb";
 import { Icon } from "./Icon";
 import { useConfirm } from "./ConfirmDialog";
+import { ago } from "./Home";
 import "./QueueDock.css";
 
 interface QueueDockProps {
@@ -18,13 +19,6 @@ interface QueueDockProps {
 }
 
 const isActive = (j: Job) => j.status === "downloading" || j.status === "encoding";
-
-function ago(ms: number): string {
-  const minutes = Math.round((Date.now() - ms) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  return `${Math.round(minutes / 60)} h ago`;
-}
 
 /** The Queue button at the top right (next to Import), with the list of downloads and exports under it. */
 export function QueueDock({ queue, freshId }: QueueDockProps) {
@@ -237,7 +231,7 @@ export function QueueRow({ job, queue, fresh }: { job: Job; queue: Queue; fresh:
         {done ? (
           <span className="queue__done">
             <Icon name="check" size={14} />
-            Finished <span>· {job.finishedAt ? ago(job.finishedAt) : ""}</span>
+            Finished {job.finishedAt && <span>· {ago(job.finishedAt)}</span>}
           </span>
         ) : job.record?.live && job.status === "downloading" ? (
           <button type="button" className="btn btn--icon" aria-label={`Stop recording ${job.title}`} title="Stop recording" onClick={() => void stop()}>

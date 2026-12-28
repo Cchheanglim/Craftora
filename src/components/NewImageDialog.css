@@ -246,11 +246,13 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  white-space: nowrap;
+  /* Two lines: that's what the card has room for. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  display: block;
-  line-height: 1.2;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .new-image__recent-open {

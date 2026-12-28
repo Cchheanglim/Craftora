@@ -140,7 +140,7 @@ export function DocumentSummary({ project, api, onSize }: ImageSizePanelProps) {
         <span>{background ? background.toUpperCase() : "See-through"}</span>
         <button
           type="button"
-          className="btn btn--ghost doc-summary__end"
+          className="btn btn--secondary"
           aria-pressed={!background}
           onClick={() => api.edit({ type: "setImage", patch: { background: background ? "" : "#ffffff" } })}
         >

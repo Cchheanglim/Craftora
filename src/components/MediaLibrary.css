@@ -298,6 +298,15 @@
   min-width: 0;
 }
 
+/* A name sits by its own box, not by the one above. */
+.media-library__new-folder-fields .section-label {
+  margin: 0;
+}
+
+.media-library__new-folder-fields .section-label:not(:first-child) {
+  margin-top: 8px;
+}
+
 .media-library__new-folder-cover {
   display: flex;
   flex-wrap: wrap;

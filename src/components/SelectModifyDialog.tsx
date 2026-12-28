@@ -61,7 +61,7 @@ export function SelectModifyDialog({ kind, onApply, onClose }: { kind: ModifyKin
         />
       </div>
       <footer className="layer-style-dialog__foot">
-        <button type="button" className="btn btn--secondary" onClick={onClose}>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>
           Cancel
         </button>
         <button type="button" className="btn btn--primary" disabled={!valid} onClick={ok}>

@@ -158,6 +158,11 @@
   gap: var(--space-3);
 }
 
+/* On a page: as far under the line as Projects, History and the Media library. */
+.pc-page > .library__group {
+  gap: 20px;
+}
+
 .library__muted {
   font-size: var(--text-sm);
   color: var(--text-2);

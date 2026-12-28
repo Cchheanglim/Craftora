@@ -55,6 +55,12 @@
   font-size: 13px;
 }
 
+/* A button with no box ends where its word ends, in line with the cards and the search box under it. */
+.pc-head__actions > .btn--ghost:last-child,
+.pc-bar__end > .btn--ghost:last-child {
+  margin-right: -12px;
+}
+
 /* A section heading row with a line under it: h2, tabs, then things on the right. */
 .pc-bar {
   display: flex;
@@ -77,6 +83,15 @@
   font-size: 16px;
   font-weight: 650;
   letter-spacing: -0.01em;
+}
+
+/* Beside tabs the heading sits on their line of text, as on Home. */
+.pc-bar__start:has(> .pc-tabs) {
+  align-items: baseline;
+}
+
+.pc-bar__start:has(> .pc-tabs) h2 {
+  margin-bottom: 0;
 }
 
 .pc-bar__end {
@@ -180,6 +195,10 @@
   margin: 0;
   color: var(--text-3);
   font-size: 13px;
+}
+
+.pc-muted svg {
+  vertical-align: -1px;
 }
 
 /* The card */

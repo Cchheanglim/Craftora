@@ -3,6 +3,7 @@
 //! gives them back 4× bigger with detail redrawn; the picture goes through piece by piece with an overlap so the seams
 //! don't show, then each piece comes down to the size asked for. DirectML when it works, else the processor.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 
 use ndarray::Array4;
@@ -29,9 +30,10 @@ struct Cached {
 }
 
 static SESSION: Mutex<Option<Cached>> = Mutex::new(None);
+static USES: AtomicU64 = AtomicU64::new(0);
 
 /// Gives its memory back, unless it's at work.
-pub(crate) fn let_go() {
+fn let_go() {
     if let Ok(mut loaded) = SESSION.try_lock() {
         *loaded = None;
     }
@@ -196,10 +198,9 @@ pub async fn upscale_picture(app: AppHandle, request: Request<'_>) -> Result<Res
     let model = model_path(&app)?;
     let rgba = rgba.to_vec();
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || sharpen_blocking(&app2, &head, &rgba, &model))
-        .await
-        .map_err(|e| format!("AI sharpen stopped: {e}"))?
-        .map(Response::new)
+    let made = tauri::async_runtime::spawn_blocking(move || sharpen_blocking(&app2, &head, &rgba, &model)).await;
+    crate::cutout::let_go_later(&USES, let_go);
+    made.map_err(|e| format!("AI sharpen stopped: {e}"))?.map(Response::new)
 }
 
 fn check(head: &Head, len: usize) -> Result<(), String> {

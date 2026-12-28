@@ -82,7 +82,7 @@ export function Projects({ projects, currentId, onOpenProject, onNewProject, onN
         tagOpen={isOpen}
         badge={p.image || p.broken ? undefined : formatClock(p.duration)}
         name={p.name}
-        meta={`Edited ${ago(p.savedAt)}`}
+        meta={`${isOpen ? (p.image ? "Picture · " : "Video · ") : ""}Edited ${ago(p.savedAt)}`}
         onOpen={picking ? undefined : () => onOpenProject(p.id)}
         picked={picking && selected ? selected.has(p.id) : undefined}
         onPick={picking ? () => toggle(p.id) : undefined}
