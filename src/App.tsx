@@ -6108,7 +6108,7 @@ export default function App() {
             "sep",
             ...(picture
               ? [
-                  { label: "Mirror", icon: "flip" as const, onClick: () => run("mirror") },
+                  { label: imageMode ? "Flip horizontal" : "Mirror", icon: "flip" as const, onClick: () => run("mirror") },
                   { label: "Rotate 90°", icon: "rotate" as const, onClick: () => run("rotate") },
                   { label: "Crop…", icon: "crop" as const, onClick: () => run("crop") },
                 ]

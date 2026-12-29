@@ -1,5 +1,6 @@
 import type { CSSProperties, JSX } from "react";
 import type { SelectMode, SelectSettings, SelectTool } from "../lib/selection";
+import { PaintToggle } from "./PaintOptions";
 import "./PaintOptions.css";
 import "./SelectOptions.css";
 
@@ -89,14 +90,7 @@ export function SelectOptions(props: {
             onChange={(tolerance) => patch({ tolerance })}
           />
           <span className="image-ws__opt-sep" />
-          <label className="paint-opts__check">
-            <input
-              type="checkbox"
-              checked={settings.contiguous}
-              onChange={(e) => patch({ contiguous: e.target.checked })}
-            />
-            <span>Only touching pixels</span>
-          </label>
+          <PaintToggle label="Only touching pixels" on={settings.contiguous} onFlip={() => patch({ contiguous: !settings.contiguous })} />
         </>
       ) : (
         <PaintSlider

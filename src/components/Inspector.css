@@ -250,6 +250,15 @@
   padding: 0 4px;
 }
 
+/* Turn over a row of the two flips. */
+.insp__actions--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.insp__actions--two .btn:first-child {
+  grid-column: 1 / -1;
+}
+
 /* Rotate sits among the tick boxes (Mirror, Fill the frame): boxed the same way. */
 .insp__pair .insp__rotate {
   justify-content: flex-start;

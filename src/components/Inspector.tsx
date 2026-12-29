@@ -787,12 +787,12 @@ export function Inspector({
               {group(
                 "Image",
                 <>
-                  <div className="insp__actions">
+                  <div className="insp__actions insp__actions--two">
                     <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined })}>
                       <Icon name="rotate" size={13} /> Turn 90°
                     </button>
                     <button type="button" className="btn btn--secondary" aria-pressed={clip.mirror} onClick={() => onChange({ mirror: !clip.mirror })}>
-                      <Icon name="flip" size={13} /> Mirror
+                      <Icon name="flip" size={13} /> Flip horizontal
                     </button>
                     {/* Upside down and mirrored is the picture flipped top to bottom. */}
                     <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360 || undefined, mirror: !clip.mirror })}>
