@@ -1,4 +1,4 @@
-import { LIT_COLOUR, textFontFace, textLines, wrapWords, type CaptionLit, type Clip } from "../project/model";
+import { litColour, textFontFace, textLines, wrapWords, type CaptionLit, type Clip } from "../project/model";
 import { LIT_GROWN, LIT_POP, type LitWord, type Points } from "../project/textMotion";
 import type { RenderClip } from "../types";
 
@@ -210,7 +210,7 @@ export function litRuns(c: TextLook, lit: CaptionLit & { words: LitWord[] }, len
   const ctx = (measuring ??= document.createElement("canvas").getContext("2d")!);
   const { size, lines, widths, width, height, lineHeight, baseline } = textLayout(drawn, W, H, ctx);
   const measure = (run: string) => ctx.measureText(run).width;
-  const color = lit.color ?? LIT_COLOUR;
+  const color = litColour(c, lit);
   const runs: LitRuns["runs"] = [];
   let first = 0;
   lines.forEach((line, i) => {
@@ -288,7 +288,7 @@ export function textCanvas(c: TextLook, W: number, H: number): { canvas: HTMLCan
   let boxed: ((g: CanvasRenderingContext2D) => void) | undefined;
   const { word } = c;
   if (word) {
-    const color = word.color ?? LIT_COLOUR;
+    const color = litColour(c, word);
     const { up, down } = litBox(c);
     let first = 0;
     lines.forEach((line, i) => {

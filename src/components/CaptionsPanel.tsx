@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CAPTIONS, clipEnd, coloursUnder, LIT_COLOUR, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
+import { CAPTIONS, clipEnd, coloursUnder, litColour, SPEAKER_COLOURS, speakerColour, speakerName, speakerOwnColour, transcript, type CaptionLit, type Project, type SpeakerLook } from "../project/model";
 import type { ProjectApi } from "../project/useProject";
 import { useTime, type Playback } from "../project/usePlayback";
 import type { CaptionLook } from "../types";
@@ -158,7 +158,7 @@ export function CaptionsPanel({ project, api, playback, onSaveSrt, onOpenCaption
                   ))}
                 </div>
               </fieldset>
-              <ColorField label={layout.lit?.box ? "Box colour" : "Word colour"} color={layout.lit?.color ?? LIT_COLOUR} onChange={(color, live) => light({ color }, live)} onCheckpoint={api.checkpoint} />
+              <ColorField label={layout.lit?.box ? "Box colour" : "Word colour"} color={litColour(look, layout.lit)} onChange={(color, live) => light({ color }, live)} onCheckpoint={api.checkpoint} />
               <label className="option">
                 <input type="checkbox" checked={Boolean(layout.lit?.pop)} onChange={(e) => light({ pop: e.target.checked || undefined })} />
                 <span>Grow a little as it's said</span>

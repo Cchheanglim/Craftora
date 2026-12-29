@@ -152,7 +152,7 @@ export function wholeShape<T extends Partial<Pick<Clip, "shape" | "size" | "aspe
 
 /** Whole-frame SVG document for a shape clip on a `W` × `H` frame. */
 export function shapeSvg(
-  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "points">>,
+  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "mirror" | "points">>,
   W: number,
   H: number,
 ): string {
@@ -168,12 +168,12 @@ export function shapeSvg(
   const paint = line
     ? `fill="none" stroke="${color}" stroke-width="${line * H}" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"`
     : `fill="${color}" fill-rule="evenodd"`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g transform="translate(${cx} ${cy}) rotate(${angle}) translate(${-w / 2} ${-h / 2}) scale(${w / 100} ${h / 100})" opacity="${opacity}"><path d="${def.id === "star" && clip.points && clip.points !== 5 ? starPath(clip.points) : def.path}" ${paint} /></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g transform="translate(${cx} ${cy}) rotate(${angle})${clip.mirror ? " scale(-1 1)" : ""} translate(${-w / 2} ${-h / 2}) scale(${w / 100} ${h / 100})" opacity="${opacity}"><path d="${def.id === "star" && clip.points && clip.points !== 5 ? starPath(clip.points) : def.path}" ${paint} /></g></svg>`;
 }
 
 /** Rasterises `shapeSvg` onto a `W` × `H` canvas as a PNG data URL (undefined on failure). */
 export function shapePng(
-  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "points">>,
+  clip: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "pastX" | "pastY" | "opacity" | "outline" | "rotate" | "mirror" | "points">>,
   W: number,
   H: number,
 ): Promise<string | undefined> {
