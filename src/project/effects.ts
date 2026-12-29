@@ -113,7 +113,7 @@ export const ADJUSTMENTS = [
   { id: "highlights", label: "Highlights" },
   { id: "shadows", label: "Shadows" },
   { id: "warmth", label: "Warmth" },
-  { id: "posterize", label: "Posterize" },
+  { id: "posterize", label: "Posterise" },
   { id: "sharpen", label: "Sharpen" },
   // The Image editor's own (`still`): its picture is drawn in the page; the video export has no filters for them yet.
   { id: "whites", label: "Whites", still: true },
