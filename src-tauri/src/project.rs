@@ -2155,7 +2155,7 @@ fn clip_frames(clip: &ClipSpec, source: &Source, (k, i): (usize, usize), fps: u3
     };
     if clip.reverse {
         // Evenly spaced: `reverse` turns the frames around, not how long each one shows.
-        let rate = source.info.fps.map_or(f64::from(fps), |own| own.max(f64::from(fps)));
+        let rate = even_rate(source, fps);
         frames.push_str(&format!(",fps={rate:.6}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={}", (length * rate).round().max(1.0)));
     }
     if from > 0.0 || clip.reverse {
@@ -2403,6 +2403,119 @@ fn snapshot_args(drawing: Drawing, work: &Path) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
+/// Makes a clip's frames before the export, with one FFmpeg run for each of `runs` (its arguments), `side` at a time;
+/// together they last `seconds`. Whether all worked; Err when the export was cancelled or paused meanwhile.
+async fn make_pieces(app: &AppHandle, id: &str, work: &Path, phase: &'static str, runs: Vec<Vec<String>>, side: usize, seconds: f64) -> Result<bool, String> {
+    let _ = app.emit("job-event", progress_event(id, phase, Some(0.0)));
+    let progress = Arc::new(Mutex::new(vec![0.0_f64; runs.len()]));
+    let mut shares: Vec<Vec<(usize, Vec<String>)>> = vec![Vec::new(); side];
+    for (j, args) in runs.into_iter().enumerate() {
+        shares[j % side].push((j, args));
+    }
+    let mut handles = Vec::with_capacity(side);
+    for share in shares {
+        let (app, id, work, progress) = (app.clone(), id.to_string(), work.to_path_buf(), Arc::clone(&progress));
+        handles.push(tauri::async_runtime::spawn(async move {
+            for (j, args) in share {
+                let res = run_streaming(&app, &id, FFMPEG, args, Some(&work), |line| {
+                    let micros: f64 = line.strip_prefix("out_time_us=")?.trim().parse().ok()?;
+                    let mut done = progress.lock().unwrap();
+                    done[j] = (micros / 1_000_000.0).max(0.0);
+                    let sum: f64 = done.iter().sum();
+                    let percent = (sum / seconds.max(0.1) * 100.0).clamp(0.0, 100.0);
+                    Some(progress_event(&id, phase, Some(percent)))
+                })
+                .await;
+                if res.is_err() {
+                    let jobs = app.state::<Jobs>();
+                    if !jobs.is_cancelled(&id) && !jobs.is_paused(&id) {
+                        jobs.kill_children(&id);
+                    }
+                    return res;
+                }
+            }
+            Ok(())
+        }));
+    }
+    let mut all_ok = true;
+    for handle in handles {
+        if !handle.await.is_ok_and(|r| r.is_ok()) {
+            all_ok = false;
+        }
+    }
+    let jobs = app.state::<Jobs>();
+    if jobs.is_cancelled(id) || jobs.is_paused(id) {
+        return Err("Cancelled".into());
+    }
+    Ok(all_ok)
+}
+
+/// Reversed clips whose frames would take more than a quarter of the memory `free` (FFmpeg's `reverse` holds all of them:
+/// 93 MB a second at 1080p, and it fills for every reversed clip of a run at once). The others are turned around in the
+/// export itself: quicker, and no files.
+fn too_long_to_turn(spec: &RenderSpec, sources: &HashMap<&str, Source>, free: Option<u64>) -> Vec<usize> {
+    let mut room = free.map_or(1e9, |free| free as f64 / 4.0);
+    let mut long = Vec::new();
+    for (i, clip) in spec.clips.iter().enumerate().filter(|(_, c)| c.role == Role::Video && c.reverse) {
+        let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
+        // shortcut: a reversed GIF or smooth slow-mo stays in memory; turn those around in pieces too if people use long ones.
+        if source.image || !source.info.has_video || clip.smooth {
+            continue;
+        }
+        let bytes = (clip.out - clip.in_point) * even_rate(source, spec.fps) * frame_bytes(source);
+        if bytes > room {
+            long.push(i);
+        } else {
+            room -= bytes;
+        }
+    }
+    long
+}
+
+/// What one frame of a video takes in memory, about.
+fn frame_bytes(source: &Source) -> f64 {
+    let (w, h) = source.info.size.unwrap_or((1920, 1080));
+    f64::from(w) * f64::from(h) * if source.info.hdr { 3.0 } else { 1.5 }
+}
+
+/// Frames a second a reversed clip is evened out to before it's turned around (`clip_frames`).
+fn even_rate(source: &Source, fps: u32) -> f64 {
+    source.info.fps.map_or(f64::from(fps), |own| own.max(f64::from(fps)))
+}
+
+/// Memory for the frames of one piece of a reversed clip (3 s of 1080p); a bigger picture's piece is still 2 s, as each
+/// is read from the keyframe before it.
+const TURN_BYTES: f64 = 300e6;
+
+/// Clip `i` turned around in pieces of about `bytes`, from its end back: the arguments of each one's FFmpeg run, and the
+/// list that joins them (`smooth-{i}.txt`). Its frames as they are, without loss: every edit comes in the export (`draw`).
+fn turned_runs(clip: &ClipSpec, source: &Source, i: usize, fps: u32, bytes: f64) -> (Vec<Vec<String>>, String) {
+    let rate = even_rate(source, fps);
+    let mut left = ((clip.out - clip.in_point) * rate).round().max(1.0) as u64;
+    let each = (bytes / frame_bytes(source)).max(2.0 * rate).ceil() as u64;
+    let (mut runs, mut list) = (Vec::new(), String::new());
+    while left > 0 {
+        let first = left.saturating_sub(each);
+        let mut piece = clip.clone();
+        piece.in_point = clip.in_point + first as f64 / rate;
+        piece.out = clip.out.min(clip.in_point + left as f64 / rate);
+        let mut args: Vec<String> = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+        args.extend(clip_input_args(&piece, source, fps, 0.0, true));
+        let name = format!("smooth-{i}-{}.mkv", runs.len());
+        args.extend(["-filter_complex".into(), format!("{},reverse[v]", clip_frames(&piece, source, (0, 0), fps, 0.0))]);
+        args.extend(["-map", "[v]", "-c:v", "ffvhuff", "-fps_mode", "passthrough"].map(String::from));
+        if source.info.full {
+            // Or FFmpeg turns them into the limited range, 2 to 3 levels off.
+            args.extend(["-color_range", "pc"].map(String::from));
+        }
+        args.push(name.clone());
+        list.push_str(&format!("file '{name}'\nduration {:.6}\n", (left - first) as f64 / rate));
+        runs.push(args);
+        left = first;
+    }
+    (runs, list)
+}
+
 /// `background`: the colour under every layer instead of the spec's (a see-through PNG draws on black and on white).
 async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Path, background: Option<&str>) -> Result<(), String> {
     for (op, amount) in spec.clips.iter().flat_map(|c| &c.look) {
@@ -2424,8 +2537,8 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                 continue;
             }
             let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
-            // shortcut: a reversed clip keeps the one-pass way (its pieces would have to be cut from
-            // the end of the source); split it too if reversed smooth slow-mo turns out common.
+            // shortcut: a reversed clip keeps the one-pass way; split it too (`turned_runs` first) if reversed smooth
+            // slow-mo turns out common.
             if source.image || !source.info.has_video || clip.reverse {
                 continue;
             }
@@ -2435,10 +2548,7 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
             let split = piece_frames(frames, pieces(len_out, w, h, free_memory(), threads), step);
             let n = split.len();
             let from = (clip.in_point - source.offset).max(0.0);
-            let progress = Arc::new(Mutex::new(vec![0.0_f64; n]));
-            let _ = app.emit("job-event", progress_event(&spec.id, "smoothing", Some(0.0)));
-
-            let mut handles = Vec::with_capacity(n);
+            let mut runs = Vec::with_capacity(n);
             for (j, (first_frame, count)) in split.into_iter().enumerate() {
                 // Every piece seeks where the one-pass export does and skips whole source frames, so
                 // it starts on exactly the frame the one-pass export shows there; the frames after its
@@ -2476,45 +2586,24 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
                     count.to_string(),
                     format!("smooth-{i}-{j}.mkv"),
                 ];
-                let task_app = app.clone();
-                let job_id = spec.id.clone();
-                let work_dir = work.to_path_buf();
-                let progress = Arc::clone(&progress);
-                handles.push(tauri::async_runtime::spawn(async move {
-                    let res = run_streaming(&task_app, &job_id, FFMPEG, args, Some(&work_dir), |line| {
-                        let micros: f64 = line.strip_prefix("out_time_us=")?.trim().parse().ok()?;
-                        let mut done = progress.lock().unwrap();
-                        done[j] = (micros / 1_000_000.0).max(0.0);
-                        let sum: f64 = done.iter().sum();
-                        let percent = (sum / len_out.max(0.1) * 100.0).clamp(0.0, 100.0);
-                        Some(progress_event(&job_id, "smoothing", Some(percent)))
-                    })
-                    .await;
-                    if res.is_err() {
-                        let jobs = task_app.state::<Jobs>();
-                        if !jobs.is_cancelled(&job_id) && !jobs.is_paused(&job_id) {
-                            jobs.kill_children(&job_id);
-                        }
-                    }
-                    res
-                }));
+                runs.push(args);
             }
-
-            let mut all_ok = true;
-            for handle in handles {
-                if !handle.await.is_ok_and(|r| r.is_ok()) {
-                    all_ok = false;
-                }
-            }
-            let jobs = app.state::<Jobs>();
-            if jobs.is_cancelled(&spec.id) || jobs.is_paused(&spec.id) {
-                return Err("Cancelled".into());
-            }
-            if all_ok {
+            if make_pieces(app, &spec.id, work, "smoothing", runs, n, len_out).await? {
                 let list: String = (0..n).map(|j| format!("file 'smooth-{i}-{j}.mkv'\n")).collect();
                 if std::fs::write(work.join(format!("smooth-{i}.txt")), list).is_ok() {
                     smoothed.insert(i);
                 }
+            }
+        }
+        // Reversed clips that would fill the memory are turned around in pieces first.
+        for i in too_long_to_turn(spec, &sources, free_memory()) {
+            let clip = &spec.clips[i];
+            let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
+            let (runs, list) = turned_runs(clip, source, i, fps, TURN_BYTES);
+            let (sw, sh) = source.info.size.unwrap_or((1920, 1080));
+            let side = pieces(clip.out - clip.in_point, sw, sh, free_memory(), threads).min(2);
+            if make_pieces(app, &spec.id, work, "reversing", runs, side, clip.out - clip.in_point).await? && std::fs::write(work.join(format!("smooth-{i}.txt")), list).is_ok() {
+                smoothed.insert(i);
             }
         }
     }
@@ -2979,6 +3068,8 @@ fn draw<'a>(
                     let clip = bare.as_ref().unwrap_or(whole);
                     let blurred = matches!(whole.behind, Some(Behind::Blur { .. }));
                     let skip = skipped(whole, Some(source));
+                    // Turned around already (`turned_runs`): the same frames, from its first one.
+                    let turned = smooth_of.get(&i).filter(|_| clip.reverse);
                     let edited = {
                         let frames = if skip > 0 {
                             // Its frames keep their own times in the clip; the ones before `skip` go.
@@ -2986,12 +3077,15 @@ fn draw<'a>(
                             format!("[{k}:v]setpts={from_zero}+{:.6}/TB", lead(clip, skip))
                         } else {
                             let late = if at.is_some() { 0.0 } else { frame_at(whole.start, fps) / f64::from(fps) - whole.start };
-                            clip_frames(clip, source, (k, i), fps, late)
+                            match turned {
+                                Some(&t) => clip_frames(&ClipSpec { in_point: 0.0, out: clip.out - clip.in_point, ..clip.clone() }, source, (t, i), fps, late),
+                                None => clip_frames(clip, source, (k, i), fps, late),
+                            }
                         };
-                        let colours = as_played(source, hdr);
-                        format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), clip.picture_edits())
+                        let (colours, edits) = (as_played(source, hdr), clip.picture_edits());
+                        format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), if turned.is_some() { edits.trim_start_matches(",reverse") } else { &edits })
                     };
-                    let chain = match smooth_of.get(&i) {
+                    let chain = match smooth_of.get(&i).filter(|_| turned.is_none()) {
                         Some(&s) => {
                             if blurred {
                                 graph.push(format!("{edited}[c{i}b]"));
@@ -4316,7 +4410,7 @@ fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
 mod tests {
     use super::{
         clip_input_args, cover_bytes, curve_from, draw, during, effect_filter, export_frames, frame_at, frame_step, frame_tree, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
-        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, split, step_tree, timed, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, Step, TransitionKind,
+        look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, split, step_tree, timed, too_long_to_turn, turned_runs, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, TURN_BYTES, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
     use crate::local::{ProbeInfo, HDR_TO_SDR, SDR_TO_PQ};
@@ -4353,7 +4447,7 @@ mod tests {
     #[test]
     fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
         let gif_args = clip_input_args(&clip, &gif, 30, 0.0, true);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
@@ -4406,7 +4500,7 @@ mod tests {
         let spec = |clips: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[],"clips":[{clips}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let source = |turned| Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(25.0), turned, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false } };
         let (plain, phone) = (source(false), source(true));
         let video = r#"{"role":"video","layer":0,"mediaId":"a","start":0,"in":0,"out":10,"mirror":true}"#;
         let one = HashMap::from([(0, (0, &plain))]);
@@ -4695,7 +4789,7 @@ mod tests {
                 clips.join(",")
             ))
             .unwrap();
-            let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false };
+            let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false, full: false };
             let sources = HashMap::from([("v", Source { path: "v.mp4".into(), image: false, animated: None, offset: 0.0, info })]);
             let cut = split(&spec, &sources, &HashSet::new(), free).unwrap();
             // Every frame is in one part.
@@ -4837,7 +4931,7 @@ mod tests {
                 clips.join(",")
             ))
             .unwrap();
-            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false };
+            let info = ProbeInfo { has_video: file.ends_with("mp4"), has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
             let drawn = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
             std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
@@ -4880,7 +4974,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=64x36:r=10:d=8,format=yuv420p,geq=lum='40+2*N':cb=128:cr=128,select='not(between(t,2.05,4.45))' -f lavfi -i sine=f=440:sample_rate=48000:d=8,volume=0:enable='lt(t,5)' -fps_mode passthrough -pix_fmt yuv420p -c:v libx264 -qp 1 -c:a aac still.mp4"), &dir);
         // The file's frame (tenths of a second) showing `u` seconds into the clip.
         let shows = |file: f64| if (2.0..4.5).contains(&file) { 20.0 } else { (file * 10.0 + 1e-6).floor() };
-        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((64, 36)), mono: true };
+        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(7.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((64, 36)), mono: true, full: false };
         let sources = HashMap::from([("a", Source { path: dir.join("still.mp4"), image: false, animated: None, offset: 0.0, info })]);
         // Into the stretch, all in it, out of it, backwards, sped up.
         for (from, to, how, speed) in [(3.0, 6.0, "", 1.0), (2.6, 4.1, "", 1.0), (1.0, 3.5, "", 1.0), (0.0, 3.5, "", 1.0), (3.0, 6.0, r#","reverse":true"#, 1.0), (3.0, 7.0, r#","speed":2"#, 2.0)] {
@@ -4910,6 +5004,82 @@ mod tests {
                 let (heard, wanted) = if how.contains("reverse") { (sound.iter().rposition(loud).unwrap(), to - 5.0) } else { (sound.iter().position(loud).unwrap(), (5.0 - from) / speed) };
                 eprintln!("{from}-{to}{how}: the tone {:.1} ms from its place", (heard as f64 / 48000.0 - wanted) * 1000.0);
                 assert!((heard as f64 / 48000.0 - wanted).abs() < 0.02, "{from}-{to}{how}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn turns_only_long_reversed_clips_around_in_pieces() {
+        let info = ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((1920, 1080)), mono: false, full: false };
+        let sources = HashMap::from([("a", Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info })]);
+        let clip = |start: f64, out: f64, how: &str| format!(r#"{{"role":"video","mediaId":"a","start":{start},"in":0,"out":{out},{how}}}"#);
+        let spec: RenderSpec = serde_json::from_str(&format!(
+            r#"{{"id":"t","media":[],"clips":[{},{},{},{}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#,
+            clip(0.0, 60.0, r#""reverse":false"#), clip(60.0, 5.0, r#""reverse":true"#), clip(65.0, 5.0, r#""reverse":true"#), clip(70.0, 60.0, r#""reverse":true"#)
+        ))
+        .unwrap();
+        // 5 s take 467 MB: both short ones fit in a quarter of 8 GB, one in a quarter of 3 GB.
+        assert_eq!(too_long_to_turn(&spec, &sources, Some(8_000_000_000)), [3]);
+        assert_eq!(too_long_to_turn(&spec, &sources, Some(3_000_000_000)), [2, 3]);
+        // 60 s in pieces of 97 frames, the end first, none left out.
+        let (runs, list) = turned_runs(&spec.clips[3], &sources["a"], 3, 30, TURN_BYTES);
+        assert_eq!(runs.len(), 19);
+        let seconds: f64 = list.lines().filter_map(|l| l.strip_prefix("duration ")?.parse::<f64>().ok()).sum();
+        assert!((seconds - 60.0).abs() < 1e-3);
+    }
+
+    /// A reversed clip turned around in pieces first (`turned_runs`) shows the very frames of one turned around in the
+    /// export, of any kind of file. `cargo test --lib reversed_in_pieces -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "runs FFmpeg"]
+    fn reversed_in_pieces_as_in_one_go() {
+        let dir = std::env::temp_dir().join(format!("craftora-turned-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        let make = |file: &str, rate: &str, how: &str| run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i testsrc2=s=320x180:r={rate}:d=9 {how} {file}")), &dir);
+        let x264 = "-c:v libx264 -preset veryfast -pix_fmt yuv420p";
+        make("plain.mp4", "30", x264);
+        make("ntsc.mkv", "30000/1001", x264);
+        make("sixty.mkv", "60", x264);
+        make("full.mp4", "25", "-vf scale=out_range=full,format=yuvj420p -c:v libx264 -color_range pc");
+        make("skips.mp4", "30", &format!("-vf select='not(between(t,2.05,4.45))+eq(n,90)' -fps_mode passthrough {x264}"));
+        make("oblong.mp4", "25", &format!("-vf setsar=16/11 {x264}"));
+        make("sd.mp4", "25", &format!("-vf setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m {x264}"));
+        make("hdr.mp4", "30", "-vf setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67,format=yuv420p10le -c:v libx265 -x265-params log-level=none");
+        make("rgb.mkv", "30", "-c:v libx264rgb -preset veryfast");
+        run_bundled("ffmpeg", &args("-y -v error -display_rotation 90 -i plain.mp4 -c copy side.mp4"), &dir);
+        for (file, fps, info) in [
+            ("plain.mp4", 30.0, ""), ("ntsc.mkv", 29.97, ""), ("sixty.mkv", 60.0, ""), ("full.mp4", 25.0, "full"), ("rgb.mkv", 30.0, ""), ("skips.mp4", 22.0, ""),
+            ("oblong.mp4", 25.0, "oblong"), ("sd.mp4", 25.0, "sd"), ("hdr.mp4", 30.0, "hdr"), ("side.mp4", 30.0, "turned"),
+        ] {
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(fps), turned: info == "turned", hdr: info == "hdr", assumed_hd: false, oblong: info == "oblong", sd: info == "sd", size: Some((320, 180)), mono: false, full: info == "full" };
+            let sources = HashMap::from([("a", Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info })]);
+            for (from, to, how) in [(0.0, 9.0, ""), (1.234, 7.77, r#","speed":1.5,"crop":[0.1,0,0,0.2],"mirror":true"#), (2.6, 8.9, r#","speed":0.7,"effect":"motion-blur""#)] {
+                let spec: RenderSpec = serde_json::from_str(&format!(
+                    r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","reverse":true,"start":0.5,"in":{from},"out":{to}{how}}}],"width":320,"height":180,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
+                ))
+                .unwrap();
+                let (runs, list) = turned_runs(&spec.clips[0], &sources["a"], 0, 30, 1.0);
+                assert!(runs.len() > 2, "{file}");
+                for run in &runs {
+                    run_bundled("ffmpeg", run, &dir);
+                }
+                std::fs::write(dir.join("smooth-0.txt"), list).unwrap();
+                let [one, pieces] = [HashSet::new(), HashSet::from([0])].map(|ready| {
+                    let drawn = draw(&spec, &sources, &ready, &dir, None, None, None).unwrap();
+                    std::fs::write(dir.join("graph.txt"), drawn.graph.join(";")).unwrap();
+                    let mut pass = args("-y -v error");
+                    pass.extend(drawn.inputs);
+                    pass.extend(args("-/filter_complex graph.txt -map [outv] -f rawvideo out.yuv"));
+                    run_bundled("ffmpeg", &pass, &dir);
+                    std::fs::read(dir.join("out.yuv")).unwrap()
+                });
+                let frame = 320 * 180 * 3 / 2;
+                let other: Vec<(usize, u8)> = one.chunks(frame).zip(pieces.chunks(frame)).enumerate().filter(|(_, (a, b))| a != b)
+                    .map(|(n, (a, b))| (n, a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0))).collect();
+                eprintln!("{file} {from}-{to}{how}: {} runs, {} and {} frames, other: {other:?}", runs.len(), one.len() / frame, pieces.len() / frame);
+                assert!(one.len() == pieces.len() && other.is_empty(), "{file} {from}-{to}{how}");
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -5053,7 +5223,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let source = Source { path: dir.join("clip.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: true, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false } };
         let sources = HashMap::from([("a", source)]);
         let none = HashSet::new();
         let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -5134,7 +5304,7 @@ mod tests {
             ))
             .unwrap()
         };
-        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let source = |file: &str, hdr: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false } };
         let sources = HashMap::from([("h", source("hlg.mp4", true)), ("s", source("sdr.mp4", false))]);
         for (hdr, file) in [(true, "hdr.mp4"), (false, "plain.mp4")] {
             let spec = spec(hdr);
@@ -5175,7 +5345,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=222:u=128:v=128 -c:v libx264 -qp 1 -colorspace smpte170m sd.mp4"), &dir);
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=181:u=116:v=138 -c:v libx264 -qp 1 -colorspace bt709 light.mp4"), &dir);
         run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i color=black:s=320x240:r=30:d=1,format=yuv420p,lutyuv=y=71:u=138:v=122,{SDR_TO_PQ},format=yuv420p10le -c:v ffv1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc dark.mkv")), &dir);
-        let source = |file: &str, hdr: bool, sd: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd, size: Some((320, 240)), mono: false } };
+        let source = |file: &str, hdr: bool, sd: bool| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr, assumed_hd: false, oblong: false, sd, size: Some((320, 240)), mono: false, full: false } };
         let sources = HashMap::from([("sd", source("sd.mp4", false, true)), ("light", source("light.mp4", false, false)), ("dark", source("dark.mkv", true, false))]);
         // The colour (0-255) in the middle of frame 8, in a folder of its own: these run side by side.
         let colour = |name: &str, clips: &str, hdr: bool| -> [i32; 3] {
@@ -5241,7 +5411,7 @@ mod tests {
         // Grey, a little brighter each frame, so each frame can be told apart; the top one is plain.
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=1280x720:r=30:d=6,format=yuv420p,geq=lum='40+N':cb=128:cr=128 -c:v libx264 -preset ultrafast -qp 1 -colorspace bt709 under.mp4"), &dir);
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black:s=1280x720:r=30:d=6,format=yuv420p,lutyuv=y=200 -c:v libx264 -preset ultrafast -qp 1 -colorspace bt709 top.mp4"), &dir);
-        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((1280, 720)), mono: false } };
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((1280, 720)), mono: false, full: false } };
         let sources = HashMap::from([("u", source("under.mp4")), ("t", source("top.mp4"))]);
         // Each frame's average brightness, and the most memory taken (KB).
         let export = |more: &str| -> (Vec<u8>, u64) {
@@ -5290,7 +5460,7 @@ mod tests {
         for (name, hz) in [("a", 220), ("b", 331)] {
             run_bundled("ffmpeg", &args(&format!("-y -v error -f lavfi -i aevalsrc=0.9*sin(2*PI*{hz}*t)|0.9*sin(2*PI*{hz}*t):s=48000:d=3 -c:a pcm_f32le {name}.wav")), &dir);
         }
-        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: false, has_audio: true, fps: None, turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false } };
+        let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: false, has_audio: true, fps: None, turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false } };
         let sources = HashMap::from([("a", source("a.wav")), ("b", source("b.wav"))]);
         let one = |id: &str| format!(r#"{{"role":"audio","mediaId":"{id}","start":0,"in":0,"out":3}}"#);
         let loudest = |clips: String, in_parts: bool| -> f32 {
@@ -5332,7 +5502,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i testsrc2=s=480x270:r=30:d=45,format=yuv420p,hue=s=0.7,gblur=sigma=2 -c:v libx264 -preset ultrafast -crf 12 -colorspace bt709 a.mp4"), &dir);
-        let source = Source { path: dir.join("a.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((480, 270)), mono: false } };
+        let source = Source { path: dir.join("a.mp4"), image: false, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((480, 270)), mono: false, full: false } };
         let sources = HashMap::from([("a", source)]);
         let effects = "flash blur mirror zoom-in zoom-out punch shake zoom-blur heartbeat swing spin-in slide-in bounce lens-distort motion-blur bars vignette strobe rgb-split grain pixelate kaleidoscope glitch tear vhs light-leak film-burn rainbow old-film bokeh neon bw-flash blink soft-glow duotone halftone";
         let transitions = "crossfade dip flash fade-white dissolve blur squeeze slide slide-right slide-up slide-down zoom wipe spin";
@@ -5448,7 +5618,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false } };
+        let source = |file: &str, image: bool| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(if image { (300, 400) } else { (640, 360) }), mono: false, full: false } };
         let sources = HashMap::from([("a", source("clip.mp4", false)), ("p", source("photo.png", true))]);
         let whole = draw(&spec, &sources, &HashSet::new(), &dir, None, None, None).unwrap();
         std::fs::write(dir.join("whole.txt"), whole.graph.join(";")).unwrap();
@@ -5497,7 +5667,7 @@ mod tests {
         let spec = |clip: &str| -> RenderSpec {
             serde_json::from_str(&format!(r#"{{"id":"t","media":[{{"id":"p","local":true,"src":"p.png","image":true}},{{"id":"v","local":true,"src":"v.mp4"}}],"clips":[{{"role":"video","mediaId":"v","start":1,"in":0,"out":2{clip}}}],"width":1080,"height":1920,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#)).unwrap()
         };
-        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false } };
+        let source = |image: bool| Source { path: "x".into(), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false, full: false } };
         let sources = HashMap::from([("v", source(false)), ("p", source(true))]);
         let graph = |clip: &str| {
             let spec = spec(clip);
@@ -5555,7 +5725,7 @@ mod tests {
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=white:s=320x180,format=rgba,geq=r=255:g=255:b=255:a=255*X/W -frames:v 1 fades.png"), &dir);
         let grey = |file: &str, size: (u32, u32), clip: &str| -> Vec<u8> {
             let image = file.ends_with("png");
-            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: file.starts_with("tv"), sd: false, size: Some(size), mono: false };
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: file.starts_with("tv"), sd: false, size: Some(size), mono: false, full: false };
             let sources = HashMap::from([("a", Source { path: dir.join(file), image, animated: None, offset: 0.0, info })]);
             let spec: RenderSpec = serde_json::from_str(&format!(
                 r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","x":0.5,"y":0.5,"start":0,"in":0,"out":0.5{clip}}}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
@@ -5614,7 +5784,7 @@ mod tests {
         // The same square as the page draws a shape: in the middle of a frame that's see-through round it.
         run_bundled("ffmpeg", &args("-y -v error -f lavfi -i color=black@0:s=1920x1080,format=rgba,drawbox=x=640:y=360:w=640:h=360:c=0x303030@1:t=fill:replace=1,drawbox=x=910:y=490:w=100:h=100:c=white@1:t=fill:replace=1 -frames:v 1 box.png"), &dir);
         let png = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(std::fs::read(dir.join("box.png")).unwrap()) };
-        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false };
+        let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some((640, 360)), mono: false, full: false };
         let source = |file: &str| Source { path: dir.join(file), image: false, animated: None, offset: 0.0, info: info() };
         let sources = HashMap::from([("a", source("box.mp4")), ("l", source("light.mp4"))]);
         let frames = |clip: &str, part: Option<(u64, u64)>| -> Vec<u8> {
@@ -5774,7 +5944,7 @@ mod tests {
             clips.join(",")
         ))
         .unwrap();
-        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false } };
+        let source = |file: &str, image: bool, size: (u32, u32)| Source { path: dir.join(file), image, animated: None, offset: 0.0, info: ProbeInfo { has_video: true, has_audio: false, fps: Some(30.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: Some(size), mono: false, full: false } };
         let sources = HashMap::from([
             ("s", source("steps.mp4", false, (640, 360))),
             ("v", source("clip.mp4", false, (640, 360))),
