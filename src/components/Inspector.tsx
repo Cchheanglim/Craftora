@@ -309,7 +309,7 @@ export function Inspector({
   const ownTab = {
     text: isText && (
       track.name === "Captions" ? (
-        <p className="insp__hint">Captions are styled all together: select the captions track's clips in Edit to change them.</p>
+        <p className="insp__hint">Change how captions look in the Captions tab, next to this one: all of them, or just the line at the playhead.</p>
       ) : (
         <>
           <TextStyles clip={clip} onChange={onChange} glow />
@@ -787,12 +787,12 @@ export function Inspector({
               {group(
                 "Image",
                 <>
-                  <div className="insp__actions">
+                  <div className="insp__actions insp__actions--two">
                     <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined })}>
                       <Icon name="rotate" size={13} /> Turn 90°
                     </button>
                     <button type="button" className="btn btn--secondary" aria-pressed={clip.mirror} onClick={() => onChange({ mirror: !clip.mirror })}>
-                      <Icon name="flip" size={13} /> Mirror
+                      <Icon name="flip" size={13} /> Flip horizontal
                     </button>
                     {/* Upside down and mirrored is the picture flipped top to bottom. */}
                     <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360 || undefined, mirror: !clip.mirror })}>

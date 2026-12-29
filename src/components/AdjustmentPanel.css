@@ -51,7 +51,7 @@
 }
 
 .adj__hist {
-  fill: var(--line-strong);
+  fill: var(--text-3);
   opacity: 0.55;
 }
 
@@ -181,4 +181,9 @@
 .adj__buttons .btn {
   height: 26px;
   font-size: 12px;
+}
+
+/* "Magenta / Green" on one line, so the three rows are the same height. */
+:root[data-look] .image-ws .adj__balance .insp__slider {
+  grid-template-columns: 90px minmax(0, 1fr) 42px;
 }

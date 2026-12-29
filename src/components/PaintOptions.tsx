@@ -170,7 +170,7 @@ export function PaintOptions(props: {
         )}
         {tool === "smudge" && toggle("Finger painting", settings.smudge.finger, () => patch({ finger: !settings.smudge.finger }))}
         {tool === "liquify" && (
-          <div className="segmented" role="group" aria-label="Liquify">
+          <div className="segmented paint-opts__seg" role="group" aria-label="Liquify">
             {(
               [
                 ["push", "Push"],

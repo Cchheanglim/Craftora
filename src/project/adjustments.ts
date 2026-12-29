@@ -50,7 +50,7 @@ export const ADJUSTMENT_KINDS: readonly { kind: AdjustmentKind; label: string; s
   { kind: "balance", label: "Colour balance", start: { kind: "balance" } },
   { kind: "bw", label: "Black & white", start: { kind: "bw", mix: [40, 40, 20] } },
   { kind: "invert", label: "Invert", start: { kind: "invert" } },
-  { kind: "posterize", label: "Posterize", start: { kind: "posterize", steps: 4 } },
+  { kind: "posterize", label: "Posterise", start: { kind: "posterize", steps: 4 } },
   { kind: "threshold", label: "Threshold", start: { kind: "threshold", threshold: 128 } },
   { kind: "gradient", label: "Gradient map", start: { kind: "gradient", colours: ["#000000", "#ffffff"] } },
 ];

@@ -244,7 +244,7 @@ const SPEAKER_LOOKS: [SpeakerLook, string][] = [
 
 const SPEAKER_HINTS: Record<SpeakerLook, string> = {
   off: "Plain captions: who speaks isn't shown.",
-  colours: "Each speaker's lines in their own colour. Click a dot to change it.",
+  colours: "Each speaker's lines in their own colour. Click a speaker's square to change it.",
   dash: '"- " at the start of a line where the speaker changes.',
   names: "Their name in front of each line. Type the names below.",
 };

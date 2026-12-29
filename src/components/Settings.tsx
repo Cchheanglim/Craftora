@@ -147,14 +147,16 @@ function Choice<T extends string | number | boolean>({
 /** A small on/off choice (lib/preferences.ts) as a two-button switch. */
 function PreferenceRow({ name, label, hint, choices: [yes, no] }: { name: Preference; label: string; hint: string; choices: [string, string] }) {
   const on = usePreference(name);
+  const options: [boolean, string][] = [
+    [true, yes],
+    [false, no],
+  ];
   return (
     <Row label={label} hint={hint}>
       <Choice
         label={label}
-        options={[
-          [true, yes],
-          [false, no],
-        ]}
+        // Off comes first, as on every switch; two named choices keep the usual one first.
+        options={no === "Off" || no === "Hide" ? options.reverse() : options}
         value={on}
         onChange={(next) => setPreference(name, next)}
       />
@@ -381,7 +383,8 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           label="Backup folder"
           hint={
             <>
-              {BACKUP_HINT} <span className="mono">{backupDir}</span>
+              {BACKUP_HINT}
+              <div className="mono">{backupDir}</div>
             </>
           }
         >
@@ -788,8 +791,8 @@ function StartRow() {
         <Choice
           label={START_LABEL}
           options={[
-            [true, "On"],
             [false, "Off"],
+            [true, "On"],
           ]}
           value={state.on}
           off={state.blocked ? [true] : []}

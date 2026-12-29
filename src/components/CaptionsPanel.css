@@ -35,6 +35,9 @@
 }
 
 .captions-panel__line q {
+  /* A link or a long run without spaces breaks, instead of making the whole tab scroll sideways. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 

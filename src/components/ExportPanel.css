@@ -470,6 +470,13 @@ legend + .export__trade {
   background: var(--accent-fill-hover);
 }
 
+/* The accent above also painted it red while there is nothing to save. */
+.export-dialog.is-picture .export__add:disabled,
+:root[data-theme] .export-dialog.is-picture .export__add:disabled {
+  background: var(--bg-hover);
+  color: var(--text-3);
+}
+
 .export-dialog.is-picture .export__add kbd {
   padding: 1px 4px;
   border-bottom-width: 1px;

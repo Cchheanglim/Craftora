@@ -153,7 +153,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
   const isVideo = !still && settings.output === "video";
   const container = still ? (settings.imageContainer ?? "png") : isVideo ? settings.videoContainer : settings.audioContainer;
   const duration = projectDuration(project);
-  if (project.clips.length === 0) return { kind: "empty", reason: "Add something to the timeline first." };
+  if (project.clips.length === 0) return { kind: "empty", reason: project.image ? "Add a picture, text or shape first." : "Add something to the timeline first." };
   // Its site only lets the download in (bot check, or a link that expires): export the downloaded copy.
   const waiting = project.media.find((m) => m.source.downloadFirst && !m.source.local && project.clips.some((c) => c.mediaId === m.id));
   if (waiting) return { kind: "empty", reason: `Export unlocks when “${waiting.name}” finishes downloading (see the Queue).` };

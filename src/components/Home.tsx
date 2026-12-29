@@ -51,7 +51,7 @@ interface HomeProps {
   onOpenWelcome: () => void;
   /** Opens the Projects page, where all of them are. */
   onSeeProjects: () => void;
-  /** Scan: VirusTotal's verdict on the link's website (when a key is there); else opens Settings to add one. */
+  /** Check: VirusTotal's verdict on the link's website (when a key is there); else opens Settings to add one. */
   canCheckSite?: boolean;
   onSetUpSiteCheck?: () => void;
 }
@@ -281,7 +281,7 @@ export function Home({
     }
   };
 
-  // Scan's answer for the link in the box (the top bar's Check, here on Home).
+  // Check's answer for the link in the box (the top bar's, here on Home).
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [checking, setChecking] = useState(false);
   const scan = async () => {
@@ -369,7 +369,7 @@ export function Home({
                 onClick={() => (canCheckSite ? void scan() : onSetUpSiteCheck?.())}
               >
                 <Icon name="shield" size={14} />
-                {checking ? "Scanning…" : "Scan"}
+                {checking ? "Checking…" : "Check"}
               </button>
             )}
             <button type="submit" className="btn btn--primary home__fetch" disabled={fetching || !url.trim()}>

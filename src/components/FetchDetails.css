@@ -6,6 +6,8 @@
 
 .fetch-details__picture {
   aspect-ratio: 16 / 9;
+  /* A short window keeps the buttons in view without a scrollbar. */
+  max-height: 36vh;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);

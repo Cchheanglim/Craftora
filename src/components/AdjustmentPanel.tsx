@@ -193,14 +193,14 @@ export function AdjustmentPanel({ project, clip, onCheckpoint, onChange }: Props
                 onChange({ ...adj, colorize: e.target.checked || undefined, hue: 0, saturation: e.target.checked ? 25 : 0 });
               }}
             />
-            <span>Colourize</span>
+            <span>Colourise</span>
           </label>
         </fieldset>
       )}
       {adj.kind === "balance" && (
         <>
           <Segmented items={TONES} value={tone} onPick={setTone} label="Tones" />
-          <fieldset className="insp__group">
+          <fieldset className="insp__group adj__balance">
             {(["Cyan / Red", "Magenta / Green", "Yellow / Blue"] as const).map((label, i) => (
               <Slider
                 key={label}
@@ -264,7 +264,7 @@ export function AdjustmentPanel({ project, clip, onCheckpoint, onChange }: Props
             <path d={histogramPath(counts, 88)} className="adj__hist" />
             <line x1={adj.threshold ?? 128} y1="0" x2={adj.threshold ?? 128} y2="88" className="adj__mark" />
           </svg>
-          <fieldset className="insp__group">{slider("threshold", "Threshold level", 1, 255, 128)}</fieldset>
+          <fieldset className="insp__group">{slider("threshold", "Level", 1, 255, 128)}</fieldset>
         </>
       )}
       {adj.kind === "gradient" && (

@@ -130,7 +130,8 @@
   text-align: center;
 }
 
-.icon-tabs__tab:hover:not(:disabled):not([aria-disabled="true"]) {
+/* Not the picked one: the hover colour covered its highlight, white words on pale grey in Light. */
+.icon-tabs__tab:hover:not(:disabled):not([aria-disabled="true"]):not(:where([aria-selected="true"])) {
   background: var(--bg-hover);
   color: var(--text-2);
 }
