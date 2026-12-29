@@ -370,6 +370,11 @@
     padding 0.6s var(--ease-out) !important;
 }
 
+/* Drawn from their own colours the moment the look changes: a fade would be caught half way. */
+:root.is-retheming .image-ws__ruler {
+  transition: none !important;
+}
+
 /* Inside the glass panels: cards, tiles and buttons are frosted panes, not solid boxes (owner: "a lot of things don't
    have our glass"). Things drawn on black (tile previews, text style samples) sit in a darker well. The Image editor
    stays dark. */

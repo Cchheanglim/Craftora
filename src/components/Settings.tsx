@@ -961,8 +961,8 @@ function WelcomeRow() {
       <Choice
         label="Welcome guide when Craftora opens"
         options={[
-          [true, "Show"],
           [false, "Don't show"],
+          [true, "Show"],
         ]}
         value={shown}
         onChange={(on) => {
@@ -984,8 +984,8 @@ function HiddenRow() {
       <Choice
         label="Hidden items"
         options={[
-          [true, "Show"],
           [false, "Don't show"],
+          [true, "Show"],
         ]}
         value={showHidden}
         onChange={(on) => {
@@ -1017,8 +1017,8 @@ function AdsRow() {
       <Choice
         label="Block ads on websites you open in Craftora"
         options={[
-          [true, "Block"],
           [false, "Don't block"],
+          [true, "Block"],
         ]}
         value={adBlock}
         onChange={(on) => {

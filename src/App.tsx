@@ -667,7 +667,11 @@ export default function App() {
   // Follow Windows: the look turns light or dark the moment Windows does.
   useEffect(() => {
     if (!theme.followWindows) return;
-    const follow = () => applyTheme(theme, true);
+    const follow = () => {
+      applyTheme(theme, true);
+      // The Image editor's rulers and brush sample are drawn in the look's colours: a new copy redraws them.
+      setTheme({ ...theme });
+    };
     windowsLight.addEventListener("change", follow);
     return () => windowsLight.removeEventListener("change", follow);
   }, [theme]);

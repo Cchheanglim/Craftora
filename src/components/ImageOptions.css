@@ -124,7 +124,7 @@
   place-items: center;
   width: 13px;
   height: 13px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--text-3);
   border-radius: 2px;
   background: var(--bg-input);
 }

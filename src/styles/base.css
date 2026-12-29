@@ -97,7 +97,8 @@ input[type="checkbox"] {
   height: 15px;
   margin: 0;
   flex-shrink: 0;
-  border: 1px solid var(--line-strong);
+  /* Not a line colour: in Black room those all but vanish on a window. */
+  border: 1px solid var(--text-3);
   border-radius: 3px;
   background: var(--bg-input);
   cursor: pointer;
@@ -110,7 +111,7 @@ input[type="radio"] {
 
 input[type="radio"]:hover:not(:disabled),
 input[type="checkbox"]:hover:not(:disabled) {
-  border-color: var(--text-3);
+  border-color: var(--text);
 }
 
 input[type="radio"]:checked,
