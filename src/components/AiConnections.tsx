@@ -96,7 +96,7 @@ export function AiConnections() {
       .map((f) => ({
         id: sourceOf(f),
         name: f.name,
-        status: f.kind === "program" ? "Installed · uses its own sign-in" : `Answering at ${f.detail}`,
+        status: f.kind === "program" ? "Installed · uses its own login" : `Answering at ${f.detail}`,
         ready: true,
         details: (
           <>

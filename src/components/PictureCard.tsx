@@ -142,7 +142,7 @@ export function PageTabs<T extends string>({ tabs, value, onChange, label }: { t
   return (
     <div className="pc-tabs" role="tablist" aria-label={label}>
       {tabs.map((t) => (
-        <button key={t.id} type="button" role="tab" className="pc-tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}>
+        <button key={t.id} type="button" role="tab" className="pc-tab" aria-selected={value === t.id} data-label={typeof t.label === "string" ? t.label : undefined} onClick={() => onChange(t.id)}>
           {t.label}
         </button>
       ))}

@@ -9,6 +9,11 @@
   margin-bottom: 4px;
 }
 
+/* A heading after other rows ("Links" on Privacy) gets air above it. */
+.set-group > .pc-bar:not(:first-child) {
+  margin-top: 16px;
+}
+
 .set-row {
   display: flex;
   align-items: center;

@@ -14,6 +14,7 @@ use image::{DynamicImage, GrayImage, ImageDecoder, ImageFormat, ImageReader};
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::ep::{directml::PerformancePreference, DirectML, CPU};
+use ort::session::builder::BuilderResult;
 use ort::session::Session;
 use ort::value::Tensor;
 use serde::Serialize;
@@ -25,6 +26,9 @@ const URL: &str = "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/reso
 const FILE: &str = "birefnet-lite-fp16.onnx";
 const BYTES: u64 = 114_538_221;
 const SHA256: &str = "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402";
+/// The network's steps, made by scripts/cutout-model.py: its largest ones are done some rows at a time, so a picture takes 1.4 to 1.8 GB
+/// on the processor instead of 6. The weights are read from the model file (`FILE`) by their place in it.
+const STEPS: &[u8] = include_bytes!("../cutout/birefnet-lite.onnx");
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
 /// Bigger than any photo's PNG Craftora makes (8192 × 8192 with see-through pixels).
@@ -222,6 +226,23 @@ pub(crate) fn build_cpu_session(env: &Environment, model: &std::path::Path) -> R
         .map_err(|e| format!("Couldn't load the AI model: {e}"))
 }
 
+/// BiRefNet's own steps (`STEPS`) with the weights in `model`.
+fn commit(builder: BuilderResult, model: &std::path::Path) -> Result<Session, String> {
+    let folder = model.parent().and_then(|dir| dir.to_str()).ok_or("its folder can't be read")?;
+    builder
+        .and_then(|b| b.with_config_entry("session.model_external_initializers_file_folder_path", folder))
+        .map_err(|e| e.to_string())
+        .and_then(|mut b| b.commit_from_memory(STEPS).map_err(|e| e.to_string()))
+}
+
+/// BiRefNet on the processor. (Its arena stays off, as `CPU` has it: 1 s of 11 faster, but it kept 2.4 to 4.5 GB after a picture.)
+fn build_cutout_cpu(env: &Environment, model: &std::path::Path) -> Result<Session, String> {
+    Session::builder(env)
+        .map_err(|e| e.to_string())
+        .and_then(|b| commit(b.with_execution_providers([CPU::default().build()]), model))
+        .map_err(|e| format!("Couldn't load the AI model: {e}"))
+}
+
 /// The graphics memory BiRefNet needs on DirectML; smaller cards use the processor.
 const MIN_GPU_BYTES: usize = 8 << 30;
 
@@ -252,22 +273,18 @@ fn build_session(model: &std::path::Path) -> Result<CachedSession, String> {
     let vram = graphics_memory();
     if vram < MIN_GPU_BYTES {
         crate::diag::note(format!("cutout: graphics card has {} MB, using CPU", vram >> 20));
-        return Ok(CachedSession { session: build_cpu_session(env, model)?, directml: false });
+        return Ok(CachedSession { session: build_cutout_cpu(env, model)?, directml: false });
     }
     let dml = Session::builder(env)
         .map_err(|e| e.to_string())
-        .and_then(|b| {
-            b.with_execution_providers([DirectML::default().with_performance_preference(PerformancePreference::HighPerformance).build().error_on_failure(), CPU::default().build()])
-                .map_err(|e| e.to_string())
-        })
-        .and_then(|mut b| b.commit_from_file(model).map_err(|e| e.to_string()));
+        .and_then(|b| commit(b.with_execution_providers([DirectML::default().with_performance_preference(PerformancePreference::HighPerformance).build().error_on_failure(), CPU::default().build()]), model));
     match dml {
         Ok(session) => {
             crate::diag::note("cutout: loaded BiRefNet on DirectML");
             Ok(CachedSession { session, directml: true })
         }
         Err(dml_err) => {
-            let session = build_cpu_session(env, model)?;
+            let session = build_cutout_cpu(env, model)?;
             crate::diag::note(format!("cutout: DirectML unavailable ({dml_err}), using CPU"));
             Ok(CachedSession { session, directml: false })
         }
@@ -363,7 +380,7 @@ fn run_cutout_blocking(app: &AppHandle, src_path: &std::path::Path, model: &std:
                 // Free the DirectML session before loading CPU-only (4 GB GPUs can OOM at run time).
                 *guard = None;
                 let env = ORT_ENV.get().ok_or("Couldn't load the AI model: ONNX Runtime isn't loaded.")?;
-                let cpu = build_cpu_session(env, model)?;
+                let cpu = build_cutout_cpu(env, model)?;
                 crate::diag::note(format!("cutout: DirectML run failed ({dml_err}), using CPU"));
                 let cached = guard.insert(CachedSession { session: cpu, directml: false });
                 let outputs = cached
@@ -464,5 +481,20 @@ mod tests {
         // -> middle value spreads to ~0.558655 * 255 ~= 142 (linear spread without sigmoid would be 170).
         assert_eq!(logits_to_mask(&[-4.0, 0.0, 2.0]), vec![0, 142, 255]);
         assert_eq!(logits_to_mask(&[0.5, 0.5]), vec![0, 0]);
+    }
+
+    #[test]
+    #[ignore = "needs bin/models and bin/onnxruntime, 20 s and 1.5 GB"]
+    fn finds_a_subject_with_the_weights_in_the_model_file() {
+        let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bin");
+        let _ = super::ORT_ENV.set(ort::init_from(bin.join("onnxruntime/onnxruntime.dll")).unwrap().build().unwrap());
+        let mut session = super::build_cutout_cpu(super::ORT_ENV.get().unwrap(), &bin.join("models").join(super::FILE)).unwrap();
+        // A red ball on white.
+        let ball = |x: i32, y: i32| (x - 512).pow(2) + (y - 512).pow(2) < 250 * 250;
+        let rgba: Vec<u8> = (0..1024 * 1024).flat_map(|i| if ball(i % 1024, i / 1024) { [200, 30, 40, 255] } else { [255; 4] }).collect();
+        let input = super::Tensor::from_array(prepare_input(&rgba, super::MODEL_PLANE, 1024).unwrap()).unwrap();
+        let mask = super::extract_mask(&session.run(ort::inputs!["input_image" => &input]).unwrap()).unwrap();
+        let wrong = (0..1024 * 1024).filter(|&i| (mask[i as usize] > 127) != ball(i % 1024, i / 1024)).count();
+        assert!(wrong < 10_000, "{wrong} pixels on the wrong side");
     }
 }

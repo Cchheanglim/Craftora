@@ -451,6 +451,7 @@ export function Home({
                     role="tab"
                     className="home__tab"
                     aria-selected={tab === t.id}
+                    data-label={t.label}
                     onClick={() => setTab(t.id)}
                   >
                     {t.label}

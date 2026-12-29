@@ -108,7 +108,7 @@ export function ImageExportOptions({
       </fieldset>
 
       <fieldset>
-        <legend className="section-label">Transparent background</legend>
+        <legend className="section-label">Background</legend>
         <label className="option">
           <input
             type="checkbox"
