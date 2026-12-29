@@ -293,6 +293,8 @@
 }
 
 :root[data-colour="light"] .export__more:not(:is(.app--image, .layer-style-dialog) *) {
+  /* Solid: the 3% that showed through was enough to read the picked button under it. */
+  background: rgb(250 251 253);
   box-shadow: inset 0 1px 0 var(--glass-hi), 0 -8px 16px -8px rgb(40 50 80 / 0.18);
 }
 

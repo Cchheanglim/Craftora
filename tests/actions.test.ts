@@ -450,6 +450,14 @@ test("the transcript follows the timeline, words are timed in their line, and pi
   expect(findSaid(both, "the battery")).toEqual([[[1, 2], [1, 4]]]);
   expect(findSaid(both, "um", (l, w) => !(l === 0 && w === 0))).toEqual([[[0, 8]], [[1, 0]]]);
   expect(findSaid(both, "  ")).toEqual([]);
+  // Words with no space between them, found as they're typed; "apart" isn't "a part".
+  const found = (text: string, query: string) => findSaid([wordsOf({ ...said[0], text })], query).map((m) => m.map(([, w]) => wordsOf({ ...said[0], text })[w].text));
+  expect(found("A made-up, made up story", "made-up")).toEqual([["made", "up"]]);
+  expect(found("A made-up, made up story", "made up")).toEqual([["made", "up"], ["made", "up"]]);
+  expect(found("Take a part apart", "apart")).toEqual([["apart"]]);
+  expect(found("ខ្ញុំញ៉ាំបាយ ខ្ញុំញ៉ាំបាយ", "ខ្ញុំញ៉ាំបាយ").length).toBe(2);
+  // Khmer's vowels are marks: "ទឹក" (water) isn't "ទុក" (keep).
+  expect(found("ទុក ទឹក", "ទឹក")).toEqual([["ទឹក"]]);
   // "Um" and the space after it join into one cut, which removes exactly that stretch.
   const ranges = cutRanges([
     { clipId: p.clips[0].id, start: um.start, end: um.end },

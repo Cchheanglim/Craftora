@@ -1531,8 +1531,8 @@ export function cutRanges(picked: { clipId: string; start: number; end: number }
   return byClip;
 }
 
-/** A word as the transcript's search compares it: "Um," and "um" are the same. */
-const plainWord = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+/** A word as the transcript's search compares it: "Um," and "um" are the same. Marks stay: they're Khmer's vowels. */
+const plainWord = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, "");
 
 /**
  * Every place `query` (a word or a few) is said, as the [line, word] indices to cut there: whole words only, so
@@ -1544,10 +1544,27 @@ export function findSaid(lines: TranscriptWord[][], query: string, kept: (line: 
   if (!wanted.length) return found;
   lines.forEach((words, l) => {
     const said = words.flatMap((w, i) => (w.word && kept(l, i) ? [i] : []));
-    for (let k = 0; k + wanted.length <= said.length; k++) {
-      if (!wanted.every((want, m) => plainWord(words[said[k + m]].text) === want)) continue;
-      found.push(wanted.map((_, m): [number, number] => [l, said[k + m]]));
-      k += wanted.length - 1;
+    /** How many words from the `k`th on say `want`: one, or a few with no space between ("made-up", Khmer). */
+    const spoken = (k: number, want: string) => {
+      let text = "";
+      for (let n = k; n < said.length; n++) {
+        if (n > k && words.slice(said[n - 1] + 1, said[n]).some((w) => w.word || /\s/.test(w.text))) return 0;
+        text += plainWord(words[said[n]].text);
+        if (text === want) return n - k + 1;
+        if (!want.startsWith(text)) return 0;
+      }
+      return 0;
+    };
+    for (let k = 0; k < said.length; k++) {
+      let end = k;
+      for (const want of wanted) {
+        const n = spoken(end, want);
+        end = n ? end + n : k;
+        if (!n) break;
+      }
+      if (end === k) continue;
+      found.push(said.slice(k, end).map((w): [number, number] => [l, w]));
+      k = end - 1;
     }
   });
   return found;

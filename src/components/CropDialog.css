@@ -25,6 +25,13 @@
   padding: var(--space-5);
 }
 
+/* On a 1366 x 768 laptop the photo's window came out a few points too tall and grew a scrollbar. */
+@media (max-height: 700px) {
+  .crop-dialog__box {
+    padding-block: var(--space-4);
+  }
+}
+
 .crop-dialog__box h2 {
   font-size: 15px;
   font-weight: 600;

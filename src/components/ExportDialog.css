@@ -9,6 +9,13 @@
   max-height: calc(100vh - 64px);
 }
 
+/* A top that stays put: centred, Video/Audio only moved under the mouse as the window grew shorter or taller. */
+.export-dialog:not(.is-picture) {
+  --top: max(32px, calc(50vh - 420px));
+  margin: var(--top) auto auto;
+  max-height: calc(100vh - var(--top) - 32px);
+}
+
 /* Only while open: `display` here would override the closed dialog's hiding. */
 .export-dialog[open] {
   display: flex;

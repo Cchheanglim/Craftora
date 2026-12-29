@@ -381,7 +381,8 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
           label="Backup folder"
           hint={
             <>
-              {BACKUP_HINT} <span className="mono">{backupDir}</span>
+              {BACKUP_HINT}
+              <div className="mono">{backupDir}</div>
             </>
           }
         >

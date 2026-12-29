@@ -161,6 +161,9 @@
 
 .transcript__text {
   line-height: 1.5;
+  /* A link or a long run without spaces breaks, instead of making the whole tab scroll sideways. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-md);
   cursor: text;
   /* The app turns text selection off; words are picked by selecting them here. */

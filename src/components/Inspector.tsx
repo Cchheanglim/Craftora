@@ -309,7 +309,7 @@ export function Inspector({
   const ownTab = {
     text: isText && (
       track.name === "Captions" ? (
-        <p className="insp__hint">Captions are styled all together: select the captions track's clips in Edit to change them.</p>
+        <p className="insp__hint">Change how captions look in the Captions tab, next to this one: all of them, or just the line at the playhead.</p>
       ) : (
         <>
           <TextStyles clip={clip} onChange={onChange} glow />
