@@ -73,7 +73,8 @@ export function ColorWheel({ color, onChange, onCheckpoint }: { color: string; o
         onPointerDown={drag}
         onPointerMove={(e) => e.buttons === 1 && e.currentTarget.hasPointerCapture(e.pointerId) && pickAt(e)}
       >
-        <span className="color-wheel__dark" style={{ opacity: 1 - v }} />
+        {/* From black a click picks at full brightness, so the colours it would give stay in view. */}
+        <span className="color-wheel__dark" style={{ opacity: v ? 1 - v : 0 }} />
         <span className="color-wheel__mark" style={{ left: `${50 + 50 * s * Math.sin(angle)}%`, top: `${50 - 50 * s * Math.cos(angle)}%`, background: hsvToHex(hsv) }} />
       </div>
       <input

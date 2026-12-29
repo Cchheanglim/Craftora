@@ -13,6 +13,8 @@ export function CaptionsModelDialog({ onPick, onClose }: { onPick: (model: Speec
   useEffect(() => {
     const el = ref.current;
     if (el && !el.open) el.showModal();
+    // Not the first row, where showModal puts it: its focus ring read as a second picked model.
+    el?.querySelector<HTMLElement>(".btn--primary")?.focus();
   }, []);
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function CaptionsModelDialog({ onPick, onClose }: { onPick: (model: Speec
         <div className="captions-model__head">
           <h2 id="captions-model-title">Pick a speech model</h2>
           <p className="captions-model__sub">
-            Craftora listens on this PC: the model is downloaded once. You can change it later in Settings, Preferences.
+            Craftora listens on this PC: the model is downloaded once. You can change it later in Settings, Captions.
           </p>
         </div>
 

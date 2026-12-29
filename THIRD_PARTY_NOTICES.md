@@ -83,7 +83,8 @@ The `birefnet-lite-fp16.onnx` background-removal model (MIT licence) ships with 
 `models/birefnet-lite-fp16.onnx`. BiRefNet is by Peng Zheng et al. ("Bilateral Reference for
 High-Resolution Dichotomous Image Segmentation", [ZhengPeng7/BiRefNet](https://github.com/ZhengPeng7/BiRefNet));
 the ONNX conversion is published by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
-on Hugging Face.
+on Hugging Face. Craftora runs it with steps of its own that need less memory (`src-tauri/cutout/birefnet-lite.onnx`,
+made from that file by `scripts/cutout-model.py`).
 
 ## MediaPipe Face Landmarker model and MediaPipe Tasks Vision (Apache 2.0)
 

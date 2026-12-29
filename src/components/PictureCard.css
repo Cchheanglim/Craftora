@@ -134,6 +134,21 @@
   font-weight: 600;
 }
 
+/* Room for the picked tab's heavier letters, so picking one doesn't shift the others. */
+.pc-tab[data-label] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+}
+
+.pc-tab[data-label]::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+}
+
 .pc-search {
   display: flex;
   align-items: center;
@@ -399,6 +414,8 @@
 }
 
 .pcard__action.is-on {
+  /* Darker: the red star was lost on a light picture. */
+  background: rgb(0 0 0 / 0.85);
   color: var(--accent);
 }
 

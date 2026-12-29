@@ -123,12 +123,12 @@
 /* The number beside a picked page is in the picked row's ink: its own grey is lost on the blue. */
 :root[data-look] .side__item[aria-current="page"] .side__count { color: inherit; }
 
-/* Black room: near-black, no lines between panels, white marks what's picked. */
+/* Black room: near-black, no lines between panels, a soft grey marks what's picked (white was too bright: owner). */
 :root[data-look="black"] .app.app--image {
   --bg-input: #1b1b1d; --bg-canvas: #0d0d0e; --bg-rail: #0d0d0e; --bg-panel: #0d0d0e; --bg-raised: #1c1c1e; --bg-hover: #1d1d20; --bg-selected: #2a2a2d;
   --line-soft: transparent; --line: #1f1f21; --line-strong: #2d2d30; --line-hover: #55555a;
   --text: #f4f4f5; --text-2: #b9b9bd; --text-3: #909096;
-  --work: #1b1b1d; --sel: #f1f1f2; --sel-ink: #111112; --mark: #f4f4f5;
+  --work: #1b1b1d; --sel: #3a3a3f; --sel-ink: #f4f4f5; --mark: #f4f4f5;
   --font-mono: var(--font-ui);
   --toolbar-h: 38px;
 }
@@ -190,7 +190,7 @@
 :root[data-look="black"] .image-ws__dock .icon-tabs__tab[aria-selected="true"] { box-shadow: none; border-bottom-color: var(--mark); }
 @media (max-height: 700px) { :root[data-look="black"] .image-ws__tool { height: 23px; } :root[data-look="black"] .image-ws__tool-sep { margin: 0; } }
 /* Pages and video editor */
-:root[data-look="black"] { --mark: #f4f4f5; --sel: #f1f1f2; --sel-ink: #111112; }
+:root[data-look="black"] { --mark: #f4f4f5; --sel: #3a3a3f; --sel-ink: #f4f4f5; }
 :root[data-look="black"][data-colour="light"] { --mark: #1a1a1c; --sel: #1a1a1c; --sel-ink: #ffffff; }
 :root[data-look="black"]:not([data-theme]):not([data-colour="light"]) {
   --bg-input: #1b1b1d; --bg-canvas: #0d0d0e; --bg-rail: #0d0d0e; --bg-panel: #0d0d0e; --bg-raised: #1b1b1d; --bg-hover: #222225; --bg-selected: #2a2a2d;
@@ -222,7 +222,7 @@
 :root[data-look="black"] .icon-tabs__glow { background: var(--sel); }
 :root[data-look="black"] .app:not(.app--image) .icon-tabs__tab[aria-selected="true"] { color: var(--sel-ink); }
 :root[data-look="black"] .segmented { border-color: transparent; }
-/* The track was the dialogs' own colour and the picked pane nearly the track's: a shade for one, white for the other. */
+/* The track was the dialogs' own colour and the picked pane nearly the track's: a shade for each. */
 :root[data-look="black"]:not([data-theme]) .segmented { background: var(--bg-hover); }
 :root[data-look="black"]:not([data-theme]) .segmented::before,
 :root[data-look="black"]:not([data-theme]) .export-dialog.is-picture .image-export .segmented::before { background: var(--sel); }
@@ -343,6 +343,8 @@
 :root[data-look="blocks"] .app:not(.app--image) .icon-tabs__tab[aria-selected="true"] { color: var(--sel-ink); }
 :root[data-look="blocks"] .segmented::before { background: var(--sel); }
 :root[data-look="blocks"] .app .segmented > [aria-pressed="true"] { color: var(--sel-ink); }
+/* The picture export draws its own grey highlight: under the white words it left the picked one blank in Light. */
+:root:is([data-look="blocks"], [data-look="grey"], [data-look="left"]) .export-dialog.is-picture .image-export .segmented::before { background: var(--sel); }
 :root[data-look="blocks"] .home { scrollbar-gutter: auto; }
 /* Glass puts its own pale pane on the picked tab: it hid the look's highlight, and light glass had white words on white. */
 :root:is([data-look="blocks"], [data-look="black"])[data-theme] .app:not(.app--image) .icon-tabs__tab[aria-selected="true"] { background: transparent; box-shadow: none; }

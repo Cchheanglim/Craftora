@@ -1098,6 +1098,7 @@ export function MediaLibrary({ entries, said = [], onUsePart, onAdd, onSave, onT
                     role="tab"
                     className={`pc-tab${isDraggingThis ? " is-lifted" : ""}${isDropTarget ? " is-drop-target" : ""}`}
                     aria-selected={currentTab === tabId}
+                    data-label={typeof label === "string" && !(selectedCount > 0 && tickedIn(tabId) > 0) ? label : undefined}
                     onClick={() => {
                       if (suppressTabClickRef.current) return;
                       setActiveTab(tabId);

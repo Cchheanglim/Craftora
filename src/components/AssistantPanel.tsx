@@ -509,7 +509,7 @@ function Setup({ found, provider, onUse, onScan, onAddress, onBack, onProvider, 
         </div>
         {view === "pc" ? (
           <>
-            <p>Use an AI program or server you already have. It uses its own sign-in, so no key is needed.</p>
+            <p>Use an AI program or server you already have. It uses its own login, so no key is needed.</p>
             {found.length > 0 ? (
               <ul className="asst__found">
                 {found.map((f) => (

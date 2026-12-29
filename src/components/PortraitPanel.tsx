@@ -153,7 +153,8 @@ export function PortraitPanel({ status, ready, parts, stack, faces, face, onFace
           </button>
         </div>
       </fieldset>
-      {SECTIONS.map((section) => (
+      {/* Without the hair found, its heading would stand over nothing. */}
+      {SECTIONS.filter((s) => parts || !s.kinds.every(needsParts)).map((section) => (
         <fieldset key={section.label} className="portrait__group" disabled={!ready}>
           <legend className="portrait__heading">{section.label}</legend>
           {section.kinds.map((kind) => {

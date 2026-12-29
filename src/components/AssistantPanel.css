@@ -184,6 +184,8 @@
 
 .asst__setup label {
   margin-top: var(--space-1);
+  /* Nearer its own box than what's above it. */
+  margin-bottom: -6px;
   font-size: var(--text-xs);
   color: var(--text-2);
 }

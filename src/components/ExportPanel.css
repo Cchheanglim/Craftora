@@ -55,6 +55,11 @@
   color: var(--text-2);
 }
 
+/* With no control above it (Cut mode on a whole timeline), the text sits under the heading like a control does. */
+legend + .export__trade {
+  margin-top: 0;
+}
+
 .export__command {
   border-top: 1px solid var(--line);
   padding-top: 12px;
@@ -113,7 +118,7 @@
   line-height: 1.6;
   color: #d1d1d6;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .export__code .btn {
