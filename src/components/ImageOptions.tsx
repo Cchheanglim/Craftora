@@ -294,11 +294,11 @@ export function ImageOptions(props: {
             <Icon name="crop" size={13} />
             Crop…
           </button>
-          {/* Remove background makes a mask here, so with one the same spot brings the whole photo back. */}
+          {/* Remove background makes a mask here, so with one (or a hand-made one) the same spot brings the whole photo back. */}
           {clip?.mask ? (
             <button type="button" className="btn btn--ghost" onClick={() => onCommand("maskdelete")}>
               <Icon name="undo" size={13} />
-              Restore background
+              Show whole photo
             </button>
           ) : (
             <button type="button" className="btn btn--ghost" disabled={isOff?.("cut")} onClick={() => onCommand("cut")}>

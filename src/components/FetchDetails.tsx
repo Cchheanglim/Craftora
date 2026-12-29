@@ -28,9 +28,12 @@ export function useFetchReview(canCheckSite: boolean) {
 
 function FetchDetails({ source, link, canCheckSite, onClose }: { source: MediaSource; link: string; canCheckSite: boolean; onClose: (ok: boolean) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (el && !el.open) el.showModal();
+    // showModal focuses the first button, Check the website: Enter would start that.
+    cancelRef.current?.focus();
   }, []);
   // Loaded as the editor keeps it (with the page as Referer, trying the video's other pictures),
   // so this shows the same picture the editor will.
@@ -148,7 +151,7 @@ function FetchDetails({ source, link, canCheckSite, onClose }: { source: MediaSo
               {checking ? "Checking…" : "Check the website"}
             </button>
           )}
-          <button type="button" className="btn btn--ghost" onClick={() => onClose(false)} autoFocus>
+          <button ref={cancelRef} type="button" className="btn btn--ghost" onClick={() => onClose(false)}>
             Cancel
           </button>
           <button type="button" className="btn btn--secondary" onClick={() => onClose(true)}>
