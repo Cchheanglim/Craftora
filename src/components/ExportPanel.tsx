@@ -268,7 +268,8 @@ export function ExportPanel({
           </>
         )}
 
-        {isVideo && hasPicture && (
+        {/* Not for a GIF: these sites want a video. Its Frame is right below. */}
+        {isVideo && !isGif && hasPicture && (
           <fieldset>
             <legend className="section-label">Made for</legend>
             <div className="export__presets">

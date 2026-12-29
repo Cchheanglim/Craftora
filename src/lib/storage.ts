@@ -212,8 +212,18 @@ export interface LibraryEntry {
 const MEDIA_LIBRARY = "craftora.mediaLibrary";
 /** About 15 kB each with a picture, so the list stays far below what the window's storage holds. */
 export const LIBRARY_LIMIT = 300;
-export const loadMediaLibrary = (): LibraryEntry[] => browserRead<LibraryEntry[]>(MEDIA_LIBRARY, []).filter((e) => !isWorkingFile(e.path));
-export const saveMediaLibrary = (entries: LibraryEntry[]) => browserWrite(MEDIA_LIBRARY, entries);
+/** The list as last read or saved, the one App holds too: its text, as big again, isn't kept beside it. */
+let library: LibraryEntry[] | undefined;
+export function loadMediaLibrary(): LibraryEntry[] {
+  library ??= browserRead<LibraryEntry[]>(MEDIA_LIBRARY, []).filter((e) => !isWorkingFile(e.path));
+  delete lists?.[MEDIA_LIBRARY];
+  return library;
+}
+export function saveMediaLibrary(entries: LibraryEntry[]) {
+  library = entries;
+  browserWrite(MEDIA_LIBRARY, entries);
+  delete lists?.[MEDIA_LIBRARY];
+}
 
 const LIBRARY_ORGANIZE = "craftora.libraryOrganize";
 export const loadOrganize = (): Organize => {

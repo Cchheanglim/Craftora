@@ -1818,12 +1818,12 @@ async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u3
     };
     let frames = (SAMPLE_SECS * f64::from(fps)).round().max(2.0) as u64;
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-v".into(), "error".into(), "-y".into()];
-    if sample.image {
-        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string()]);
-    } else {
+    if !sample.image {
         args.extend(["-ss".into(), secs(sample.at)]);
     }
-    args.extend(["-i".into(), sample.src.clone(), "-an".into(), "-sn".into(), "-vf".into(), format!("{place},fps={fps},setsar=1")]);
+    // A photo is read and sized once, as in the export (`draw`).
+    let repeat = if sample.image { format!(",loop=loop=-1:size=1:start=0,settb=1/{fps},setpts=N") } else { String::new() };
+    args.extend(["-i".into(), sample.src.clone(), "-an".into(), "-sn".into(), "-vf".into(), format!("{place}{repeat},fps={fps},setsar=1")]);
     args.extend(codec.iter().cloned());
     args.extend(["-frames:v".into(), frames.to_string(), "-f".into(), "matroska".into(), out.to_string_lossy().into_owned()]);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -2085,12 +2085,12 @@ struct Source {
 
 /// FFmpeg input flags before and including `-i` for one clip. `lead`: seconds of the file a snapshot leaves out at the
 /// start (as the clip plays it). `drawn`: its picture is used, not only its sound.
-fn clip_input_args(clip: &ClipSpec, source: &Source, fps: u32, lead: f64, drawn: bool) -> Vec<String> {
+fn clip_input_args(clip: &ClipSpec, source: &Source, lead: f64, drawn: bool) -> Vec<String> {
     let mut args = if source.animated.is_some() {
         vec!["-ignore_loop".into(), "0".into(), "-t".into(), secs(clip.length())]
     } else if source.image {
-        // One picture, repeated at the frame rate for as long as the clip lasts.
-        vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), secs(clip.length())]
+        // Read once; `draw` repeats it for as long as the clip lasts.
+        Vec::new()
     } else if lead > 0.0 {
         let whole = clip.out - clip.in_point - lead;
         let from = |skipped: f64| format!("{:.6}", (clip.in_point - source.offset + skipped).max(0.0));
@@ -2972,7 +2972,7 @@ fn draw<'a>(
         if many {
             inputs.extend(["-threads".into(), "2".into()]);
         }
-        inputs.extend(clip_input_args(clip, source, fps, lead(clip, skipped(clip, Some(source))), is_video && clip.role == Role::Video && source.info.has_video));
+        inputs.extend(clip_input_args(clip, source, lead(clip, skipped(clip, Some(source))), is_video && clip.role == Role::Video && source.info.has_video));
         input_of.insert(i, (next_input, source));
         next_input += 1;
         if smoothed.contains(&i) {
@@ -3138,6 +3138,13 @@ fn draw<'a>(
                         let (colours, edits) = (as_played(source, hdr), clip.picture_edits());
                         format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), if turned.is_some() { edits.trim_start_matches(",reverse") } else { &edits })
                     };
+                    // A photo is read and sized once, then that frame repeats for the clip's time. Read again for every frame,
+                    // each one (72 MB for a 24-megapixel PNG) waited in memory several times over.
+                    let repeat = if source.image && source.animated.is_none() {
+                        format!(",loop=loop={}:size=1:start=0,settb=1/{fps},setpts=N+{skip}", export_frames(clip.length(), fps) - 1)
+                    } else {
+                        String::new()
+                    };
                     let chain = match smooth_of.get(&i).filter(|_| turned.is_none()) {
                         Some(&s) => {
                             if blurred {
@@ -3145,8 +3152,10 @@ fn draw<'a>(
                             }
                             format!("[{s}:v]setpts=PTS-STARTPTS")
                         }
-                        None if blurred => format!("{edited},split[c{i}a][c{i}b];[c{i}a]{}", clip.scaled(w, h, fps)),
-                        None => format!("{edited},{}", clip.scaled(w, h, fps)),
+                        None if blurred => format!("{edited}{repeat},split[c{i}a][c{i}b];[c{i}a]{}", clip.scaled(w, h, fps)),
+                        // In-between frames need more than one to go between.
+                        None if clip.smooth => format!("{edited}{repeat},{}", clip.scaled(w, h, fps)),
+                        None => format!("{edited},{}{repeat}", clip.scaled(w, h, fps)),
                     };
                     // An HDR video keeps its 10 bits.
                     let chain = if source.info.hdr && hdr { chain.replace(",format=rgba,", ",format=gbrap10le,") } else { chain };
@@ -4498,16 +4507,22 @@ mod tests {
     }
 
     #[test]
-    fn animated_gif_loops_with_ignore_loop_and_plain_photo_uses_loop_1() {
+    fn animated_gif_loops_with_ignore_loop_and_plain_photo_is_read_once() {
         let clip: ClipSpec = serde_json::from_str(r#"{"role":"video","start":0,"in":0,"out":4.5}"#).unwrap();
         let info = || ProbeInfo { has_video: true, has_audio: false, fps: Some(10.0), turned: false, hdr: false, assumed_hd: false, oblong: false, sd: false, size: None, mono: false, full: false };
         let gif = Source { path: "cat.gif".into(), image: true, animated: Some(1.5), offset: 0.0, info: info() };
-        let gif_args = clip_input_args(&clip, &gif, 30, 0.0, true);
+        let gif_args = clip_input_args(&clip, &gif, 0.0, true);
         assert_eq!(gif_args, ["-ignore_loop", "0", "-t", "4.500", "-i", "cat.gif"]);
         assert!(!gif_args.contains(&"-loop".to_string()));
 
         let photo = Source { path: "cat.png".into(), image: true, animated: None, offset: 0.0, info: info() };
-        assert_eq!(clip_input_args(&clip, &photo, 30, 0.0, true), ["-loop", "1", "-framerate", "30", "-t", "4.500", "-i", "cat.png"]);
+        assert_eq!(clip_input_args(&clip, &photo, 0.0, true), ["-i", "cat.png"]);
+        // Sized once, then repeated: 135 frames of it.
+        let mut spec: super::RenderSpec = serde_json::from_str(r#"{"id":"x","media":[],"clips":[],"width":640,"height":360,"fps":30,"output":"video","container":"mp4","fileName":"x"}"#).unwrap();
+        spec.clips = vec![super::ClipSpec { media_id: Some("a".into()), ..clip }];
+        let sources = HashMap::from([("a", photo)]);
+        let graph = draw(&spec, &sources, &HashSet::new(), Path::new("."), None, None, None).unwrap().graph.join(";");
+        assert!(graph.contains(",setsar=1,loop=loop=134:size=1:start=0,settb=1/30,setpts=N+0,fps=30"), "{graph}");
     }
 
     #[test]

@@ -168,7 +168,7 @@ import {
   SPOKEN,
 } from "./project/model";
 import { exportFacts } from "./project/exportFacts";
-import { canvasPatch, cropInPlace, croppedPicture, layerBox } from "./project/layerBox";
+import { canvasPatch, cropInPlace, croppedPicture, layerBox, turned, type Turn } from "./project/layerBox";
 import { inkOn, layerText, textLayout } from "./lib/textPicture";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type View } from "./components/Sidebar";
@@ -227,7 +227,7 @@ import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
 import { composeCanvas, composeImage, composeThumbnail, photo, type ComposeOptions } from "./lib/compose";
 import { mergedPicture, mergePlan } from "./lib/merge";
-import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, remapMask, shapeMask, usedMask } from "./lib/mask";
+import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, mirroredMask, remapMask, shapeMask, usedMask } from "./lib/mask";
 import { SHAPES, shapeBox } from "./project/shapes";
 import { MaskPanel } from "./components/MaskPanel";
 import { DocumentSummary, ImageSizePanel } from "./components/ImageSizePanel";
@@ -667,7 +667,11 @@ export default function App() {
   // Follow Windows: the look turns light or dark the moment Windows does.
   useEffect(() => {
     if (!theme.followWindows) return;
-    const follow = () => applyTheme(theme, true);
+    const follow = () => {
+      applyTheme(theme, true);
+      // The Image editor's rulers and brush sample are drawn in the look's colours: a new copy redraws them.
+      setTheme({ ...theme });
+    };
     windowsLight.addEventListener("change", follow);
     return () => windowsLight.removeEventListener("change", follow);
   }, [theme]);
@@ -2095,9 +2099,18 @@ export default function App() {
    */
   const reconnect = (media: MediaItem[]) => {
     if (!inDesktopApp) return;
+    // Links three at a time, like downloads: reading one can take 390 MB, and a project may have many.
+    const lanes: Promise<unknown>[] = Array(3).fill(Promise.resolve());
+    let links = 0;
+    const inTurn = (read: () => Promise<MediaSource>) => {
+      const lane = links++ % lanes.length;
+      const turn = lanes[lane].then(read);
+      lanes[lane] = turn.catch(() => {});
+      return turn;
+    };
     for (const item of media) {
       const source = item.source;
-      const refreshed = source.local ? openLocal(source.url) : fetchMedia(source.url, item.previewHeight);
+      const refreshed = source.local ? openLocal(source.url) : inTurn(() => fetchMedia(source.url, item.previewHeight, true, true));
       refreshed
         .then((fresh) => {
           // The picture kept last time stays (no need to fetch it from the site again).
@@ -2941,6 +2954,7 @@ export default function App() {
         return;
       }
       api.refreshMedia(target.id, { captions: { label: track.label, lines, url } });
+      if (!showCaptions) toggleCaptions();
     } catch (err) {
       setError(errorText(err));
     }
@@ -2958,6 +2972,8 @@ export default function App() {
       const opened = await openCaptionsFile(dropped?.[0]);
       if (!opened) return;
       api.refreshMedia(target.id, { captions: { label: opened.name, lines: opened.lines } });
+      // Switched off earlier, they'd come in and nothing would show.
+      if (!showCaptions) toggleCaptions();
       // Dropped: shown where they are.
       if (dropped) {
         setView("editor");
@@ -3571,10 +3587,10 @@ export default function App() {
     const { source } = await saveLayerSource(await pngOf(canvas));
     api.edit({ type: "applyMask", clipId: clip.id, source, newMediaId: crypto.randomUUID() });
   };
-  /** Updates a photo layer's `mirror` / `rotate` (a video clip's `crop`) and redraws its mask in the same undo step when it has one. */
+  /** Updates a photo's or a shape's `mirror` / `rotate` (a video clip's `crop`) and redraws its mask in the same undo step when it has one. */
   const updatePhotoClip = (clip: Clip, patchFor: (c: Clip) => ClipPatch) => {
     const imgSize = projectRef.current.image;
-    if (!clip.mask || !clip.mediaId || !imgSize) {
+    if (!clip.mask || !(clip.mediaId || isShape(clip)) || !imgSize) {
       api.edit({ type: "updateClip", clipId: clip.id, patch: patchFor(clip) });
       return;
     }
@@ -3583,12 +3599,13 @@ export default function App() {
       const nowSize = projectRef.current.image;
       if (!current || !nowSize) return;
       const patch = patchFor(current);
-      if (!current.mask || !current.mediaId) {
+      if (!current.mask || !(current.mediaId || isShape(current))) {
         api.edit({ type: "updateClip", clipId: current.id, patch });
         return;
       }
-      const natural = await photoSizeOf(current, nowSize.width, nowSize.height);
-      const mask = await remapMask(current, { ...current, ...patch }, current.mask, natural, nowSize.width, nowSize.height);
+      const mask = isShape(current)
+        ? patch.mirror === undefined ? current.mask : await mirroredMask(current.mask)
+        : await remapMask(current, { ...current, ...patch }, current.mask, await photoSizeOf(current, nowSize.width, nowSize.height), nowSize.width, nowSize.height);
       flushSync(() => {
         api.checkpoint();
         api.editLive({ type: "updateClip", clipId: current.id, patch });
@@ -3598,6 +3615,9 @@ export default function App() {
     // After the strokes being saved, or theirs and this one would undo each other.
     saves.step(() => run().catch((err) => setError(`Couldn't update the layer mask: ${errorText(err)}`)));
   };
+  /** Turn 90° and the flips of an Image editor layer, a tilted photo's tilt too; every button and menu comes here. */
+  const turnLayer = (clip: Clip, how: Turn) =>
+    updatePhotoClip(clip, (c) => ({ ...turned(c, how), ...(how !== "turn" && c.angle && { angle: -c.angle }) }));
   /**
    * The crop window's Done in the Image editor: what's left of the photo stays where it was, its mask on the same pixels,
    * then cut to `shape` (an SVG path). A photo that covered the picture takes the picture with it. One undo step.
@@ -4276,8 +4296,8 @@ export default function App() {
       pasteEffects: () => copiedEffects.current && patch(copiedEffects.current),
       freeze: () => void freezeFrame(clip, time),
       reverse: () => patch({ reverse: !clip.reverse }),
-      mirror: () => patch({ mirror: !clip.mirror }),
-      rotate: () => patch({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined }),
+      mirror: () => (imageMode ? turnLayer(clip, "mirror") : patch(turned(clip, "mirror"))),
+      rotate: () => (imageMode ? turnLayer(clip, "turn") : patch(turned(clip, "turn"))),
       crop: () => openCrop(clip, time),
       export: () => exportClip(clip),
       replace: () => void replaceClip(clip),
@@ -4997,13 +5017,15 @@ export default function App() {
     api.edit({ type: "groupLayers", trackIds, groupId: crypto.randomUUID(), name: `Group ${n}` });
   };
   const ungroupLayers = () => pickedGroup && api.edit({ type: "ungroup", groupId: pickedGroup });
+  const turnCommands = (clip: Clip): Command[] => [
+    { id: "turn", label: "Turn 90°", icon: "rotate", group: picked, run: () => turnLayer(clip, "turn") },
+    { id: "flipv", label: "Flip vertical", icon: "flip", group: picked, run: () => turnLayer(clip, "flipv") },
+    { id: "mirror", label: "Flip horizontal", icon: "flip", group: picked, run: () => turnLayer(clip, "mirror") },
+  ];
   const pictureCommands = (clip: Clip): Command[] => [
     { id: "cut", label: "Remove background", detail: "keeps the subject, clears the rest", icon: "scissors", group: picked, disabled: !cutOutOf(clip), run: () => (setCutRequest(clip.id), pickTab("background")) },
     { id: "colour", label: "Remove a colour", detail: "green or blue screen", icon: "eyedropper", group: picked, run: () => (imageMode ? setColourRange(true) : pickTab("background")) },
     { id: "crop", label: "Crop", keys: "C", icon: "crop", group: picked, run: () => openCrop(clip, 0) },
-    { id: "turn", label: "Turn 90°", icon: "rotate", group: picked, run: () => updatePhotoClip(clip, (c) => ({ rotate: ((c.rotate ?? 0) + 90) % 360 })) },
-    { id: "flipv", label: "Flip vertical", icon: "flip", group: picked, run: () => updatePhotoClip(clip, (c) => ({ rotate: ((c.rotate ?? 0) + 180) % 360, mirror: !c.mirror })) },
-    { id: "mirror", label: imageMode ? "Flip horizontal" : "Mirror", icon: "flip", group: picked, run: () => updatePhotoClip(clip, (c) => ({ mirror: !c.mirror })) },
     { id: "adjust", label: "Adjust colours", detail: "brightness, contrast, warmth…", icon: "sliders", group: picked, run: () => pickTab("adjust") },
     { id: "enhance", label: clip.adjust?.enhance ? "Turn Enhance off" : "Enhance", detail: "clearer and brighter in one click", icon: "wand", group: picked, run: () => api.edit({ type: "updateClip", clipId: clip.id, patch: { adjust: { ...clip.adjust, enhance: clip.adjust?.enhance ? 0 : 1 } } }) },
     { id: "aienhance", label: "AI enhance", detail: "clears blur, grain and blocky spots", icon: "wand", group: picked, disabled: !inDesktopApp || !project.media.find((m) => m.id === clip.mediaId)?.source.local, run: () => openEnhance(clip) },
@@ -5018,6 +5040,7 @@ export default function App() {
         ...(selected
           ? [
               ...(picturePicked ? pictureCommands(selected) : []),
+              ...(picturePicked || isShape(selected) ? turnCommands(selected) : []),
               ...(isText(selected) ? [{ id: "style", label: "Text style and font", icon: "text", group: picked, run: () => pickTab("text") } satisfies Command] : []),
               { id: "dup", label: "Duplicate layer", keys: "Ctrl J", icon: "copy", group: picked, run: () => duplicate() },
               { id: "layerstyle", label: "Layer style…", detail: "drop shadow, outer glow, stroke", icon: "sparkle", group: picked, run: () => setStyleOpen(true) },
@@ -5612,6 +5635,7 @@ export default function App() {
                   : undefined
               }
               onSpeed={(speed) => api.edit({ type: "setSpeed", clipId: selected.id, speed })}
+              onTurn={(how) => (imageMode ? turnLayer(selected, how) : api.edit({ type: "updateClip", clipId: selected.id, patch: turned(selected, how) }))}
               onCheckpoint={api.checkpoint}
               onFormat={(format) => selected.mediaId && api.edit({ type: "setMediaFormat", mediaId: selected.mediaId, ...format })}
               onSplit={split}
@@ -6106,13 +6130,13 @@ export default function App() {
             { label: "Centre in frame", icon: "fit", onClick: () => patch({ x: 0.5, y: 0.5 }) },
             ...(picture ? [{ label: "Fill the frame", icon: "maximize" as const, onClick: () => patch({ fill: !clip.fill }) }] : []),
             "sep",
-            ...(picture
+            ...(picture || (imageMode && isShape(clip))
               ? [
                   { label: imageMode ? "Flip horizontal" : "Mirror", icon: "flip" as const, onClick: () => run("mirror") },
-                  { label: "Rotate 90°", icon: "rotate" as const, onClick: () => run("rotate") },
-                  { label: "Crop…", icon: "crop" as const, onClick: () => run("crop") },
+                  { label: imageMode ? "Turn 90°" : "Rotate 90°", icon: "rotate" as const, onClick: () => run("rotate") },
                 ]
               : []),
+            ...(picture ? [{ label: "Crop…", icon: "crop" as const, onClick: () => run("crop") }] : []),
             { label: "Bring forward", icon: "chevronUp", onClick: () => moveLayer(-1, clip) },
             { label: "Send backward", icon: "chevronDown", onClick: () => moveLayer(1, clip) },
             ...(!imageMode && picture

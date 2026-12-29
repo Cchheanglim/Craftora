@@ -114,6 +114,8 @@ fn keep_place(window: &tauri::WebviewWindow) {
 
 /// Settings → Appearance → Interface size, in percent of the standard look.
 const SIZES: [u32; 4] = [90, 100, 110, 125];
+/// What it is until one is picked (Settings.tsx has the same).
+pub(crate) const DEFAULT_SIZE: u32 = 90;
 /// The page's box in the smallest window at the standard look, in its own pixels. A larger size gets less of it in that
 /// window, 880 x 509 at 125% (App.css `min-width`): the pages still fit there.
 const FLOOR: (f64, f64) = (1100.0, 636.0);
@@ -134,7 +136,7 @@ fn smallest_window(size: u32) -> (f64, f64) {
 
 /// Draws the page at `size` percent. The window itself stays as it is (owner: picking a size must not maximize it).
 fn show_size(window: &tauri::WebviewWindow, size: u32) {
-    let size = if SIZES.contains(&size) { size } else { 100 };
+    let size = if SIZES.contains(&size) { size } else { DEFAULT_SIZE };
     let _ = window.set_zoom(zoom_for(size));
     MIN_WANTED.store(size.min(100), Ordering::Relaxed);
     set_smallest(window);

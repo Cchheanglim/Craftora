@@ -3,7 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { SCATTERED, panCrop } from "../lib/collage";
 import { createPortal } from "react-dom";
 import type { Frame } from "../types";
-import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, clipLength, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, LIT_COLOUR, textFontFace, type Behind, type Clip, type Crop, type Project, type MediaItem } from "../project/model";
+import { caretAmong, clipBase, keepsShape, isAdjustment, isBlock, isShape, isText, showsPicture, clipEnd, clipLength, duckGain, duckKeys, fadeAt, soundFadeAt, speedAt, mediaTimeAt, peakBetween, peaksFor, peaksSpan, textLines, trackOrder, trackSilent, transitionMix, CAPTIONS, litColour, textFontFace, type Behind, type Clip, type Crop, type Project, type MediaItem } from "../project/model";
 import type { Box } from "../project/follow";
 import { FollowPicker, type FollowHow } from "./FollowPicker";
 import { MAX_STILL_PICTURE, arrangeMoves, movedBy, spotAt, stretchSide, turnedBox, type Arrange, type PixelBox } from "../project/layerBox";
@@ -30,7 +30,7 @@ import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
-import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
+import { gifFrameAt, leaveGif, loadGif, type DecodedGif } from "../lib/gif";
 import { loadLut } from "../lib/lut";
 import { BehindPicture } from "./BehindPicture";
 import { Icon } from "./Icon";
@@ -306,7 +306,7 @@ function SaidWords({ text, clip, word }: { text: string; clip: Clip; word?: { st
   const { lit, size, font } = clip;
   const box = useMemo(() => (lit?.box ? litBox({ text, size, font }) : undefined), [lit?.box, text, size, font]);
   if (!word) return text;
-  const color = lit?.color ?? LIT_COLOUR;
+  const color = litColour(clip, lit);
   const said = text.slice(word.start, word.end);
   return (
     <>
@@ -2837,6 +2837,7 @@ function GifLayer({
     );
     return () => {
       cancelled = true;
+      leaveGif(src);
     };
   }, [src]);
 
@@ -2886,7 +2887,7 @@ function ShapeLayer({ clip, frame, opacity, transFilter, transTransform, reveal,
   const [x, y, rotate] = moves ? [0.5, 0.5, 0] : [clip.x, clip.y, clip.rotate];
   const src = useMemo(
     () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shapeSvg({ ...clip, x, y, rotate, size: laid, outline }, frame.width, frame.height))}`,
-    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, outline, rotate, clip.points, frame.width, frame.height],
+    [clip.shape, clip.color, laid, clip.aspect, x, y, clip.opacity, outline, rotate, clip.mirror, clip.points, frame.width, frame.height],
   );
   const box = shapeBox(clip, frame.width, frame.height);
   const middle = (at: string, unit: string, share: number) => `calc((var(${at}) * (1 - ${share} * var(--grow)) + ${share / 2} * var(--grow) - 0.5) * 100${unit})`;

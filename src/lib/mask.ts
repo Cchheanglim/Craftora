@@ -327,6 +327,18 @@ export async function remapMask(
   return canvas.toDataURL("image/png");
 }
 
+/** A shape's mask for the shape flipped: the box it lies on is turned with the shape, so it's only mirrored. */
+export async function mirroredMask(mask: string): Promise<string> {
+  const img = new Image();
+  img.src = mask;
+  await img.decode();
+  const [canvas, ctx] = maskCanvas(img.naturalWidth, img.naturalHeight);
+  ctx.translate(canvas.width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(img, 0, 0);
+  return canvas.toDataURL("image/png");
+}
+
 /** Rec. 709 luminance (0..255), matching `lumaToAlpha`. */
 export const lumaOf = (r: number, g: number, b: number) => Math.min(255, Math.max(0, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b)));
 

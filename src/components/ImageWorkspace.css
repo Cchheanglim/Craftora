@@ -830,11 +830,6 @@
   padding: 2px 10px 10px;
 }
 
-.insp__section .insp__actions .btn[aria-pressed="true"] {
-  background: var(--bg-selected);
-  border-color: var(--text-3);
-}
-
 .image-ws .insp__styles {
   gap: 3px;
 }

@@ -37,6 +37,7 @@ import { Select } from "./Select";
 import { ADJUSTMENTS, ADJUST_PRESETS, PICTURE_EFFECTS, VIDEO_ADJUSTMENTS, adjustMin, adjustSteps, autoAdjust, blockLabel, clarityDefs, keyLine, lookLabel, stepDefs, stepsFilter, type Adjust } from "../project/effects";
 import { keepPresets, savedPresets, type SavedPreset } from "../lib/adjustPresets";
 import { photoTones } from "../lib/tones";
+import type { Turn } from "../project/layerBox";
 import { SHAPES, shapeLabel } from "../project/shapes";
 import { TEXT_IN, TEXT_OUT, TEXT_LOOP } from "../project/textMotion";
 import { ClipAnimations } from "./ClipAnimations";
@@ -84,6 +85,8 @@ interface InspectorProps {
   /** Still images and text: sets how many seconds the clip stays on screen. */
   onDuration?: (seconds: number, live?: boolean) => void;
   onSpeed: (speed: number) => void;
+  /** A quarter turn, or a flip as it looks on screen (layerBox.ts `turned`), a layer's mask with it. */
+  onTurn: (how: Turn) => void;
   onCheckpoint: () => void;
   onFormat: (format: { videoFormat?: string; audioFormat?: string }) => void;
   onSplit: () => void;
@@ -138,6 +141,7 @@ export function Inspector({
   onChange,
   onDuration,
   onSpeed,
+  onTurn,
   onCheckpoint,
   onFormat,
   onSplit,
@@ -788,14 +792,13 @@ export function Inspector({
                 "Image",
                 <>
                   <div className="insp__actions insp__actions--two">
-                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined })}>
+                    <button type="button" className="btn btn--secondary" onClick={() => onTurn("turn")}>
                       <Icon name="rotate" size={13} /> Turn 90°
                     </button>
-                    <button type="button" className="btn btn--secondary" aria-pressed={clip.mirror} onClick={() => onChange({ mirror: !clip.mirror })}>
+                    <button type="button" className="btn btn--secondary" onClick={() => onTurn("mirror")}>
                       <Icon name="flip" size={13} /> Flip horizontal
                     </button>
-                    {/* Upside down and mirrored is the picture flipped top to bottom. */}
-                    <button type="button" className="btn btn--secondary" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 180) % 360 || undefined, mirror: !clip.mirror })}>
+                    <button type="button" className="btn btn--secondary" onClick={() => onTurn("flipv")}>
                       <Icon name="flip" size={13} className="is-vertical" /> Flip vertical
                     </button>
                   </div>
@@ -863,10 +866,10 @@ export function Inspector({
           {isPicture && !still && (
             <div className="insp__pair">
               <label className="option">
-                <input type="checkbox" checked={clip.mirror} onChange={(e) => onChange({ mirror: e.target.checked })} />
+                <input type="checkbox" checked={clip.mirror} onChange={() => onTurn("mirror")} />
                 <span>Mirror</span>
               </label>
-              <button type="button" className="btn btn--ghost insp__rotate" title="Turn it a quarter clockwise" onClick={() => onChange({ rotate: ((clip.rotate ?? 0) + 90) % 360 || undefined })}>
+              <button type="button" className="btn btn--ghost insp__rotate" title="Turn it a quarter clockwise" onClick={() => onTurn("turn")}>
                 <Icon name="rotate" size={14} />
                 Rotate{clip.rotate ? ` · ${clip.rotate}°` : ""}
               </button>

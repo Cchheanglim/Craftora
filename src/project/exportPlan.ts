@@ -304,7 +304,7 @@ export function planExport(project: Project, settings: ExportSettings): ExportPl
       // And how they mix with what's under them (Video → Edit → Blend).
       blend: !still && role === "video" && c.blend && c.blend !== "normal" ? c.blend : undefined,
       behind: role === "video" ? behindOf(project, c) : undefined,
-      shape: c.shape ? { shape: c.shape, color: c.color, size: largest, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
+      shape: c.shape ? { shape: c.shape, color: c.color, size: largest, aspect: c.aspect, x: c.x, y: c.y, rotate: c.rotate, mirror: c.mirror, opacity: keys?.opacity ? 1 : c.opacity, outline: c.outline, points: c.points } : undefined,
       color: c.color ?? "#ffffff",
       font: c.font,
       edge: c.edge,

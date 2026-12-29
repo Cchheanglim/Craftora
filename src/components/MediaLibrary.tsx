@@ -1402,6 +1402,8 @@ function CoverPicker({ pictures, name, onPick, onClose }: { pictures: LibraryEnt
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
+    // Not the list itself, which Chromium picks for being scrollable: that drew a red line round all of it.
+    dialog?.querySelector("button")?.focus();
   }, []);
   return (
     <dialog

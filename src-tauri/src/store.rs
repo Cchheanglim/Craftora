@@ -292,9 +292,9 @@ pub(crate) struct Place {
 /// The window's last place this run (it closes to the tray and opens again), else the one in settings.json.
 static PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
 
-/// The interface size picked in Settings (the page keeps it with its choices), 100 if none.
+/// The interface size picked in Settings (the page keeps it with its choices), else the default.
 pub(crate) fn interface_size(app: &AppHandle) -> u32 {
-    read_settings(app).prefs.get("craftora.interfaceSize").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(100)
+    read_settings(app).prefs.get("craftora.interfaceSize").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(crate::DEFAULT_SIZE)
 }
 
 /// Settings > Files > Make videos with (lib/preferences.ts `exportOnGpu`): the graphics card unless switched to the processor.

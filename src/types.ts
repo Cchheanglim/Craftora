@@ -310,7 +310,7 @@ export interface RenderClip {
   /** A keyframed text's typewriter steps (`motion.typing`, one each): drawn like `picture`, with their own box. */
   steps?: { picture?: string; reference: [number, number] }[];
   /** Shapes: how to draw it (shapes.ts `shapeSvg`); `startRender` turns it into `picture`. */
-  shape?: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "rotate" | "opacity" | "outline" | "points">>;
+  shape?: Partial<Pick<Clip, "shape" | "color" | "size" | "aspect" | "x" | "y" | "rotate" | "mirror" | "opacity" | "outline" | "points">>;
   /** Shapes: the whole frame as a PNG data URL with the shape drawn on it, laid over the video. */
   picture?: string;
 }

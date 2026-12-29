@@ -48,9 +48,11 @@ const SIZES: [number, string][] = [
   [125, "125%"],
 ];
 const SIZE_KEY = "craftora.interfaceSize";
+/** lib.rs has the same `DEFAULT_SIZE`. */
+const DEFAULT_SIZE = 90;
 
 function changeSize(size: number) {
-  store(SIZE_KEY, size === 100 ? null : String(size));
+  store(SIZE_KEY, size === DEFAULT_SIZE ? null : String(size));
   if (inDesktopApp) void setInterfaceSize(size).catch(() => {});
 }
 
@@ -339,7 +341,7 @@ export function Settings({ theme, onTheme, outputDir, onChooseOutputDir, downloa
       hint: SIZE_HINT,
       words: "zoom scale bigger smaller text font",
       show: () => <SizeRow />,
-      reset: () => changeSize(100),
+      reset: () => changeSize(DEFAULT_SIZE),
     },
     {
       category: "files",
@@ -731,7 +733,7 @@ function ShortcutList({ query }: { query: string }) {
 
 /** Interface size; the sizes too big for this screen are greyed (moving to a larger screen frees them). */
 function SizeRow() {
-  const [size, setSize] = useState(() => Number(stored(SIZE_KEY)) || 100);
+  const [size, setSize] = useState(() => Number(stored(SIZE_KEY)) || DEFAULT_SIZE);
   const [fits, setFits] = useState<number[] | null>(null);
   useEffect(() => {
     if (!inDesktopApp) return;
@@ -961,8 +963,8 @@ function WelcomeRow() {
       <Choice
         label="Welcome guide when Craftora opens"
         options={[
-          [true, "Show"],
           [false, "Don't show"],
+          [true, "Show"],
         ]}
         value={shown}
         onChange={(on) => {
@@ -984,8 +986,8 @@ function HiddenRow() {
       <Choice
         label="Hidden items"
         options={[
-          [true, "Show"],
           [false, "Don't show"],
+          [true, "Show"],
         ]}
         value={showHidden}
         onChange={(on) => {
@@ -1017,8 +1019,8 @@ function AdsRow() {
       <Choice
         label="Block ads on websites you open in Craftora"
         options={[
-          [true, "Block"],
           [false, "Don't block"],
+          [true, "Block"],
         ]}
         value={adBlock}
         onChange={(on) => {

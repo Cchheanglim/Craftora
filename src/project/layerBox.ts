@@ -215,3 +215,18 @@ export function arrangeMoves(boxes: (PixelBox & { id: string })[], how: Arrange)
   }
   return moves;
 }
+
+export type Turn = "turn" | "mirror" | "flipv";
+/**
+ * A layer turned a quarter clockwise, or flipped as it looks on screen. It's drawn mirrored, then cropped, then turned:
+ * `mirror` alone showed another part of a cropped picture, and flipped one on its side the other way round.
+ */
+export function turned(clip: Pick<Clip, "rotate" | "mirror" | "crop" | "shape">, how: Turn): Partial<Pick<Clip, "rotate" | "mirror" | "crop">> {
+  const now = clip.rotate ?? 0;
+  const to = (((how === "turn" ? now + 90 : how === "mirror" ? -now : 180 - now) % 360) + 360) % 360;
+  // A shape turns to any angle, -180 to 180 on its slider; a picture by quarters.
+  const rotate = clip.shape && to > 180 ? to - 360 : to;
+  if (how === "turn") return { rotate };
+  const { left, right } = clip.crop;
+  return { rotate, mirror: !clip.mirror, crop: { ...clip.crop, left: right, right: left } };
+}
