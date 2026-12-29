@@ -25,6 +25,7 @@ export function statusText(job: Job): string {
       return job.record?.live && job.downloadedBytes === undefined ? "Recording live" : "Downloading";
     case "encoding":
       if (job.phase === "smoothing") return "Making smooth slow-mo";
+      if (job.phase === "reversing") return "Reversing the clip";
       if (job.phase === "steadying") return "Steadying the video";
       if (job.phase === "enhancing") return "Enhancing with AI";
       if (job.phase === "sharpening") return "Sharpening with AI";

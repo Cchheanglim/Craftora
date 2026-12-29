@@ -61,6 +61,7 @@ struct ProbeStream {
     color_transfer: Option<String>,
     color_space: Option<String>,
     pix_fmt: Option<String>,
+    color_range: Option<String>,
     channels: Option<u32>,
 }
 
@@ -182,6 +183,8 @@ pub struct ProbeInfo {
     /// Its sound has one channel: the export copies it to both sides, as the preview plays it (FFmpeg's own
     /// stereo from mono is 3 dB quieter).
     pub mono: bool,
+    /// A video that uses the full range of numbers for its colours (some phones film so).
+    pub full: bool,
 }
 
 /// The file's (first) sound has one channel.
@@ -214,6 +217,7 @@ pub async fn probe(app: &AppHandle, path: &Path, image: bool) -> Result<ProbeInf
             Some(if sideways { (h, w) } else { (w, h) })
         }),
         mono: is_mono(&probe),
+        full: video.is_some_and(|v| v.pix_fmt.as_deref().is_some_and(|p| p.starts_with("yuvj") || (p.starts_with("yuv") && v.color_range.as_deref() == Some("pc")))),
     })
 }
 

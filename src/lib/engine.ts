@@ -34,7 +34,7 @@ export type JobEvent =
   | {
       kind: "progress";
       id: string;
-      phase: "downloading" | "offline" | "processing" | "cutting" | "smoothing" | "steadying" | "enhancing" | "encoding" | "recording" | "sharpening";
+      phase: "downloading" | "offline" | "processing" | "cutting" | "smoothing" | "reversing" | "steadying" | "enhancing" | "encoding" | "recording" | "sharpening";
       percent: number | null;
       downloadedBytes: number | null;
       totalBytes: number | null;
