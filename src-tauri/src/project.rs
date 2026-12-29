@@ -14,7 +14,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::encoders::{self, Encoder, Quality};
-use crate::engine::FFMPEG;
+use crate::engine::{run_to_end, FFMPEG};
 use crate::jobs::{
     deliver_late, download, export_dir, is_web_link, keep_work, progress_event, run_ffmpeg, run_streaming, safe_stem, secs,
     spawn_job, work_dir, Container, Download, DownloadTarget, JobEvent, Jobs, Output,
@@ -1827,12 +1827,12 @@ async fn measure_sample(app: &AppHandle, sample: &Sample, width: u32, height: u3
     args.extend(codec.iter().cloned());
     args.extend(["-frames:v".into(), frames.to_string(), "-f".into(), "matroska".into(), out.to_string_lossy().into_owned()]);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let made = crate::engine::run_to_end(app, FFMPEG, &refs).await;
+    let made = run_to_end(app, FFMPEG, &refs).await;
     let packets = match made {
         Ok(o) if o.status.success() => {
             let file = out.to_string_lossy().into_owned();
             let probe_args = ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=size,flags", "-of", "csv=p=0", file.as_str()];
-            crate::engine::run_to_end(app, crate::local::FFPROBE, &probe_args).await
+            run_to_end(app, crate::local::FFPROBE, &probe_args).await
         }
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(e) => Err(e),
@@ -2127,6 +2127,29 @@ fn early(clip: &ClipSpec, source: &Source) -> f64 {
     if source.image { 0.0 } else { (clip.in_point - source.offset).clamp(0.0, SOUND_MARGIN) }
 }
 
+/// A first frame this many seconds or less after a cut counts as the cut's own (`clip_frames`, `first_moment`).
+const ON_THE_CUT: f64 = 0.05;
+
+/// The frames between two times, a thousandth early: a cut right on a frame, rounded up, would leave that frame out.
+fn between(from: f64, to: f64) -> String {
+    format!("trim=start={:.6}:end={:.6}", from - 0.001, to - 0.001)
+}
+
+/// The frames of input `k` between two of its times, each at its `time` (a filter), and before them the last one before the
+/// cut: it shows until the first comes. `i`: a number for the labels.
+fn cut_frames((k, i): (usize, usize), from: f64, to: f64, time: &str) -> String {
+    let timed = format!("{},{time}", between(from, to));
+    if from <= 0.0 {
+        return format!("[{k}:v]{timed}");
+    }
+    // The last frame before the cut: all of them fall on one frame of a very slow `fps`, which keeps the last. It goes
+    // hours before the clip, and again hours after: the stream would end with the clip's last frame, and lose it.
+    format!(
+        "[{k}:v]split[c{i}h][c{i}f];[c{i}h]trim=end={:.6},setpts=PTS+5000/TB,fps=1/10000:round=down:eof_action=pass,loop=loop=1:size=1:start=0,setpts=2*N-1[c{i}k];[c{i}f]{timed}[c{i}l];[c{i}k][c{i}l]interleave",
+        from - 0.001
+    )
+}
+
 /// The frames of input `k` that clip `i` plays, each at its time in the clip, before any edit. Screen and phone recordings
 /// save no frames while nothing moves: cut there, the frame before the cut shows until the next one comes. `late`: how far
 /// into the clip its first output frame is. They don't end with the clip: whoever draws them does (`trim=end_frame`).
@@ -2135,28 +2158,15 @@ fn clip_frames(clip: &ClipSpec, source: &Source, (k, i): (usize, usize), fps: u3
         return format!("[{k}:v]setpts=PTS-STARTPTS");
     }
     let (from, length) = (early(clip, source), clip.out - clip.in_point);
-    // A thousandth early: a cut right on a frame, rounded up, would leave that frame out.
-    let part = format!("trim=start={:.6}:end={:.6}", from - 0.001, from + length - 0.001);
     if clip.smooth {
-        return format!("[{k}:v]{part},setpts=PTS-STARTPTS");
+        return format!("[{k}:v]{},setpts=PTS-STARTPTS", between(from, from + length));
     }
     // A first frame right after the cut goes on the clip's first; one that comes later keeps its own time.
     let own = from + if clip.reverse { 0.0 } else { clip.played(late) };
-    let timed = format!("{part},setpts='PTS-if(lt(STARTT,{:.6}),STARTPTS,{own:.6}/TB)'", from + 0.05);
-    let mut frames = if from > 0.0 {
-        // The last frame before the cut: all of them fall on one frame of a very slow `fps`, which keeps the last. It goes
-        // hours before the clip, and again hours after: the stream would end with the clip's last frame, and lose it.
-        format!(
-            "[{k}:v]split[c{i}h][c{i}f];[c{i}h]trim=end={:.6},setpts=PTS+5000/TB,fps=1/10000:round=down:eof_action=pass,loop=loop=1:size=1:start=0,setpts=2*N-1[c{i}k];[c{i}f]{timed}[c{i}l];[c{i}k][c{i}l]interleave",
-            from - 0.001
-        )
-    } else {
-        format!("[{k}:v]{timed}")
-    };
+    let mut frames = cut_frames((k, i), from, from + length, &format!("setpts='PTS-if(lt(STARTT,{:.6}),STARTPTS,{own:.6}/TB)'", from + ON_THE_CUT));
     if clip.reverse {
-        // Evenly spaced: `reverse` turns the frames around, not how long each one shows.
         let rate = even_rate(source, fps);
-        frames.push_str(&format!(",fps={rate:.6}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={}", (length * rate).round().max(1.0)));
+        frames.push_str(&evened(rate, (length * rate).round().max(1.0) as u64));
     }
     if from > 0.0 || clip.reverse {
         // In millionths of a second (a speed change would cut the frames' times down to whole frames), a hair late: a time
@@ -2483,33 +2493,73 @@ fn even_rate(source: &Source, fps: u32) -> f64 {
     source.info.fps.map_or(f64::from(fps), |own| own.max(f64::from(fps)))
 }
 
+/// `count` evenly spaced frames: `reverse` turns the frames around, not how long each one shows.
+fn evened(rate: f64, count: u64) -> String {
+    format!(",fps={rate:.6}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={count}")
+}
+
+/// FFmpeg's input flags for `path` from the keyframe `SOUND_MARGIN` before `at` or earlier, and where `at` is in what it then
+/// reads. A jump goes by whole milliseconds, so every read of the file puts a frame at the same time.
+fn read_from(path: &Path, at: f64) -> (Vec<String>, f64) {
+    let ss = ((at - SOUND_MARGIN).max(0.0) * 1000.0).floor() / 1000.0;
+    let mut args: Vec<String> = vec!["-noaccurate_seek".into()];
+    if ss > 0.0 {
+        args.extend(["-ss".into(), secs(ss)]);
+    }
+    args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+    (args, at - ss)
+}
+
+/// FFmpeg's arguments that write the time of a clip's first frame, for `first_moment`.
+fn first_frame_args(clip: &ClipSpec, source: &Source) -> Vec<String> {
+    let (read, from) = read_from(&source.path, (clip.in_point - source.offset).max(0.0));
+    let mut args: Vec<String> = ["-hide_banner", "-v", "error"].map(String::from).to_vec();
+    args.extend(read);
+    args.extend(["-map", "0:v:0", "-vf"].map(String::from));
+    args.push(format!("trim=start={:.6},settb=AVTB", from - 0.001));
+    args.extend(["-frames:v", "1", "-fps_mode", "passthrough", "-enc_time_base", "1:1000000", "-f", "framecrc", "-"].map(String::from));
+    args
+}
+
+/// The second of its file a clip starts at as `clip_frames` counts: its first frame's own time when that's right after the
+/// cut. `told`: what `first_frame_args` wrote (nothing: the cut itself).
+fn first_moment(clip: &ClipSpec, source: &Source, told: &str) -> f64 {
+    let cut = (clip.in_point - source.offset).max(0.0);
+    let from = read_from(&source.path, cut).1;
+    let first = told.lines().find(|l| !l.starts_with('#')).and_then(|l| l.split(',').nth(2)?.trim().parse::<f64>().ok()).map(|us| us / 1e6);
+    first.filter(|t| *t < from + ON_THE_CUT).map_or(cut, |t| cut + t - from)
+}
+
 /// Memory for the frames of one piece of a reversed clip (3 s of 1080p); a bigger picture's piece is still 2 s, as each
 /// is read from the keyframe before it.
 const TURN_BYTES: f64 = 300e6;
 
 /// Clip `i` turned around in pieces of about `bytes`, from its end back: the arguments of each one's FFmpeg run, and the
 /// list that joins them (`smooth-{i}.txt`). Its frames as they are, without loss: every edit comes in the export (`draw`).
-fn turned_runs(clip: &ClipSpec, source: &Source, i: usize, fps: u32, bytes: f64) -> (Vec<Vec<String>>, String) {
+/// `start`: `first_moment`, so the pieces' frames fall where one pass over the whole clip puts them.
+fn turned_runs(clip: &ClipSpec, source: &Source, start: f64, i: usize, fps: u32, bytes: f64) -> (Vec<Vec<String>>, String) {
     let rate = even_rate(source, fps);
     let mut left = ((clip.out - clip.in_point) * rate).round().max(1.0) as u64;
     let each = (bytes / frame_bytes(source)).max(2.0 * rate).ceil() as u64;
     let (mut runs, mut list) = (Vec::new(), String::new());
     while left > 0 {
         let first = left.saturating_sub(each);
-        let mut piece = clip.clone();
-        piece.in_point = clip.in_point + first as f64 / rate;
-        piece.out = clip.out.min(clip.in_point + left as f64 / rate);
+        let cut = start + first as f64 / rate;
+        let end = (clip.out - source.offset).min(start + left as f64 / rate);
+        let (read, from) = read_from(&source.path, cut);
+        // A hair late: a time right between two frames goes to the later one, as in one pass.
+        let frames = cut_frames((0, 0), from, from + end - cut, &format!("settb=AVTB,setpts=PTS-{from:.6}/TB+100"));
         let mut args: Vec<String> = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
-        args.extend(clip_input_args(&piece, source, fps, 0.0, true));
-        let name = format!("smooth-{i}-{}.mkv", runs.len());
-        args.extend(["-filter_complex".into(), format!("{},reverse[v]", clip_frames(&piece, source, (0, 0), fps, 0.0))]);
+        args.extend(read);
+        args.extend(["-filter_complex".into(), format!("{frames}{},reverse[v]", evened(rate, left - first))]);
         args.extend(["-map", "[v]", "-c:v", "ffvhuff", "-fps_mode", "passthrough"].map(String::from));
         if source.info.full {
             // Or FFmpeg turns them into the limited range, 2 to 3 levels off.
             args.extend(["-color_range", "pc"].map(String::from));
         }
-        args.push(name.clone());
+        let name = format!("smooth-{i}-{}.mkv", runs.len());
         list.push_str(&format!("file '{name}'\nduration {:.6}\n", (left - first) as f64 / rate));
+        args.push(name);
         runs.push(args);
         left = first;
     }
@@ -2599,7 +2649,10 @@ async fn render_in(app: &AppHandle, spec: &RenderSpec, work: &Path, output: &Pat
         for i in too_long_to_turn(spec, &sources, free_memory()) {
             let clip = &spec.clips[i];
             let Some(source) = clip.media_id.as_deref().and_then(|id| sources.get(id)) else { continue };
-            let (runs, list) = turned_runs(clip, source, i, fps, TURN_BYTES);
+            let ask = first_frame_args(clip, source);
+            let told = run_to_end(app, FFMPEG, &ask.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+            let start = first_moment(clip, source, &String::from_utf8_lossy(&told.stdout));
+            let (runs, list) = turned_runs(clip, source, start, i, fps, TURN_BYTES);
             let (sw, sh) = source.info.size.unwrap_or((1920, 1080));
             let side = pieces(clip.out - clip.in_point, sw, sh, free_memory(), threads).min(2);
             if make_pieces(app, &spec.id, work, "reversing", runs, side, clip.out - clip.in_point).await? && std::fs::write(work.join(format!("smooth-{i}.txt")), list).is_ok() {
@@ -4409,7 +4462,7 @@ fn look_filter(op: &str, amount: f64, px: f64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_input_args, cover_bytes, curve_from, draw, during, effect_filter, export_frames, frame_at, frame_step, frame_tree, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
+        clip_input_args, cover_bytes, curve_from, draw, during, effect_filter, export_frames, first_frame_args, first_moment, frame_at, frame_step, frame_tree, gif_args, gpu_picture, in_part, input_spans, join_args, jpg_q, key_filter, lerp,
         look_filter, mask_expr, part_args, parts, piece_frames, pieces, pq_colour, preview_pixel, sample_bytes, secs, snapshot_args, split, step_tree, timed, too_long_to_turn, turned_runs, video_codec, ClipSpec, Encoder, KeyPoints, Motion, RenderSpec, Source, TURN_BYTES, Step, TransitionKind,
         PART_INPUTS, ShapeMask,
     };
@@ -5023,7 +5076,7 @@ mod tests {
         assert_eq!(too_long_to_turn(&spec, &sources, Some(8_000_000_000)), [3]);
         assert_eq!(too_long_to_turn(&spec, &sources, Some(3_000_000_000)), [2, 3]);
         // 60 s in pieces of 97 frames, the end first, none left out.
-        let (runs, list) = turned_runs(&spec.clips[3], &sources["a"], 3, 30, TURN_BYTES);
+        let (runs, list) = turned_runs(&spec.clips[3], &sources["a"], 0.0, 3, 30, TURN_BYTES);
         assert_eq!(runs.len(), 19);
         let seconds: f64 = list.lines().filter_map(|l| l.strip_prefix("duration ")?.parse::<f64>().ok()).sum();
         assert!((seconds - 60.0).abs() < 1e-3);
@@ -5049,6 +5102,7 @@ mod tests {
         make("hdr.mp4", "30", "-vf setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67,format=yuv420p10le -c:v libx265 -x265-params log-level=none");
         make("rgb.mkv", "30", "-c:v libx264rgb -preset veryfast");
         run_bundled("ffmpeg", &args("-y -v error -display_rotation 90 -i plain.mp4 -c copy side.mp4"), &dir);
+        let mut wrong = Vec::new();
         for (file, fps, info) in [
             ("plain.mp4", 30.0, ""), ("ntsc.mkv", 29.97, ""), ("sixty.mkv", 60.0, ""), ("full.mp4", 25.0, "full"), ("rgb.mkv", 30.0, ""), ("skips.mp4", 22.0, ""),
             ("oblong.mp4", 25.0, "oblong"), ("sd.mp4", 25.0, "sd"), ("hdr.mp4", 30.0, "hdr"), ("side.mp4", 30.0, "turned"),
@@ -5060,7 +5114,9 @@ mod tests {
                     r#"{{"id":"t","media":[],"clips":[{{"role":"video","mediaId":"a","reverse":true,"start":0.5,"in":{from},"out":{to}{how}}}],"width":320,"height":180,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
                 ))
                 .unwrap();
-                let (runs, list) = turned_runs(&spec.clips[0], &sources["a"], 0, 30, 1.0);
+                let told = run_bundled("ffmpeg", &first_frame_args(&spec.clips[0], &sources["a"]), &dir);
+                let start = first_moment(&spec.clips[0], &sources["a"], &told);
+                let (runs, list) = turned_runs(&spec.clips[0], &sources["a"], start, 0, 30, 1.0);
                 assert!(runs.len() > 2, "{file}");
                 for run in &runs {
                     run_bundled("ffmpeg", run, &dir);
@@ -5079,9 +5135,12 @@ mod tests {
                 let other: Vec<(usize, u8)> = one.chunks(frame).zip(pieces.chunks(frame)).enumerate().filter(|(_, (a, b))| a != b)
                     .map(|(n, (a, b))| (n, a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0))).collect();
                 eprintln!("{file} {from}-{to}{how}: {} runs, {} and {} frames, other: {other:?}", runs.len(), one.len() / frame, pieces.len() / frame);
-                assert!(one.len() == pieces.len() && other.is_empty(), "{file} {from}-{to}{how}");
+                if one.len() != pieces.len() || !other.is_empty() {
+                    wrong.push(format!("{file} {from}-{to}{how}"));
+                }
             }
         }
+        assert!(wrong.is_empty(), "{wrong:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
