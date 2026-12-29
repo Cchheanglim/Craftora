@@ -30,7 +30,7 @@ import { hasStyle, styleFilter } from "../lib/layerStyle";
 import { maskOn, maskStyle, onMaskMade } from "../lib/mask";
 import { nearestSnap, snapTargets, type Snap } from "../lib/guides";
 import { ClipMask, boxFrame, clipMaskStyle, layerPlace, useClipAlphas, type ClipAlpha } from "../lib/clipMask";
-import { gifFrameAt, loadGif, type DecodedGif } from "../lib/gif";
+import { gifFrameAt, leaveGif, loadGif, type DecodedGif } from "../lib/gif";
 import { loadLut } from "../lib/lut";
 import { BehindPicture } from "./BehindPicture";
 import { Icon } from "./Icon";
@@ -2837,6 +2837,7 @@ function GifLayer({
     );
     return () => {
       cancelled = true;
+      leaveGif(src);
     };
   }, [src]);
 

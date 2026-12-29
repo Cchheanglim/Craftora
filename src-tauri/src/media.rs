@@ -1,6 +1,8 @@
 //! "Fetch": ask yt-dlp what a link contains and turn it into what the editor needs.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -556,7 +558,12 @@ async fn read_link_yt_dlp(app: &AppHandle, url: &str) -> Result<Info, String> {
         // Timed in "Copy report", so a slow fetch shows which step is slow.
         crate::diag::note(format!("yt-dlp read {url} in {:.1}s", started.elapsed().as_secs_f64()));
         if output.status.success() {
-            return serde_json::from_slice(&output.stdout).map_err(|e| format!("Unexpected answer from yt-dlp: {e}"));
+            let info: Info = serde_json::from_slice(&output.stdout).map_err(|e| format!("Unexpected answer from yt-dlp: {e}"))?;
+            // A live video's addresses only reach the moment it was asked.
+            if !info.formats.is_empty() && info.is_live != Some(true) {
+                keep_answer(url, output.stdout);
+            }
+            return Ok(info);
         }
         let error = last_error(&String::from_utf8_lossy(&output.stderr)).unwrap_or_else(|| "yt-dlp couldn't read this link.".into());
         crate::diag::note(format!("yt-dlp read {url}{}: {error}", if retried { " (as a browser)" } else { "" }));
@@ -585,6 +592,41 @@ async fn read_link_yt_dlp(app: &AppHandle, url: &str) -> Result<Info, String> {
         crate::diag::note("bot check: trying again as a browser");
         retried = true;
     }
+}
+
+/// yt-dlp's answers for the links read last, so downloading a link doesn't read its page all over again (YouTube: 10 s
+/// and 390 MB each time). In memory only, as they can hold cookies.
+static ANSWERS: Mutex<Vec<Answer>> = Mutex::new(Vec::new());
+
+struct Answer {
+    url: String,
+    read: Instant,
+    json: Vec<u8>,
+}
+
+/// Websites' addresses run out, YouTube's after 6 hours; one that did so sooner costs a try (`jobs::download_once`).
+const ANSWER_AGE: Duration = Duration::from_secs(30 * 60);
+/// All answers together: about ten of YouTube's.
+const ANSWERS_BYTES: usize = 6 * 1024 * 1024;
+
+fn keep_answer(url: &str, mut json: Vec<u8>) {
+    json.shrink_to_fit();
+    let mut answers = ANSWERS.lock().unwrap();
+    answers.retain(|a| a.url != url && a.read.elapsed() < ANSWER_AGE);
+    answers.push(Answer { url: url.to_string(), read: Instant::now(), json });
+    while answers.iter().map(|a| a.json.len()).sum::<usize>() > ANSWERS_BYTES {
+        answers.remove(0);
+    }
+}
+
+/// What yt-dlp said about `url` a moment ago, as it reads it back (`--load-info-json`).
+pub(crate) fn kept_answer(url: &str) -> Option<Vec<u8>> {
+    ANSWERS.lock().unwrap().iter().find(|a| a.url == url && a.read.elapsed() < ANSWER_AGE).map(|a| a.json.clone())
+}
+
+/// Forgets the answer for `url` (its addresses don't work any more), or every one (a log-out).
+pub(crate) fn forget_answers(url: Option<&str>) {
+    ANSWERS.lock().unwrap().retain(|a| url.is_some_and(|url| a.url != url));
 }
 
 /// What a fetch is doing, for the wait (`fetch-step`, with the link fetched).
@@ -685,9 +727,18 @@ pub(crate) fn is_bot_check(error: &str) -> bool {
     error.contains("anti-bot") || error.contains("impersonat")
 }
 
+/// The answer kept for `url`, if the website still hands out what it lists: one small request instead of reading the page.
+async fn still_good(url: &str) -> Option<Info> {
+    let info: Info = serde_json::from_slice(&kept_answer(url)?).ok()?;
+    let page = crate::signin::split_referer(url).1.or_else(|| info.formats.iter().find_map(|f| f.http_headers.get("Referer").map(String::as_str)));
+    let file = info.formats.iter().rev().find_map(|f| f.url.as_deref())?;
+    served(file, page).await.is_some_and(|code| code < 400).then_some(info)
+}
+
 /// Runs `yt-dlp --dump-single-json` on a link and maps the result for the editor.
+/// `again`: a project reads a link it has (opened, or another preview quality picked), so what was just read will do.
 #[tauri::command]
-pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engine: Option<bool>) -> Result<MediaSource, String> {
+pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engine: Option<bool>, again: Option<bool>) -> Result<MediaSource, String> {
     let url = url.trim().to_string();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("That doesn't look like a web link. Paste a link starting with https://".into());
@@ -699,7 +750,12 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
         let (app, file, page) = (app.clone(), file.to_string(), page.map(str::to_string));
         is_media_file(&file).then(|| tauri::async_runtime::spawn(async move { probe_length(&app, &file, page.as_deref()).await }))
     };
-    let info = match read_link(&app, &url, engine.unwrap_or(true)).await {
+    let kept = if again == Some(true) { still_good(&url).await } else { None };
+    let read = match kept {
+        Some(info) => Ok(info),
+        None => read_link(&app, &url, engine.unwrap_or(true)).await,
+    };
+    let info = match read {
         Ok(info) => info,
         Err(e) => {
             early_length.inspect(|probe| probe.abort());
@@ -1027,6 +1083,30 @@ mod tests {
         assert_eq!(super::step_words("[dailymotion] x7: Downloading m3u8 information with randomized headers"), Some("Reading the video's streams"));
         assert_eq!(super::step_words("[info] abc: Downloading 1 format(s): 400+251"), None);
         assert_eq!(super::step_words("{\"id\": \"abc\"}"), None);
+    }
+
+    #[test]
+    fn keeps_the_last_answers_only() {
+        let kept = |url: &str| super::kept_answer(url).map(|json| json.len());
+        super::keep_answer("https://a.example/1", vec![b'1'; 10]);
+        super::keep_answer("https://a.example/2", vec![b'2'; 20]);
+        super::keep_answer("https://a.example/1", vec![b'3'; 30]);
+        assert_eq!((kept("https://a.example/1"), kept("https://a.example/2"), kept("https://a.example/3")), (Some(30), Some(20), None));
+        super::forget_answers(Some("https://a.example/1"));
+        assert_eq!((kept("https://a.example/1"), kept("https://a.example/2")), (None, Some(20)));
+        // Too much together: the oldest goes; more than all may take isn't kept.
+        super::keep_answer("https://a.example/3", vec![b'4'; super::ANSWERS_BYTES - 10]);
+        assert_eq!((kept("https://a.example/2"), kept("https://a.example/3")), (None, Some(super::ANSWERS_BYTES - 10)));
+        super::keep_answer("https://a.example/4", vec![b'5'; super::ANSWERS_BYTES + 1]);
+        assert_eq!((kept("https://a.example/3"), kept("https://a.example/4")), (None, None));
+        // Run out (a PC on for less than half an hour can't look back that far).
+        if let Some(read) = std::time::Instant::now().checked_sub(super::ANSWER_AGE) {
+            super::ANSWERS.lock().unwrap().push(super::Answer { url: "https://a.example/5".into(), read, json: vec![1] });
+            assert_eq!(kept("https://a.example/5"), None);
+        }
+        super::keep_answer("https://a.example/6", vec![b'6']);
+        super::forget_answers(None);
+        assert_eq!(kept("https://a.example/6"), None);
     }
 
     #[test]

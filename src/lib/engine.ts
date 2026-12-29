@@ -170,10 +170,11 @@ export const allowLocal = (path: string) => invoke("allow_local", { path });
 /**
  * Reads a link. Its preview plays the best quality the video has, or the highest up to `height`.
  * `engine`: whether Craftora's own fetch engine tries when yt-dlp can't read the link.
+ * `again`: the project has this link already, so what was read a moment ago will do.
  */
-export async function fetchMedia(url: string, height?: number, engine = true): Promise<MediaSource> {
+export async function fetchMedia(url: string, height?: number, engine = true, again = false): Promise<MediaSource> {
   try {
-    const source = await invoke<MediaSource>("fetch_media", { url, height: height ?? null, engine });
+    const source = await invoke<MediaSource>("fetch_media", { url, height: height ?? null, engine, again });
     // The preview plays through the disk cache, so parts already fetched scrub instantly.
     const ids: string[] = [];
     const cached = async (remote?: string) => {

@@ -2099,9 +2099,18 @@ export default function App() {
    */
   const reconnect = (media: MediaItem[]) => {
     if (!inDesktopApp) return;
+    // Links three at a time, like downloads: reading one can take 390 MB, and a project may have many.
+    const lanes: Promise<unknown>[] = Array(3).fill(Promise.resolve());
+    let links = 0;
+    const inTurn = (read: () => Promise<MediaSource>) => {
+      const lane = links++ % lanes.length;
+      const turn = lanes[lane].then(read);
+      lanes[lane] = turn.catch(() => {});
+      return turn;
+    };
     for (const item of media) {
       const source = item.source;
-      const refreshed = source.local ? openLocal(source.url) : fetchMedia(source.url, item.previewHeight);
+      const refreshed = source.local ? openLocal(source.url) : inTurn(() => fetchMedia(source.url, item.previewHeight, true, true));
       refreshed
         .then((fresh) => {
           // The picture kept last time stays (no need to fetch it from the site again).

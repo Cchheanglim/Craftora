@@ -4,7 +4,17 @@ export interface DecodedGif {
   length: number;
 }
 
-const cache = new Map<string, Promise<DecodedGif>>();
+interface Kept {
+  job: Promise<DecodedGif>;
+  /** Layers showing it now. */
+  layers: number;
+  /** What its frames take in memory; 0 until they're read. */
+  bytes: number;
+}
+/** The last one asked for at the end. */
+const cache = new Map<string, Kept>();
+/** GIFs no layer shows are kept up to this many bytes (a small one takes 50 MB), for when the playhead passes them again. */
+const SPARE = 64 * 2 ** 20;
 
 /** Frame index shown at `t` seconds into an animated GIF clip, looping by `length`. */
 export function gifFrameAt(times: number[], length: number, t: number): number {
@@ -17,16 +27,34 @@ export function gifFrameAt(times: number[], length: number, t: number): number {
   return 0;
 }
 
-/** Decodes every frame of a GIF once with `ImageDecoder`, cached by URL. */
+/** Decodes every frame of a GIF once with `ImageDecoder`, for a layer that shows it until `leaveGif`. */
 export function loadGif(url: string): Promise<DecodedGif> {
-  const hit = cache.get(url);
-  if (hit) return hit;
-  const job = decodeGif(url).catch((err) => {
-    cache.delete(url);
-    throw err;
-  });
-  cache.set(url, job);
-  return job;
+  const kept: Kept = cache.get(url) ?? { job: decodeGif(url), layers: 0, bytes: 0 };
+  if (!cache.delete(url)) {
+    kept.job.then(
+      ({ frames }) => (kept.bytes = frames.reduce((sum, f) => sum + f.width * f.height * 4, 0)),
+      () => cache.delete(url),
+    );
+  }
+  cache.set(url, kept);
+  kept.layers++;
+  return kept.job;
+}
+
+let trimming: ReturnType<typeof setTimeout> | undefined;
+/** The layer is gone or shows another GIF. A moment later, so nothing still draws the frames let go of. */
+export function leaveGif(url: string, wait = 5000) {
+  const left = cache.get(url);
+  if (left) left.layers--;
+  clearTimeout(trimming);
+  trimming = setTimeout(() => {
+    let spare = 0;
+    for (const [url, { job, layers, bytes }] of [...cache].reverse()) {
+      if (layers || (spare += bytes) <= SPARE) continue;
+      cache.delete(url);
+      void job.then(({ frames }) => frames.forEach((f) => f.close()));
+    }
+  }, wait);
 }
 
 async function decodeGif(url: string): Promise<DecodedGif> {

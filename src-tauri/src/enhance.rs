@@ -261,7 +261,7 @@ fn started(mut command: std::process::Command) -> Result<Child, String> {
 /// Writes seconds of frames as they come, each second a small file of its own starting on a whole frame, so they join
 /// without being made again. A second cut short (it was stopped) leaves nothing.
 fn write_seconds(app: &AppHandle, frames: Receiver<Vec<u8>>, seconds: &[(PathBuf, u64)], (w, h): (usize, usize), rate: &str) -> Result<(), String> {
-    let size = format!("{w}x{h}");
+    let (size, threads) = (format!("{w}x{h}"), crate::encoders::quick_threads());
     for (file, count) in seconds {
         let part = file.with_extension("part");
         let (every, out) = (count.max(&1).to_string(), part.to_string_lossy().into_owned());
@@ -269,7 +269,7 @@ fn write_seconds(app: &AppHandle, frames: Receiver<Vec<u8>>, seconds: &[(PathBuf
         let mut command = ffmpeg(app, &[
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size", &size, "-framerate", rate, "-i", "pipe:0",
             "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-bf", "0", "-g", &every,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-bf", "0", "-g", &every, "-threads:v", &threads,
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-f", "mp4", &out,
         ])?;
         command.stdin(Stdio::piped());

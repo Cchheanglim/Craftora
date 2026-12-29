@@ -436,14 +436,14 @@ export interface CaptionLit {
 const LIT_COLOURS = ["#ffd60a", "#ffffff", "#d81e3a"];
 /** What a lit word (or its box) is coloured: the picked colour, else the first that shows on this caption. Always yellow, it
  * did nothing on yellow letters and hid the word on a yellow box. */
-export function litColour(c: Partial<Pick<Clip, "color" | "edge" | "edgeColor">>, lit?: CaptionLit): string {
+export function litColour(c: { color?: string; edge?: string; edgeColor?: string }, lit?: CaptionLit): string {
   if (lit?.color) return lit.color;
   const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const apart = (a: string, b: string) => rgb(a).reduce((sum, v, i) => sum + Math.abs(v - rgb(b)[i]), 0) > 170;
   const light = (hex: string) => rgb(hex).reduce((sum, v, i) => sum + v * [0.299, 0.587, 0.114][i], 0);
-  const under = c.edge === "box" ? c.edgeColor ?? "#111111" : undefined;
+  const under = c.edge && (c.edgeColor ?? "#111111");
   const shows = (colour: string) =>
-    lit?.box ? !under || apart(colour, under) : apart(colour, c.color ?? "#ffffff") && (!under || Math.abs(light(colour) - light(under)) > 60);
+    lit?.box ? c.edge !== "box" || apart(colour, under!) : apart(colour, c.color ?? "#ffffff") && (!under || Math.abs(light(colour) - light(under)) > 60);
   return LIT_COLOURS.find(shows) ?? LIT_COLOURS[0];
 }
 

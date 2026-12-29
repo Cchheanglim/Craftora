@@ -344,6 +344,8 @@
 .media-library__cover-grid button:focus-visible {
   border-color: var(--line-hover);
   color: var(--text);
+  /* Inside: the list cuts off what's round its edge. */
+  outline-offset: -2px;
 }
 
 .media-library__cover-grid .thumb,

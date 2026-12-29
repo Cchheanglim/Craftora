@@ -651,6 +651,7 @@ pub async fn sign_out_everywhere(app: AppHandle) -> Result<(), String> {
 
 /// Deletes the sign-in window's cookies for `site`, or for every website.
 async fn forget_cookies(app: &AppHandle, site: Option<&str>) -> Result<(), String> {
+    crate::media::forget_answers(None);
     let Some(main) = app.get_webview_window("main") else {
         return Ok(());
     };

@@ -954,12 +954,13 @@ pub(crate) async fn steadied(
     }
     let part = format!("{base}-{smoothing}.part.mp4");
     let steady = steady_move(&trf, smoothing, hdr);
+    let threads = crate::encoders::quick_threads();
     let mut args = vec!["-y", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1"];
     args.extend(&part_of_file);
     #[rustfmt::skip]
     args.extend([
         "-i", &input, "-map", "0:v:0", "-map", "0:a:0?",
-        "-vf", &steady, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &part,
+        "-vf", &steady, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads:v", &threads, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &part,
     ]);
     let made = ffmpeg_seen(app, job, &dir, &args, |s| progress((50.0 + s / seconds * 50.0).clamp(50.0, 100.0))).await;
     if let Err(e) = made {

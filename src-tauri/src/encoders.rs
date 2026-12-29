@@ -64,7 +64,7 @@ impl Encoder {
         };
         let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         if self == Encoder::Software && quality == Quality::Fast {
-            args.extend(["-threads:v".into(), x264_threads(std::thread::available_parallelism().map_or(4, usize::from), crate::project::free_memory()).to_string()]);
+            args.extend(["-threads:v".into(), quick_threads()]);
         }
         args
     }
@@ -95,6 +95,11 @@ impl Encoder {
 fn x264_threads(cores: usize, free: Option<u64>) -> usize {
     let most = if cores <= 8 && free.is_some_and(|free| free < 2 << 30) { 6 } else { 12 };
     (cores * 3 / 2).clamp(1, most)
+}
+
+/// `-threads:v` for a quick x264 encode here and now (`x264_threads`): Fast exports, steadied copies (local.rs), enhanced ones (enhance.rs).
+pub(crate) fn quick_threads() -> String {
+    x264_threads(std::thread::available_parallelism().map_or(4, usize::from), crate::project::free_memory()).to_string()
 }
 
 static HARDWARE: OnceLock<Option<Encoder>> = OnceLock::new();

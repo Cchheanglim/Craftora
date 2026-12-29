@@ -350,6 +350,12 @@ pub(crate) fn backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
     crate::store::chosen_backup_dir(app).map_or_else(|| videos_dir(app), Ok)
 }
 
+/// Makes a folder to save in, unless it's there. `create_dir_all` asks Windows to make it either way, and for that alone
+/// Windows Security (Controlled folder access) warned at every start that Craftora was blocked from making changes.
+fn make_dir(dir: &Path) -> Result<(), String> {
+    if dir.is_dir() { Ok(()) } else { std::fs::create_dir_all(dir).map_err(|e| save_error(dir, &e)) }
+}
+
 /// `Videos\Craftora`.
 fn videos_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -357,7 +363,7 @@ fn videos_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .video_dir()
         .map_err(|e| format!("Couldn't find your Videos folder: {e}"))?
         .join("Craftora");
-    std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
+    make_dir(&dir)?;
     Ok(dir)
 }
 
@@ -511,7 +517,7 @@ pub(crate) fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let out = output_dir(app)?;
     // A save folder that is itself called Downloads isn't given another one inside.
     let dir = if out.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Downloads")) { out } else { out.join("Downloads") };
-    std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
+    make_dir(&dir)?;
     Ok(dir)
 }
 
@@ -615,7 +621,7 @@ fn download_dir(app: &AppHandle, spec: &MediaDownload) -> Result<PathBuf, String
     match &spec.folder {
         Some(name) if spec.for_export => {
             let dir = export_dir(app, spec.dir.as_deref())?.join(safe_stem(name));
-            std::fs::create_dir_all(&dir).map_err(|e| save_error(&dir, &e))?;
+            make_dir(&dir)?;
             // Seen now, so it's followed if it's renamed before its video is in.
             crate::folders::ready(&dir);
             Ok(dir)
@@ -876,7 +882,31 @@ async fn download_allowed(app: &AppHandle, job_id: &str, request: &Download<'_>,
     downloaded
 }
 
+/// The fetch already read the link's page: its answer spares yt-dlp reading it again before every download. When that
+/// fails (its addresses run out after a while), the page is read as for a link never fetched, going on from the same parts.
 async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool) -> Result<PathBuf, String> {
+    if let Some(answer) = crate::media::kept_answer(request.url) {
+        let file = dir.join(format!("{stem}.info.json"));
+        let written = std::fs::write(&file, answer);
+        let downloaded = match written {
+            Ok(()) => run_download(app, job_id, request, dir, stem, skip_missing, Some(&file)).await,
+            Err(e) => Err(couldnt_save(&e)),
+        };
+        // It can hold cookies.
+        let _ = std::fs::remove_file(&file);
+        let jobs = app.state::<Jobs>();
+        match &downloaded {
+            Err(e) if !(jobs.is_cancelled(job_id) || jobs.is_paused(job_id) || crate::media::is_offline(e) || e == DISK_FULL) => {
+                crate::diag::note(format!("download {} from its fetch: {e}; reading the page again", request.url));
+                crate::media::forget_answers(Some(request.url));
+            }
+            _ => return downloaded,
+        }
+    }
+    run_download(app, job_id, request, dir, stem, skip_missing, None).await
+}
+
+async fn run_download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool, answer: Option<&Path>) -> Result<PathBuf, String> {
     let engines = ffmpeg_dir(app)?;
     let template = dir.join(format!("{stem}.%(ext)s"));
 
@@ -934,6 +964,10 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
         }
         DownloadTarget::Audio(ext) => args.extend(["-x".into(), "--audio-format".into(), ext.into()]),
         DownloadTarget::Any => args.extend(["--merge-output-format".into(), "mkv".into()]),
+    }
+    if let Some(answer) = answer {
+        // yt-dlp takes this instead of the link.
+        args.extend(["--load-info-json".into(), answer.to_string_lossy().into_owned()]);
     }
     let (link, _cookie_file) = crate::signin::link_args(app, request.url).await;
     args.extend(link);
