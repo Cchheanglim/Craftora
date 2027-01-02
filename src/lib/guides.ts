@@ -1,16 +1,28 @@
 /** The Image editor's rulers (and soon its guides and grid): numbers worked out apart from the drawing. */
 
+/** One set of a ruler's ticks: every so many picture pixels, how long (share of the ruler) and how clearly they and their numbers show. */
+export interface RulerTicks {
+  every: number;
+  length: number;
+  tick: number;
+  number: number;
+}
+
+const share = (v: number, from: number, to: number) => Math.min(1, Math.max(0, (v - from) / (to - from)));
+
 /**
- * The rulers' spacing for `screenPerPixel` screen pixels per picture pixel: numbered ticks every `major` picture pixels
- * (1, 2 or 5 × a power of ten, at least `minGap` screen pixels apart) and small ticks every `minor`.
+ * The rulers' ticks for `screenPerPixel` screen pixels per picture pixel, widest apart first: every 1, 5, 10, 50, 100…
+ * picture pixels. Each set holds the one before it and goes only by its own distance on screen, so zooming in lets new
+ * ticks grow and their numbers fade in between the ones there, and nothing jumps.
  */
-export function rulerStep(screenPerPixel: number, minGap = 56): { major: number; minor: number } {
-  const want = minGap / Math.max(screenPerPixel, 1e-6);
-  const power = 10 ** Math.floor(Math.log10(want));
-  const major = [1, 2, 5, 10].map((m) => m * power).find((m) => m >= want - 1e-9)!;
-  // Ten small ticks when they're far enough apart, else five, else two.
-  const minor = [10, 5, 2].map((n) => major / n).find((m) => m * screenPerPixel >= 5) ?? major;
-  return { major, minor };
+export function rulerTicks(screenPerPixel: number): RulerTicks[] {
+  const sets: RulerTicks[] = [];
+  for (let every = 1, five = true; ; every *= five ? 5 : 2, five = !five) {
+    const gap = every * Math.max(screenPerPixel, 1e-6);
+    // A number of five digits needs 30 px.
+    if (gap > 4) sets.unshift({ every, length: 0.25 + 0.25 * share(gap, 5, 30) + 0.5 * share(gap, 30, 44), tick: share(gap, 4, 8), number: share(gap, 30, 44) });
+    if (sets[0]?.number === 1) return sets;
+  }
 }
 
 /** A place a dragged box can snap to along an axis: its start `at` there, lined up on the line at `line`. */

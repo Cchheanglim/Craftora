@@ -14,9 +14,16 @@ function path(curve: Curve): string {
   const parts: string[] = [];
   curve.slice(1).forEach(([u1, s1], i) => {
     const [u0, s0] = curve[i];
-    for (let n = i === 0 ? 0 : 1; n <= 12; n++) parts.push(`${((u0 + ((u1 - u0) * n) / 12) * W).toFixed(1)},${yOf(s0 + ((s1 - s0) * n) / 12).toFixed(1)}`);
+    for (let n = i === 0 ? 0 : 1; n <= 40; n++) parts.push(`${((u0 + ((u1 - u0) * n) / 40) * W).toFixed(1)},${yOf(s0 + ((s1 - s0) * n) / 40).toFixed(1)}`);
   });
   return `M${parts.join("L")}`;
+}
+/** A ready-made curve's small picture: 0.2× to 5× fills its height, and the line eases from point to point. */
+const TILE = { w: 72, h: 30 };
+const tilePoints = (curve: Curve) => curve.map(([u, s]) => [4 + u * (TILE.w - 8), TILE.h / 2 - (Math.log(s) / Math.log(5)) * (TILE.h / 2 - 4)]);
+function tilePath(curve: Curve): string {
+  const points = tilePoints(curve);
+  return points.map(([x, y], i) => (i === 0 ? `M${x},${y}` : `C${(points[i - 1][0] + x) / 2},${points[i - 1][1]} ${(points[i - 1][0] + x) / 2},${y} ${x},${y}`)).join("");
 }
 const round = (v: number, places: number) => Math.round(v * 10 ** places) / 10 ** places;
 const same = (a: Curve, b: Curve) => a.length === b.length && a.every(([u, s], i) => u === b[i][0] && s === b[i][1]);
@@ -78,8 +85,12 @@ export function SpeedCurve({ curve, onChange, onCheckpoint }: { curve?: Curve; o
       <div className="speed-curve__presets" role="group" aria-label="Ready-made curves">
         {SPEED_CURVES.map((p) => (
           <button key={p.id} type="button" className="speed-curve__preset" aria-pressed={Boolean(curve && same(curve, p.curve))} onClick={() => onChange(p.curve)}>
-            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-              <path d={path(p.curve)} />
+            <svg viewBox={`0 0 ${TILE.w} ${TILE.h}`} aria-hidden="true">
+              <line x1={0} x2={TILE.w} y1={TILE.h / 2} y2={TILE.h / 2} />
+              <path d={tilePath(p.curve)} />
+              {tilePoints(p.curve).map(([x, y]) => (
+                <circle key={x} cx={x} cy={y} r={1.75} />
+              ))}
             </svg>
             {p.label}
           </button>

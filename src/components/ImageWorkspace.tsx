@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { store, stored } from "../lib/stored";
+import { lessMotion } from "../lib/preferences";
 import { shownKeys } from "../lib/shortcuts";
 import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
@@ -113,6 +114,8 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
   // Read by the handlers, which stay the same functions from render to render.
   const now = useRef({ zoom, pan, areaSize, imageSize });
   now.current = { zoom, pan, areaSize, imageSize };
+  /** Where a zoom under way is going. */
+  const goal = useRef<{ zoom: number; pan: { x: number; y: number } } | null>(null);
 
   useEffect(() => {
     if (!area) return;
@@ -132,20 +135,49 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
       const { areaSize: a, imageSize: img } = now.current;
       return clampPan(x, y, z, a.width, a.height, img.width, img.height);
     };
+    const show = (zoom: number, pan: { x: number; y: number }) => {
+      // Known at once, for the next step: it can come before the page is drawn.
+      now.current = { ...now.current, zoom, pan };
+      setZoom(zoom);
+      setPan(pan);
+    };
+    // Glides there in about a fifth of a second; another zoom on the way moves the goal.
+    const go = (zoom: number, pan: { x: number; y: number }) => {
+      const gliding = goal.current;
+      goal.current = { zoom, pan };
+      if (gliding) return;
+      let before = performance.now();
+      const step = (time: number) => {
+        const to = goal.current;
+        if (!to) return;
+        const { zoom: z, pan: p } = now.current;
+        const left = Math.log(to.zoom / z);
+        const part = 1 - Math.exp(-Math.max(0, time - before) / 45);
+        before = time;
+        if (lessMotion() || (Math.abs(left) < 0.002 && Math.hypot(to.pan.x - p.x, to.pan.y - p.y) < 0.5)) {
+          goal.current = null;
+          return show(to.zoom, to.pan);
+        }
+        const nz = z * Math.exp(left * part);
+        // The point zoomed around stays still when the place goes along with the zoom.
+        const along = Math.abs(left) < 0.002 ? part : (nz - z) / (to.zoom - z);
+        show(nz, { x: p.x + (to.pan.x - p.x) * along, y: p.y + (to.pan.y - p.y) * along });
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    const heading = () => goal.current ?? now.current;
     // Zoom keeping the work area's point (px from its centre) still.
     const zoomBy = (next: number, px = 0, py = 0) => {
-      const { zoom: z, pan: p, areaSize: a, imageSize: img } = now.current;
+      const { areaSize: a, imageSize: img } = now.current;
+      const { zoom: z, pan: p } = heading();
       const nz = Math.min(MAX_ZOOM * Math.max(1, img.width / (fittedWidth(a, img) || Infinity)), Math.max(MIN_ZOOM, next));
-      setZoom(nz);
-      setPan(clamp(px - ((px - p.x) * nz) / z, py - ((py - p.y) * nz) / z, nz));
+      go(nz, clamp(px - ((px - p.x) * nz) / z, py - ((py - p.y) * nz) / z, nz));
     };
     return {
-      zoomIn: () => zoomBy(now.current.zoom * 1.25),
-      zoomOut: () => zoomBy(now.current.zoom / 1.25),
-      fit: () => {
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-      },
+      zoomIn: () => zoomBy(heading().zoom * 1.25),
+      zoomOut: () => zoomBy(heading().zoom / 1.25),
+      fit: () => go(1, { x: 0, y: 0 }),
       zoomTo: (pct: number) => {
         const { areaSize: a, imageSize: img } = now.current;
         const w = fittedWidth(a, img);
@@ -153,9 +185,13 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
       },
       zoomAround: (factor: number, x: number, y: number) => {
         const { areaSize: a } = now.current;
-        zoomBy(now.current.zoom * factor, x - a.width / 2, y - a.height / 2);
+        zoomBy(heading().zoom * factor, x - a.width / 2, y - a.height / 2);
       },
-      panTo: (x: number, y: number) => setPan(clamp(x, y, now.current.zoom)),
+      panTo: (x: number, y: number) => {
+        const { zoom } = heading();
+        goal.current = null;
+        show(zoom, clamp(x, y, zoom));
+      },
     };
     // fittedWidth only reads its arguments.
     // eslint-disable-next-line react-hooks/exhaustive-deps

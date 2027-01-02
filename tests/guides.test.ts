@@ -1,20 +1,26 @@
 import { expect, test } from "bun:test";
 import { applyEdit } from "../src/project/actions";
 import { newImageProject, type Project } from "../src/project/model";
-import { gridLines, nearestSnap, rulerStep, snapTargets } from "../src/lib/guides";
+import { gridLines, nearestSnap, rulerTicks, snapTargets } from "../src/lib/guides";
 
-test("ruler numbers are 1, 2 or 5 × a power of ten, far enough apart on screen", () => {
-  for (const scale of [0.05, 0.1, 0.37, 0.61, 1, 1.375, 2.75, 8, 32]) {
-    const { major, minor } = rulerStep(scale);
-    expect(major * scale).toBeGreaterThanOrEqual(56 - 1e-6);
-    // Not more than one step bigger than needed.
-    expect(major * scale).toBeLessThan(56 * 2.5 + 1e-6);
-    expect(Number(String(major).replace(/0+$/, "").replace(".", "").replace(/^0+/, ""))).toBeOneOf([1, 2, 5]);
-    expect(major / minor).toBeOneOf([10, 5, 2, 1]);
-    if (major / minor > 1) expect(minor * scale).toBeGreaterThanOrEqual(5 - 1e-6);
+test("zooming in lets the rulers' numbers come in between the ones there, and nothing jumps", () => {
+  let before = rulerTicks(0.005);
+  for (let scale = 0.005; scale < 80; scale *= 1.01) {
+    const sets = rulerTicks(scale);
+    // One set is always fully numbered, and each holds the one before it.
+    expect(sets[0].number).toBe(1);
+    sets.slice(1).forEach((s, i) => expect(sets[i].every % s.every).toBe(0));
+    for (const s of sets) {
+      // Numbers only where they have room.
+      if (s.number > 0) expect(s.every * scale).toBeGreaterThan(30);
+      // A 1% zoom changes a set's look by a little only; one that's new starts from nothing.
+      const was = before.find((b) => b.every === s.every) ?? (s.every < before[0].every ? { tick: 0, number: 0, length: 0.25 } : s);
+      for (const part of ["tick", "number", "length"] as const) expect(Math.abs(s[part] - was[part])).toBeLessThan(0.05);
+    }
+    before = sets;
   }
-  // Fit on a 1600 px picture shown 980 px wide: numbers every 100 px, small ticks every 10.
-  expect(rulerStep(980 / 1600)).toEqual({ major: 100, minor: 10 });
+  // Close up, every single pixel has its number.
+  expect(rulerTicks(50).at(-1)).toEqual({ every: 1, length: 1, tick: 1, number: 1 });
 });
 
 test("guides stay through other picture changes, go when emptied, and come back when reopened", () => {

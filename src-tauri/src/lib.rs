@@ -414,6 +414,7 @@ pub fn run() {
             assistant::assistant_models,
             assistant::assistant_generate,
             agents::agents_scan,
+            agents::start_local_ai,
             agents::agent_run,
             agents::agent_models,
             agents::local_models,

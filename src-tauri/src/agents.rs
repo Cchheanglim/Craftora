@@ -1,8 +1,8 @@
 //! The assistant's link to AI already on this PC, used instead of an API key: agent programs
 //! (Claude Code, Codex, Gemini CLI, Antigravity), run once per step with the conversation as text
 //! (`src/assistant/agentText.ts`) and their file and command tools blocked, and local AI servers
-//! that take ChatGPT's request shape (Ollama, LM Studio, or any address on this PC). The UI only
-//! names a program; which file runs, and with which options, is decided here.
+//! that take ChatGPT's request shape: whatever answers like one on this PC (Ollama, LM Studio, Jan,
+//! llama.cpp…). The UI only names a program; which file runs, and with which options, is decided here.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -22,8 +22,40 @@ const LIST_LIMIT: Duration = Duration::from_secs(60);
 /// Replaces Claude Code's own coding instructions; the real ones are in the prompt.
 const CLAUDE_SYSTEM: &str = "You are the editing assistant inside Craftora, a video editor. Follow the instructions in the message and reply in the JSON format it asks for.";
 
-/// Local AI apps that are looked for at their usual address.
-const SERVERS: [(&str, &str); 2] = [("Ollama", "http://127.0.0.1:11434/v1"), ("LM Studio", "http://127.0.0.1:1234/v1")];
+/// A local AI app that is often installed with its server off, so it's listed then too.
+struct App {
+    name: &'static str,
+    /// Its server's usual address.
+    address: &'static str,
+    /// What starts its server: a folder's variable, the program in it, and its options.
+    starter: (&'static str, &'static str, &'static [&'static str]),
+}
+
+const APPS: [App; 2] = [
+    App { name: "LM Studio", address: "http://127.0.0.1:1234/v1", starter: ("USERPROFILE", ".lmstudio\\bin\\lms.exe", &["server", "start"]) },
+    App { name: "Ollama", address: "http://127.0.0.1:11434/v1", starter: ("LOCALAPPDATA", "Programs\\Ollama\\ollama app.exe", &[]) },
+];
+
+impl App {
+    fn starter(&self) -> Option<PathBuf> {
+        let (var, file, _) = self.starter;
+        std::env::var_os(var).map(|dir| PathBuf::from(dir).join(file)).filter(|file| file.is_file())
+    }
+}
+
+/// Local AI apps by how their program's file name begins; any other is named by its port.
+const NAMES: [(&str, &str); 10] = [
+    ("lm studio", "LM Studio"),
+    ("llmster", "LM Studio"),
+    ("ollama", "Ollama"),
+    ("jan", "Jan"),
+    ("cortex", "Jan"),
+    ("gpt4all", "GPT4All"),
+    ("koboldcpp", "KoboldCpp"),
+    ("llama-server", "llama.cpp"),
+    ("msty", "Msty"),
+    ("lemonade", "Lemonade"),
+];
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -326,6 +358,137 @@ pub struct Found {
     kind: &'static str,
     ready: bool,
     detail: String,
+    /// Installed with its server off: `start_local_ai` turns it on.
+    start: bool,
+}
+
+/// Runs one of Windows' own programs without a window.
+fn windows_tool(file: &str, args: &[&str]) -> Option<String> {
+    let mut command = Command::new(PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join(file));
+    command.args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    Some(String::from_utf8_lossy(&command.output().ok()?.stdout).into_owned())
+}
+
+/// The ports that wait for this PC's own programs to connect, from `netstat -ano`: (host, port, process). Lines are told
+/// apart by their empty other side (":0"), as the word for LISTENING is in Windows' language.
+fn listening(netstat: &str) -> Vec<(&'static str, u16, u32)> {
+    let mut ports: Vec<(&str, u16, u32)> = Vec::new();
+    for line in netstat.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [_, here, there, .., pid] = fields[..] else { continue };
+        let (Some((ip, port)), true) = (here.rsplit_once(':'), there.ends_with(":0")) else { continue };
+        let host = match ip {
+            "127.0.0.1" | "0.0.0.0" => "127.0.0.1",
+            "[::1]" | "[::]" => "[::1]",
+            _ => continue,
+        };
+        let (Ok(port), Ok(pid)) = (port.parse(), pid.parse()) else { continue };
+        if !ports.iter().any(|p| p.1 == port) {
+            ports.push((host, port, pid));
+        }
+    }
+    ports
+}
+
+/// A program's file name without ".exe", in lower case; None for Windows' own services, which aren't ours to ask.
+fn program_of(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+        };
+        let mut path = [0u16; 1024];
+        let mut length = path.len() as u32;
+        // SAFETY: plain Win32 calls on a handle opened and closed here; `length` is the buffer's size.
+        let read = unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let read = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
+            CloseHandle(process);
+            read
+        };
+        let path = PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+        (read != 0).then(|| path.file_stem().map(|s| s.to_string_lossy().to_lowercase()))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Whether `/models` answered like an AI server: ChatGPT's list, which can be empty.
+fn is_model_list(answer: &Value) -> bool {
+    match answer["data"].as_array() {
+        Some(models) if !models.is_empty() => models.iter().all(|m| m["id"].is_string()),
+        _ => answer["object"] == "list",
+    }
+}
+
+/// Every local AI server running on this PC, whichever app it's from and whatever its port: each program waiting for
+/// connections is asked for its models.
+async fn servers() -> Vec<Found> {
+    let Ok(client) = local_client(Duration::from_millis(1500)) else { return Vec::new() };
+    let ports = tauri::async_runtime::spawn_blocking(|| {
+        let ports = listening(&windows_tool("netstat.exe", &["-ano"]).unwrap_or_default());
+        ports.into_iter().filter(|p| p.2 != std::process::id()).filter_map(|(host, port, pid)| Some((host, port, program_of(pid)?))).collect::<Vec<_>>()
+    });
+    let asked: Vec<_> = ports
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(host, port, program)| {
+            let client = client.clone();
+            tauri::async_runtime::spawn(async move {
+                let address = format!("http://{host}:{port}/v1");
+                let answer: Value = client.get(format!("{address}/models")).send().await.ok()?.json().await.ok()?;
+                let known = NAMES.iter().find(|(file, _)| program.starts_with(file)).map(|(_, name)| name.to_string());
+                let name = known.unwrap_or_else(|| format!("Local AI (port {port})"));
+                is_model_list(&answer).then(|| Found { id: address.clone(), name, kind: "server", ready: true, detail: address, start: false })
+            })
+        })
+        .collect();
+    let mut found: Vec<Found> = Vec::new();
+    for answer in asked {
+        if let Ok(Some(server)) = answer.await {
+            found.push(server);
+        }
+    }
+    found
+}
+
+/// Turns on the server of a local AI app the scan found switched off (`address`: its usual one), and waits for it.
+#[tauri::command]
+pub async fn start_local_ai(address: String) -> Result<(), String> {
+    let app = APPS.iter().find(|app| app.address == address).ok_or("Craftora can't start that app.")?;
+    let file = app.starter().ok_or_else(|| format!("{} isn't installed on this PC any more.", app.name))?;
+    let mut command = Command::new(file);
+    command.args(app.starter.2).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    // Not tied to Craftora: it's the user's own app, and stays on.
+    command.spawn().map_err(|e| format!("Couldn't start {}: {e}", app.name))?;
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(45) {
+        if servers().await.iter().any(|server| server.name == app.name) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    Err(format!("{} didn't answer. Open it, turn on its local server, then scan again.", app.name))
 }
 
 /// The agent programs installed on this PC and the local AI servers answering right now.
@@ -341,17 +504,17 @@ pub async fn agents_scan() -> Vec<Found> {
                 kind: "program",
                 ready: path.is_some(),
                 detail: path.map_or("Not installed".into(), |f| f.display().to_string()),
+                start: false,
             }
         })
         .collect();
-    if let Ok(client) = local_client(Duration::from_millis(800)) {
-        for (name, address) in SERVERS {
-            // Nothing listening is refused at once, so asking one after another is quick.
-            let ready = client.get(format!("{address}/models")).send().await.is_ok_and(|r| r.status().is_success());
-            let detail = if ready { address.into() } else { "Not running".into() };
-            found.push(Found { id: address.into(), name: name.into(), kind: "server", ready, detail });
-        }
+    let running = servers().await;
+    for app in APPS.iter().filter(|app| !running.iter().any(|server| server.name == app.name)) {
+        let start = app.starter().is_some();
+        let detail = if start { "Installed, but its server is off" } else { "Not installed" };
+        found.push(Found { id: app.address.into(), name: app.name.into(), kind: "server", ready: false, detail: detail.into(), start });
     }
+    found.extend(running);
     found
 }
 
@@ -388,7 +551,7 @@ async fn local_call(request: reqwest::RequestBuilder, address: &str) -> Result<V
     let answer: Value = response.json().await.map_err(|_| format!("{address} didn't answer like an AI server."))?;
     if !status.is_success() {
         let detail = answer["error"]["message"].as_str().or(answer["error"].as_str()).unwrap_or("no details");
-        let hint = if detail.contains("tools") { " Pick a model that supports tools." } else { "" };
+        let hint = if detail.contains("context") { " Give this model more room in your AI app: a context length of 8192 or more." } else { "" };
         return Err(format!("The local AI said: {detail}.{hint}"));
     }
     Ok(answer)
@@ -404,6 +567,8 @@ pub async fn local_models(address: String) -> Result<Vec<ModelInfo>, String> {
         .into_iter()
         .flatten()
         .filter_map(|m| m["id"].as_str())
+        // These turn text into numbers for searching; they can't talk.
+        .filter(|id| !id.to_lowercase().contains("embed"))
         .map(|id| ModelInfo { id: id.into(), label: id.into() })
         .collect();
     if models.is_empty() {
@@ -432,6 +597,53 @@ mod tests {
         assert!(local_address("http://localhost.evil.com/v1").is_err());
         assert!(local_address("file:///C:/x").is_err());
         assert!(local_address("localhost:11434").is_err());
+    }
+
+    #[test]
+    fn finds_every_port_that_waits_for_this_pc() {
+        // As a German Windows prints it, with a port open to the network, one on IPv6 only, and a connection in use.
+        let netstat = "
+Aktive Verbindungen
+
+  Proto  Lokale Adresse         Remoteadresse          Status           PID
+  TCP    127.0.0.1:1234         0.0.0.0:0              ABHOEREN         4321
+  TCP    0.0.0.0:8080           0.0.0.0:0              ABHOEREN         77
+  TCP    192.168.1.5:139        0.0.0.0:0              ABHOEREN         4
+  TCP    127.0.0.1:1234         127.0.0.1:50000        HERGESTELLT      4321
+  TCP    [::]:8080              [::]:0                 ABHOEREN         77
+  TCP    [::1]:1337             [::]:0                 ABHOEREN         99
+  UDP    0.0.0.0:5353           *:*                                     88
+";
+        assert_eq!(listening(netstat), [("127.0.0.1", 1234, 4321), ("127.0.0.1", 8080, 77), ("[::1]", 1337, 99)]);
+    }
+
+    #[test]
+    fn knows_an_ai_servers_answer() {
+        assert!(is_model_list(&json!({ "data": [{ "id": "a" }, { "id": "b" }] })));
+        // Ollama without a model yet.
+        assert!(is_model_list(&json!({ "object": "list", "data": null })));
+        assert!(!is_model_list(&json!({ "data": [{ "name": "a row of something else" }] })));
+        assert!(!is_model_list(&json!({ "error": "Unexpected endpoint" })));
+    }
+
+    /// An app nobody has heard of, on a port of its own: found, and its models without the ones that can't talk.
+    #[test]
+    fn finds_an_unknown_apps_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let _ = stream.read(&mut [0; 2048]);
+                let body = r#"{"object":"list","data":[{"id":"text-embedding-tiny"},{"id":"talker-4b"}]}"#;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let netstat = windows_tool("netstat.exe", &["-ano"]).unwrap();
+        assert!(listening(&netstat).iter().any(|p| p.1 == port && p.2 == std::process::id()));
+        assert!(program_of(std::process::id()).is_some_and(|name| name.starts_with("craftora")));
+        let models = tauri::async_runtime::block_on(local_models(format!("http://127.0.0.1:{port}"))).unwrap();
+        assert_eq!(models.into_iter().map(|m| m.id).collect::<Vec<_>>(), ["talker-4b"]);
     }
 
     #[test]
