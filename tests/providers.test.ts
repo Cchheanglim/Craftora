@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { fromAnthropic, fromOpenAI, toAnthropic, toOpenAI, type Request } from "../src/assistant/providers";
 import type { Content } from "../src/assistant/conversation";
 import { friendlyError, reliable, stoppable } from "../src/assistant/reliable";
+import { localTurn } from "../src/assistant/localTurn";
 import { recommendedModels } from "../src/assistant/useAssistant";
 
 const tools = [{ functionDeclarations: [{ name: "split_clip", description: "Split a clip.", parameters: { type: "object", properties: { clip_id: { type: "string" } } } }] }];
@@ -23,6 +24,31 @@ test("a ChatGPT tool call goes back with its id, as a tool message", () => {
   expect(body.messages[2].tool_calls).toHaveLength(1);
   expect(body.messages[3].tool_call_id).toBe("call_1");
   expect(body.tools[0].type).toBe("function");
+});
+
+test("a local model's thinking isn't part of its answer, with or without the opening mark", () => {
+  const says = (content: string) => fromOpenAI({ choices: [{ message: { content } }] }).candidates![0].content!.parts;
+  expect(says("<think>They want { a cut }.</think>\n\nDone.")).toEqual([{ text: "Done." }]);
+  expect(says("Hmm, a cut.\n</think>\nDone.")).toEqual([{ text: "Done." }]);
+  expect(says("Done.")).toEqual([{ text: "Done." }]);
+});
+
+test("a local model that can't take tools gets them as text, and isn't asked with tools again", async () => {
+  const sent: { tools?: unknown; messages: { content: string }[] }[] = [];
+  const turn = localTurn(async (body) => {
+    sent.push(body as (typeof sent)[number]);
+    if (sent.at(-1)!.tools) throw new Error("The local AI said: tiny does not support tools.");
+    return { choices: [{ message: { content: '<think>{"say": "no"}</think>{"say": "Splitting.", "calls": [{"name": "split_clip", "args": {"clip_id": "c1"}}]}' } }] };
+  });
+  const ask = request([{ role: "user", parts: [{ text: "Split it" }] }]);
+  const parts = (await turn("tiny", ask)).candidates![0].content!.parts;
+  expect(parts).toEqual([{ text: "Splitting." }, { functionCall: { id: "call_1", name: "split_clip", args: { clip_id: "c1" } } }]);
+  expect(sent[1].messages[0].content).toContain("split_clip");
+  await turn("tiny", ask);
+  expect(sent.map((b) => Boolean(b.tools))).toEqual([true, false, false]);
+  // Anything else that's wrong is said, not tried again.
+  const off = localTurn(() => Promise.reject(new Error("Nothing answered at http://127.0.0.1:1234/v1.")));
+  expect(off("tiny", ask)).rejects.toThrow("Nothing answered");
 });
 
 test("Claude's turn goes back unchanged (thinking too), with tool results in one message", () => {

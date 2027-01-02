@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ADJUSTMENT_KINDS, adjustmentFilter, adjustmentSteps, autoRange, balanceTables, curveTable, CURVE_START, histogram, levelsTable, LEVELS_START } from "../src/project/adjustments";
 import { applyEdit } from "../src/project/actions";
+import { styleFilter } from "../src/lib/layerStyle";
 import { isAdjustment, isText, layersOf, newImageProject, upgradeProject } from "../src/project/model";
 
 test("levels: black and white points stretch the range, grey bends the middle", () => {
@@ -102,4 +103,14 @@ test("an adjustment layer comes back the same after saving and reopening", () =>
   expect(layer.adjustment).toEqual(p.clips.find((c) => c.id === "c")!.adjustment);
   expect(isAdjustment(layer)).toBe(true);
   expect(layer.mask).toBe("data:image/png;base64,AAAA");
+});
+
+test("a layer's id and blend mode can't add anything to the page", () => {
+  const evil = `x"><image href="x" onerror="run()"/><filter id="y`;
+  for (const markup of [adjustmentFilter(evil, { kind: "invert" }, evil), styleFilter(evil, { stroke: { size: 0.01, color: evil } } as never, 100)]) {
+    expect(markup).not.toContain("<image");
+    expect(markup.match(/<filter /g)).toHaveLength(1);
+  }
+  // A real one stays as it is: the layer points at it by name.
+  expect(adjustmentFilter("adj-1b2c-3", { kind: "invert" })).toContain('<filter id="adj-1b2c-3"');
 });

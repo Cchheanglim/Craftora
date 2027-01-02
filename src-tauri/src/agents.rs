@@ -43,6 +43,14 @@ impl App {
     }
 }
 
+/// LM Studio's own setting for who may reach its server, when it's more than this PC: started without saying so, it
+/// would be set back to this PC only.
+fn lm_studio_reach() -> Option<String> {
+    let file = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".lmstudio\\.internal\\http-server-config.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    settings["networkInterface"].as_str().filter(|reach| *reach != "127.0.0.1").map(str::to_string)
+}
+
 /// Local AI apps by how their program's file name begins; any other is named by its port.
 const NAMES: [(&str, &str); 10] = [
     ("lm studio", "LM Studio"),
@@ -283,6 +291,10 @@ fn start(program: Program, args: &[&str], input: &str, limit: Duration) -> Resul
         .current_dir(&dir)
         // Set when Craftora was started from inside Claude Code; Claude Code then refuses to start.
         .env_remove("CLAUDECODE")
+        // Gemini CLI only answers in a folder it's told to trust: this one is Craftora's own, and empty.
+        .env("GEMINI_CLI_TRUST_WORKSPACE", "true")
+        // No colours in what it prints: an error is shown as it is.
+        .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -473,6 +485,9 @@ pub async fn start_local_ai(address: String) -> Result<(), String> {
     let file = app.starter().ok_or_else(|| format!("{} isn't installed on this PC any more.", app.name))?;
     let mut command = Command::new(file);
     command.args(app.starter.2).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(reach) = lm_studio_reach().filter(|_| app.name == "LM Studio") {
+        command.args(["--bind", &reach]);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -482,7 +497,8 @@ pub async fn start_local_ai(address: String) -> Result<(), String> {
     // Not tied to Craftora: it's the user's own app, and stays on.
     command.spawn().map_err(|e| format!("Couldn't start {}: {e}", app.name))?;
     let begun = Instant::now();
-    while begun.elapsed() < Duration::from_secs(45) {
+    // LM Studio opens itself first: most of a minute on a busy PC.
+    while begun.elapsed() < Duration::from_secs(120) {
         if servers().await.iter().any(|server| server.name == app.name) {
             return Ok(());
         }
@@ -557,12 +573,25 @@ async fn local_call(request: reqwest::RequestBuilder, address: &str) -> Result<V
     Ok(answer)
 }
 
+/// The models LM Studio has in memory now (only it has this list): first in the Assistant's, so that one answers instead
+/// of a second one loaded beside it.
+async fn loaded_models(address: &str) -> Vec<String> {
+    let list = async {
+        let list = format!("{}/api/v0/models", address.strip_suffix("/v1")?);
+        local_client(Duration::from_secs(2)).ok()?.get(list).send().await.ok()?.json::<Value>().await.ok()
+    };
+    let list = list.await.unwrap_or_default();
+    let models = list["data"].as_array().into_iter().flatten().filter(|m| m["state"] == "loaded");
+    models.filter_map(|m| m["id"].as_str().map(str::to_string)).collect()
+}
+
 /// The models a local AI server has.
 #[tauri::command]
 pub async fn local_models(address: String) -> Result<Vec<ModelInfo>, String> {
     let address = local_address(&address)?;
     let answer = local_call(local_client(Duration::from_secs(5))?.get(format!("{address}/models")), &address).await?;
-    let models: Vec<ModelInfo> = answer["data"]
+    let loaded = loaded_models(&address).await;
+    let mut models: Vec<ModelInfo> = answer["data"]
         .as_array()
         .into_iter()
         .flatten()
@@ -571,6 +600,7 @@ pub async fn local_models(address: String) -> Result<Vec<ModelInfo>, String> {
         .filter(|id| !id.to_lowercase().contains("embed"))
         .map(|id| ModelInfo { id: id.into(), label: id.into() })
         .collect();
+    models.sort_by_key(|m| !loaded.contains(&m.id));
     if models.is_empty() {
         return Err(format!("{address} has no models yet. Download one in your local AI app first."));
     }

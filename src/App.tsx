@@ -1291,8 +1291,8 @@ export default function App() {
   useEffect(() => {
     for (const m of project.media) {
       const s = m.source;
-      // A streamed link shows a frame of its video: its site's picture can be the site's logo, the same for every video
-      // (ani.pm's). Its kept site picture (made before this) gives way to a frame once.
+      // A streamed link shows a frame of its video: its site's picture can be the site's logo, the same for every
+      // video. Its kept site picture (made before this) gives way to a frame once.
       const frameFirst = Boolean(s.previewHls) && !s.local && !s.live && inDesktopApp;
       if ((s.thumbnail?.startsWith("data:") && !(frameFirst && !s.thumbnailFrame)) || thumbTried.current.has(m.id)) continue;
       // A link with the site's picture: a small copy of it is kept (fetched once, with the page as Referer).

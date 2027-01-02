@@ -73,7 +73,7 @@ const WATCH_MEDIA: &str = r#"(() => {
   };
   // "….km.srt", "…/en.vtt": the language from the file's name.
   const langOf = (u) => (/[./_-]([a-z]{2,3})(-[a-z]+)?\.(vtt|srt)(\?|$)/i.exec(u) || [])[1] || "";
-  // A player's list of caption files (kisskh: [{ src, label, land }]): each entry naming a .vtt or .srt.
+  // A player's list of caption files ([{ src, label, land }]): each entry naming a .vtt or .srt.
   const captionList = (data, depth) => {
     if (depth > 3 || !data || typeof data !== "object") return;
     for (const item of Array.isArray(data) ? data.slice(0, 100) : Object.values(data).slice(0, 100)) {
@@ -164,7 +164,7 @@ const FIND_MEDIA: &str = r#"(() => {
   if ([...document.querySelectorAll("video")].some((v) => v.srcObject)) playing.push("webrtc");
   const captions = [...(window.__craftoraCaptions || [])];
   document.querySelectorAll("track[src]").forEach((t) => /^https?:/.test(t.src) && !captions.some((c) => c.url === t.src) && captions.push({ url: t.src, label: t.label, lang: t.srclang }));
-  // A series page's title can be just the show ("Chuhai Lips · ani.pm"): the episode playing, from what the page shows
+  // A series page's title can be just the show ("Made-up Show · example.com"): the episode playing, from what the page shows
   // (the player's media info, a heading, the item marked current), goes in before the site's name.
   const EPISODE = /\b(ep(isode)?\.?\s*\d+|s\d+\s*:?\s*e\d+)\b/i;
   const clean = (t) => (t || "").replace(/\s+/g, " ").trim();
@@ -298,7 +298,7 @@ pub(crate) fn bot_checked(link: &str) -> bool {
 
 /// The page's origin ("https://site.example"), sent as `Origin` with the page as `Referer`: a page's
 /// player asks for its video from script, so the browser sends both, and some video servers refuse
-/// requests without the Origin (lightspeed.st: 404 with only the Referer, 2026-11-17).
+/// requests without the Origin (one answered 404 with only the Referer, 2026-11-17).
 pub(crate) fn origin_of(page: &str) -> Option<String> {
     let origin = Url::parse(page).ok()?.origin();
     origin.is_tuple().then(|| origin.ascii_serialization())
@@ -348,12 +348,32 @@ pub(crate) fn split_referer(link: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// How a cookie file's name starts (`cookie_args`).
+const COOKIE_FILE: &str = "sign-ins-";
+
 /// A cookie file that only exists while yt-dlp runs: it holds logins, so it doesn't linger.
 pub(crate) struct TempCookies(PathBuf);
 
 impl Drop for TempCookies {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Deletes the cookie files of a Craftora that was ended while yt-dlp ran: then nothing else does, and they hold logins.
+/// At startup, before the first fetch.
+pub(crate) fn clean_cookie_files(app: &AppHandle) {
+    if let Ok(dir) = app.path().app_cache_dir() {
+        clean_cookies_in(&dir);
+    }
+}
+
+fn clean_cookies_in(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(COOKIE_FILE) && n.ends_with(".txt")) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -399,7 +419,7 @@ async fn cookie_args(app: &AppHandle) -> (Vec<String>, Option<TempCookies>) {
         return (Vec::new(), None);
     };
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = dir.join(format!("sign-ins-{}.txt", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let path = dir.join(format!("{COOKIE_FILE}{}.txt", NEXT.fetch_add(1, Ordering::Relaxed)));
     if cookies.is_empty() || std::fs::create_dir_all(&dir).is_err() || std::fs::write(&path, netscape(&cookies)).is_err() {
         return (Vec::new(), None);
     }
@@ -791,11 +811,24 @@ mod tests {
     }
 
     #[test]
+    fn cookie_files_left_behind_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("craftora-cookies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["sign-ins-0.txt", "sign-ins-12.txt", "settings.txt"] {
+            std::fs::write(dir.join(name), b"made up").unwrap();
+        }
+        clean_cookies_in(&dir);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["settings.txt"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn splits_the_page_off_found_media() {
         let link = format!("https://cdn.example/v/index.m3u8?t=1{REFERER_MARK}https://site.example/watch?id=9#top");
         assert_eq!(split_referer(&link), ("https://cdn.example/v/index.m3u8?t=1", Some("https://site.example/watch?id=9#top")));
         assert_eq!(split_referer("https://youtu.be/x"), ("https://youtu.be/x", None));
-        assert_eq!(origin_of("https://cinejoy.pk/watch/tv/62560/2/5").as_deref(), Some("https://cinejoy.pk"));
+        assert_eq!(origin_of("https://site.example/watch/1/2").as_deref(), Some("https://site.example"));
         assert_eq!(origin_of("not a page"), None);
         assert_eq!(page_headers("https://site.example/p\r\nX: y"), "Referer: https://site.example/pX: y\r\n");
     }

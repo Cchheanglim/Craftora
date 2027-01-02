@@ -42,8 +42,9 @@ pub struct Unpacked {
     files: usize,
 }
 
-/// The project's files on this PC: each media item's `source`, and its `original` (the photo before a cut-out).
-fn local_sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+/// Where the project's videos, sounds and pictures are: each media item's `source`, and its `original` (the photo before
+/// a cut-out).
+fn sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
     saved
         .pointer_mut("/project/media")
         .and_then(Value::as_array_mut)
@@ -52,7 +53,11 @@ fn local_sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Val
         .filter_map(Value::as_object_mut)
         .flat_map(|m| m.iter_mut().filter(|(k, _)| *k == "source" || *k == "original").map(|(_, v)| v))
         .filter_map(Value::as_object_mut)
-        .filter(|s| s.get("local").and_then(Value::as_bool) == Some(true))
+}
+
+/// The ones on this PC.
+fn local_sources(saved: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    sources(saved).filter(|s| s.get("local").and_then(Value::as_bool) == Some(true))
 }
 
 /// The LUTs the project's filters use: each one's id and name, once.
@@ -176,6 +181,15 @@ fn unpack(pack: &Path, root: &Path, target: &Path, id: &str, lut_dir: &Path, fon
     if saved.pointer("/project/media").and_then(Value::as_array).is_none() {
         return Err(NOT_A_PACK.into());
     }
+    for source in sources(&mut saved) {
+        // On another computer (`\\name\share`), so not in the pack: Windows logs in to any computer a path names just by
+        // looking for the file, and a stranger's pack could name theirs. Its name stays, to find the file by.
+        if let Some(Value::String(url)) = source.get_mut("url")
+            && url.starts_with(['\\', '/'])
+        {
+            *url = url.rsplit(['\\', '/']).next().unwrap_or_default().to_string();
+        }
+    }
     let name = saved.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Project").to_string();
     let folder = free_path(root, &safe_name(&name));
     std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make {}: {e}", folder.display()))?;
@@ -189,7 +203,7 @@ fn unpack(pack: &Path, root: &Path, target: &Path, id: &str, lut_dir: &Path, fon
                     let mut entry = zip.by_name(&at).map_err(|_| NOT_A_PACK.to_string())?;
                     // Its file name alone, made safe: nothing lands outside the folder whatever the pack says.
                     let file_name = entry.enclosed_name().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).ok_or_else(|| NOT_A_PACK.to_string())?;
-                    let out = free_path(&folder, &safe_name(&file_name));
+                    let out = free_path(&folder, &media_name(&file_name));
                     let mut to = File::create(&out).map_err(|e| format!("Couldn't save {}: {e}", out.display()))?;
                     io::copy(&mut entry, &mut to).map_err(|e| format!("Couldn't save {}: {e}", out.display()))?;
                     placed.insert(at, out.clone());
@@ -238,6 +252,20 @@ fn unpack(pack: &Path, root: &Path, target: &Path, id: &str, lut_dir: &Path, fon
         let _ = std::fs::remove_dir_all(&folder);
     })?;
     Ok(Unpacked { id: id.to_string(), name, folder: folder.to_string_lossy().into_owned(), files })
+}
+
+/// The kinds of file a project is made of (engine.ts `MEDIA_EXTENSIONS`, `IMAGE_EXTENSIONS`, and others FFmpeg reads).
+const MEDIA: [&str; 39] = [
+    "mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "ogv", "vob", "mxf", "mp3", "wav", "flac", "m4a", "aac",
+    "ogg", "opus", "wma", "aif", "aiff", "png", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "avif", "tif", "tiff", "ico", "heic",
+];
+
+/// What a file from a pack is called here. Any other kind (a program, a shortcut) gets an ending Windows doesn't open:
+/// the pack may come from a stranger.
+fn media_name(name: &str) -> String {
+    let name = safe_name(name);
+    let known = Path::new(&name).extension().and_then(|e| e.to_str()).is_some_and(|e| MEDIA.contains(&e.to_ascii_lowercase().as_str()));
+    if known { name } else { format!("{name}.media") }
 }
 
 /// A name Windows takes for a file or folder: no `<>:"/\|?*` or control characters, no trailing dots or spaces, not a
@@ -394,6 +422,23 @@ mod tests {
         let root = d.join("out");
         assert!(unpack(&pack_file, &root, &d.join("p.json"), "p", &d, &d).is_err());
         assert!(!d.join("evil.txt").exists() && !root.join("x").exists() && !d.join("p.json").exists());
+        // Files on another computer are never looked for, and a program can't be started from the folder.
+        let pack_file = d.join("sly.craftora");
+        let mut zip = ZipWriter::new(File::create(&pack_file).unwrap());
+        zip.start_file(PROJECT, stored).unwrap();
+        zip.write_all(br#"{"name":"y","project":{"media":[{"source":{"url":"\\\\made-up.example\\share\\a.mp4","local":1},"original":{"url":"//made-up.example/share/b.png","local":true}},{"source":{"url":"craftora-pack:files/1/Film.mp4.exe","local":true}},{"source":{"url":"craftora-pack:files/2/Film.MP4","local":true}},{"source":{"url":"https://example.com/v"}},{"source":{"url":"C:\\Made up\\c.mp4","local":true}}]}}"#).unwrap();
+        for at in ["files/1/Film.mp4.exe", "files/2/Film.MP4"] {
+            zip.start_file(at, stored).unwrap();
+            zip.write_all(b"made-up").unwrap();
+        }
+        zip.finish().unwrap();
+        let opened = unpack(&pack_file, &root, &d.join("s.json"), "s", &d, &d).unwrap();
+        let back: Value = serde_json::from_str(&std::fs::read_to_string(d.join("s.json")).unwrap()).unwrap();
+        let url = |at: &str| back["project"]["media"].pointer(at).unwrap().as_str().unwrap().to_string();
+        assert_eq!((url("/0/source/url").as_str(), url("/0/original/url").as_str()), ("a.mp4", "b.png"));
+        assert_eq!(Path::new(&url("/1/source/url")), Path::new(&opened.folder).join("Film.mp4.exe.media"));
+        assert_eq!(Path::new(&url("/2/source/url")), Path::new(&opened.folder).join("Film.MP4"));
+        assert_eq!((url("/3/source/url").as_str(), url("/4/source/url").as_str()), ("https://example.com/v", "C:\\Made up\\c.mp4"));
         // Not a pack at all.
         std::fs::write(d.join("not.craftora"), b"hello").unwrap();
         assert_eq!(unpack(&d.join("not.craftora"), &root, &d.join("q.json"), "q", &d, &d).err().as_deref(), Some(NOT_A_PACK));

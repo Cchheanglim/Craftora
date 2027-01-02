@@ -12,6 +12,7 @@ import { ShortIds } from "./tools";
 import { runTurn, type Answer, type Content } from "./conversation";
 import { friendlyError, reliable, stoppable } from "./reliable";
 import { fromAnthropic, fromOpenAI, toAnthropic, toOpenAI, type Provider, type Request } from "./providers";
+import { localTurn } from "./localTurn";
 import { isKeyed, OWN_MODEL, targetOf, type Found, type Source } from "./agents";
 import { fromAgentText, toAgentPrompt } from "./agentText";
 
@@ -44,6 +45,8 @@ export const listModels = (provider: Provider) =>
 
 /** The agent programs and local AI servers on this PC, found or not. */
 export const scanAgents = () => call<Found[]>("agents_scan");
+/** Turns on the server of a local AI app the scan found switched off; done once it answers. */
+export const startLocalAi = (found: Found) => call<void>("start_local_ai", { address: found.id });
 /** The models an AI program on this PC can use besides its own setting (quicker ones say so). */
 export const agentModels = (program: string) => call<ModelInfo[]>("agent_models", { program });
 /** The models a local AI server has; also how an address is checked before it's kept. */
@@ -54,8 +57,10 @@ function generateWith(source: Source): (model: string, body: unknown) => Promise
   if (source.startsWith("program:"))
     return async (model, body) =>
       fromAgentText(await call<string>("agent_run", { program: targetOf(source), prompt: toAgentPrompt(body as Request), model: model === OWN_MODEL.id ? null : model }));
-  if (source.startsWith("server:"))
-    return async (model, body) => fromOpenAI(await call("local_generate", { address: targetOf(source), body: toOpenAI(model, body as Request) }));
+  if (source.startsWith("server:")) {
+    const send = localTurn((body) => call("local_generate", { address: targetOf(source), body }));
+    return (model, body) => send(model, body as Request);
+  }
   const provider = source as Provider;
   const send = <T,>(model: string, body: unknown) => call<T>("assistant_generate", { provider, model, body });
   if (provider === "openai") return async (model, body) => fromOpenAI(await send(model, toOpenAI(model, body as Request)));

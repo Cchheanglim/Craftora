@@ -1,8 +1,8 @@
 /**
  * AI already on this PC, used instead of an API key: agent programs (Claude Code, Codex, Gemini
  * CLI, Antigravity), run once per step with their own tools off and the conversation as text
- * (`agentText.ts`), and local AI servers that take ChatGPT's request shape (Ollama, LM Studio, or
- * any address on this PC). Rust finds and runs them (`src-tauri/src/agents.rs`).
+ * (`agentText.ts`), and local AI servers that take ChatGPT's request shape (whatever answers like
+ * one on this PC: Ollama, LM Studio, Jan…). Rust finds and runs them (`src-tauri/src/agents.rs`).
  */
 import { PROVIDERS, type Provider } from "./providers";
 import { store, stored } from "../lib/stored";
@@ -17,6 +17,8 @@ export interface Found {
   ready: boolean;
   /** Where it was found, or why it can't be used. */
   detail: string;
+  /** Installed with its server off: Craftora can turn it on (`startLocalAi`). */
+  start?: boolean;
 }
 
 /** What the assistant talks to: an AI service with the user's key, an agent program, or a local server. */

@@ -103,7 +103,7 @@ pub(crate) fn from_page(request: reqwest::RequestBuilder, page: Option<&str>) ->
 }
 
 /// A GET sent as a browser sends it: `Host` first, then what `request` adds (Range, Referer…), names in
-/// Title-Case. Some Cloudflare rules block anything else (media.settlar.io for anipm.pk, 2026-11-25: 403
+/// Title-Case. Some Cloudflare rules block anything else (one site's video server, 2026-11-25: 403
 /// "you have been blocked" with `Host` last, where reqwest puts it, or with lowercase names).
 /// Redirects are followed here: reqwest would keep the first server's `Host` for the next one.
 pub(crate) async fn get(url: &str, request: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {

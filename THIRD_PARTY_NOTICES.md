@@ -69,7 +69,8 @@ Craftora ships [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.24.4 (
 Copyright (c) Microsoft Corporation) as `onnxruntime/onnxruntime.dll` and
 `onnxruntime/onnxruntime_providers_shared.dll` to run its AI models on your PC. Its licence ships as
 `onnxruntime/ONNXRUNTIME-LICENSE.txt` and its third-party notices ship as
-`onnxruntime/ONNXRUNTIME-ThirdPartyNotices.txt`.
+`onnxruntime/ONNXRUNTIME-ThirdPartyNotices.txt`. When that file can't start, the Image editor cuts out backgrounds with
+Microsoft's [onnxruntime-web](https://www.npmjs.com/package/onnxruntime-web) 1.31.1 (the same licence), built into the app.
 
 ## DirectML (Microsoft DirectML licence)
 
@@ -328,5 +329,7 @@ The app is built with [Tauri](https://tauri.app) (MIT or Apache-2.0), [React](ht
 (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0, plays stream previews),
 [anime.js](https://animejs.com) (MIT, the empty-state cat's motion), the Pixelify Sans font (SIL Open Font License 1.1, the cat's
 speech bubble) and other open-source Rust crates and npm packages under permissive licences (MIT,
-Apache-2.0, BSD, ISC, Zlib, Unicode). Their licence texts are in each package's source; run
+Apache-2.0, BSD, ISC, Zlib, Unicode, Boost, CDLA-Permissive-2.0). Five crates Tauri uses, unchanged, are under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/): `cssparser`, `cssparser-macros`, `dtoa-short`,
+`option-ext` and `selectors`; their source is on [crates.io](https://crates.io). The licence texts are in each package's source; run
 `cargo license` in `src-tauri/` or check `bun.lock` for the full list.

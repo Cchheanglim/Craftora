@@ -264,6 +264,7 @@ pub fn run() {
         })
         .setup(|app| {
             fonts::init(app.handle());
+            signin::clean_cookie_files(app.handle());
             if let Some(model) = tauri::Manager::path(app).resource_dir().ok().map(|dir| dir.join("models").join("rnnoise.rnnn")).filter(|m| m.is_file()) {
                 let _ = project::NOISE_MODEL.set(model);
             }

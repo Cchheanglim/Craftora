@@ -1,3 +1,4 @@
+import { attribute } from "../project/adjustments";
 import type { LayerStyle } from "../project/model";
 
 const colour = (c: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : "#000000");
@@ -48,7 +49,7 @@ export function styleFilter(id: string, style: LayerStyle, px: number, fill = 1,
   if (style.stroke && style.stroke.size > 0) merge.push("stroke");
   parts.push(`<feComponentTransfer in="SourceGraphic" result="own"><feFuncA type="linear" slope="${num(fill)}"/></feComponentTransfer>`);
   merge.push("own");
-  return `<filter id="${id}" ${area} color-interpolation-filters="sRGB">${parts.join("")}<feMerge>${merge.map((m) => `<feMergeNode in="${m}"/>`).join("")}</feMerge></filter>`;
+  return `<filter id="${attribute(id)}" ${area} color-interpolation-filters="sRGB">${parts.join("")}<feMerge>${merge.map((m) => `<feMergeNode in="${m}"/>`).join("")}</feMerge></filter>`;
 }
 
 /** Whether a style draws anything. */

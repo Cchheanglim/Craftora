@@ -12,10 +12,10 @@ Craftora is in early development. Only the latest release gets security fixes.
 
 | Version | Supported |
 |---|---|
-| 0.5.x (latest) | ✅ |
+| The latest release | ✅ |
 | Older | ❌ |
 
-The GitHub installer updates itself (Settings → Updates), and the Microsoft Store updates its
+The GitHub installer updates itself (Settings → General), and the Microsoft Store updates its
 copy, so please check you're on the latest version before reporting.
 
 ## Reporting a vulnerability
@@ -112,7 +112,7 @@ These are the kinds of reports I care most about:
 - **Almost no listening.** Craftora opens no port for other PCs. The only local server is the
   stream relay for recording bot-checked live streams: it starts only when needed, listens on
   `127.0.0.1` only, and answers only under a random secret path.
-- **Online only when you ask:** fetching a link, the assistant, the link check, the speech
-  model's first download and update checks. Details in [PRIVACY.md](PRIVACY.md).
+- **Online only when a feature needs it:** fetching a link, the assistant, the link check, the
+  first download of a speech model, the AI eraser or a font, and update checks. Details in [PRIVACY.md](PRIVACY.md).
 
 Thanks for helping keep Craftora and its users safe.

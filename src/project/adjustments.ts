@@ -262,14 +262,17 @@ export function adjustmentSteps(adj: Adjustment): string {
   }
 }
 
+/** `text` for inside the quotes of SVG markup: a project can come from someone else (pack.rs), with anything as a layer's id. */
+export const attribute = (text: string) => String(text).replace(/["&<]/g, "");
+
 /**
  * The SVG `<filter>` markup for `adj` with this `id`: in sRGB like every other filter here; passes through when idle.
  * With `blend` the result is mixed back over what came in, in that mode: the screen's `backdrop-filter` sheet can't
  * blend with `mix-blend-mode` (that only blends the sheet's own empty content), so the blend lives in the filter.
  */
 export function adjustmentFilter(id: string, adj: Adjustment, blend?: string): string {
-  const mix = blend && blend !== "normal" ? `<feBlend in2="SourceGraphic" mode="${blend}"/>` : "";
-  return `<filter id="${id}" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">${adjustmentSteps(adj) || "<feOffset/>"}${mix}</filter>`;
+  const mix = blend && blend !== "normal" ? `<feBlend in2="SourceGraphic" mode="${attribute(blend)}"/>` : "";
+  return `<filter id="${attribute(id)}" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">${adjustmentSteps(adj) || "<feOffset/>"}${mix}</filter>`;
 }
 
 /** A brightness histogram (256 counts) of RGBA pixels, see-through pixels left out. */
