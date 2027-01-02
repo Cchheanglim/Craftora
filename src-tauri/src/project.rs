@@ -2812,7 +2812,8 @@ fn in_part(start: f64, end: f64, (first, last): (u64, u64), fps: u32) -> bool {
 
 /// The parts an export is drawn in (`parts`); none when one run can open all it needs. With less than about 4.7 GB of
 /// memory `free` a video counts as more than one input, so a run opens as many as fit: 24 of 1080p with 3 GB free, not 48.
-/// 4K counts in full only under 2 GB, where the videos wouldn't fit: more parts make such an export half as long again.
+/// 4K counts in full only where the videos wouldn't fit (under 2 GB, or when those of one part take more than is free): more
+/// parts make such an export half as long again.
 fn split(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<usize>, free: Option<u64>) -> Result<Vec<(u64, u64)>, String> {
     let still = spec.output == Output::Image;
     let total = spec.clips.iter().map(ClipSpec::end).fold(0.0, f64::max);
@@ -2820,15 +2821,22 @@ fn split(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &HashSet<
     let frames = if still { 1 } else { export_frames(total, spec.fps) };
     // Not all that's free, and about 800 MB goes to the encoder and the frames being drawn.
     let mut room = free.filter(|_| !still).map(|free| (free as f64 * 0.7 - 800e6).max(400e6));
-    let full = free.is_some_and(|free| free < 2 << 30);
+    let mut full = free.is_some_and(|free| free < 2 << 30);
+    // What each clip's video takes, in MB: with this much room, one input is 1 MB.
+    let sizes = input_spans(spec, sources, smoothed, Some(PART_INPUTS as f64 * 1e6), true);
+    let fits = |cut: &[(u64, u64)]| {
+        let whole = [(0, frames)];
+        let size = |&part: &(u64, u64)| sizes.iter().filter(|s| in_part(s.0, s.1, part, spec.fps)).map(|s| s.2).sum::<usize>();
+        let most = if cut.is_empty() { &whole[..] } else { cut }.iter().map(size).max().unwrap_or(0);
+        still || free.is_none_or(|free| most as f64 * 1e6 <= free as f64)
+    };
     loop {
         let spans = input_spans(spec, sources, smoothed, room, full);
-        if spans.iter().map(|s| s.2).sum::<usize>() <= PART_INPUTS {
-            return Ok(Vec::new());
-        }
-        match (parts(&spans, spec.fps, frames), room) {
+        let cut = if spans.iter().map(|s| s.2).sum::<usize>() <= PART_INPUTS { Ok(Vec::new()) } else { parts(&spans, spec.fps, frames) };
+        match (cut, room) {
             // Those that play at one moment have to be opened together: they get more room, no more than they need.
             (Err(_), Some(r)) if r < 1e12 => room = Some(r * 2.0),
+            (Ok(cut), _) if !full && !fits(&cut) => full = true,
             (cut, _) => return cut,
         }
     }
@@ -2840,7 +2848,8 @@ fn input_spans(spec: &RenderSpec, sources: &HashMap<&str, Source>, smoothed: &Ha
     let is_video = spec.output != Output::Audio;
     let weight = |c: &ClipSpec, source: &Source| match (room, source.info.size) {
         (Some(room), Some((w, h))) if is_video && c.role == Role::Video && source.info.has_video => {
-            let pixels = (f64::from(w) * f64::from(h)).min(if full { f64::MAX } else { 1920.0 * 1080.0 });
+            // A photo is read once: never more than a 1080p video takes.
+            let pixels = (f64::from(w) * f64::from(h)).min(if full && !source.image { f64::MAX } else { 1920.0 * 1080.0 });
             (pixels * INPUT_BYTES * PART_INPUTS as f64 / room).ceil().max(1.0) as usize
         }
         _ => 1,
@@ -3136,7 +3145,10 @@ fn draw<'a>(
                             }
                         };
                         let (colours, edits) = (as_played(source, hdr), clip.picture_edits());
-                        format!("{frames}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), if turned.is_some() { edits.trim_start_matches(",reverse") } else { &edits })
+                        // HDR colours are slow to convert: of a 60 fps video in a 30 fps export, only the frames `fps` keeps below.
+                        let plain = at.is_none() && !clip.reverse && !clip.smooth && clip.speed == 1.0 && clip.curve.is_empty();
+                        let fewer = if plain && source.info.hdr && source.info.fps.is_some_and(|own| own > f64::from(fps) * 1.01) { format!(",fps={fps}:start_time=0") } else { String::new() };
+                        format!("{frames}{fewer}{}{}{}", if colours.is_empty() { "" } else { "," }, colours.trim_end_matches(','), if turned.is_some() { edits.trim_start_matches(",reverse") } else { &edits })
                     };
                     // A photo is read and sized once, then that frame repeats for the clip's time. Read again for every frame,
                     // each one (72 MB for a 24-megapixel PNG) waited in memory several times over.
@@ -4526,6 +4538,24 @@ mod tests {
     }
 
     #[test]
+    fn hdr_frames_the_export_leaves_out_are_not_converted() {
+        let graph = |fps: f64, hdr: bool, more: &str| {
+            let spec: RenderSpec = serde_json::from_str(&format!(
+                r#"{{"id":"x","media":[],"clips":[{{"role":"video","mediaId":"a","start":0,"in":1,"out":3{more}}}],"width":1920,"height":1080,"fps":30,"output":"video","container":"mp4","fileName":"x"}}"#
+            ))
+            .unwrap();
+            let info = ProbeInfo { has_video: true, has_audio: false, fps: Some(fps), turned: false, hdr, assumed_hd: false, oblong: false, sd: false, size: Some((3840, 2160)), mono: false, full: false };
+            let sources = HashMap::from([("a", Source { path: "a.mp4".into(), image: false, animated: None, offset: 0.0, info })]);
+            draw(&spec, &sources, &HashSet::new(), Path::new("."), None, None, None).unwrap().graph.join(";")
+        };
+        let early = ",fps=30:start_time=0,zscale=";
+        assert!(graph(60.0, true, "").contains(early));
+        // Every frame is used, or which ones are is known only later.
+        assert!(!graph(30.0, true, "").contains(early) && !graph(60.0, false, "").contains(early));
+        assert!(!graph(60.0, true, r#","speed":0.5"#).contains(early) && !graph(60.0, true, r#","reverse":true"#).contains(early));
+    }
+
+    #[test]
     fn a_samples_settling_frames_count_once_and_its_keyframe_as_often_as_an_export_makes_one() {
         // 30 fps: a 9000-byte keyframe, 9 settling frames of 3000, then 20 of 1000.
         let csv = format!("9000,K__\n{}{}", "3000,___\n".repeat(9), "1000,___\n".repeat(20));
@@ -4869,7 +4899,10 @@ mod tests {
         // As before with enough, or when it can't be told.
         assert_eq!([None, Some(6 << 30)].map(|free| most_open(200, 1.0, hd, free)), [48, 48]);
         assert_eq!([3 << 30, 2 << 30].map(|free| most_open(200, 1.0, hd, Some(free))), [24, 12]);
-        assert_eq!([6 << 30, 3 << 30, 2 << 30, (2 << 30) - 1, 1 << 30].map(|free| most_open(200, 1.0, uhd, Some(free))), [48, 24, 12, 3, 3]);
+        // 4K takes about 200 MB each: 48 of them asked for more than 7 GB with 6 free.
+        assert_eq!([12 << 30, 6 << 30, 3 << 30, 2 << 30, 1 << 30].map(|free| most_open(200, 1.0, uhd, Some(free))), [48, 16, 6, 3, 3]);
+        // They fit: in one go, which is quicker.
+        assert_eq!(most_open(13, 1.0, uhd, Some(3 << 30)), 13);
         // Five at the same moment: not all 40 for that.
         assert!((5..=8).contains(&most_open(40, 0.25, uhd, Some(1 << 30))), "{}", most_open(40, 0.25, uhd, Some(1 << 30)));
         // All at the same moment: together, as before, not refused.

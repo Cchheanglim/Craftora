@@ -238,7 +238,7 @@ export function Transcript({ project, api, playback, seek, captionStatus, onMake
   }, [current]);
 
   const shown = useMemo(
-    () => lines.map((_, i) => i).filter((i) => words[i].some((w, j) => w.word && kept(i, j)) && (!needle || lines[i].text.toLowerCase().includes(needle))),
+    () => lines.map((_, i) => i).filter((i) => words[i].some((w, j) => w.word && kept(i, j)) && (!needle || words[i].map((w, j) => (kept(i, j) ? w.text : "")).join("").toLowerCase().includes(needle))),
     [words, clips, needle],
   );
 

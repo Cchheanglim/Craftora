@@ -186,7 +186,7 @@ export const TOOLS = [
   {
     type: "function",
     name: "set_track_muted",
-    description: "Mute or unmute a track.",
+    description: "Mute or unmute a whole track. To mute one clip, use update_clip with volume 0.",
     parameters: { type: "object", properties: { track_id: { type: "string" }, muted: { type: "boolean" } }, required: ["track_id", "muted"] },
   },
   {
@@ -203,7 +203,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         clip_id: { type: "string" },
-        volume: { ...num, description: "0–1." },
+        volume: { ...num, description: "0–1; 0 mutes the clip." },
         mirror: { type: "boolean" },
         reverse: { type: "boolean" },
         effect: {
@@ -301,6 +301,8 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
   const { project: p, ids } = ctx;
   const clipId = ids.long(args.clip_id);
   const clip = clipId ? p.clips.find((c) => c.id === clipId) : undefined;
+  /** The clip as the user knows it: its file's name, or its words. */
+  const named = clip?.mediaId ? (p.media.find((m) => m.id === clip.mediaId)?.name ?? "the clip") : `“${(clip?.text ?? "").slice(0, 40)}”`;
   const needClip = () => (clip ? null : fail(p, `Unknown clip id ${String(args.clip_id)}.`));
 
   /** Applies edits in order; fails if the first one changes nothing. */
@@ -320,7 +322,7 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       if (!mediaId || !p.media.some((m) => m.id === mediaId)) return fail(p, `Unknown media id ${String(args.media_id)}.`);
       const id = crypto.randomUUID();
       const trackId = ids.long(args.track_id);
-      const outcome = edits([{ type: "addClip", clipId: id, mediaId, trackId, at: isNum(args.at) ? args.at : undefined }], `Added ${String(args.media_id)} to the timeline`);
+      const outcome = edits([{ type: "addClip", clipId: id, mediaId, trackId, at: isNum(args.at) ? args.at : undefined }], `Added ${p.media.find((m) => m.id === mediaId)!.name} to the timeline`);
       return outcome.result.ok ? { ...outcome, result: { ok: true, clip_id: ids.short(id, "c") } } : outcome;
     }
     case "add_text": {
@@ -338,23 +340,23 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
     }
     case "move_clip":
       if (!isNum(args.start)) return fail(p, "move_clip needs start.");
-      return needClip() ?? edits([{ type: "moveClip", clipId: clip!.id, start: args.start, trackId: ids.long(args.track_id) }], `Moved ${String(args.clip_id)}`);
+      return needClip() ?? edits([{ type: "moveClip", clipId: clip!.id, start: args.start, trackId: ids.long(args.track_id) }], `Moved ${named}`);
     case "trim_clip":
       if ((args.edge !== "start" && args.edge !== "end") || !isNum(args.time)) return fail(p, "trim_clip needs edge and time.");
-      return needClip() ?? edits([{ type: "trimClip", clipId: clip!.id, edge: args.edge, time: args.time, settle: true }], `Trimmed the ${args.edge} of ${String(args.clip_id)}`);
+      return needClip() ?? edits([{ type: "trimClip", clipId: clip!.id, edge: args.edge, time: args.time, settle: true }], `Trimmed the ${args.edge} of ${named}`);
     case "split_clip": {
       if (!isNum(args.at)) return fail(p, "split_clip needs at.");
       const missing = needClip();
       if (missing) return missing;
       const id = crypto.randomUUID();
-      const outcome = edits([{ type: "splitClip", clipId: clip!.id, newClipId: id, at: args.at }], `Split ${String(args.clip_id)} at ${args.at.toFixed(1)} s`);
+      const outcome = edits([{ type: "splitClip", clipId: clip!.id, newClipId: id, at: args.at }], `Split ${named} at ${args.at.toFixed(1)} s`);
       return outcome.result.ok ? { ...outcome, result: { ok: true, new_clip_id: ids.short(id, "c") } } : outcome;
     }
     case "duplicate_clip": {
       const missing = needClip();
       if (missing) return missing;
       const id = crypto.randomUUID();
-      const outcome = edits([{ type: "duplicateClip", clipId: clip!.id, newClipId: id }], `Duplicated ${String(args.clip_id)}`);
+      const outcome = edits([{ type: "duplicateClip", clipId: clip!.id, newClipId: id }], `Duplicated ${named}`);
       return outcome.result.ok ? { ...outcome, result: { ok: true, new_clip_id: ids.short(id, "c") } } : outcome;
     }
     case "cut_silences": {
@@ -364,22 +366,22 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       if (!media || !media.hasAudio || media.source.image) return fail(p, "That clip has no sound to scan for silences.");
       const ranges = silencesFromPeaks(media, clip!.in, clip!.out);
       if (ranges.length === 0) return fail(p, "No silent pauses were found in that clip.");
-      return edits([{ type: "cutSilences", clipId: clip!.id, ranges }], `Cut ${ranges.length} silent pause${ranges.length === 1 ? "" : "s"} from ${String(args.clip_id)}`);
+      return edits([{ type: "cutSilences", clipId: clip!.id, ranges }], `Cut ${ranges.length} silent pause${ranges.length === 1 ? "" : "s"} from ${named}`);
     }
     case "split_by_chapters": {
       const missing = needClip();
       if (missing) return missing;
-      return edits([{ type: "splitByChapters", clipId: clip!.id }], `Split ${String(args.clip_id)} by its chapters`);
+      return edits([{ type: "splitByChapters", clipId: clip!.id }], `Split ${named} by its chapters`);
     }
     case "set_track_muted": {
       const trackId = ids.long(args.track_id);
       if (!trackId || !p.tracks.some((t) => t.id === trackId)) return fail(p, `Unknown track id ${String(args.track_id)}.`);
       if (typeof args.muted !== "boolean") return fail(p, "set_track_muted needs muted: true or false.");
-      const name = p.tracks.find((t) => t.id === trackId)!.name;
+      const name = trackLabel(p, p.tracks.find((t) => t.id === trackId)!);
       return edits([{ type: "setTrackMuted", trackId, muted: args.muted }], `${args.muted ? "Muted" : "Unmuted"} ${name}`);
     }
     case "delete_clip":
-      return needClip() ?? edits([{ type: "deleteClip", clipId: clip!.id }], `Deleted ${String(args.clip_id)}`);
+      return needClip() ?? edits([{ type: "deleteClip", clipId: clip!.id }], `Deleted ${named}`);
     case "update_clip": {
       const missing = needClip();
       if (missing) return missing;
@@ -407,11 +409,11 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
         for (const [side, v] of Object.entries(sides)) if (isNum(v)) patch.crop[side as keyof typeof sides] = v;
       }
       if (Object.keys(patch).length === 0) return fail(p, "update_clip got no settings to change.");
-      return edits([{ type: "updateClip", clipId: clip!.id, patch }], `Changed ${Object.keys(patch).join(", ")} of ${String(args.clip_id)}`);
+      return edits([{ type: "updateClip", clipId: clip!.id, patch }], `Changed ${Object.keys(args).filter((k) => k !== "clip_id").map((k) => k.replace("_", " ")).join(", ")} of ${named}`);
     }
     case "set_speed":
       if (!isNum(args.speed)) return fail(p, "set_speed needs speed.");
-      return needClip() ?? edits([{ type: "setSpeed", clipId: clip!.id, speed: args.speed }], `Set ${String(args.clip_id)} to ${args.speed}×`);
+      return needClip() ?? edits([{ type: "setSpeed", clipId: clip!.id, speed: args.speed }], `Set ${named} to ${args.speed}×`);
     case "set_transition": {
       const missing = needClip();
       if (missing) return missing;
@@ -421,7 +423,7 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       const transition = !picked ? null : { kind: picked.kind, duration: isNum(args.duration) ? args.duration : 1 };
       return edits(
         [{ type: "setTransition", clipId: clip!.id, transition }],
-        !picked ? `Removed the transition into ${String(args.clip_id)}` : `Added a ${picked.label.toLowerCase()} into ${String(args.clip_id)}`,
+        !picked ? `Removed the transition into ${named}` : `Added a ${picked.label.toLowerCase()} into ${named}`,
       );
     }
     case "add_track": {
@@ -432,13 +434,13 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
     case "remove_track": {
       const trackId = ids.long(args.track_id);
       if (!trackId || !p.tracks.some((t) => t.id === trackId)) return fail(p, `Unknown track id ${String(args.track_id)}.`);
-      return edits([{ type: "removeTrack", trackId }], `Removed ${p.tracks.find((t) => t.id === trackId)!.name}`);
+      return edits([{ type: "removeTrack", trackId }], `Removed ${trackLabel(p, p.tracks.find((t) => t.id === trackId)!)}`);
     }
     case "set_magnetic": {
       const trackId = ids.long(args.track_id);
       if (!trackId || !p.tracks.some((t) => t.id === trackId)) return fail(p, `Unknown track id ${String(args.track_id)}.`);
       if (typeof args.magnetic !== "boolean") return fail(p, "set_magnetic needs magnetic: true or false.");
-      const name = p.tracks.find((t) => t.id === trackId)!.name;
+      const name = trackLabel(p, p.tracks.find((t) => t.id === trackId)!);
       const changed = edits([{ type: "setMagnetic", trackId, magnetic: args.magnetic }], `Turned the magnet ${args.magnetic ? "on" : "off"} for ${name}`);
       // Already as asked is fine, not a failure.
       return changed.result.ok ? changed : { project: p, result: { ok: true } };

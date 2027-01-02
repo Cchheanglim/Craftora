@@ -149,7 +149,7 @@ export function ImageOptions(props: {
           inputMode="numeric"
           aria-label="Size"
           className="field mono image-options__size"
-          value={typedSize ?? String(sizePct)}
+          value={typedSize ?? `${sizePct}%`}
           onChange={(e) => setTypedSize(e.target.value)}
           onBlur={() => {
             if (skipBlurRef.current) {

@@ -46,7 +46,7 @@ and do the cutting, rendering and downloading.
   - The installer isn't code-signed, so Windows SmartScreen may say the publisher is
     unknown: choose **More info**, then **Run anyway**.
   - Craftora checks for updates when it starts and offers to install them. Check by hand or
-    turn this off in **Settings → Updates**.
+    turn this off in **Settings → General**.
 - **Microsoft Store:** submitted, waiting for Microsoft's review. Store copies are signed by
   Microsoft and updated by the Store.
 
@@ -80,14 +80,14 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
   off in **Settings → Privacy** if a site's login stops working).
 - **Sites that block bots** (such as Cloudflare's check): Craftora tries again as a browser and
   edits the downloaded copy.
-- Downloads go to your **Downloads** folder, or one you choose in **Settings → Saving**. Every
+- Downloads go to your **Downloads** folder, or one you choose in **Settings → Files**. Every
   download is checked to verify it's a real video or sound file and scanned by your PC's antivirus.
   Craftora also checks once a week for a newer quick-starting yt-dlp and updates it in its own folder
   (in the Microsoft Store copy too).
 - **Not sure a link is safe?** Click **Check** next to the top link box: Craftora asks
   [VirusTotal](https://www.virustotal.com) whether security vendors flag its website (only the
   website's name is sent, never the full link). It uses your own free VirusTotal key, added once
-  in Settings → Links.
+  in Settings → Privacy.
 - Link previews are cached on your PC as they play, so jumping back is instant; stream playlists and
   formats the player can't open directly copy in as they play within seconds and can be paused. They
   play the best quality the video has; the picker next to the speed (**Best**, 1080p, 720p…) lowers it
@@ -100,8 +100,8 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
   including stream captions and captions listed separately by a site's player via **Fetch this
   video**), pick any track from the list in the **Transcript** tab, grouped by language.
 - Otherwise Craftora **listens to the sound and writes them**, on your PC, without internet (Khmer
-  and Thai too), using your processor or graphics card (NVIDIA, AMD or Intel Arc, in **Settings →
-  Preferences → Make captions with**). Captions fill in as they are made, timed to when the words are
+  too), using your processor or graphics card (NVIDIA, AMD or Intel Arc, in **Settings →
+  Captions → Make captions with**). Captions fill in as they are made, timed to when the words are
   said, and songs can pull timed lyrics from lrclib.net when found there.
 - With **CC** on, captions show on the preview and go into the export. **Drag them anywhere** and
   **resize them from a corner** (all captions together), or pick **Top / Middle / Bottom**. Long
@@ -127,7 +127,7 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
   `Ctrl+V` or in "Paste a GIF link" (Giphy page links too), and they play as moving layers with
   see-through parts kept. Import or paste links to sound files (MP3, WAV, OGG, M4A, AAC or FLAC, up to
   50 MB, or a sound's page) into **Sound FX**, preview each card with its sound wave and play button,
-  and click or drag to add it at the playhead. (Settings → Preferences can also show every other sound
+  and click or drag to add it at the playhead. (Settings → Video editor can also show every other sound
   in your Media library under Sound FX.)
 - **Voice-over:** click the microphone button on the timeline to pick a mic, run **Test your mic**,
   and record while the video plays muted from the playhead; your voice's wave grows live on its own
@@ -151,6 +151,12 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
 - **Adjust & Enhance:** Brightness, Contrast, Saturation, Exposure, Highlights, Shadows, Warmth and
   Sharpen sliders, one-click **Enhance**, and **Remove a colour** (green or blue screen with a picker,
   strength and softness).
+- **Keyframes:** make position, size, turn, opacity and volume change over time, with the speed of each move.
+- **Masks and blend modes:** show part of a clip, or mix it with what's under it (Multiply, Screen, Overlay and more).
+- **Split screen:** 2 to 6 videos side by side, in 18 layouts.
+- **Auto reframe:** turns a wide video into a tall one with the person kept in the picture.
+- **Speed curves, Stabilize, Reduce noise** and music that **lowers itself while someone talks**.
+- **Beat markers:** marks the beats of a song, and clips and cuts snap to them.
 - **Follow a moving thing:** a text, picture or shape stays by a face, car or ball as it moves, or a blur stays over it.
 - **AI enhance:** clears blur, grain and blocky spots in a video or photo, redraws its detail and can make it twice
   as big, on your own PC. You see one frame before and after, and how long the whole clip takes, before it starts.
@@ -160,9 +166,9 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
 - **Filters, Effects, Transitions and Shapes** (left panel tabs, each with search and `+` to add at
   the playhead; drop on a clip to put it inside that clip, or on empty track space as a block to
   stretch across several clips):
-  - **Filters:** 14 colour looks (tiles show your own frame) with a Strength slider, plus **Adjust
-    layer** to colour every picture under it.
-  - **Effects:** 31 picture effects (camera moves such as zoom in/out, zoom punch and shake, and styles
+  - **Filters:** 34 colour looks (tiles show your own frame) with a Strength slider, your own **LUTs** (`.cube` files),
+    plus **Adjust layer** to colour every picture under it.
+  - **Effects:** 35 picture effects (camera moves such as zoom in/out, zoom punch and shake, and styles
     such as cinema bars, vignette, strobe, RGB split, film grain, glitch, VHS, pixelate, kaleidoscope,
     light leak, neon edges, old film and duotone) with Strength and Speed sliders, plus **Slow motion**,
     **Smooth slow-mo** (half speed with new in-between frames), **Speed up** and **Reverse**.
@@ -173,9 +179,9 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
   - **Animations:** 11 ways for a video or picture to come in, 9 to go out and 7 that keep moving (zoom,
     slide, spin, bounce, swing, shake and more).
   - **Behind the video:** a blurred copy, a colour or a picture instead of black bars.
-  - **Shapes:** 30 shapes (rectangles, circles, stars, hearts, arrows, speech bubbles, lines and more)
+  - **Shapes:** 31 shapes (rectangles, circles, stars, hearts, arrows, speech bubbles, lines and more)
     with colour, fill or outline, opacity and angle.
-- **Text:** 18 free fonts, 24 style presets, size, colour wheel, edge (shadow, outline or box), place,
+- **Text:** 30 free fonts, the fonts on your PC and font files of your own, 24 style presets, size, colour wheel, edge (shadow, outline or box), place,
   and 30 **Animations** (12 In such as Fade, Pop, Slide and Typewriter, 9 Out, 9 Loop such as Bounce and Float).
 
 ### Image editor
@@ -197,6 +203,11 @@ picture or a photo on your PC.
 - **Adjustments, filters, text and shapes:** **Adjust** with one-click **Enhance**, **Filters**, still
   **Effects**, **Remove a colour**, crop (`C`), text, shapes, zoom/pan (`Ctrl+0`, `Space+drag`, `Tab`
   to hide panels) and a **Do-anything box** (`Ctrl+K`) for quick commands.
+- **Retouch and portrait tools:** Spot healing, Healing brush, Clone stamp, Blur, Sharpen, Smudge and Liquify, and sliders for
+  skin, eyes, teeth, lips, hair and the shape of a face, found on this PC.
+- **Brushes, art looks and more:** brushes with sample strokes, effects such as Oil paint, Watercolour and Sketch, adjustment
+  layers, clipping masks, curved text, frames, collages and your own stickers.
+- **Many pictures:** resize, rename, watermark or cut out lots of pictures in one go.
 - **Remove brush:** paint over something big in a photo, or draw round it, and it's gone. An AI eraser on your PC (a
   208 MB download, asked for first) makes up what's behind it.
 - **Remove background:** cuts a person or object out of a photo inside Craftora on your PC (uses your
@@ -225,14 +236,16 @@ Ollama, LM Studio), managed in **Settings → Assistant**; see [The AI assistant
 - **Add to queue** shows a short summary first (quality, length, size, where it's saved).
 - Exports run in a queue at the bottom with **time left** shown while you keep editing. **Pause**
   anything in it (downloads carry on where they stopped), and a finish sound and notification tell you
-  when a download or export is done (toggle the sound in **Settings → Preferences**). Choose the save
+  when a download or export is done (turn the sound on in **Settings → Notifications**). Choose the save
   folder next to **Save to** or in Settings (default: `Videos\Craftora`).
 - Open **Command that will run** in the Export window to see the exact FFmpeg and yt-dlp commands.
 
-**Make it yours:** **Settings → Look** picks the colour (**Craftora red**, **Lively** or **Light**)
-and **Glass** on or off (the Image editor stays dark).
+**Make it yours:** **Settings → Appearance** picks the look (**Separate blocks**, **Black room**, **Studio grey**,
+**Layers on the left** or **Classic**), **Dark** or **Light** (or the same as Windows), see-through glass and the size of
+text and buttons. Five pixel pets and the seasons live along the top, if you like. Every keyboard shortcut can be changed.
 
 **Your work is kept**
+- **Pack a project** puts it and every file it uses in one `.craftora` file, to open on another PC.
 - Projects save themselves as you edit. The main menu has a page for each kind of thing:
   **Projects**, **Media library** (every file you've imported or fetched, with **All**, **Videos**,
   **Pictures**, **Audio**, **GIFs**, **Sound FX**, **Saved**, **Folders** and your own
@@ -508,7 +521,9 @@ Craftora is [MIT-licensed](LICENSE). The bundled engines have their own licences
   which includes libx264. The installer ships its licence, and every release attaches the
   exact FFmpeg source and build scripts.
 - **Deno** (runs YouTube's player code for yt-dlp): MIT.
-- **whisper.cpp** and the Whisper "base" speech model: MIT.
+- **whisper.cpp** and the Whisper speech models: MIT.
+- **The AI models** for cutting out backgrounds (BiRefNet, MIT), sharpening (Real-ESRGAN, BSD) and finding faces (MediaPipe,
+  Apache 2.0), run with Microsoft's ONNX Runtime (MIT) and DirectML.
 - **LaMa** (the Remove brush's AI eraser, downloaded when you ask for it): Apache 2.0.
 
 Full details: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

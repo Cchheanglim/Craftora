@@ -10,14 +10,14 @@ These are the only times Craftora goes online:
 - **Signing in to a website.** When a link needs a login, Craftora can open the website in its
   own small browser window, separate from your browser. Logins made there are kept on your PC,
   inside Craftora, and are only sent to the website they belong to, when you fetch from it.
-  Settings → Links shows when each of those websites was last used; that time stays on your PC
-  too. **Sign out of all** (Settings → Links) removes the logins and the times.
+  Settings → Privacy shows when each of those websites was last used; that time stays on your PC
+  too. **Log out of all** (Settings → Privacy) removes the logins and the times.
 - **Pictures of fetched videos.** When you fetch a video, Craftora downloads its picture once and
   keeps a small copy on your PC for History, Media, Projects and Exports. (Videos fetched with
   version 0.3.0 or earlier still load their picture from the website each time.)
 - **"Is this link safe?"** Only when you click **Check** next to the link box or under Settings →
-  Links: Craftora sends VirusTotal the website's name (for example `youtube.com`), never the full
-  link, using the VirusTotal key you added in Settings → Links (kept in Windows Credential
+  Privacy: Craftora sends VirusTotal the website's name (for example `youtube.com`), never the full
+  link, using the VirusTotal key you added in Settings → Privacy (kept in Windows Credential
   Manager; adding it sends it to VirusTotal once to see that it works). VirusTotal's
   [terms and privacy policy](https://www.virustotal.com/gui/terms-of-service) apply.
 - **A proxy, if you set one.** In Settings → Network you can enter an HTTP proxy. Fetching,
@@ -36,12 +36,14 @@ These are the only times Craftora goes online:
 - **The Remove brush.** The Image editor's Remove brush works on your PC; your photos aren't sent
   anywhere. It needs an AI eraser (208 MB), which Craftora downloads from Hugging Face once, only
   after you say yes. You can delete it in Settings → Privacy.
+- **Cutting out the background.** It works on your PC, with an AI model that comes with Craftora. If that file is missing,
+  Craftora downloads it again from Hugging Face (115 MB); your photos aren't sent anywhere.
 - **Text fonts.** Craftora downloads a font from the Google Fonts collection on GitHub the first time the
   font list shows it or a text uses it, and keeps it on your PC. Your text isn't sent.
-- **Things you drag in from a website.** When you drop a picture, GIF or sound from your browser into
-  Craftora, it downloads it from that website.
-- **Updating yt-dlp.** The **Update yt-dlp** button (Settings → Links) downloads the newest yt-dlp
-  from GitHub.
+- **Things you bring in from a website.** When you drop a picture, GIF or sound from your browser into
+  Craftora, or paste a link to one, it downloads it from that website.
+- **Updating yt-dlp.** Once a week Craftora asks GitHub for the newest yt-dlp, the program that reads links, and
+  downloads it, so links keep working. The **Update yt-dlp** button does it right away.
 - **The AI assistant.** It is off until you add your own API key for Google Gemini, OpenAI
   (ChatGPT) or Anthropic (Claude). Each message you send goes to the service you picked, and only
   to it, together with a text description of your timeline (clip names, times, settings and the
@@ -54,7 +56,7 @@ These are the only times Craftora goes online:
   and sends it on to its own AI service, under that service's terms; Craftora doesn't send it
   anywhere else. Craftora only connects to AI servers on your own PC.
 - **Update checks.** Craftora asks GitHub whether a newer version exists when it starts. Turn
-  this off on the Home screen (About → Check automatically) or check by hand instead. The
+  this off in Settings → General or check by hand instead. The
   request carries no personal information beyond what any web request does. Copies from the
   Microsoft Store don't do this; the Store updates them.
 

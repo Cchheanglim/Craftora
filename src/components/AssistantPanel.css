@@ -315,6 +315,12 @@
   gap: var(--space-3);
   padding: 6px 2px;
   border-bottom: 1px solid var(--line);
+  /* What went wrong with Turn on goes under its row. */
+  flex-wrap: wrap;
+}
+
+.asst__found li > p {
+  flex-basis: 100%;
 }
 
 .asst__found li > span {

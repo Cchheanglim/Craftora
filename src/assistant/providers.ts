@@ -83,11 +83,14 @@ interface OpenAIAnswer {
   }[];
 }
 
+/** Local models that think first often put it in the answer, sometimes without the opening mark: only what follows is for the user. */
+const afterThinking = (text: string) => text.replace(/^[\s\S]*<\/think>\s*/i, "");
+
 export function fromOpenAI(answer: OpenAIAnswer): Answer {
   const choice = answer.choices?.[0];
   const message = choice?.message;
   const parts: Part[] = [];
-  const text = message?.content || message?.refusal;
+  const text = afterThinking(message?.content || message?.refusal || "");
   if (text) parts.push({ text });
   for (const call of message?.tool_calls ?? []) parts.push({ functionCall: { id: call.id, name: call.function.name, args: parse(call.function.arguments) } });
   return { candidates: [{ content: { role: "model", parts }, finishReason: choice?.finish_reason }] };

@@ -55,6 +55,14 @@ struct Info {
     language: Option<String>,
 }
 
+/// An address a website gave for its video, if it's on the web. yt-dlp passes on whatever the page says, and FFmpeg opens
+/// files too: on this PC (`file:`, `concat:`), or on another computer (`file://name/share`), where Windows then logs in.
+fn web_address<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    const WEB: [&str; 14] = ["http", "https", "rtmp", "rtmps", "rtmpe", "rtmpt", "rtmpte", "rtsp", "rtsps", "mms", "mmsh", "ws", "wss", "ftp"];
+    let given = Option::<String>::deserialize(from)?;
+    Ok(given.filter(|a| a.split_once("://").is_some_and(|(kind, _)| WEB.contains(&kind.to_ascii_lowercase().as_str()))))
+}
+
 #[derive(Deserialize, Clone)]
 struct Format {
     format_id: String,
@@ -67,9 +75,11 @@ struct Format {
     tbr: Option<f64>,
     filesize: Option<f64>,
     filesize_approx: Option<f64>,
+    #[serde(default, deserialize_with = "web_address")]
     url: Option<String>,
     protocol: Option<String>,
     /// HLS formats: the master playlist that lists every quality and the sound.
+    #[serde(default, deserialize_with = "web_address")]
     manifest_url: Option<String>,
     /// A sound track's language; `language_preference` 10 marks the original (not a dub).
     language: Option<String>,
@@ -909,7 +919,7 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
         _ => BTreeMap::new(),
     };
     let mut caption_tracks = crate::captions::site_tracks(&info.subtitles, &info.automatic_captions, &names);
-    // Found in the sign-in window: caption files the page's player lists apart from the video (kisskh).
+    // Found in the sign-in window: caption files the page's player lists apart from the video.
     if let Some(found_on) = crate::signin::split_referer(&url).1 {
         crate::captions::add_page_tracks(&mut caption_tracks, &crate::signin::page_captions(found_on));
     }
@@ -1058,6 +1068,21 @@ fn pick_stream(formats: &[Format], format_id: &str) -> Option<(Vec<StreamInput>,
 #[cfg(test)]
 mod tests {
     use super::{first_served, is_bot_check, is_network_hiccup, is_offline, other_pictures, parse_mpd_duration, pick_stream, preview_choices, Format, Info, MAX_PICTURES};
+
+    #[test]
+    fn only_addresses_on_the_web_are_kept() {
+        let urls = |url: &str| {
+            let format: super::Format = serde_json::from_value(serde_json::json!({ "format_id": "0", "url": url, "manifest_url": url })).unwrap();
+            (format.url.is_some(), format.manifest_url.is_some())
+        };
+        for url in ["https://v.example/a.mp4", "HTTP://v.example/a.mp4", "rtmp://v.example/live"] {
+            assert_eq!(urls(url), (true, true), "{url}");
+        }
+        for url in ["file://made-up.example/share/a.mp4", "concat:C:/a.mp4", "//made-up.example/share/a.mp4", r"\\made-up.example\share\a.mp4", "subfile,,start,0,end,9,,:http://v.example/a", "C:/a.mp4", "-i"] {
+            assert_eq!(urls(url), (false, false), "{url}");
+        }
+        assert!(serde_json::from_str::<super::Format>(r#"{"format_id":"0"}"#).unwrap().url.is_none());
+    }
 
     #[test]
     fn keeps_the_other_pictures_best_first() {

@@ -310,12 +310,31 @@ export function Inspector({
       )}
     </>
   );
+  const words = (
+    <div className="insp__field">
+      {/* In the Image editor its section is already called Text. */}
+      <label htmlFor="insp-text" className={still ? "sr-only" : undefined}>
+        Text
+      </label>
+      <textarea
+        id="insp-text"
+        className="field insp__textarea"
+        value={clip.text ?? ""}
+        rows={3}
+        maxLength={500}
+        onFocus={onCheckpoint}
+        onChange={(e) => onChange({ text: e.target.value }, true)}
+      />
+    </div>
+  );
   const ownTab = {
     text: isText && (
       track.name === "Captions" ? (
         <p className="insp__hint">Change how captions look in the Captions tab, next to this one: all of them, or just the line at the playhead.</p>
       ) : (
         <>
+          {/* The words too: a text added from this tab had nowhere near it to type them (the Image editor types on the picture). */}
+          {!still && words}
           <TextStyles clip={clip} onChange={onChange} glow />
           {still && <MyTextStyles clip={clip} onChange={onChange} />}
           {!still && <TextAnimations clip={clip} onChange={onChange} onCheckpoint={onCheckpoint} onPreview={onPreview} />}
@@ -752,21 +771,7 @@ export function Inspector({
             <>
               {group(
                 "Text",
-              <div className="insp__field">
-                {/* In the Image editor its section is already called Text. */}
-                <label htmlFor="insp-text" className={still ? "sr-only" : undefined}>
-                  Text
-                </label>
-                <textarea
-                  id="insp-text"
-                  className="field insp__textarea"
-                  value={clip.text ?? ""}
-                  rows={3}
-                  maxLength={500}
-                  onFocus={onCheckpoint}
-                  onChange={(e) => onChange({ text: e.target.value }, true)}
-                />
-              </div>,
+              words,
               )}
               {/* A caption's size, place and look are set for all captions at once (Captions, above). */}
               {track.name !== "Captions" && (

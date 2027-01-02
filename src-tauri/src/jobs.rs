@@ -501,9 +501,23 @@ pub(crate) fn clean_work_dirs(app: &AppHandle) {
         for entry in entries.flatten() {
             let is_ours = entry.file_name().to_string_lossy().starts_with(WORK_PREFIX);
             let paused = keep_paused && entry.path().join(PAUSED_MARK).exists();
-            if is_ours && !paused && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let _ = std::fs::remove_dir_all(entry.path());
+            if is_ours && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                if paused {
+                    clean_answers(&entry.path());
+                } else {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
             }
+        }
+    }
+}
+
+/// yt-dlp's answers in the working folder of a download that goes on later (`download_once` deletes its own, unless
+/// Craftora was ended meanwhile): they can hold cookies, and the download reads its page again anyway.
+fn clean_answers(work: &Path) {
+    for entry in std::fs::read_dir(work).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().ends_with(ANSWER_FILE) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -882,11 +896,14 @@ async fn download_allowed(app: &AppHandle, job_id: &str, request: &Download<'_>,
     downloaded
 }
 
+/// How the file with a fetch's answer ends, beside the download's parts.
+const ANSWER_FILE: &str = ".info.json";
+
 /// The fetch already read the link's page: its answer spares yt-dlp reading it again before every download. When that
 /// fails (its addresses run out after a while), the page is read as for a link never fetched, going on from the same parts.
 async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool) -> Result<PathBuf, String> {
     if let Some(answer) = crate::media::kept_answer(request.url) {
-        let file = dir.join(format!("{stem}.info.json"));
+        let file = dir.join(format!("{stem}{ANSWER_FILE}"));
         let written = std::fs::write(&file, answer);
         let downloaded = match written {
             Ok(()) => run_download(app, job_id, request, dir, stem, skip_missing, Some(&file)).await,
@@ -907,6 +924,27 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
 }
 
 async fn run_download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool, answer: Option<&Path>) -> Result<PathBuf, String> {
+    use crate::encoders::{for_render, Encoder, Quality};
+    // An exact cut is encoded again.
+    let encoder = if request.section.is_some() && request.precise && !matches!(request.target, DownloadTarget::Audio(_)) { Some(for_render(app, Quality::Fast).await) } else { None };
+    let downloaded = run_yt_dlp(app, job_id, request, dir, stem, skip_missing, answer, encoder).await;
+    match &downloaded {
+        // The graphics card doesn't take every video (none over 4096 wide): on the processor then, as exports do.
+        Err(e) if encoder.is_some_and(Encoder::is_hardware) && cut_failed(e) => {
+            crate::diag::note(format!("exact cut on the graphics card failed, on the processor now: {e}"));
+            run_yt_dlp(app, job_id, request, dir, stem, skip_missing, answer, Some(Encoder::Software)).await
+        }
+        _ => downloaded,
+    }
+}
+
+/// Whether FFmpeg, which cuts and encodes a section for yt-dlp, is what failed.
+fn cut_failed(error: &str) -> bool {
+    error.contains("ffmpeg") && error.contains("exited with code")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_yt_dlp(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool, answer: Option<&Path>, encoder: Option<crate::encoders::Encoder>) -> Result<PathBuf, String> {
     let engines = ffmpeg_dir(app)?;
     let template = dir.join(format!("{stem}.%(ext)s"));
 
@@ -939,8 +977,7 @@ async fn run_download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir
             args.push("--force-keyframes-at-cuts".into());
             // Exact cuts re-encode the section. FFmpeg's default (slow x264 on the processor) took
             // about 3x longer than the encoder exports use, the graphics card when there is one.
-            if !matches!(request.target, DownloadTarget::Audio(_)) {
-                let encoder = crate::encoders::for_render(app, crate::encoders::Quality::Fast).await;
+            if let Some(encoder) = encoder {
                 args.extend(["--downloader-args".into(), format!("ffmpeg_o:{}", encoder.args(crate::encoders::Quality::Fast).join(" "))]);
             }
         }
@@ -1177,6 +1214,25 @@ mod tests {
         let err = picked_dir(&gone.to_string_lossy()).unwrap_err();
         assert!(err.contains("isn't there any more"), "{err}");
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_paused_download_keeps_its_parts_but_no_answer() {
+        let work = std::env::temp_dir().join(format!("craftora-answers-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        for name in [PAUSED_MARK, "download.mp4.part", "download.info.json"] {
+            std::fs::write(work.join(name), b"made up").unwrap();
+        }
+        clean_answers(&work);
+        assert!(work.join(PAUSED_MARK).exists() && work.join("download.mp4.part").exists() && !work.join("download.info.json").exists());
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn only_a_failed_cut_is_made_again_on_the_processor() {
+        // yt-dlp's words when NVIDIA's encoder was given an 8K video.
+        assert!(cut_failed("ffmpeg exited with code 3752568763"));
+        assert!(!cut_failed("Cancelled") && !cut_failed(DISK_FULL) && !cut_failed("Requested format is not available"));
     }
 
     #[test]

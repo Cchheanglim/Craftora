@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { store, stored } from "../lib/stored";
+import { lessMotion } from "../lib/preferences";
 import { shownKeys } from "../lib/shortcuts";
 import { ContextMenu } from "./ContextMenu";
 import { Icon, type IconName } from "./Icon";
@@ -101,6 +102,10 @@ export interface ImageView {
   zoomAround: (factor: number, x: number, y: number) => void;
   /** Moves the picture to `x`, `y` (kept partly on screen). */
   panTo: (x: number, y: number) => void;
+  /** Moves the picture by `dx`, `dy` from where it's shown. */
+  panBy: (dx: number, dy: number) => void;
+  /** Called on every frame of a zoom, for what follows the picture (the rulers). */
+  moved: { current: () => void };
   /** The work area's element, which the view measures. */
   areaRef: (el: HTMLElement | null) => void;
 }
@@ -111,8 +116,13 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
   const [area, setArea] = useState<HTMLElement | null>(null);
   const [areaSize, setAreaSize] = useState({ width: 0, height: 0 });
   // Read by the handlers, which stay the same functions from render to render.
-  const now = useRef({ zoom, pan, areaSize, imageSize });
-  now.current = { zoom, pan, areaSize, imageSize };
+  const now = useRef({ zoom, pan, area, areaSize, imageSize });
+  now.current = { zoom, pan, area, areaSize, imageSize };
+  /** Where a zoom under way is going, and what the screen shows meanwhile: ahead of the state. */
+  const goal = useRef<{ zoom: number; pan: { x: number; y: number } } | null>(null);
+  const shown = useRef({ zoom, pan });
+  if (!goal.current) shown.current = { zoom, pan };
+  const moved = useRef(() => {});
 
   useEffect(() => {
     if (!area) return;
@@ -132,20 +142,67 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
       const { areaSize: a, imageSize: img } = now.current;
       return clampPan(x, y, z, a.width, a.height, img.width, img.height);
     };
+    const draw = (zoom: number, pan: { x: number; y: number }) => {
+      shown.current = { zoom, pan };
+      setZoom(zoom);
+      setPan(pan);
+    };
+    // Glides there in about a fifth of a second; another zoom on the way moves the goal. Meanwhile the picture is only
+    // scaled as it was last drawn: drawing the whole window on every frame took a tenth of a second.
+    const go = (zoom: number, pan: { x: number; y: number }) => {
+      const gliding = goal.current;
+      goal.current = { zoom, pan };
+      if (gliding) return;
+      let before = performance.now();
+      const step = (time: number) => {
+        const to = goal.current;
+        if (!to) return;
+        const { zoom: z, pan: p } = shown.current;
+        const { zoom: drawnZoom, pan: drawnPan, area } = now.current;
+        const camera = area?.querySelector<HTMLElement>(".image-ws__camera");
+        const left = Math.log(to.zoom / z);
+        const part = 1 - Math.exp(-Math.max(0, time - before) / 45);
+        before = time;
+        if (!camera || lessMotion() || (Math.abs(left) < 0.002 && Math.hypot(to.pan.x - p.x, to.pan.y - p.y) < 0.5)) {
+          goal.current = null;
+          draw(to.zoom, to.pan);
+          return;
+        }
+        const nz = z * Math.exp(left * part);
+        // The point zoomed around stays still when the place goes along with the zoom.
+        const along = Math.abs(left) < 0.002 ? part : (nz - z) / (to.zoom - z);
+        const np = { x: p.x + (to.pan.x - p.x) * along, y: p.y + (to.pan.y - p.y) * along };
+        const grown = nz / drawnZoom;
+        // A long zoom is drawn sharp again on its way.
+        if (Math.abs(Math.log(grown)) > 0.5) draw(nz, np);
+        else {
+          shown.current = { zoom: nz, pan: np };
+          camera.style.willChange = "transform";
+          camera.style.scale = String(grown);
+          camera.style.translate = `${np.x - drawnPan.x * grown}px ${np.y - drawnPan.y * grown}px`;
+          moved.current();
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    const heading = () => goal.current ?? shown.current;
     // Zoom keeping the work area's point (px from its centre) still.
     const zoomBy = (next: number, px = 0, py = 0) => {
-      const { zoom: z, pan: p, areaSize: a, imageSize: img } = now.current;
+      const { areaSize: a, imageSize: img } = now.current;
+      const { zoom: z, pan: p } = heading();
       const nz = Math.min(MAX_ZOOM * Math.max(1, img.width / (fittedWidth(a, img) || Infinity)), Math.max(MIN_ZOOM, next));
-      setZoom(nz);
-      setPan(clamp(px - ((px - p.x) * nz) / z, py - ((py - p.y) * nz) / z, nz));
+      go(nz, clamp(px - ((px - p.x) * nz) / z, py - ((py - p.y) * nz) / z, nz));
+    };
+    const panTo = (x: number, y: number) => {
+      const { zoom } = heading();
+      goal.current = null;
+      draw(zoom, clamp(x, y, zoom));
     };
     return {
-      zoomIn: () => zoomBy(now.current.zoom * 1.25),
-      zoomOut: () => zoomBy(now.current.zoom / 1.25),
-      fit: () => {
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-      },
+      zoomIn: () => zoomBy(heading().zoom * 1.25),
+      zoomOut: () => zoomBy(heading().zoom / 1.25),
+      fit: () => go(1, { x: 0, y: 0 }),
       zoomTo: (pct: number) => {
         const { areaSize: a, imageSize: img } = now.current;
         const w = fittedWidth(a, img);
@@ -153,9 +210,10 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
       },
       zoomAround: (factor: number, x: number, y: number) => {
         const { areaSize: a } = now.current;
-        zoomBy(now.current.zoom * factor, x - a.width / 2, y - a.height / 2);
+        zoomBy(heading().zoom * factor, x - a.width / 2, y - a.height / 2);
       },
-      panTo: (x: number, y: number) => setPan(clamp(x, y, now.current.zoom)),
+      panTo,
+      panBy: (dx: number, dy: number) => panTo(heading().pan.x + dx, heading().pan.y + dy),
     };
     // fittedWidth only reads its arguments.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,7 +221,7 @@ export function useImageView(imageSize: { width: number; height: number }): Imag
 
   const w = fittedWidth();
   const pct = imageSize.width > 0 ? Math.round(((zoom * w) / imageSize.width) * 100) : Math.round(zoom * 100);
-  return { zoom, pan, pct, ...handlers, areaRef: setArea };
+  return { zoom, pan, pct, ...handlers, moved, areaRef: setArea };
 }
 
 /** The top bar's zoom box: the zoom now, and Fit or a set size. */
@@ -295,6 +353,12 @@ export function ImageWorkspace(props: {
     const next = { left: s.left - a.left, top: s.top - a.top, width: s.width, height: s.height, areaW: a.width, areaH: a.height };
     setStageBox((old) => (old && (Object.keys(next) as (keyof StageBox)[]).every((k) => Math.abs(old[k] - next[k]) < 0.01) ? old : next));
   };
+  view.moved.current = () => measure.current();
+  // Drawn at its new size: what stood in for it meanwhile goes (`useImageView`), before the rulers measure.
+  useLayoutEffect(() => {
+    const camera = workAreaRef.current?.querySelector<HTMLElement>(".image-ws__camera");
+    for (const name of ["will-change", "scale", "translate"]) camera?.style.removeProperty(name);
+  }, [view.zoom, view.pan]);
   useLayoutEffect(() => measure.current());
   useEffect(() => {
     const area = workAreaRef.current;
@@ -373,7 +437,7 @@ export function ImageWorkspace(props: {
       } else {
         const dx = e.shiftKey ? (e.deltaX !== 0 ? e.deltaX : e.deltaY) : e.deltaX;
         const dy = e.shiftKey ? 0 : e.deltaY;
-        v.panTo(v.pan.x - dx, v.pan.y - dy);
+        v.panBy(-dx, -dy);
       }
     };
 

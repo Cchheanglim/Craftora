@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { GRID, rulerStep } from "../lib/guides";
+import { GRID, rulerTicks } from "../lib/guides";
 
 /** Where the picture is in the work area, in screen pixels, and the work area's size. */
 export interface StageBox {
@@ -19,7 +19,7 @@ export interface GuideLines {
 
 export const RULER = 18;
 
-/** One ruler: ticks every `minor` picture pixels, numbered every `major`, 0 at the picture's top-left. */
+/** One ruler in picture pixels (`rulerTicks`), 0 at the picture's top-left. */
 function drawRuler(canvas: HTMLCanvasElement, across: boolean, box: StageBox, pictureW: number) {
   const dpr = window.devicePixelRatio || 1;
   const [w, h] = across ? [box.areaW, RULER] : [RULER, box.areaH];
@@ -30,41 +30,43 @@ function drawRuler(canvas: HTMLCanvasElement, across: boolean, box: StageBox, pi
   ctx.fillStyle = look.backgroundColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const k = box.width / Math.max(pictureW, 1);
-  const { major, minor } = rulerStep(k);
   const origin = across ? box.left : box.top;
   const length = across ? w : h;
   ctx.strokeStyle = look.borderColor;
   ctx.fillStyle = look.color;
   ctx.font = `${9 * dpr}px ${look.fontFamily}`;
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let v = Math.floor(-origin / k / minor) * minor; origin + v * k <= length; v += minor) {
-    const at = Math.round((origin + v * k) * dpr) + 0.5;
-    const step = Math.round(v / minor);
-    const per = Math.round(major / minor);
-    // Numbered ticks across the whole ruler, the halfway ones half of it, the rest a quarter.
-    const size = step % per === 0 ? RULER : per % 2 === 0 && step % (per / 2) === 0 ? RULER / 2 : RULER / 4;
-    const from = (RULER - size) * dpr;
-    if (across) {
-      ctx.moveTo(at, from);
-      ctx.lineTo(at, RULER * dpr);
-    } else {
-      ctx.moveTo(from, at);
-      ctx.lineTo(RULER * dpr, at);
+  let wider = Infinity;
+  for (const { every, length: size, tick, number } of rulerTicks(k)) {
+    const from = RULER * (1 - size) * dpr;
+    ctx.beginPath();
+    ctx.globalAlpha = number;
+    for (let v = Math.floor(-origin / k / every) * every; origin + v * k <= length; v += every) {
+      // The set before has these already.
+      if (v % wider === 0) continue;
+      const at = Math.round((origin + v * k) * dpr) + 0.5;
+      if (across) {
+        ctx.moveTo(at, from);
+        ctx.lineTo(at, RULER * dpr);
+      } else {
+        ctx.moveTo(from, at);
+        ctx.lineTo(RULER * dpr, at);
+      }
+      // (Under the corner square a number would show only its end.)
+      if (!number || origin + v * k + 3 < RULER) continue;
+      if (across) ctx.fillText(String(v), at + 3 * dpr, 9 * dpr);
+      else {
+        ctx.save();
+        ctx.translate(9 * dpr, at + 3 * dpr);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(String(v), 0, 0);
+        ctx.restore();
+      }
     }
-    // (Under the corner square a number would show only its end.)
-    if (step % per !== 0 || origin + v * k + 3 < RULER) continue;
-    const label = String(Math.round(v * 1000) / 1000);
-    if (across) ctx.fillText(label, at + 3 * dpr, 9 * dpr);
-    else {
-      ctx.save();
-      ctx.translate(9 * dpr, at + 3 * dpr);
-      ctx.rotate(Math.PI / 2);
-      ctx.fillText(label, 0, 0);
-      ctx.restore();
-    }
+    ctx.globalAlpha = tick;
+    ctx.stroke();
+    wider = every;
   }
-  ctx.stroke();
 }
 
 /** The grid over the picture's part of the work area: lines every GRID.every picture pixels, fainter ones between. */

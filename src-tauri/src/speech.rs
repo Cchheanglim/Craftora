@@ -962,7 +962,7 @@ fn ends_sentence(text: &str) -> bool {
     text.ends_with(['.', '?', '!', '…', '。', '？', '！', '។']) && !title
 }
 
-/// A letter of a script written without spaces: Thai, Lao, Myanmar, Khmer, Japanese, Chinese.
+/// A letter of a script written without spaces: Khmer, Lao, Myanmar, Japanese, Chinese.
 fn unspaced(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
 }

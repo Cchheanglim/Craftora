@@ -4,7 +4,7 @@ import { errorText } from "../lib/engine";
 import { hasKey, localModels, scanAgents, setKey } from "../assistant/useAssistant";
 import { PROVIDERS, type Provider } from "../assistant/providers";
 import { sourceOf, switchOff, switchedOff, type Found, type Source } from "../assistant/agents";
-import { KeySetup, LOCAL_KEY, localServer, withSaved } from "./AssistantPanel";
+import { KeySetup, LOCAL_KEY, localServer, TurnOn, withSaved } from "./AssistantPanel";
 import { useConfirm } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import "./AiConnections.css";
@@ -124,11 +124,25 @@ export function AiConnections() {
         />
       ),
     })),
-    ...found.filter((f) => !f.ready).map((f) => ({ id: sourceOf(f), name: f.name, status: f.detail, ready: false, dim: true })),
+    ...found
+      .filter((f) => !f.ready)
+      .map((f) => ({
+        id: sourceOf(f),
+        name: f.name,
+        status: f.detail,
+        ready: false,
+        dim: !f.start,
+        details: f.start && (
+          <>
+            <p className="ai-conn__muted">Craftora reaches {f.name} through its server. Once it's on, its models are in the Assistant's list.</p>
+            <TurnOn found={f} onStarted={() => scan().then(() => show("connected"))} />
+          </>
+        ),
+      })),
     {
       id: SERVER_ROW,
       name: "Local AI server",
-      status: "Ollama, LM Studio or any address on this PC",
+      status: "Any address on this PC, if the scan didn't find it",
       ready: false,
       details: (
         <ServerForm

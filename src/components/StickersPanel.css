@@ -164,3 +164,19 @@
   font-size: 11px;
   white-space: nowrap;
 }
+
+/* Frames has six kinds: in one row "Season", "Shapes" and "Import" ran into each other. */
+.stickers .fx-panel__presets {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.stickers .fx-panel__presets::before {
+  display: none;
+}
+
+.stickers .fx-panel__presets button[aria-pressed="true"] {
+  background: var(--sel, var(--line-strong));
+  color: var(--sel-ink, var(--text));
+}

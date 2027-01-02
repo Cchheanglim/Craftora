@@ -131,8 +131,8 @@ pub(crate) struct FoundCaption {
     lang: String,
 }
 
-/// The tracks in `SITE_LANGUAGES` among caption files found on the video's page (kisskh lists its .srt files
-/// in a list of its own, so yt-dlp never sees them), after `tracks` and not repeating them.
+/// The tracks in `SITE_LANGUAGES` among caption files found on the video's page (some sites list their .srt files
+/// in a list of their own, so yt-dlp never sees them), after `tracks` and not repeating them.
 pub(crate) fn add_page_tracks(tracks: &mut Vec<Track>, found: &[FoundCaption]) {
     for caption in found {
         if !(caption.url.starts_with("https://") || caption.url.starts_with("http://")) || tracks.iter().any(|t| t.url == caption.url) {
@@ -388,7 +388,7 @@ mod tests {
     fn site_tracks_in_english_and_khmer() {
         let entry = |ext: &str, url: &str, name: Option<&str>| SubFormat { ext: Some(ext.into()), url: Some(url.into()), name: name.map(str::to_string), protocol: None };
         let streamed = |url: &str| SubFormat { ext: Some("vtt".into()), url: Some(url.into()), name: None, protocol: Some("m3u8_native".into()) };
-        // A stream's tracks (anipm): three-letter codes, no file type, several to a language, names from its list.
+        // A stream's tracks: three-letter codes, no file type, several to a language, names from its list.
         let manual = BTreeMap::from([
             ("eng".to_string(), vec![entry("unknown_video", "https://s.example/a", None), entry("x1", "https://s.example/b", None), entry("x2", "https://s.example/c", None)]),
             ("khm".to_string(), vec![entry("vtt", "https://s.example/km.vtt", None)]),

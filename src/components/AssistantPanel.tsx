@@ -16,6 +16,7 @@ import {
   setKey,
   useAssistant,
   type ModelInfo,
+  startLocalAi,
 } from "../assistant/useAssistant";
 import { PROVIDERS, providerName, type Provider } from "../assistant/providers";
 import { OWN_MODEL, isKeyed, sourceOf, switchedOff, targetOf, type Found, type Source } from "../assistant/agents";
@@ -78,10 +79,47 @@ function remember(key: string, value: string) {
 const modelKey = (source: Source) => (source === "gemini" ? MODEL_KEY : `${MODEL_KEY}.${source}`);
 
 export const localServer = (address: string): Found => ({ id: address, name: "Local AI server", kind: "server", ready: true, detail: address });
-/** The scan plus the address connected by hand, which the scan may not try. */
+const portOf = (address: string) => {
+  try {
+    return new URL(address).port;
+  } catch {
+    return address;
+  }
+};
+/** The scan plus the address connected by hand, unless the scan found it too ("localhost" and "127.0.0.1" are one place). */
 export function withSaved(list: Found[]): Found[] {
   const address = remembered(LOCAL_KEY);
-  return address && !list.some((f) => f.kind === "server" && f.id === address) ? [...list, localServer(address)] : list;
+  return address && !list.some((f) => f.kind === "server" && f.ready && portOf(f.id) === portOf(address)) ? [...list, localServer(address)] : list;
+}
+
+/** Turns on the server of a local AI app that's installed with it off, then `onStarted` scans again. */
+export function TurnOn({ found, onStarted }: { found: Found; onStarted: () => Promise<void> }) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      await startLocalAi(found);
+      await onStarted();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn btn--secondary" onClick={() => void start()} disabled={starting}>
+        {starting ? "Turning on…" : "Turn on"}
+      </button>
+      {error && (
+        <p className="asst__error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
 }
 function rememberedSource(): Source {
   const saved = remembered(PROVIDER_KEY) ?? "";
@@ -513,7 +551,7 @@ function Setup({ found, provider, onUse, onScan, onAddress, onBack, onProvider, 
             {found.length > 0 ? (
               <ul className="asst__found">
                 {found.map((f) => (
-                  <li key={sourceOf(f)} className={f.ready ? undefined : "is-off"}>
+                  <li key={sourceOf(f)} className={f.ready || f.start ? undefined : "is-off"}>
                     <span>
                       {f.name}
                       {/* A program's install path is long and says little; it's kept on hover. */}
@@ -526,6 +564,7 @@ function Setup({ found, provider, onUse, onScan, onAddress, onBack, onProvider, 
                         Use
                       </button>
                     )}
+                    {f.start && <TurnOn found={f} onStarted={onScan} />}
                   </li>
                 ))}
               </ul>

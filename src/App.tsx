@@ -1221,7 +1221,7 @@ export default function App() {
       api.edit({ type: "importMedia", item });
       if (place) {
         const clipId = crypto.randomUUID();
-        api.edit({ type: "addClip", clipId, mediaId: item.id });
+        api.edit({ type: "addClip", clipId, mediaId: item.id, over: selectedId ?? undefined });
         // The Image editor: a placed picture comes picked, ready to move (like a photo editor's Place).
         if (projectRef.current.image) setSelectedId(clipId);
       }
@@ -1291,8 +1291,8 @@ export default function App() {
   useEffect(() => {
     for (const m of project.media) {
       const s = m.source;
-      // A streamed link shows a frame of its video: its site's picture can be the site's logo, the same for every video
-      // (ani.pm's). Its kept site picture (made before this) gives way to a frame once.
+      // A streamed link shows a frame of its video: its site's picture can be the site's logo, the same for every
+      // video. Its kept site picture (made before this) gives way to a frame once.
       const frameFirst = Boolean(s.previewHls) && !s.local && !s.live && inDesktopApp;
       if ((s.thumbnail?.startsWith("data:") && !(frameFirst && !s.thumbnailFrame)) || thumbTried.current.has(m.id)) continue;
       // A link with the site's picture: a small copy of it is kept (fetched once, with the page as Referer).
@@ -2435,7 +2435,7 @@ export default function App() {
 
   const addMedia = (mediaId: string) => {
     const clipId = crypto.randomUUID();
-    api.edit({ type: "addClip", clipId, mediaId, at: playback.time });
+    api.edit({ type: "addClip", clipId, mediaId, at: playback.time, over: selectedId ?? undefined });
     setSelectedId(clipId);
     setView("editor");
   };
@@ -2623,7 +2623,7 @@ export default function App() {
     }
     setError(null);
     api.checkpoint();
-    for (const edit of done.edits) api.editLive(edit);
+    for (const edit of done.edits) api.editLive(edit.type === "addShape" ? { ...edit, over: selectedId ?? undefined } : edit);
     // A new shape on a picture: in a colour that shows on its background.
     if (imageMode && project.image && item.kind === "shape" && done.select)
       api.editLive({ type: "updateClip", clipId: done.select, patch: { color: inkOn(project.image.background) } });
@@ -3052,15 +3052,7 @@ export default function App() {
     const clipId = crypto.randomUUID();
     // One step, named for History (a checkpoint's step is named by its first change: Import media).
     let next = applyEdit(made?.change?.(projectRef.current) ?? projectRef.current, { type: "importMedia", item });
-    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 });
-    if (made?.above) {
-      // Over the layers clipped to it too, which would be cut to the new one's shape. On that layer's track, which gives
-      // it one of its own just above (actions.ts `asLayers`).
-      const layers = layersOf(next);
-      let at = layers.findIndex((l) => l.clip.id === made.above!.id);
-      while (at > 0 && layers[at - 1].clip.clipped) at--;
-      if (at >= 0) next = { ...next, clips: next.clips.map((c) => (c.id === clipId ? { ...c, trackId: layers[at].track.id } : c)) };
-    }
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0, over: (made?.above ?? selected)?.id });
     next = applyEdit(next, { type: "updateClip", clipId, patch: { name: item.name } });
     flushSync(() => {
       api.commit(next, false, made?.step ?? "New layer");
@@ -3406,7 +3398,7 @@ export default function App() {
     const item = { ...mediaFromSource(source), name };
     const clipId = crypto.randomUUID();
     let next = applyEdit(projectRef.current, { type: "importMedia", item });
-    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0 });
+    next = applyEdit(next, { type: "addClip", clipId, mediaId: item.id, at: 0, over: selectedId ?? undefined });
     // A picture's size 1 fits the frame.
     const fit = Math.min(image.width, image.height / aspect);
     next = applyEdit(next, { type: "updateClip", clipId, patch: { name, size: (share * image.width) / fit, x: 0.5, y: 0.5 } });
@@ -3663,7 +3655,7 @@ export default function App() {
   const addText = (size?: number, at?: { x: number; y: number }, wrap?: number) => {
     const clipId = crypto.randomUUID();
     api.checkpoint();
-    api.editLive({ type: "addText", clipId, at: playback.time });
+    api.editLive({ type: "addText", clipId, at: playback.time, over: selectedId ?? undefined });
     // A picture's new text goes in the middle (or where it was clicked); a video's at the bottom, like a subtitle.
     if (imageMode && project.image)
       api.editLive({ type: "updateClip", clipId, patch: { x: at?.x ?? POSITIONS.center.x, y: at?.y ?? POSITIONS.center.y, color: inkOn(project.image.background) } });
@@ -3836,7 +3828,7 @@ export default function App() {
   /** Copies of several clips, the first at `at`, picked. One undo step. */
   const pasteAll = (clips: Clip[], at: number) => {
     const newClipIds = clips.map(() => crypto.randomUUID());
-    api.edit({ type: "pasteClips", clips, newClipIds, at });
+    api.edit({ type: "pasteClips", clips, newClipIds, at, over: selectedId ?? undefined });
     pickLayers(newClipIds);
   };
   /** Ctrl+G on the timeline: the picked clips as one from now on; `on` false: each on its own again. */
@@ -3860,7 +3852,7 @@ export default function App() {
       const clip = clipboard.current[0];
       if (!clip) return;
       const newClipId = crypto.randomUUID();
-      api.edit({ type: "pasteClip", clip, newClipId, at });
+      api.edit({ type: "pasteClip", clip, newClipId, at, over: selectedId ?? undefined });
       setSelectedId(newClipId);
     });
   };
@@ -4951,7 +4943,7 @@ export default function App() {
         // Placed where it was let go, picked, in one undo step: the drop point keeps the same spot within the photo.
         const clipId = crypto.randomUUID();
         api.checkpoint();
-        api.editLive({ type: "addClip", clipId, mediaId, at: playback.time });
+        api.editLive({ type: "addClip", clipId, mediaId, at: playback.time, over: selectedId ?? undefined });
         api.editLive({ type: "updateClip", clipId, patch: { x, y } });
         setSelectedId(clipId);
       }}
@@ -6127,8 +6119,8 @@ export default function App() {
             "sep",
             // Size 1 is full frame for a photo or video; for text or a shape it would blow it up, so they only get Center.
             ...(picture ? [{ label: "Reset size and position", icon: "rotate" as const, onClick: () => patch({ size: 1, x: 0.5, y: 0.5, aspect: undefined, fill: false }) }] : []),
-            { label: "Centre in frame", icon: "fit", onClick: () => patch({ x: 0.5, y: 0.5 }) },
-            ...(picture ? [{ label: "Fill the frame", icon: "maximize" as const, onClick: () => patch({ fill: !clip.fill }) }] : []),
+            { label: imageMode ? "Centre on the picture" : "Centre in frame", icon: "fit", onClick: () => patch({ x: 0.5, y: 0.5 }) },
+            ...(picture ? [{ label: imageMode ? "Fill the picture" : "Fill the frame", icon: "maximize" as const, onClick: () => patch({ fill: !clip.fill }) }] : []),
             "sep",
             ...(picture || (imageMode && isShape(clip))
               ? [

@@ -6,6 +6,10 @@
 
 - **A new logo**: a clapperboard with a cat's ears and face, in 3D, with a simpler one at small sizes so it stays clear on the
   taskbar.
+- **The Assistant finds any local AI**: whatever AI app runs on your PC (LM Studio, Ollama, Jan, llama.cpp and others, on any
+  port) shows up by itself under Connected. LM Studio and Ollama are listed when their server is off too, with a Turn on
+  button. Models that can't use tools work now as well, a model's private thinking stays out of its answers, and the model
+  you already have open in LM Studio is the one picked.
 - **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
   blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
@@ -77,7 +81,7 @@
 - **Pixel pets in the top bar**: a cat, dog, fox, bunny and duck live along the top of every page but the Image editor.
   They walk, run, nap, stretch, look around, dance and eat their own snack, and each has its own trick: the cat plays with
   yarn, the dog digs, the fox pounces, the bunny spins and the duck quacks. Click one to see them, one after another, or
-  pick it up and carry it. The button with Craftora's cat picks who's out and their colour, and has things to drag to them:
+  pick it up and carry it. The button with an egg, next to Queue, picks who's out and their colour, and has things to drag to them:
   five foods (each pet comes running for its favourite), a ball they chase and a cushion to nap on. It also sets the season
   behind them: spring, summer, autumn or winter, by the date or your own pick, or none. Settings > Appearance turns
   them on or off, or lets them sleep while you use another program; the pets' own panel has a Turn pets off button too.
@@ -106,6 +110,7 @@
   guides as well as onto the picture's edges and middle; View > Snap (Ctrl+Shift+;) turns snapping off. View > Grid
   (Ctrl+') shows a line every 100 px with fainter ones every 25 px, and layers snap to it while it shows. View >
   Smart guides lines a dragged layer up with the other layers' edges and middles, a magenta line showing where.
+  Zooming glides, and as you zoom in the rulers' finer numbers fade in between the ones there, down to every single pixel.
 - **Turn a layer by dragging**: in the Image editor, move the pointer just outside a corner of the picked layer (it
   becomes a curved arrow) and drag to turn it; the angle shows beside the pointer, and Shift turns in 15° steps.
   This works on layers that fill the picture or reach past its edge too: the picked layer's box and its handles now
@@ -234,8 +239,6 @@
   icon pops, a pressed tab or button dips at once and springs back, and a tab's content rises in quickly. The highlight
   now moves on the very next frame even when the new tab takes a moment to draw (Filters, Effects), and switching
   those tabs stutters far less.
-- **The play button is in the middle** of the video editor's player bar, the time on the left and the other controls on
-  the right.
 - **Every keyboard shortcut in one place, and yours to change**: Settings > Shortcuts lists them all by where they work
   (everywhere, the video editor, the Image editor's tools and commands), and the settings search finds them too
   ("rulers" shows Ctrl+R). Click a key and press new ones: menus and tool tips show the new keys, and keys another
@@ -244,8 +247,8 @@
 - **Craftora opens where you left it**: the window comes back at the size and place it had when you closed it, on the
   same screen, maximized or not (un-maximizing gives back the size it had before). If that screen is unplugged, it
   opens maximized as before.
-- **Interface size**: Settings > Appearance makes text, buttons and pictures all larger or smaller at once (90%, 100%,
-  110%, 125%; 100% is the size Craftora always had). It changes straight away and the window stays
+- **Size of text and buttons**: Settings > Appearance makes text, buttons and pictures all larger or smaller at once (90%, 100%,
+  110%, 125%). Craftora now comes at 90%, so more fits on the screen; 100% is the size it had before. It changes straight away and the window stays
   the size it is. Sizes too big for your screen are greyed, with a note saying so.
 - **Start with Windows**: switch it on in Settings > General and Craftora opens by itself when you turn on your PC,
   quietly: just its icon by the clock, no window, until you click it.
@@ -264,7 +267,6 @@
   "Damaged project", dated by its file. Opening it says what happened, and it can be deleted like any other.
 - **No line under the play buttons**: the grip line for making the timeline taller is gone, even under the pointer. The
   edge still drags: the pointer turns into up-and-down arrows there.
-- **Roomier play buttons**: the previous-frame and next-frame buttons sit a little further from Play.
 - **Export presets for pictures**: Export picture in the Image editor starts with ready-made presets: Instagram,
   Facebook, X and Pinterest (JPG at the width each site shows), Website (WebP), Email (a small JPG), Print (TIFF, full
   size) and Logo / sticker (PNG, see-through). One click sets the type, quality and size; a big picture shrinks to the
@@ -313,7 +315,7 @@
 - **More room for the timeline**: the player and the timeline now share the Editor's height half and half until you drag
   the line between them.
 - **A cleaner player bar**: small plain controls, Play alone in the middle (the arrow keys still step a frame), the
-  time in Craftora red (the playhead's colour) with a sound meter beside it that fills sideways while it plays, and a Ratio list (16:9, 9:16, 1:1, 4:3) to
+  time in red (the playhead's colour) with a sound meter beside it that fills sideways while it plays, and a Ratio list (16:9, 9:16, 1:1, 4:3) to
   change the frame's shape right there. The sound wave strip under the video is gone, so the video gets more room.
 - **Masks on videos and pictures**: Video → Mask cuts a clip to a Split line, a Band, a Circle, a Rectangle (with
   round corners), a Heart or a Star, with Feather for a soft edge and Invert to show the outside instead. Drag the mask
@@ -429,6 +431,17 @@
 
 **Fixed**
 
+- **Safer with files and links from strangers**: a packed project made by someone else can't run anything in Craftora, look for
+  files on another computer or put a program in your folder, and a website can't point Craftora at files on your PC. Logins
+  that a crash left in a temporary file are deleted at the next start.
+- **Exact cuts from very wide videos**: cutting a part out of a website's video wider than 4K failed on PCs with an NVIDIA
+  card.
+- **Projects with many 4K clips** no longer ask for more memory than the PC has when they're exported, and 60 fps HDR videos in
+  a 30 fps export are done sooner.
+- **The Assistant** says the clip's name in its steps (it said "Deleted c1"), and Gemini CLI answers again: its newer versions
+  refused.
+- **Text tab**: the words of a picked text can be typed there. Searching the Transcript no longer counts words you've cut.
+- **Speed curves look cleaner**: smooth, plain lines in the tiles and the graph, with a dotted line at normal speed.
 - **Strokes painted while a big photo is still loading** are drawn as soon as it's in. The second and later ones used to be lost.
 - **Shapes that grow bigger than the video with keyframes** show whole in the saved video. They came out cut off.
 - **Looks**: with Separate blocks or Black room and light glass, the picked tab is readable again (it was white on white), and
@@ -543,7 +556,6 @@
 - Resizing a turned layer follows your mouse, big photos zoom in to 800%, the eyedropper picks the exact pixel, and paint shows
   straight away on a photo with an artistic effect.
 - Spot healing a long line on a big photo is several times faster.
-- The petals, butterflies, leaves and snow behind the pets glide instead of jumping, and the pets' button is an egg.
 - The Queue in the Image editor is easy to read when Craftora is Light; its title and file names were dark on dark.
 - Stabilize: the first frame of a trimmed clip is the right one in the preview; it could show the one before it.
 - **A lost connection no longer ruins a download**: it keeps what it has, says "No connection · goes on by itself", and
@@ -565,7 +577,6 @@
   the old times, so a move came too late in a faster clip.
 - **The timeline's zoom buttons stay in view** in a smaller window: the tools' names step aside sooner, leaving their
   icons. The buttons used to be pushed off the edge.
-- **The Settings tabs stay on one line** at 110% size on a laptop screen: About used to drop onto a line of its own.
 - **Home lines up**: the buttons on a recent export sit in the middle of its card, and Your projects is level with its
   tabs.
 - **The player bar stays one tidy row** when a side panel is dragged wide: the total time steps aside first, then the
@@ -630,7 +641,7 @@
   A font picked for the captions now downloads and shows (they used to stay in Segoe UI).
 - **Pick the speech model and the language**: the first time you make captions from the sound, Craftora shows the four
   speech models (Base, Small, Medium, Large v3 Turbo) with what each is good at and marks the one that suits your PC.
-  Change it later in Settings, Preferences, where you can also delete models you no longer use. A language list beside
+  Change it later in Settings > Captions, where you can also delete models you no longer use. A language list beside
   "Make captions from the sound" tells Craftora what language is spoken, for videos where it guessed wrong.
 - **No stray white lines on the preview**: a picked clip that fills the whole picture no longer draws its outline, which
   the picture's edges cut down to odd lines (with two clips stacked). Its corners still resize it.
@@ -647,7 +658,7 @@
 - **Hovering a streamed video plays it**: its card in the media list, History and Home plays a small preview while
   the pointer rests on it, as files from your PC and other links already did.
 - **Episodes keep their episode in the name**: "Fetch this video" on a series page whose title is only the show
-  ("Chuhai Lips · ani.pm") now names it with the episode shown on the page ("Chuhai Lips · Episode 1 · ani.pm").
+  ("Made-up Show · example.com") now names it with the episode shown on the page ("Made-up Show · Episode 1 · example.com").
 
 ## 0.7.1 (November 2026)
 
@@ -664,7 +675,7 @@
 - **Captions from the website** (Transcript tab): a fetched video's own captions in English and Khmer, in a list
   with a tab for each language and the names the site gives them ("English", "English [CR]", "Signs/Songs"…). Pick
   one and it becomes the video's captions; the one in use is marked. Works for captions that come as one file, for
-  a stream's captions (anipm.pk, for one), and for captions a site's player lists apart from the video (kisskh.do):
+  a stream's captions, and for captions a site's player lists apart from the video:
   Fetch this video in the sign-in window brings them along.
 - **Search a word to cut it** (Transcript tab): type a word or a few in the search and every place it's said is
   marked. "Cut every “um” (6)" cuts them all from the video, the scissors on a line cuts just that one. Whole words
@@ -676,7 +687,7 @@
 - **Links that 0.7.0 couldn't fetch fetch again**: 0.7.0 told every video server which website was asking, and some
   servers refuse that. Craftora asks the way 0.6.0 did, and only when a site refuses does it ask again the 0.7.0 way
   (remembering that site until Craftora closes).
-- **Previews of videos on sites behind strict bot checks play** (anipm.pk, for one): only the cover picture showed,
+- **Previews of videos on sites behind strict bot checks play**: only the cover picture showed,
   though the downloaded video played. The preview now asks the video's server exactly as a browser does.
 - **Craftora no longer keeps running after it's closed**: the sign-in window (also the one loading a page in the
   background) kept Craftora and its browser running with no window to close. The AI assistant's helper programs
@@ -1411,8 +1422,8 @@
 
 **Fixed**
 - **Captions no longer cover the picture.** Some videos' captions hold a whole paragraph per line;
-  they now show as two-line pieces, one after another while it's said, cut at whole words (Khmer and
-  Thai too), in smaller text. **Add captions** puts the same pieces on the timeline.
+  they now show as two-line pieces, one after another while it's said, cut at whole words (Khmer
+  too), in smaller text. **Add captions** puts the same pieces on the timeline.
 - **Links have a sound wave before they're downloaded.** Craftora reads just a light stream of the
   sound after a fetch and draws the real wave. Waves now hold 10 bars a second, so zooming into the
   timeline shows words and pauses, and each bar shows the loudest moment it stands for. Long clips
