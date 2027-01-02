@@ -19,4 +19,5 @@ test("every texture is heights 0..1 that wrap round without a seam, the same eac
     expect({ id, seam: Math.min(seam, 2.5 * inside + 3) }).toEqual({ id, seam });
     expect(textureHeights(id)).toEqual(h);
   }
-});
+  // Every pattern drawn twice: over bun's 5 seconds on a busy PC.
+}, 30_000);

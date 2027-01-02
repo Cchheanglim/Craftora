@@ -366,6 +366,10 @@ if ($Force -or ($ortTargets | Where-Object { -not (Test-Path $_) })) {
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 
+# The licence texts of the npm packages and crates, which ship too (needs `bun install` first).
+& bun (Join-Path $PSScriptRoot "licences.mjs")
+if ($LASTEXITCODE -ne 0) { throw "Couldn't collect the packages' licence texts." }
+
 Write-Host ""
 Write-Host "Sidecars in $binDir"
 $ErrorActionPreference = "Continue"

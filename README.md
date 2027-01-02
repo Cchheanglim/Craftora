@@ -21,9 +21,7 @@
   <a href="https://github.com/Cchheanglim/Craftora/issues">Report a problem</a>
 </p>
 
-<img src="docs/screenshot.png" width="100%" alt="Craftora's editor: a film in the preview, its clip on the timeline, the sidebar with Make and Library pages, and the Edit and export panel with Transcript and Assistant tabs on the right">
-
-<sub>Shown: <em>Big Buck Bunny</em> © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub>
+<img src="docs/screenshot.png" width="100%" alt="Craftora's video editor: a snowy camp with a title and a caption in the player, text styles on the right, and captions, three clips with transitions and a song on the timeline below">
 
 </div>
 
@@ -189,6 +187,9 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
 Open **Image editor** from the main menu or Home to create pictures instead of videos, starting from
 preset sizes (Square post, Portrait post, Story, Landscape, Video thumbnail, A4 print), a recent
 picture or a photo on your PC.
+
+<img src="docs/screenshots/image-editor.png" width="100%" alt="Craftora's Image editor: a photo of a cat asleep on a keyboard with the words Do not disturb and a moon on it, the tools on the left and the layers on the right">
+
 - **Layers and layer masks:** drag to reorder layers, show/hide, lock, rename, duplicate, adjust
   opacity, set exact X, Y, W and H in pixels, turn 90 degrees or mirror. Add **layer masks** to any
   layer (photos, painting, text or shapes) and paint them with Brush, Eraser, Gradient or Paint bucket
@@ -235,8 +236,8 @@ Ollama, LM Studio), managed in **Settings → Assistant**; see [The AI assistant
   the processor for smaller files.
 - **Add to queue** shows a short summary first (quality, length, size, where it's saved).
 - Exports run in a queue at the bottom with **time left** shown while you keep editing. **Pause**
-  anything in it (downloads carry on where they stopped), and a finish sound and notification tell you
-  when a download or export is done (turn the sound on in **Settings → Notifications**). Choose the save
+  anything in it (downloads carry on where they stopped), and a Windows notification tells you
+  when a download or export is done. Choose the save
   folder next to **Save to** or in Settings (default: `Videos\Craftora`).
 - Open **Command that will run** in the Export window to see the exact FFmpeg and yt-dlp commands.
 
@@ -480,6 +481,7 @@ Craftora is [MIT-licensed](LICENSE). The bundled engines have their own licences
   Apache 2.0), run with Microsoft's ONNX Runtime (MIT) and DirectML.
 - **LaMa** (the Remove brush's AI eraser, downloaded when you ask for it): Apache 2.0.
 
-Full details: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Full details: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and every package's licence text in
+[PACKAGE-LICENSES.txt](src-tauri/bin/PACKAGE-LICENSES.txt).
 
 Only download content you have the right to. Respect each site's terms of service.

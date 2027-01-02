@@ -342,7 +342,8 @@ async fn small_copy(app: &AppHandle, path: &Path, probe: &Probe, kind: Proxy, th
         let threads = threads.map(|n| n.to_string());
         let few: Vec<&str> = threads.iter().flat_map(|n| ["-threads", n]).collect();
         let mut args = [&["-y", "-hide_banner", "-v", "error"], few.as_slice(), &["-i", &input], few.as_slice()].concat();
-        let vf = format!("{}{SMALL}", if hdr { format!("{HDR_TO_SDR},") } else { String::new() });
+        // Made small first: turning 4K itself into ordinary colours takes four times as long. Only detail finer than the copy's own pixels differs.
+        let vf = format!("{SMALL}{}", if hdr { format!(",{HDR_TO_SDR}") } else { String::new() });
         let stereo = if mono { ["-af", BOTH_SIDES] } else { ["-ac", "2"] };
         match kind {
             Proxy::Audio => args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "160k", stereo[0], stereo[1]]),
@@ -1155,7 +1156,7 @@ pub async fn reverse_preview(
 /// frames around, not how long each one shows, and a recording that skips frames played far too long.
 fn reversed_picture(seconds: f64, (hdr, rate): (bool, f64)) -> String {
     format!(
-        "trim=end={seconds:.3},fps={rate:.3}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end={seconds:.3},{}scale=-2:'trunc(min(720,ih)/2)*2',format=yuv420p,reverse",
+        "trim=end={seconds:.3},fps={rate:.3}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end={seconds:.3},scale=-2:'trunc(min(720,ih)/2)*2',{}format=yuv420p,reverse",
         if hdr { format!("{HDR_TO_SDR},") } else { String::new() }
     )
 }

@@ -905,7 +905,9 @@ export function LayersPanel({
             );
             const isDragging = dragInfo?.index === index;
             const media = clip.mediaId ? project.media.find((m) => m.id === clip.mediaId) : undefined;
-            const src = media?.source?.thumbnail || media?.source?.previewUrl;
+            // A kept thumbnail is a JPEG, which turns see-through into black: a picture that can have it shows itself.
+            const seeThrough = media?.source.image && /\.(png|webp|gif)\b/i.test(media.source.url);
+            const src = (!seeThrough && media?.source.thumbnail) || media?.source.previewUrl;
 
             const rowStyle: React.CSSProperties | undefined = isDragging
               ? { transform: `translateY(${dragInfo.deltaY}px)`, zIndex: 10 }
