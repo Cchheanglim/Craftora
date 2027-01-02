@@ -55,6 +55,7 @@
       "enhance/": "enhance/",
       "bin/onnxruntime/": "onnxruntime/",
       "bin/FFMPEG-LICENSE.txt": "licenses/FFMPEG-LICENSE.txt",
+      "bin/PACKAGE-LICENSES.txt": "licenses/PACKAGE-LICENSES.txt",
       "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
       "../LICENSE": "licenses/CRAFTORA-LICENSE.txt"
     },

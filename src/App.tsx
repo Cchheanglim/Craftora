@@ -1547,8 +1547,6 @@ export default function App() {
   }, [taskbar]);
 
   // While Craftora is in the background, Windows says when a download, export or recording ends.
-  // A finished download or video export also plays Craftora's sound (public/mixkitvideogametreasure_edit.mp3), focused or
-  // not; a picture from the Image editor doesn't (owner).
   const lastStatus = useRef(new Map<string, Job["status"]>());
   useEffect(() => {
     const before = lastStatus.current;
@@ -1558,7 +1556,6 @@ export default function App() {
       const was = before.get(j.id);
       return (was === "downloading" || was === "encoding") && (j.status === "finished" || j.status === "failed") && !j.prefetch?.forExport;
     });
-    if (preference("finishSound") && ended.some((j) => j.status === "finished" && !j.record?.live && j.render?.output !== "image")) void new Audio("/mixkitvideogametreasure_edit.mp3").play().catch(() => {});
     if (!inDesktopApp || document.hasFocus() || !preference("notifyWindows")) return;
     for (const j of ended) {
       const what = j.record?.live ? "Recording" : j.prefetch || j.record ? "Download" : "Export";
@@ -3222,7 +3219,7 @@ export default function App() {
     if (!clip || !media?.source.image || !media.source.local || !inDesktopApp) return setError("Pick a photo layer to select its subject.");
     setSelectNote("Finding the subject…");
     try {
-      const img = await photo(await removeBackground((await painted(clip)).path, setSelectNote));
+      const img = await photo(await removeBackground((await painted(clip)).path, (text) => setSelectNote(text.replace("Removing the background", "Finding the subject"))));
       // Still the same picture and layer (it takes a while: the editor may have changed meanwhile).
       const current = projectRef.current.clips.find((c) => c.id === clip.id);
       if (!current || !projectRef.current.image) return;
@@ -4560,8 +4557,10 @@ export default function App() {
           (item.kind === "shape"
             ? null
             : (project.tracks.flatMap((tr) => project.clips.filter((c) => c.trackId === tr.id && !isBlock(c) && showsPicture(project, c) && t >= c.start && t < clipEnd(c)))[0] ?? null));
-        // A transition tile always adds one at the playhead (never swaps the selected one: its Type does that).
-        if (!target || item.kind === "transition") return applyFx(item, target?.trackId, t);
+        // A transition tile always adds one at the playhead (never swaps the selected one: its Type does that). Where the
+        // picked clip's track has no place for it (a title over a cut), it goes on the videos' track.
+        if (item.kind === "transition") return applyFx(item, target && dropEdits(project, item, target.trackId, t, ["", ""]) ? target.trackId : undefined, t);
+        if (!target) return applyFx(item, undefined, t);
         // At the playhead on that clip (a filter or effect goes inside it, a transition on its cut); with the playhead
         // off it, at its start.
         const inside = t >= target.start && t < clipEnd(target);
@@ -5121,6 +5120,9 @@ export default function App() {
             { id: "undo", label: "Undo", keys: "Ctrl+Z", disabled: !api.canUndo, run: () => stepBack("undo") },
             { id: "redo", label: "Redo", keys: "Ctrl+Shift+Z", disabled: !api.canRedo, run: () => stepBack("redo") },
             "sep",
+            { id: "cut", label: "Cut", keys: "Ctrl+X", disabled: !selected, run: () => selected && clipCommand("cut", selected, playback.time) },
+            { id: "copy", label: "Copy", keys: "Ctrl+C", disabled: !selected, run: () => selected && clipCommand("copy", selected, playback.time) },
+            { id: "paste", label: "Paste", keys: "Ctrl+V", disabled: !canPaste, run: pasteClip },
             menuItem("dup", "Duplicate layer"),
             menuItem("delete", "Delete layer"),
             "sep",

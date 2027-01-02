@@ -180,3 +180,9 @@
   background: var(--sel, var(--line-strong));
   color: var(--sel-ink, var(--text));
 }
+
+/* "Speech bubble" was cut to "Speech bub…": a long name takes a second line. */
+.stickers .fx-tile__name {
+  white-space: normal;
+  line-height: 1.2;
+}

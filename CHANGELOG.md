@@ -403,6 +403,7 @@
 
 **Faster**
 
+- **4K HDR videos** are ready to edit about four times sooner (9.5 to 2.5 seconds for a 4-second clip).
 - **Painting on big photos no longer fills your PC's memory**: 40 quick strokes on a 12 megapixel photo used to take over 8 GB, and
   the app could close itself. Now it stays around 2.5 GB, and the strokes are saved sooner.
 - **The video editor does less work while a video plays**: only what follows the playhead is drawn again, not the whole window.
@@ -441,6 +442,10 @@
 - **The Assistant** says the clip's name in its steps (it said "Deleted c1"), and Gemini CLI answers again: its newer versions
   refused.
 - **Text tab**: the words of a picked text can be typed there. Searching the Transcript no longer counts words you've cut.
+- **New layers in the Image editor** go right above the picked one (they always went to the very top), the Edit menu has Cut, Copy
+  and Paste, and see-through layers show on a checkerboard you can see.
+- **Transitions** go on the cut at the playhead also while a title over it is picked; Craftora said to move the playhead instead.
+- **Dragging a clip** snaps its start every time; now and then it stayed a hair away.
 - **Speed curves look cleaner**: smooth, plain lines in the tiles and the graph, with a dotted line at normal speed.
 - **Strokes painted while a big photo is still loading** are drawn as soon as it's in. The second and later ones used to be lost.
 - **Shapes that grow bigger than the video with keyframes** show whole in the saved video. They came out cut off.
@@ -588,8 +593,7 @@
   (it was a bright red row).
 - **Zoom and squeeze transitions and the zoom effects are on time**: they ran one frame ahead of the preview in
   exports.
-- **The finish sound starts off**: the sound after a download or export is now off until you turn it on in
-  Settings > Notifications (if you turned it on before, it stays on).
+- **No more finish sound**: when a download or export is done, only the Windows notification tells you.
 - **The Image editor's Filter menu fits on the screen**: it listed every filter and effect and ran past the bottom
   of the window, so Light and texture, Blur and Artistic couldn't be reached on smaller screens. The filters and the
   effects are now in Filter > Filters and Filter > Effects (ticked when the picked layer has one), and a submenu that
