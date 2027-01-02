@@ -389,6 +389,12 @@ async fn probe_length_once(app: &AppHandle, file: &str, page: Option<&str>) -> O
             return Some(d);
         }
     }
+    // So does a stream's playlist, in one or two small requests; FFprobe also opens the video (1.5 s on Bluesky).
+    if file.split(['?', '#']).next().is_some_and(|path| path.to_ascii_lowercase().ends_with(".m3u8"))
+        && let Some(length) = playlist_length(file, page).await
+    {
+        return Some(length);
+    }
     let headers = page.map(crate::signin::page_headers);
     let mut args = vec!["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"];
     if let Some(headers) = &headers {
@@ -400,6 +406,30 @@ async fn probe_length_once(app: &AppHandle, file: &str, page: Option<&str>) -> O
         .ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
         .filter(|d: &f64| *d > 0.0)
+}
+
+/// The length of a stream from its playlist, or from the first quality a list of them names.
+async fn playlist_length(file: &str, page: Option<&str>) -> Option<f64> {
+    let read = async |url: &str| crate::media_cache::get(url, |r| crate::media_cache::from_page(r.timeout(Duration::from_secs(5)), page)).await.ok()?.error_for_status().ok()?.text().await.ok();
+    let list = read(file).await?;
+    match first_quality(&list) {
+        Some(quality) => pieces_length(&read(reqwest::Url::parse(file).ok()?.join(quality).ok()?.as_str()).await?),
+        None => pieces_length(&list),
+    }
+}
+
+/// The address after the first `#EXT-X-STREAM-INF` of a list of qualities; None for one quality's own playlist.
+fn first_quality(list: &str) -> Option<&str> {
+    list.lines().map(str::trim).skip_while(|line| !line.starts_with("#EXT-X-STREAM-INF")).find(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+/// All pieces of a finished playlist together; None while it still grows (live).
+fn pieces_length(list: &str) -> Option<f64> {
+    if !list.contains("#EXT-X-ENDLIST") {
+        return None;
+    }
+    let length: f64 = list.lines().filter_map(|line| line.trim().strip_prefix("#EXTINF:")?.split(',').next()?.trim().parse::<f64>().ok()).sum();
+    (length > 0.0).then_some(length)
 }
 
 /// A link straight to a video or sound file: yt-dlp doesn't open the file, so it can't say how long it is.
@@ -518,13 +548,43 @@ async fn fetch_picture(url: &str, referer: &str) -> Result<Vec<u8>, String> {
 /// `engine` off: the sign-in window already found what the page plays, which beats the engine there.
 async fn read_link(app: &AppHandle, url: &str, engine: bool) -> Result<Info, String> {
     let yt_dlp = read_link_yt_dlp(app, url).await;
-    // A page the site says is gone (404, 410) is gone for the engine too: no seconds spent finding that out.
-    let gone = yt_dlp.as_ref().is_err_and(|e| e.contains("HTTP Error 404") || e.contains("HTTP Error 410"));
+    // A page the site says is gone (404, 410) is gone for the engine too: no seconds spent finding that out. Nor on X, where
+    // only the page itself can help (`find_on_page`).
+    let gone = yt_dlp.as_ref().is_err_and(|e| e.contains("HTTP Error 404") || e.contains("HTTP Error 410") || e.starts_with("[twitter]"));
     if !engine || gone || yt_dlp.as_ref().is_ok_and(|info| !info.formats.is_empty()) {
         return yt_dlp;
     }
     note_step(app, url, "Trying Craftora's fetch engine");
     read_link_engine(app, url).await.map_or(yt_dlp, Ok)
+}
+
+/// A link to the video file itself, pasted or found on a page: its server says so in one small request, where yt-dlp takes
+/// 2 to 10 s to find the same. None for anything else.
+async fn read_file_link(url: &str) -> Option<Info> {
+    let (file, page) = crate::signin::split_referer(url);
+    let path = file.split(['?', '#']).next()?.to_ascii_lowercase();
+    if !(page.is_some() || is_media_file(file)) || path.ends_with(".m3u8") || path.ends_with(".mpd") || crate::signin::bot_checked(url) {
+        return None;
+    }
+    let request = |r: reqwest::RequestBuilder| crate::media_cache::from_page(r.header("Range", "bytes=0-0").timeout(Duration::from_secs(5)), page);
+    let answer = crate::media_cache::get(file, request).await.ok()?.error_for_status().ok()?;
+    let header = |name: reqwest::header::HeaderName| answer.headers().get(name).and_then(|v| v.to_str().ok());
+    // Where it really is, as yt-dlp says it: FFmpeg and the player don't get through every website's way there.
+    let info = file_info(file, answer.url().as_str(), header(reqwest::header::CONTENT_TYPE)?, header(reqwest::header::CONTENT_RANGE))?;
+    crate::diag::note(format!("{url} is a video file"));
+    Some(info)
+}
+
+/// What yt-dlp would say of a video file (a download asks it for the same `format_id`), from the server's answer.
+fn file_info(file: &str, found_at: &str, content_type: &str, range: Option<&str>) -> Option<Info> {
+    let kind = ["mp4", "webm"].into_iter().find(|kind| content_type.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case(&format!("video/{kind}"))))?;
+    let name = reqwest::Url::parse(file).ok()?.path_segments()?.next_back()?.to_string();
+    let size = range.and_then(|r| r.rsplit('/').next()?.parse::<f64>().ok());
+    serde_json::from_value(serde_json::json!({
+        "title": name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem).replace("%20", " "),
+        "formats": [{ "format_id": kind, "ext": kind, "url": found_at, "protocol": "https", "filesize": size }],
+    }))
+    .ok()
 }
 
 async fn read_link_engine(app: &AppHandle, url: &str) -> Option<Info> {
@@ -567,16 +627,20 @@ struct Waiting {
     child: std::process::Child,
     tied: crate::engine::Tied,
     proxy: Option<String>,
+    /// Empty until the link comes: the user may log in somewhere meanwhile.
+    cookies: Option<crate::signin::TempCookies>,
 }
 static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 /// How long one waits before it ends and gives its memory back.
 const WAIT: Duration = Duration::from_secs(60);
 
 fn start_waiting(app: &AppHandle) -> Result<Waiting, String> {
+    let cookies = crate::signin::cookie_place(app);
     let mut command: std::process::Command = crate::engine::command(app, YT_DLP)?.args(QUICKLY).into();
+    command.args(cookies.iter().flat_map(|file| ["--cookies".to_string(), file.path()]));
     command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let child = command.spawn().map_err(|e| format!("Could not start {YT_DLP}: {e}"))?;
-    Ok(Waiting { tied: crate::engine::tie(child.id()), child, proxy: crate::privacy::proxy() })
+    Ok(Waiting { tied: crate::engine::tie(child.id()), child, proxy: crate::privacy::proxy(), cookies })
 }
 
 /// The user is at the link box: yt-dlp starts now, so the link they paste next is read a second sooner.
@@ -601,6 +665,25 @@ pub async fn warm_fetch(app: AppHandle) {
     });
 }
 
+/// The one that's ready, unless the proxy changed since.
+fn take_waiting() -> Option<Waiting> {
+    WAITING.lock().unwrap().take().filter(|w| w.proxy == crate::privacy::proxy())
+}
+
+/// What a waiting yt-dlp says about `url`; with the user's logins as they are now, if `logins`.
+async fn ask_waiting(app: &AppHandle, url: &str, waiting: Waiting, logins: bool) -> Result<std::process::Output, String> {
+    // `cookies` is held until yt-dlp is done.
+    let Waiting { mut child, tied, cookies, .. } = waiting;
+    if let Some(file) = cookies.as_ref().filter(|_| logins) {
+        file.fill(app).await;
+    }
+    // Dropped right after: the end of the list, and yt-dlp begins.
+    let mut list = child.stdin.take().ok_or("yt-dlp isn't listening.")?;
+    std::io::Write::write_all(&mut list, format!("{url}\n").as_bytes()).map_err(|e| format!("yt-dlp stopped: {e}"))?;
+    drop(list);
+    read_steps(app, url, child, tied, false).await
+}
+
 fn is_youtube(url: &str) -> bool {
     let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") && host != "music.youtube.com"
@@ -620,12 +703,10 @@ async fn read_link_yt_dlp(app: &AppHandle, url: &str) -> Result<Info, String> {
 
 async fn read_quickly(app: &AppHandle, url: &str) -> Option<Info> {
     let started = Instant::now();
-    let waiting = WAITING.lock().unwrap().take().filter(|w| w.proxy == crate::privacy::proxy());
+    let waiting = take_waiting();
     let was_ready = waiting.is_some();
-    let Waiting { mut child, tied, .. } = waiting.map_or_else(|| start_waiting(app), Ok).ok()?;
-    // Dropped right after: the end of the list, and yt-dlp begins.
-    std::io::Write::write_all(&mut child.stdin.take()?, format!("{url}\n").as_bytes()).ok()?;
-    let output = read_steps(app, url, child, tied, false).await.ok().filter(|o| o.status.success())?;
+    let waiting = waiting.map_or_else(|| start_waiting(app), Ok).ok()?;
+    let output = ask_waiting(app, url, waiting, false).await.ok().filter(|o| o.status.success())?;
     let info: Info = serde_json::from_slice(&output.stdout).ok()?;
     // A live video plays from what was left out here.
     let enough = info.is_live != Some(true) && info.formats.iter().any(|f| f.url.is_some() && f.has_audio()) && info.formats.iter().any(|f| f.url.is_some() && f.height.is_some());
@@ -658,16 +739,25 @@ async fn read_link_fully(app: &AppHandle, url: &str, later: bool) -> Result<Info
     let mut retried = false;
     let mut hiccup = false;
     let mut with_origin = false;
+    // The one that's ready reads any link that needs no arguments of its own. Not YouTube's: it leaves formats out there.
+    let plain = !later && !is_youtube(url) && !url.contains(char::is_whitespace) && crate::signin::split_referer(url).1.is_none() && !crate::signin::bot_checked(url);
+    let mut waiting = if plain { take_waiting() } else { None };
     loop {
-        // `--no-quiet`: yt-dlp's step lines ("Downloading webpage") come before the JSON, shown while the fetch runs.
-        let mut args: Vec<String> = ["--dump-single-json", "--no-quiet", "--no-playlist", "--no-warnings", "--encoding", "utf-8"].map(String::from).to_vec();
-        let (link, _cookie_file) = crate::signin::link_args(app, url).await;
-        args.extend(link);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let started = std::time::Instant::now();
-        let output = run_with_steps(app, url, &args, later).await?;
+        let was_ready = waiting.is_some();
+        let output = if let Some(waiting) = waiting.take() {
+            crate::signin::note_used(app, url, false);
+            ask_waiting(app, url, waiting, true).await?
+        } else {
+            // `--no-quiet`: yt-dlp's step lines ("Downloading webpage") come before the JSON, shown while the fetch runs.
+            let mut args: Vec<String> = ["--dump-single-json", "--no-quiet", "--no-playlist", "--no-warnings", "--encoding", "utf-8"].map(String::from).to_vec();
+            let (link, _cookie_file) = crate::signin::link_args(app, url).await;
+            args.extend(link);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run_with_steps(app, url, &args, later).await?
+        };
         // Timed in "Copy report", so a slow fetch shows which step is slow.
-        crate::diag::note(format!("yt-dlp read {url} in {:.1}s", started.elapsed().as_secs_f64()));
+        crate::diag::note(format!("yt-dlp read {url} in {:.1}s{}", started.elapsed().as_secs_f64(), if was_ready { ", was ready" } else { "" }));
         if output.status.success() {
             let info: Info = serde_json::from_slice(&output.stdout).map_err(|e| format!("Unexpected answer from yt-dlp: {e}"))?;
             // A live video's addresses only reach the moment it was asked.
@@ -888,7 +978,10 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
     let kept = if again == Some(true) { still_good(&url).await } else { None };
     let read = match kept {
         Some(info) => Ok(info),
-        None => read_link(&app, &url, engine.unwrap_or(true)).await,
+        None => match read_file_link(&url).await {
+            Some(info) => Ok(info),
+            None => read_link(&app, &url, engine.unwrap_or(true)).await,
+        },
     };
     let info = match read {
         Ok(info) => info,
@@ -959,19 +1052,41 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
         }
         None => None,
     };
-    let duration = match info.duration.filter(|d| *d > 0.0).or(early_length) {
-        Some(d) => Some(d),
-        // Plain video-file and DASH (.mpd) links: yt-dlp doesn't open the file, so it reports no length.
-        // Behind a bot check FFprobe reads it through the page window (page_fetch.rs).
-        None => match info.formats.iter().find_map(|f| f.url.as_deref().or(f.manifest_url.as_deref())) {
-            Some(file) if bot_checked => match crate::page_fetch::relayed(&app, file) {
-                Ok(through_page) => probe_length(&app, &through_page, None).await,
-                Err(_) => None,
+    let length = async {
+        match info.duration.filter(|d| *d > 0.0).or(early_length) {
+            Some(d) => Some(d),
+            // Plain video-file and DASH (.mpd) links: yt-dlp doesn't open the file, so it reports no length.
+            // Behind a bot check FFprobe reads it through the page window (page_fetch.rs).
+            None => match info.formats.iter().find_map(|f| f.url.as_deref().or(f.manifest_url.as_deref())) {
+                Some(file) if bot_checked => match crate::page_fetch::relayed(&app, file) {
+                    Ok(through_page) => probe_length(&app, &through_page, None).await,
+                    Err(_) => None,
+                },
+                Some(file) => probe_length(&app, file, page.as_deref()).await,
+                None => None,
             },
-            Some(file) => probe_length(&app, file, page.as_deref()).await,
-            None => None,
-        },
+        }
     };
+
+    // The preview quality picked by the preview (`height`), else the best the video has; the first
+    // file the site really hands out. Behind a bot check only the page window gets through, so the
+    // byte cache and the stream relay fetch through it, untried.
+    let choices = preview_choices(&info.formats, height);
+    let sounds = preview_audio_choices(&info.formats);
+    note_step(&app, &url, "Checking the preview");
+    // A picture file without sound (YouTube's) needs a sound file too: both checked at once, about 1 s less than in a row.
+    let preview = async {
+        if bot_checked {
+            (choices.first().copied(), None)
+        } else if choices.first().is_some_and(|f| !f.has_audio()) {
+            let (chosen, sound) = tokio::join!(first_served(&choices, page.as_deref()), first_served(&sounds, page.as_deref()));
+            (chosen, Some(sound))
+        } else {
+            (first_served(&choices, page.as_deref()).await, None)
+        }
+    };
+    // The length too, for the websites that don't say it (Bluesky, Instagram, LinkedIn).
+    let (duration, (chosen, sound_served)) = tokio::join!(length, preview);
     // No known length: 0 and no preview, so the editor downloads it first and reads the file's.
     let length_known = duration.is_some();
     let duration = duration.unwrap_or(0.0);
@@ -981,24 +1096,6 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
     if streams.is_empty() {
         return Err("No downloadable video or audio was found at this link.".into());
     }
-
-    // The preview quality picked by the preview (`height`), else the best the video has; the first
-    // file the site really hands out. Behind a bot check only the page window gets through, so the
-    // byte cache and the stream relay fetch through it, untried.
-    let choices = if length_known { preview_choices(&info.formats, height) } else { Vec::new() };
-    let sounds = preview_audio_choices(&info.formats);
-    if length_known {
-        note_step(&app, &url, "Checking the preview");
-    }
-    // A picture file without sound (YouTube's) needs a sound file too: both checked at once, about 1 s less than in a row.
-    let (chosen, sound_served) = if bot_checked {
-        (choices.first().copied(), None)
-    } else if choices.first().is_some_and(|f| !f.has_audio()) {
-        let (chosen, sound) = tokio::join!(first_served(&choices, page.as_deref()), first_served(&sounds, page.as_deref()));
-        (chosen, Some(sound))
-    } else {
-        (first_served(&choices, page.as_deref()).await, None)
-    };
     let (preview_url, preview_has_audio, preview_hls) = match chosen {
         _ if !length_known => (String::new(), true, false),
         Some(f) => (f.url.clone().unwrap_or_default(), f.has_audio(), false),
@@ -1237,6 +1334,28 @@ mod tests {
         assert_eq!(super::step_words("[dailymotion] x7: Downloading m3u8 information with randomized headers"), Some("Reading the video's streams"));
         assert_eq!(super::step_words("[info] abc: Downloading 1 format(s): 400+251"), None);
         assert_eq!(super::step_words("{\"id\": \"abc\"}"), None);
+    }
+
+    #[test]
+    fn knows_a_video_file_from_its_servers_answer() {
+        let info = super::file_info("https://v.example/a/My%20clip.mp4?key=1", "https://cdn.example/1", "video/mp4; charset=x", Some("bytes 0-0/1234")).unwrap();
+        assert_eq!((info.title.as_deref(), info.formats.len()), (Some("My clip"), 1));
+        let f = &info.formats[0];
+        assert_eq!((f.format_id.as_str(), f.url.as_deref(), f.filesize), ("mp4", Some("https://cdn.example/1"), Some(1234.0)));
+        assert!(f.has_video() && f.has_audio(), "unknown until it's opened, as yt-dlp says it");
+        assert!(super::file_info("https://v.example/a.mp4", "https://v.example/a.mp4", "text/html", None).is_none(), "a page that says it's gone");
+        assert!(super::file_info("https://v.example/a.mp4", "https://v.example/a.mp4", "application/vnd.apple.mpegurl", None).is_none());
+    }
+
+    #[test]
+    fn reads_a_streams_length_from_its_playlist() {
+        use super::{first_quality, pieces_length};
+        let all = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\n\n360p/video.m3u8?x=1\n#EXT-X-STREAM-INF:BANDWIDTH=2\n720p/video.m3u8\n";
+        assert_eq!((first_quality(all), pieces_length(all)), (Some("360p/video.m3u8?x=1"), None));
+        let one = "#EXTM3U\r\n#EXT-X-TARGETDURATION:6\r\n#EXTINF:6.0,\r\n0.ts\r\n#EXTINF:1.5, last\r\n1.ts\r\n";
+        assert_eq!((first_quality(one), pieces_length(one)), (None, None), "still growing");
+        assert_eq!(pieces_length(&format!("{one}#EXT-X-ENDLIST\r\n")), Some(7.5));
+        assert_eq!(pieces_length("#EXTM3U\n#EXT-X-ENDLIST"), None);
     }
 
     #[test]

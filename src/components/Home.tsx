@@ -4,7 +4,7 @@ import { loadProject, type ProjectEntry } from "../lib/storage";
 import { formatSize } from "../project/exportPlan";
 import { formatClock, formatDay, formatWhen } from "../lib/timecode";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { errorText, hoverVideo, inDesktopApp, playableFile, revealFile } from "../lib/engine";
+import { errorText, hoverVideo, inDesktopApp, playableFile, revealFile, warmFetch } from "../lib/engine";
 import { PlayFile } from "./PlayFile";
 import { storeEdition, type Updates } from "../lib/updates";
 import { checkSite, signedInSites, signOutOf, type SignedInSite, type SiteChecks, type SiteReport } from "../lib/engine";
@@ -357,6 +357,7 @@ export function Home({
                   onUrlChange(link);
                   onFetch(link);
                 }}
+                onFocus={warmFetch}
                 placeholder="Paste a video link from any site"
                 spellCheck={false}
               />

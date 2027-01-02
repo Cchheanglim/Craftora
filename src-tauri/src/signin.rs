@@ -188,7 +188,8 @@ const FIND_MEDIA: &str = r#"(() => {
 /// Run in a page loaded behind the scenes (`find_on_page`), before `FIND_MEDIA`'s own answer: `{}` while there's nothing yet,
 /// `over` once the page has been done for a while without a video.
 const LOOK: &str = r#"(() => {
-  if (window.__craftoraOld) return {};
+  // An earlier link's page, or the empty one before a slow website answers.
+  if (window.__craftoraOld || location.protocol === "about:") return {};
   // A post's page: the replies under it have videos too, so only the post this address names counts.
   const id = (location.pathname.match(/\/\d+/g) || []).sort((a, b) => b.length - a.length)[0];
   const post = id && [...document.querySelectorAll("article")].find((a) => a.querySelector(`a[href*="${id}"]`));
@@ -197,8 +198,13 @@ const LOOK: &str = r#"(() => {
   // shortcut: X in English only; add a language's word when someone logged in with another one needs it.
   if (post && !video) [...post.querySelectorAll("button, [role=button]")].find((b) => /^(show|view)$/i.test(b.textContent.trim()))?.click();
   const there = video || (!post && (window.__craftoraMedia || []).length);
-  if (there || document.readyState !== "complete") window.__craftoraQuiet = Date.now();
-  if (!there) return { over: Date.now() - (window.__craftoraQuiet ??= Date.now()) > 5000 };
+  const state = document.readyState + Boolean(there);
+  if (window.__craftoraState !== state) [window.__craftoraState, window.__craftoraSince] = [state, Date.now()];
+  // A video comes some time after its page, and its address after that: longer on a slow PC or connection, where the page
+  // took long too.
+  const wait = Math.max(3000, 2.5 * (performance.getEntriesByType("navigation")[0]?.loadEventEnd || 0));
+  const quiet = Date.now() - window.__craftoraSince;
+  if (!there) return { over: document.readyState === "complete" && quiet > wait };
   const found = FIND_MEDIA;
   // The video's picture and its streams share a number there.
   const name = (video?.poster.match(/\d{8,}/) || [])[0];
@@ -207,6 +213,7 @@ const LOOK: &str = r#"(() => {
   // Embedded pages (a log-in, an ad) aren't the video: it may still be loading.
   const frames = [...document.querySelectorAll("iframe[src]")].map((e) => e.src);
   found.media = found.media.filter((u) => !frames.includes(u));
+  if (!found.media.length) return { over: quiet > 2 * wait };
   return found;
 })()"#;
 
@@ -302,7 +309,7 @@ pub(crate) fn last_page() -> Option<String> {
 
 /// Notes that `link`'s website was used now: a page opened in the sign-in window (`visit`), or a
 /// fetch, which only updates websites already visited there, so no list of every fetched site builds up.
-fn note_used(app: &AppHandle, link: &str, visit: bool) {
+pub(crate) fn note_used(app: &AppHandle, link: &str, visit: bool) {
     let Some(site) = host_of(link).filter(|host| !is_local(host)).map(|host| site_of(&host)) else {
         return;
     };
@@ -387,6 +394,18 @@ const COOKIE_FILE: &str = "sign-ins-";
 /// A cookie file that only exists while yt-dlp runs: it holds logins, so it doesn't linger.
 pub(crate) struct TempCookies(PathBuf);
 
+impl TempCookies {
+    pub(crate) fn path(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+
+    /// Writes the user's sign-ins to it; false when there are none.
+    pub(crate) async fn fill(&self, app: &AppHandle) -> bool {
+        let cookies = web_cookies(app).await;
+        !cookies.is_empty() && std::fs::write(&self.0, netscape(&cookies)).is_ok()
+    }
+}
+
 impl Drop for TempCookies {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -452,16 +471,18 @@ fn netscape(cookies: &[Cookie]) -> String {
 
 /// yt-dlp arguments for the user's sign-ins, plus the temporary file to keep until yt-dlp ends.
 async fn cookie_args(app: &AppHandle) -> (Vec<String>, Option<TempCookies>) {
-    let cookies = web_cookies(app).await;
-    let Ok(dir) = app.path().app_cache_dir() else {
-        return (Vec::new(), None);
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = dir.join(format!("{COOKIE_FILE}{}.txt", NEXT.fetch_add(1, Ordering::Relaxed)));
-    if cookies.is_empty() || std::fs::create_dir_all(&dir).is_err() || std::fs::write(&path, netscape(&cookies)).is_err() {
-        return (Vec::new(), None);
+    match cookie_place(app) {
+        Some(file) if file.fill(app).await => (vec!["--cookies".into(), file.path()], Some(file)),
+        _ => (Vec::new(), None),
     }
-    (vec!["--cookies".into(), path.to_string_lossy().into_owned()], Some(TempCookies(path)))
+}
+
+/// Where a cookie file goes, not written yet (yt-dlp takes one that isn't there as empty).
+pub(crate) fn cookie_place(app: &AppHandle) -> Option<TempCookies> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = app.path().app_cache_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(TempCookies(dir.join(format!("{COOKIE_FILE}{}.txt", NEXT.fetch_add(1, Ordering::Relaxed)))))
 }
 
 /// Opens a website (or a video's own page) in a Craftora window, where the user logs in and
@@ -609,9 +630,9 @@ pub async fn find_on_page(app: AppHandle, link: String) -> Result<Option<FoundPa
     let script = LOOK.replace("FIND_MEDIA", FIND_MEDIA);
     let (tell, mut told) = tauri::async_runtime::channel(4);
     let started = Instant::now();
-    let mut seen = false;
-    while started.elapsed() < Duration::from_secs(15) {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+    let mut seen: Option<(Instant, Vec<String>)> = None;
+    while started.elapsed() < Duration::from_secs(30) {
+        tokio::time::sleep(Duration::from_millis(150)).await;
         // Closed or shown to the user meanwhile: theirs.
         let Some(window) = app.get_webview_window(WINDOW).filter(|w| !w.is_visible().unwrap_or(true) && *PRELOADED.lock().unwrap() == link) else {
             return Ok(None);
@@ -625,8 +646,14 @@ pub async fn find_on_page(app: AppHandle, link: String) -> Result<Option<FoundPa
         if found.over {
             break;
         }
-        // Once more after the first sight of it: its whole list of qualities may come a moment later.
-        if !found.media.is_empty() && std::mem::replace(&mut seen, true) {
+        if found.media.is_empty() {
+            continue;
+        }
+        // Its whole list of qualities may come a moment after the first: taken once nothing new comes, or after a second.
+        let (first, last) = seen.take().unwrap_or((Instant::now(), Vec::new()));
+        let settled = last == found.media || first.elapsed() > Duration::from_secs(1);
+        seen = Some((first, found.media.clone()));
+        if settled {
             crate::diag::note(format!("found on {link}'s page in {:.1}s", started.elapsed().as_secs_f64()));
             close_sign_in_preload(app);
             return Ok(Some(found));

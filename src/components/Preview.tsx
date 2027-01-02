@@ -1425,7 +1425,7 @@ export function Preview({ project: saved, api, playback, frame, duration, select
               </span>
             </span>
           )}
-          {WARMTH_FILTERS}
+          <SharedFilters now={project.clips.some((c) => c.look || c.adjust || c.effect || c.transition || c.anim || c.behind)} />
           <AdjustFilters clips={project.clips} />
           {still && <StyleFilters clips={project.clips} height={stageRef.current?.clientHeight ?? frame.height} />}
           <KeyFilters clips={project.clips} />
@@ -2156,134 +2156,149 @@ const revealStyle = (reveal?: string): CSSProperties =>
  */
 /** A blur fades out at its picture's edges, where the export's doesn't: made solid again after it, on a picture that's solid. */
 const solid = (filter: string | undefined) => (filter?.includes("blur(") ? `${filter} url(#solid)` : filter);
-const WARMTH_FILTERS = (
-  <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
-    <filter id="solid" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
-      <feComponentTransfer>
-        <feFuncA type="linear" slope={0} intercept={1} />
-      </feComponentTransfer>
+const WARMTH_FILTERS: ReactNode[] = [
+  <filter key="solid" id="solid" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+    <feComponentTransfer>
+      <feFuncA type="linear" slope={0} intercept={1} />
+    </feComponentTransfer>
+  </filter>,
+  Array.from({ length: 201 }, (_, i) => i - 100).map((w) => (
+    <filter key={w} id={`warmth-${w}`} colorInterpolationFilters="sRGB">
+      <feColorMatrix type="matrix" values={warmthMatrix(w / 100)} />
     </filter>
-    {Array.from({ length: 201 }, (_, i) => i - 100).map((w) => (
-      <filter key={w} id={`warmth-${w}`} colorInterpolationFilters="sRGB">
-        <feColorMatrix type="matrix" values={warmthMatrix(w / 100)} />
+  )),
+  /* Tint (Image editor, Adjust), green to magenta, the same way. */
+  Array.from({ length: 201 }, (_, i) => i - 100).map((t) => (
+    <filter key={`tint-${t}`} id={`tint-${t}`} colorInterpolationFilters="sRGB">
+      <feColorMatrix type="matrix" values={tintMatrix(t / 100)} />
+    </filter>
+  )),
+  /* RGB split, by Strength 0–100: red moved left and blue right by a share of the picture's own width (the export's
+      rgbashift), green kept, added back together. The strip each one leaves at the picture's edge keeps its own (r0, b0). */
+  Array.from({ length: 101 }, (_, k) => {
+    const dx = (RGB_SHARE * k) / 50;
+    return (
+      <filter key={`rgb-${k}`} id={`rgb-${k}`} colorInterpolationFilters="sRGB" primitiveUnits="objectBoundingBox">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r" />
+        <feOffset in="r" dx={-dx} result="r1" />
+        <feOffset in="r" x={0.995 - dx} width={0.005 + dx} result="r0" />
+        <feMerge result="red">
+          <feMergeNode in="r0" />
+          <feMergeNode in="r1" />
+        </feMerge>
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b" />
+        <feOffset in="b" dx={dx} result="b1" />
+        <feOffset in="b" x={0} width={0.005 + dx} result="b0" />
+        <feMerge result="blue">
+          <feMergeNode in="b0" />
+          <feMergeNode in="b1" />
+        </feMerge>
+        <feComposite in="red" in2="green" operator="arithmetic" k2={1} k3={1} result="rg" />
+        <feComposite in="rg" in2="blue" operator="arithmetic" k2={1} k3={1} />
       </filter>
-    ))}
-    {/* Tint (Image editor, Adjust), green to magenta, the same way. */}
-    {Array.from({ length: 201 }, (_, i) => i - 100).map((t) => (
-      <filter key={`tint-${t}`} id={`tint-${t}`} colorInterpolationFilters="sRGB">
-        <feColorMatrix type="matrix" values={tintMatrix(t / 100)} />
+    );
+  }),
+  Array.from({ length: 101 }, (_, k) => (
+    <filter key={`duotone-${k}`} id={`duotone-${k}`} colorInterpolationFilters="sRGB">
+      <feColorMatrix type="matrix" values={duotoneMatrix(k / 50)} />
+    </filter>
+  )),
+  Array.from({ length: 101 }, (_, k) => {
+    const s = k / 50;
+    return (
+      <filter key={`neon-${k}`} id={`neon-${k}`} colorInterpolationFilters="sRGB">
+        <feConvolveMatrix
+          order={3}
+          kernelMatrix={`${-s} ${-s} ${-s} ${-s} ${8 * s + Math.max(0, 1 - s)} ${-s} ${-s} ${-s} ${-s}`}
+          divisor={1}
+          preserveAlpha="true"
+          edgeMode="duplicate"
+        />
       </filter>
-    ))}
-    {/* RGB split, by Strength 0–100: red moved left and blue right by a share of the picture's own width (the export's
-        rgbashift), green kept, added back together. The strip each one leaves at the picture's edge keeps its own (r0, b0). */}
-    {Array.from({ length: 101 }, (_, k) => {
-      const dx = (RGB_SHARE * k) / 50;
-      return (
-        <filter key={`rgb-${k}`} id={`rgb-${k}`} colorInterpolationFilters="sRGB" primitiveUnits="objectBoundingBox">
-          <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r" />
-          <feOffset in="r" dx={-dx} result="r1" />
-          <feOffset in="r" x={0.995 - dx} width={0.005 + dx} result="r0" />
-          <feMerge result="red">
-            <feMergeNode in="r0" />
-            <feMergeNode in="r1" />
-          </feMerge>
-          <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green" />
-          <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b" />
-          <feOffset in="b" dx={dx} result="b1" />
-          <feOffset in="b" x={0} width={0.005 + dx} result="b0" />
-          <feMerge result="blue">
-            <feMergeNode in="b0" />
-            <feMergeNode in="b1" />
-          </feMerge>
-          <feComposite in="red" in2="green" operator="arithmetic" k2={1} k3={1} result="rg" />
-          <feComposite in="rg" in2="blue" operator="arithmetic" k2={1} k3={1} />
-        </filter>
-      );
-    })}
-    {Array.from({ length: 101 }, (_, k) => (
-      <filter key={`duotone-${k}`} id={`duotone-${k}`} colorInterpolationFilters="sRGB">
-        <feColorMatrix type="matrix" values={duotoneMatrix(k / 50)} />
-      </filter>
-    ))}
-    {Array.from({ length: 101 }, (_, k) => {
-      const s = k / 50;
-      return (
-        <filter key={`neon-${k}`} id={`neon-${k}`} colorInterpolationFilters="sRGB">
-          <feConvolveMatrix
-            order={3}
-            kernelMatrix={`${-s} ${-s} ${-s} ${-s} ${8 * s + Math.max(0, 1 - s)} ${-s} ${-s} ${-s} ${-s}`}
-            divisor={1}
-            preserveAlpha="true"
-            edgeMode="duplicate"
-          />
-        </filter>
-      );
-    })}
-    {Array.from({ length: 51 }, (_, k) => (
-      <filter key={`dissolve-${k}`} id={`dissolve-${k}`} colorInterpolationFilters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves={1} seed={1} result="n" />
-        {/* Spread evenly from 0 to 1 (noise is mostly near the middle), so the picture comes in evenly too. */}
-        <feComponentTransfer in="n" result="even">
-          <feFuncA type="table" tableValues="0 0 0 0 0.001 0.004 0.027 0.084 0.177 0.31 0.5 0.693 0.828 0.911 0.972 0.996 1 1 1 1 1" />
+    );
+  }),
+  Array.from({ length: 51 }, (_, k) => (
+    <filter key={`dissolve-${k}`} id={`dissolve-${k}`} colorInterpolationFilters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves={1} seed={1} result="n" />
+      {/* Spread evenly from 0 to 1 (noise is mostly near the middle), so the picture comes in evenly too. */}
+      <feComponentTransfer in="n" result="even">
+        <feFuncA type="table" tableValues="0 0 0 0 0.001 0.004 0.027 0.084 0.177 0.31 0.5 0.693 0.828 0.911 0.972 0.996 1 1 1 1 1" />
+      </feComponentTransfer>
+      <feComponentTransfer in="even" result="m">
+        <feFuncA type="linear" slope={20} intercept={(k / 50) * 21 - 20} />
+      </feComponentTransfer>
+      <feComposite in="SourceGraphic" in2="m" operator="in" />
+    </filter>
+  )),
+  Array.from({ length: PIXEL_MAX }, (_, i) => {
+    const r = i + 1;
+    const b = 2 * r + 1;
+    return (
+      <filter key={`pixelate-${r}`} id={`pixelate-${r}`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feFlood x={r} y={r} width={1} height={1} />
+        <feComposite x={0} y={0} width={b} height={b} />
+        <feTile result="t" />
+        {/* The square's average as the export gives it, not the one pixel in its middle; solid again by the picture's edge. */}
+        <feGaussianBlur in="SourceGraphic" stdDeviation={r / 2} />
+        <feComponentTransfer result="average">
+          <feFuncA type="linear" slope={1.05} />
         </feComponentTransfer>
-        <feComponentTransfer in="even" result="m">
-          <feFuncA type="linear" slope={20} intercept={(k / 50) * 21 - 20} />
-        </feComponentTransfer>
-        <feComposite in="SourceGraphic" in2="m" operator="in" />
+        <feComposite in="average" in2="t" operator="in" />
+        <feMorphology operator="dilate" radius={r} />
       </filter>
-    ))}
-    {Array.from({ length: PIXEL_MAX }, (_, i) => {
-      const r = i + 1;
-      const b = 2 * r + 1;
-      return (
-        <filter key={`pixelate-${r}`} id={`pixelate-${r}`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
-          <feFlood x={r} y={r} width={1} height={1} />
-          <feComposite x={0} y={0} width={b} height={b} />
-          <feTile result="t" />
-          {/* The square's average as the export gives it, not the one pixel in its middle; solid again by the picture's edge. */}
-          <feGaussianBlur in="SourceGraphic" stdDeviation={r / 2} />
-          <feComponentTransfer result="average">
-            <feFuncA type="linear" slope={1.05} />
-          </feComponentTransfer>
-          <feComposite in="average" in2="t" operator="in" />
-          <feMorphology operator="dilate" radius={r} />
-        </filter>
-      );
-    })}
-    {/* Halftone, by dot radius: Pixelate's cells (each one colour), then in each a dot of that colour on white, as wide
-        as the cell is dark. The dot comes from a picture of one cell, see-through fading from its middle to its corners,
-        repeated, kept where it's above the cell's lightness. Not a lighting filter or a blur: those came out stronger on
-        screen than in the saved picture (drawn at the display's scale and rounded); a picture and see-through match. */}
-    {Array.from({ length: HALFTONE_MAX }, (_, i) => {
-      const r = i + 1;
-      const b = 2 * r + 1;
-      const cell = `<svg xmlns="http://www.w3.org/2000/svg" width="${b}" height="${b}"><radialGradient id="g" r="70.71%"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity="0"/></radialGradient><rect width="${b}" height="${b}" fill="url(#g)"/></svg>`;
-      return (
-        <filter key={`halftone-${r}`} id={`halftone-${r}`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
-          <feFlood x={r} y={r} width={1} height={1} />
-          <feComposite x={0} y={0} width={b} height={b} />
-          <feTile result="t" />
-          <feComposite in="SourceGraphic" in2="t" operator="in" />
-          <feMorphology operator="dilate" radius={r} result="cells" />
-          <feImage href={`data:image/svg+xml,${encodeURIComponent(cell)}`} x={0} y={0} width={b} height={b} preserveAspectRatio="none" />
-          <feTile result="spot" />
-          <feColorMatrix in="cells" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.2126 0.7152 0.0722 0 0" result="light" />
-          <feComposite in="spot" in2="light" operator="arithmetic" k2={1} k3={-1} />
-          <feComponentTransfer result="dot">
-            <feFuncA type="linear" slope={40} intercept={0} />
-          </feComponentTransfer>
-          <feComposite in="cells" in2="dot" operator="in" result="dots" />
-          <feFlood floodColor="white" result="paper" />
-          <feMerge>
-            <feMergeNode in="paper" />
-            <feMergeNode in="dots" />
-          </feMerge>
-          <feComposite in2="SourceAlpha" operator="in" />
-        </filter>
-      );
-    })}
-  </svg>
-);
+    );
+  }),
+  /* Halftone, by dot radius: Pixelate's cells (each one colour), then in each a dot of that colour on white, as wide
+      as the cell is dark. The dot comes from a picture of one cell, see-through fading from its middle to its corners,
+      repeated, kept where it's above the cell's lightness. Not a lighting filter or a blur: those came out stronger on
+      screen than in the saved picture (drawn at the display's scale and rounded); a picture and see-through match. */
+  Array.from({ length: HALFTONE_MAX }, (_, i) => {
+    const r = i + 1;
+    const b = 2 * r + 1;
+    const cell = `<svg xmlns="http://www.w3.org/2000/svg" width="${b}" height="${b}"><radialGradient id="g" r="70.71%"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity="0"/></radialGradient><rect width="${b}" height="${b}" fill="url(#g)"/></svg>`;
+    return (
+      <filter key={`halftone-${r}`} id={`halftone-${r}`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feFlood x={r} y={r} width={1} height={1} />
+        <feComposite x={0} y={0} width={b} height={b} />
+        <feTile result="t" />
+        <feComposite in="SourceGraphic" in2="t" operator="in" />
+        <feMorphology operator="dilate" radius={r} result="cells" />
+        <feImage href={`data:image/svg+xml,${encodeURIComponent(cell)}`} x={0} y={0} width={b} height={b} preserveAspectRatio="none" />
+        <feTile result="spot" />
+        <feColorMatrix in="cells" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.2126 0.7152 0.0722 0 0" result="light" />
+        <feComposite in="spot" in2="light" operator="arithmetic" k2={1} k3={-1} />
+        <feComponentTransfer result="dot">
+          <feFuncA type="linear" slope={40} intercept={0} />
+        </feComponentTransfer>
+        <feComposite in="cells" in2="dot" operator="in" result="dots" />
+        <feFlood floodColor="white" result="paper" />
+        <feMerge>
+          <feMergeNode in="paper" />
+          <feMergeNode in="dots" />
+        </feMerge>
+        <feComposite in2="SourceAlpha" operator="in" />
+      </filter>
+    );
+  }),
+];
+
+/** `WARMTH_FILTERS`: with the first picture when a clip may use one (`now`), else after it, a group at a time while nothing else
+ * happens. They're 4600 elements, most of the time it took to open an editor, and most projects use none. */
+function SharedFilters({ now }: { now: boolean }) {
+  const [drawn, setDrawn] = useState(0);
+  const groups = now ? WARMTH_FILTERS.length : drawn;
+  useEffect(() => {
+    if (groups >= WARMTH_FILTERS.length) return;
+    const id = requestIdleCallback(() => setDrawn(groups + 1), { timeout: 1000 });
+    return () => cancelIdleCallback(id);
+  }, [groups]);
+  return (
+    <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+      {WARMTH_FILTERS.slice(0, groups)}
+    </svg>
+  );
+}
 
 /** SVG filters made for what's on screen now, for the CSS filters that point at them. */
 const FxDefs = ({ markup }: { markup: string }) => <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;

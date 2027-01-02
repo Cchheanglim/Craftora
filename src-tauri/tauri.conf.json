@@ -67,7 +67,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "compression": "zlib",
+        "compression": "none",
         "installerIcon": "icons/icon.ico",
         "installerHooks": "windows/hooks.nsh"
       }

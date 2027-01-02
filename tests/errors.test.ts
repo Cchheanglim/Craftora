@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 // engine.ts looks at `window` when it loads (desktop app or browser preview).
 (globalThis as { window?: object }).window ??= {};
-const { errorText, linkProblem, postTitle } = await import("../src/lib/engine");
+const { errorText, linkProblem, pageFirst, postTitle } = await import("../src/lib/engine");
 
 test("errors read as sentences, never as programmer text", () => {
   expect(errorText("This link has expired.")).toBe("This link has expired.");
@@ -29,6 +29,11 @@ test("a link that couldn't be read says what to do in plain words", () => {
     expect(linkProblem(raw)).toEqual({ text: "This website wants you to log in first.", help: "login" });
   expect(linkProblem("[youtube] abc: Video unavailable")).toEqual({ text: "Video unavailable" });
   expect(linkProblem("That doesn't look like a web link.")).toEqual({ text: "That doesn't look like a web link." });
+});
+
+test("websites yt-dlp doesn't know are asked on their page first", () => {
+  for (const link of ["https://www.threads.com/@a/post/b", "https://threads.net/t/b", "https://v.douyin.com/a/", "https://www.iesdouyin.com/share/video/1", "https://www.kuaishou.com/short-video/a"]) expect(pageFirst(link)).toBe(true);
+  for (const link of ["https://x.com/a/status/1", "https://notthreads.com/a", "https://made-up.example/?u=threads.com", "threads.com"]) expect(pageFirst(link)).toBe(false);
 });
 
 test("a post's page on X is named as its link would be", () => {

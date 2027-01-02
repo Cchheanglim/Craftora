@@ -24,6 +24,7 @@ import {
   errorText,
   findOnPage,
   linkProblem,
+  pageFirst,
   postTitle,
   linkPeaks,
   loadCaptions,
@@ -543,12 +544,17 @@ function gifUrlFromText(raw: string): string | null {
  * seen playing instead (looked at now, if it wasn't yet), titled like the page (a stream's own title is just its file name).
  */
 async function fetchFirst(link: string, found?: FoundPage): Promise<MediaSource> {
+  const onPage = async () => (await findOnPage(link).catch(() => null)) ?? undefined;
+  const first = !found && pageFirst(link);
+  if (first) found = await onPage();
   try {
+    // yt-dlp's own words for a website it doesn't know: that much is known here.
+    if (first) throw new Error("Unsupported URL");
     // With what the page played in hand, the engine reading the page again only adds seconds.
     return await fetchMedia(link, undefined, !found?.media.length);
   } catch (err) {
     const { help, look } = linkProblem(err);
-    if (look) found ??= (await findOnPage(link).catch(() => null)) ?? undefined;
+    if (look && !first) found ??= await onPage();
     if (!found?.media.length || !(look || help === "page")) throw err;
     let firstProblem: unknown;
     for (const media of found.media) {

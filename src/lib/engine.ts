@@ -79,6 +79,15 @@ export function linkProblem(err: unknown): { text: string; help?: "login" | "pag
   return login ? { text: text && !/authentication/i.test(text) ? text : "This website wants you to log in first.", help: "login" } : { text };
 }
 
+/** Whether a link's website is one yt-dlp doesn't read, so its page is looked at right away (`findOnPage`). */
+export function pageFirst(link: string): boolean {
+  try {
+    return /(^|\.)(threads\.(com|net)|kuaishou\.com|(ies)?douyin\.com)$/i.test(new URL(link).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Who posted what, from the title of a post's page on X ("Zod on X: “words https://t.co/…” / X"), named as its link is. */
 export function postTitle(title: string): { title: string; uploader: string } | undefined {
   const [, who, words] = /^(?:\(\d+\+?\) )?(.+?) on X: "([\s\S]*)" \/ X\s*$/.exec(title) ?? [];

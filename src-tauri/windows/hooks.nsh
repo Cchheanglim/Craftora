@@ -1,5 +1,10 @@
 ; Installer hooks (tauri.conf.json → bundle.windows.nsis.installerHooks).
 
+; Each file packed by itself (zlib, NSIS's own way). Tauri packs everything as one block (/SOLID) unless its "compression" is
+; "none": Windows' virus scan then unpacks all of it before the installer may start (37 to 40 s the first time, not 6 to 11),
+; for 0.1% less to download. So it's "none" there, and turned on again here.
+SetCompress auto
+
 ; Up to 0.4.0, FFmpeg came as two full programs next to craftora.exe; now it's the "ffmpeg" folder.
 ; An update installs over the old version, so remove those two (316 MB).
 !macro NSIS_HOOK_POSTINSTALL
