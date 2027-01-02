@@ -638,13 +638,12 @@ export function TimelineEditor({
       const first = along.length ? Math.min(...along.map((c) => c.start)) - clip.start : 0;
       const last = along.length ? Math.max(...along.map(clipEnd)) - clip.start : clipLength(clip);
       const still = along.length ? g.ids : [clip.id];
-      const snappedStart = snap(start + first, still) - first;
-      const snappedEnd = snap(start + last, still) - last;
-      // An edge that found nothing comes back unmoved (0 away): the other edge's snap still wins.
-      const startSnaps = snappedStart !== start;
-      const endSnaps = snappedEnd !== start;
-      if (startSnaps && (!endSnaps || Math.abs(snappedStart - start) <= Math.abs(snappedEnd - start))) start = snappedStart;
-      else if (endSnaps) start = snappedEnd;
+      // How far each edge wants to move: measured from the edge itself, since (start + last) - last isn't always start, and
+      // that hair counted as the end having snapped, closer than the start's real snap.
+      const startBy = snap(start + first, still) - (start + first);
+      const endBy = snap(start + last, still) - (start + last);
+      if (startBy && (!endBy || Math.abs(startBy) <= Math.abs(endBy))) start += startBy;
+      else start += endBy;
       // Any track takes any clip, unless it's locked; the empty space above or below the tracks makes a new one.
       const lane = project.tracks.find((t) => t.id === laneAt(e.clientY));
       const newTrack = lane ? undefined : edgeAt(e.clientY);

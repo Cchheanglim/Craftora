@@ -924,6 +924,27 @@ async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, di
 }
 
 async fn run_download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool, answer: Option<&Path>) -> Result<PathBuf, String> {
+    use crate::encoders::{for_render, Encoder, Quality};
+    // An exact cut is encoded again.
+    let encoder = if request.section.is_some() && request.precise && !matches!(request.target, DownloadTarget::Audio(_)) { Some(for_render(app, Quality::Fast).await) } else { None };
+    let downloaded = run_yt_dlp(app, job_id, request, dir, stem, skip_missing, answer, encoder).await;
+    match &downloaded {
+        // The graphics card doesn't take every video (none over 4096 wide): on the processor then, as exports do.
+        Err(e) if encoder.is_some_and(Encoder::is_hardware) && cut_failed(e) => {
+            crate::diag::note(format!("exact cut on the graphics card failed, on the processor now: {e}"));
+            run_yt_dlp(app, job_id, request, dir, stem, skip_missing, answer, Some(Encoder::Software)).await
+        }
+        _ => downloaded,
+    }
+}
+
+/// Whether FFmpeg, which cuts and encodes a section for yt-dlp, is what failed.
+fn cut_failed(error: &str) -> bool {
+    error.contains("ffmpeg") && error.contains("exited with code")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_yt_dlp(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool, answer: Option<&Path>, encoder: Option<crate::encoders::Encoder>) -> Result<PathBuf, String> {
     let engines = ffmpeg_dir(app)?;
     let template = dir.join(format!("{stem}.%(ext)s"));
 
@@ -956,8 +977,7 @@ async fn run_download(app: &AppHandle, job_id: &str, request: &Download<'_>, dir
             args.push("--force-keyframes-at-cuts".into());
             // Exact cuts re-encode the section. FFmpeg's default (slow x264 on the processor) took
             // about 3x longer than the encoder exports use, the graphics card when there is one.
-            if !matches!(request.target, DownloadTarget::Audio(_)) {
-                let encoder = crate::encoders::for_render(app, crate::encoders::Quality::Fast).await;
+            if let Some(encoder) = encoder {
                 args.extend(["--downloader-args".into(), format!("ffmpeg_o:{}", encoder.args(crate::encoders::Quality::Fast).join(" "))]);
             }
         }
@@ -1206,6 +1226,13 @@ mod tests {
         clean_answers(&work);
         assert!(work.join(PAUSED_MARK).exists() && work.join("download.mp4.part").exists() && !work.join("download.info.json").exists());
         std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn only_a_failed_cut_is_made_again_on_the_processor() {
+        // yt-dlp's words when NVIDIA's encoder was given an 8K video.
+        assert!(cut_failed("ffmpeg exited with code 3752568763"));
+        assert!(!cut_failed("Cancelled") && !cut_failed(DISK_FULL) && !cut_failed("Requested format is not available"));
     }
 
     #[test]

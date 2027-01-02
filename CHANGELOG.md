@@ -6,6 +6,10 @@
 
 - **A new logo**: a clapperboard with a cat's ears and face, in 3D, with a simpler one at small sizes so it stays clear on the
   taskbar.
+- **The Assistant finds any local AI**: whatever AI app runs on your PC (LM Studio, Ollama, Jan, llama.cpp and others, on any
+  port) shows up by itself under Connected. LM Studio and Ollama are listed when their server is off too, with a Turn on
+  button. Models that can't use tools work now as well, a model's private thinking stays out of its answers, and the model
+  you already have open in LM Studio is the one picked.
 - **AI enhance for videos and photos**: Video > Enhance > AI enhance redraws the picture sharper. It clears blur, grain and
   blocky spots, and can make it twice as big. It shows one frame first, before and after with a line to drag, and says how
   long the whole clip takes on your PC. Then it works while you keep editing; stop it any time and it goes on from there.
@@ -106,6 +110,7 @@
   guides as well as onto the picture's edges and middle; View > Snap (Ctrl+Shift+;) turns snapping off. View > Grid
   (Ctrl+') shows a line every 100 px with fainter ones every 25 px, and layers snap to it while it shows. View >
   Smart guides lines a dragged layer up with the other layers' edges and middles, a magenta line showing where.
+  Zooming glides, and as you zoom in the rulers' finer numbers fade in between the ones there, down to every single pixel.
 - **Turn a layer by dragging**: in the Image editor, move the pointer just outside a corner of the picked layer (it
   becomes a curved arrow) and drag to turn it; the angle shows beside the pointer, and Shift turns in 15° steps.
   This works on layers that fill the picture or reach past its edge too: the picked layer's box and its handles now
@@ -426,6 +431,17 @@
 
 **Fixed**
 
+- **Safer with files and links from strangers**: a packed project made by someone else can't run anything in Craftora, look for
+  files on another computer or put a program in your folder, and a website can't point Craftora at files on your PC. Logins
+  that a crash left in a temporary file are deleted at the next start.
+- **Exact cuts from very wide videos**: cutting a part out of a website's video wider than 4K failed on PCs with an NVIDIA
+  card.
+- **Projects with many 4K clips** no longer ask for more memory than the PC has when they're exported, and 60 fps HDR videos in
+  a 30 fps export are done sooner.
+- **The Assistant** says the clip's name in its steps (it said "Deleted c1"), and Gemini CLI answers again: its newer versions
+  refused.
+- **Text tab**: the words of a picked text can be typed there. Searching the Transcript no longer counts words you've cut.
+- **Speed curves look cleaner**: smooth, plain lines in the tiles and the graph, with a dotted line at normal speed.
 - **Strokes painted while a big photo is still loading** are drawn as soon as it's in. The second and later ones used to be lost.
 - **Shapes that grow bigger than the video with keyframes** show whole in the saved video. They came out cut off.
 - **Looks**: with Separate blocks or Black room and light glass, the picked tab is readable again (it was white on white), and
@@ -1406,8 +1422,8 @@
 
 **Fixed**
 - **Captions no longer cover the picture.** Some videos' captions hold a whole paragraph per line;
-  they now show as two-line pieces, one after another while it's said, cut at whole words (Khmer and
-  Thai too), in smaller text. **Add captions** puts the same pieces on the timeline.
+  they now show as two-line pieces, one after another while it's said, cut at whole words (Khmer
+  too), in smaller text. **Add captions** puts the same pieces on the timeline.
 - **Links have a sound wave before they're downloaded.** Craftora reads just a light stream of the
   sound after a fetch and draws the real wave. Waves now hold 10 bars a second, so zooming into the
   timeline shows words and pauses, and each bar shows the loudest moment it stands for. Long clips

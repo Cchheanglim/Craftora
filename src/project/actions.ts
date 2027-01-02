@@ -6,6 +6,7 @@
 import { strengthMax } from "./effects";
 import { keyedClip, shiftKeys, splitKeys } from "./keyframes";
 import {
+  layersOf,
   DEFAULT_IMAGE_LENGTH,
   DEFAULT_TEXT_LENGTH,
   MAX_CROP,
@@ -172,16 +173,16 @@ export type EditAction =
    * Without a track: videos and pictures go to the main track, sound to a free track below it. On
    * a magnetic track `at` picks the slot; elsewhere it's the start time (playhead).
    */
-  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s (a GIF's own) when missing. */ length?: number; /** Only this part of a video or sound (its own seconds); all of it when missing. */ part?: [number, number]; /** On a free track over the main one, never into its row. */ above?: boolean }
-  | { type: "addText"; clipId: string; at: number; text?: string }
+  | { type: "addClip"; clipId: string; mediaId: string; trackId?: string; at?: number; /** A picture's length (seconds); 5 s (a GIF's own) when missing. */ length?: number; /** Only this part of a video or sound (its own seconds); all of it when missing. */ part?: [number, number]; /** On a free track over the main one, never into its row. */ above?: boolean; over?: string }
+  | { type: "addText"; clipId: string; at: number; text?: string; over?: string }
   /** The project's cover picture (a JPEG data URL), or none. */
   | { type: "setCover"; cover: string | null }
   /** The project's own name; empty goes back to its first file's name. */
   | { type: "renameProject"; name: string }
   /** A copied clip, pasted at `at` on its own track (or a free one there). */
-  | { type: "pasteClip"; clip: Clip; newClipId: string; at: number }
+  | { type: "pasteClip"; clip: Clip; newClipId: string; at: number; over?: string }
   /** Copied clips, as far apart as they were, the first at `at`. `newClipIds`: one for each. */
-  | { type: "pasteClips"; clips: Clip[]; newClipIds: string[]; at: number }
+  | { type: "pasteClips"; clips: Clip[]; newClipIds: string[]; at: number; over?: string }
   /** Several clips at once: `clipId` goes to `start` on `trackId`, the others along with it. */
   | { type: "moveClips"; clipIds: string[]; clipId: string; start: number; trackId?: string }
   /** Every one of these that plays at `at`, cut there. `newClipIds`: one for each. */
@@ -193,7 +194,7 @@ export type EditAction =
   /** A filter (`look`) or effect block on track `trackId` (or another one free at `at`). */
   | { type: "addBlock"; clipId: string; at: number; length: number; trackId?: string; look?: Clip["look"]; effect?: Clip["effect"]; adjust?: Clip["adjust"] }
   /** A shape clip (`shapes.ts`) on track `trackId` (or another one free at `at`). */
-  | { type: "addShape"; clipId: string; shape: ShapeId; at: number; length?: number; trackId?: string }
+  | { type: "addShape"; clipId: string; shape: ShapeId; at: number; length?: number; trackId?: string; over?: string }
   /** Image editor: an adjustment layer named `name`, just above the layer of clip `above` (else on top). */
   | { type: "addAdjustment"; clipId: string; adjustment: Adjustment; name: string; above?: string }
   /** The media's captions as text clips on a new "Captions" track, lined up with each of its clips. */
@@ -669,7 +670,10 @@ function trim(clip: Clip, edge: "start" | "end", time: number, sourceLength: num
 
 export function applyEdit(p: Project, action: EditAction): Project {
   const next = edit(p, action);
-  return next.image ? asLayers(next) : captionsAlong(p, next, action);
+  if (!next.image) return captionsAlong(p, next, action);
+  const layers = asLayers(next);
+  if (!("over" in action) || !action.over) return layers;
+  return putAbove(layers, "newClipIds" in action ? action.newClipIds : "newClipId" in action ? [action.newClipId] : [action.clipId], action.over);
 }
 
 /** A caption's words shown as they're said (`CaptionLayout.reveal`), over its whole `length`; none for the whole line. */
@@ -771,6 +775,22 @@ export function asLayers(p: Project): Project {
     if (first) clips.push({ ...first, start: 0 });
   }
   return { ...p, tracks, clips };
+}
+
+/**
+ * Image editor: a new layer goes just above the picked one (`over`), as in photo editors: over what's clipped to it (which
+ * would be cut to the new layer's shape) and in its group.
+ */
+function putAbove(p: Project, clipIds: string[], over: string): Project {
+  const layers = layersOf(p);
+  let at = layers.findIndex((l) => l.clip.id === over);
+  const moved = new Set(p.clips.filter((c) => clipIds.includes(c.id)).map((c) => c.trackId));
+  if (at < 0 || clipIds.includes(over)) return p;
+  while (at > 0 && layers[at - 1].clip.clipped && !moved.has(layers[at - 1].track.id)) at--;
+  const { id, group } = layers[at].track;
+  const rest = p.tracks.filter((t) => !moved.has(t.id));
+  rest.splice(rest.findIndex((t) => t.id === id), 0, ...p.tracks.filter((t) => moved.has(t.id)).map((t) => ({ ...t, group })));
+  return { ...p, tracks: rest };
 }
 
 function edit(p: Project, action: EditAction): Project {

@@ -186,7 +186,7 @@ export const TOOLS = [
   {
     type: "function",
     name: "set_track_muted",
-    description: "Mute or unmute a track.",
+    description: "Mute or unmute a whole track. To mute one clip, use update_clip with volume 0.",
     parameters: { type: "object", properties: { track_id: { type: "string" }, muted: { type: "boolean" } }, required: ["track_id", "muted"] },
   },
   {
@@ -203,7 +203,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         clip_id: { type: "string" },
-        volume: { ...num, description: "0–1." },
+        volume: { ...num, description: "0–1; 0 mutes the clip." },
         mirror: { type: "boolean" },
         reverse: { type: "boolean" },
         effect: {

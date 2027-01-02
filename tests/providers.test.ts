@@ -46,6 +46,15 @@ test("a local model that can't take tools gets them as text, and isn't asked wit
   expect(sent[1].messages[0].content).toContain("split_clip");
   await turn("tiny", ask);
   expect(sent.map((b) => Boolean(b.tools))).toEqual([true, false, false]);
+  // One whose thinking can't be switched off is asked without that, and keeps its tools.
+  const asked: { reasoning_effort?: string; tools?: unknown }[] = [];
+  const thinker = localTurn(async (body) => {
+    asked.push(body as (typeof asked)[number]);
+    if (asked.at(-1)!.reasoning_effort) throw new Error("The local AI said: reasoning_effort must be low, medium or high.");
+    return { choices: [{ message: { content: "Done." } }] };
+  });
+  expect((await thinker("big", ask)).candidates![0].content!.parts).toEqual([{ text: "Done." }]);
+  expect(asked.map((b) => [b.reasoning_effort, Boolean(b.tools)])).toEqual([["none", true], [undefined, true]]);
   // Anything else that's wrong is said, not tried again.
   const off = localTurn(() => Promise.reject(new Error("Nothing answered at http://127.0.0.1:1234/v1.")));
   expect(off("tiny", ask)).rejects.toThrow("Nothing answered");
