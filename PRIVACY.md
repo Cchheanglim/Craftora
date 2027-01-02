@@ -10,6 +10,7 @@ These are the only times Craftora goes online:
 - **Signing in to a website.** When a link needs a login, Craftora can open the website in its
   own small browser window, separate from your browser. Logins made there are kept on your PC,
   inside Craftora, and are only sent to the website they belong to, when you fetch from it.
+  When no video is found at a link, Craftora may open its page in that window out of sight to look.
   Settings → Privacy shows when each of those websites was last used; that time stays on your PC
   too. **Log out of all** (Settings → Privacy) removes the logins and the times.
 - **Pictures of fetched videos.** When you fetch a video, Craftora downloads its picture once and

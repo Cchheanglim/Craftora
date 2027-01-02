@@ -543,6 +543,12 @@ async fn read_link_engine(app: &AppHandle, url: &str) -> Option<Info> {
     if output.status.success()
         && let Ok(info) = serde_json::from_slice::<Info>(&output.stdout)
     {
+        // Its name for a stream it saw in the page's scripts, often another post's (a photo on Threads gave a stranger's video):
+        // the page itself says which one plays (signin.rs `find_on_page`).
+        if info.title.as_deref() == Some("JS-Initialized Player Stream") {
+            crate::diag::note(format!("fetch engine only guessed at {url}"));
+            return None;
+        }
         crate::diag::note(format!("fetch engine read {url} in {:.1}s", started.elapsed().as_secs_f64()));
         return Some(info);
     }

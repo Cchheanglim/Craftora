@@ -16,7 +16,8 @@ test("a link that couldn't be read says what to do in plain words", () => {
     expect(linkProblem(raw).help).toBe("page");
     expect(linkProblem(raw).text).toStartWith("No video found at this link.");
   }
-  expect(linkProblem(new Error("[generic] Unsupported URL: https://made-up.example/")).help).toBe("page");
+  for (const raw of ["[generic] Unsupported URL: https://made-up.example/", "[Douyin] 1: Fresh cookies (not necessarily logged in) are needed"])
+    expect(linkProblem(new Error(raw))).toMatchObject({ help: "page", look: true });
   const login = "Use --cookies-from-browser or --cookies for the authentication. See https://made-up.example for how";
   // X: its page is looked at first, with the login if there is one.
   for (const raw of [`[twitter] 20: You are not authorized to view this protected tweet. ${login}`, `[twitter] 20: NSFW tweet requires authentication. ${login}`, "[twitter] 20: Twitter API says: Age-restricted adult content. To view this media, you'll need to log in to X"]) {
@@ -24,7 +25,8 @@ test("a link that couldn't be read says what to do in plain words", () => {
     expect(linkProblem(raw).text).toStartWith("X hides this post until you log in.");
   }
   expect(linkProblem("[twitter] 20: No video could be found in this tweet").look).toBe(true);
-  expect(linkProblem(`[made:up] ab-1: ${login}`)).toEqual({ text: "This website wants you to log in first.", help: "login" });
+  for (const raw of [`[made:up] ab-1: ${login}`, `[Reddit] ab1: Account authentication is required. ${login}`])
+    expect(linkProblem(raw)).toEqual({ text: "This website wants you to log in first.", help: "login" });
   expect(linkProblem("[youtube] abc: Video unavailable")).toEqual({ text: "Video unavailable" });
   expect(linkProblem("That doesn't look like a web link.")).toEqual({ text: "That doesn't look like a web link." });
 });

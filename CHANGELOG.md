@@ -6,6 +6,10 @@
 
 - **A new logo**: a clapperboard with a cat's ears and face, in 3D, with a simpler one at small sizes so it stays clear on the
   taskbar.
+- **Logged in from browser**: Settings > Privacy shows the websites you're logged in to inside Craftora, such as X, in a part of their
+  own: until when you stay logged in, when it was last used, and Log out. Websites you only visited stay under Links.
+- **Videos from more websites**: Threads, Douyin and Kuaishou work now. When Craftora doesn't know a website, it looks at the page by
+  itself before it asks you to. It no longer shows a stranger's video for a post that only has pictures.
 - **The Assistant finds any local AI**: whatever AI app runs on your PC (LM Studio, Ollama, Jan, llama.cpp and others, on any
   port) shows up by itself under Connected. LM Studio and Ollama are listed when their server is off too, with a Turn on
   button. Models that can't use tools work now as well, a model's private thinking stays out of its answers, and the model
@@ -442,6 +446,8 @@
 - **Safer with files and links from strangers**: a packed project made by someone else can't run anything in Craftora, look for
   files on another computer or put a program in your folder, and a website can't point Craftora at files on your PC. Logins
   that a crash left in a temporary file are deleted at the next start.
+- **Exports that wouldn't go away**: a video you moved or deleted in File Explorer, or with Delete, came straight back in Exports until
+  Craftora was restarted. Now its card is gone when you come back to Craftora.
 - **Posts on X that said "No video could be found in this tweet"**: Craftora now looks at the post's page by itself, out of sight, and
   shows you the video as usual. For posts X flags as sensitive, log in to X once in Craftora; the warning over them is
   clicked away for you. "Fetch this video" on a page no longer picks a version of a video without its sound.

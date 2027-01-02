@@ -3,7 +3,7 @@
 //! store, and reach yt-dlp as a temporary cookie file. (Borrowing a browser's logins needed that
 //! browser closed, and a user-picked cookie file confused people; both were removed.)
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -204,6 +204,9 @@ const LOOK: &str = r#"(() => {
   const name = (video?.poster.match(/\d{8,}/) || [])[0];
   const mine = name ? found.media.filter((u) => u.includes(name)) : [];
   if (mine.length) found.media = mine;
+  // Embedded pages (a log-in, an ad) aren't the video: it may still be loading.
+  const frames = [...document.querySelectorAll("iframe[src]")].map((e) => e.src);
+  found.media = found.media.filter((u) => !frames.includes(u));
   return found;
 })()"#;
 
@@ -551,12 +554,53 @@ fn read_page(browser: &tauri::WebviewWindow, page: String, script: &str, then: i
     });
 }
 
+/// Douyin's own pages don't load outside China and yt-dlp can't read them any more, but the page behind its Share button
+/// gives a phone the video. None for a video that's gone.
+async fn shared_on_douyin(link: &str) -> Option<FoundPage> {
+    const PHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+    let client = crate::privacy::client_builder().user_agent(PHONE).timeout(Duration::from_secs(15)).build().ok()?;
+    let id = match douyin_id(link) {
+        Some(id) => id,
+        // A short link (v.douyin.com/…) leads to one with the video's number.
+        None => douyin_id(client.get(link).send().await.ok()?.url().as_str())?,
+    };
+    let page = client.get(format!("https://www.iesdouyin.com/share/video/{id}/")).send().await.ok()?.text().await.ok()?;
+    let found = douyin_video(&page, link);
+    crate::diag::note(format!("{link}: its share page has {} video", if found.is_some() { "the" } else { "no" }));
+    found
+}
+
+/// The video's number in a Douyin link: its longest run of digits.
+fn douyin_id(link: &str) -> Option<String> {
+    link.split(|c: char| !c.is_ascii_digit()).filter(|run| run.len() >= 15).max_by_key(|run| run.len()).map(str::to_string)
+}
+
+/// The video in a share page's own data.
+fn douyin_video(page: &str, link: &str) -> Option<FoundPage> {
+    let data = page.split_once("window._ROUTER_DATA")?.1.split_once('=')?.1;
+    // The first value only: the script goes on after it.
+    let data = serde_json::Deserializer::from_str(data).into_iter::<serde_json::Value>().next()?.ok()?;
+    let item = data["loaderData"].as_object()?.values().find_map(|part| part["videoInfoRes"]["item_list"].get(0))?;
+    let first = |list: &serde_json::Value| list["url_list"][0].as_str().filter(|url| url.starts_with("https://")).map(str::to_string);
+    let words = [item["author"]["nickname"].as_str(), item["desc"].as_str()].into_iter().flatten().map(str::trim).filter(|w| !w.is_empty());
+    Some(FoundPage {
+        page: link.to_string(),
+        title: words.collect::<Vec<_>>().join(" - "),
+        image: first(&item["video"]["cover"]).unwrap_or_default(),
+        media: vec![format!("{}{REFERER_MARK}https://www.douyin.com/", first(&item["video"]["play_addr"])?)],
+        ..FoundPage::default()
+    })
+}
+
 /// "Fetch this video" without the window: `link`'s page is loaded behind the scenes, muted and with the user's logins, and what
 /// it plays is taken. None when it plays nothing, or while the user has the sign-in window open themselves.
 #[tauri::command]
 pub async fn find_on_page(app: AppHandle, link: String) -> Result<Option<FoundPage>, String> {
     let link = link.trim().to_string();
     crate::media::note_step(&app, &link, "Looking for the video on its page");
+    if host_of(&link).is_some_and(|host| matches!(site_of(&host).as_str(), "douyin.com" | "iesdouyin.com")) {
+        return Ok(shared_on_douyin(&link).await);
+    }
     // An earlier link's page may still be there for a moment.
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.eval("window.__craftoraOld = true");
@@ -706,21 +750,58 @@ fn site_of(domain: &str) -> String {
     }
 }
 
+/// The cookie that each of these websites gives only to someone who has logged in.
+// shortcut: big video sites; any other is listed without the word "Logged in". Add one when its cookie is known.
+const LOGIN_COOKIES: [(&str, &str); 14] = [
+    ("x.com", "auth_token"),
+    ("twitter.com", "auth_token"),
+    ("youtube.com", "SAPISID"),
+    ("google.com", "SAPISID"),
+    ("instagram.com", "sessionid"),
+    ("facebook.com", "c_user"),
+    ("tiktok.com", "sessionid"),
+    ("reddit.com", "reddit_session"),
+    ("twitch.tv", "auth-token"),
+    ("bilibili.com", "SESSDATA"),
+    ("linkedin.com", "li_at"),
+    ("threads.com", "sessionid"),
+    ("threads.net", "sessionid"),
+    ("douyin.com", "sessionid"),
+];
+
+fn is_login(cookie: &Cookie) -> bool {
+    let site = site_of(cookie.domain().unwrap_or_default());
+    !cookie.value().is_empty() && LOGIN_COOKIES.contains(&(&site, cookie.name()))
+}
+
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SignedInSite {
     site: String,
     /// When it was last used (ms since 1970); none if not since Craftora started noting it.
     used: Option<i64>,
+    logged_in: bool,
+    /// When the website forgets the user by itself (ms since 1970): its log-in cookie's end, or its last one's. None: when
+    /// Craftora closes.
+    until: Option<i64>,
 }
 
-/// Websites Craftora keeps a login (cookies) for, from its sign-in window, sorted.
+/// Each website in `cookies`: whether the user is logged in there, and until when it knows them.
+fn remembered(cookies: &[Cookie]) -> BTreeMap<String, (bool, Option<i64>)> {
+    let mut sites: BTreeMap<String, (bool, Option<i64>)> = BTreeMap::new();
+    for cookie in cookies {
+        let now = (is_login(cookie), cookie.expires_datetime().map(|t| t.unix_timestamp() * 1000));
+        // The log-in's own cookie counts before any other, then the one that lasts longest.
+        sites.entry(site_of(cookie.domain().unwrap_or_default())).and_modify(|best| *best = (*best).max(now)).or_insert(now);
+    }
+    sites
+}
+
+/// Websites Craftora keeps cookies for, from its sign-in window, sorted.
 #[tauri::command]
 pub async fn signed_in_sites(app: AppHandle) -> Result<Vec<SignedInSite>, String> {
-    let mut sites: Vec<String> = web_cookies(&app).await.iter().filter_map(|c| c.domain().map(site_of)).collect();
-    sites.sort();
-    sites.dedup();
     let used = crate::store::sites_used(&app);
-    Ok(sites.into_iter().map(|site| SignedInSite { used: used.get(&site).copied(), site }).collect())
+    Ok(remembered(&web_cookies(&app).await).into_iter().map(|(site, (logged_in, until))| SignedInSite { used: used.get(&site).copied(), site, logged_in, until }).collect())
 }
 
 /// Websites that share one login: Google signs YouTube back in from its google.com cookies.
@@ -848,6 +929,34 @@ mod tests {
         assert!(!popup("https://accounts.google.com.evil.example/"), "a look-alike host");
         assert!(!popup("https://ads.example.com/popunder"));
         assert!(!popup("about:blank"));
+    }
+
+    #[test]
+    fn tells_a_login_from_a_visit() {
+        let login = |domain: &str, name: &str, value: &str| is_login(&Cookie::build((name.to_string(), value.to_string())).domain(domain.to_string()).build());
+        assert!(login(".x.com", "auth_token", "made-up"));
+        assert!(login("www.youtube.com", "SAPISID", "made-up"));
+        assert!(!login(".x.com", "guest_id", "made-up"), "anyone who visited has this one");
+        assert!(!login(".x.com", "auth_token", ""), "emptied by a log-out");
+        assert!(!login(".shop.example", "auth_token", "made-up"), "a site whose cookies aren't known");
+        let cookie = |domain: &'static str, name: &'static str, ends: i64| Cookie::build((name, "made-up")).domain(domain).expires(tauri::webview::cookie::time::OffsetDateTime::from_unix_timestamp(ends).unwrap()).build();
+        let sites = remembered(&[cookie(".x.com", "guest_id", 900), cookie(".x.com", "auth_token", 500), cookie("x.com", "lang", 950), cookie(".shop.example", "a", 7), cookie(".shop.example", "b", 9)]);
+        assert_eq!(sites["x.com"], (true, Some(500_000)), "the log-in's own end");
+        assert_eq!(sites["shop.example"], (false, Some(9_000)));
+    }
+
+    #[test]
+    fn reads_douyins_share_page() {
+        assert_eq!(douyin_id("https://www.douyin.com/video/1234567890123456789?a=12").as_deref(), Some("1234567890123456789"));
+        assert_eq!(douyin_id("https://www.douyin.com/jingxuan?modal_id=1234567890123456789").as_deref(), Some("1234567890123456789"));
+        assert_eq!(douyin_id("https://v.douyin.com/aBc123/"), None);
+        let page = |list: &str| format!(r#"<script>window._ROUTER_DATA = {{"loaderData":{{"layout":null,"video_(id)/page":{{"videoInfoRes":{{"item_list":{list}}}}}}}}};(function(){{}})()</script>"#);
+        let item = r#"[{"desc":" a made-up clip ","author":{"nickname":"Made Up"},"video":{"play_addr":{"url_list":["https://v.example/play?id=1"]},"cover":{"url_list":["https://p.example/c.jpg"]}}}]"#;
+        let found = douyin_video(&page(item), "https://www.douyin.com/video/1").unwrap();
+        assert_eq!((found.title.as_str(), found.image.as_str()), ("Made Up - a made-up clip", "https://p.example/c.jpg"));
+        assert_eq!(found.media, ["https://v.example/play?id=1#craftora-referer=https://www.douyin.com/"]);
+        assert!(douyin_video(&page("[]"), "").is_none(), "a deleted one");
+        assert!(douyin_video("<html>", "").is_none());
     }
 
     #[test]

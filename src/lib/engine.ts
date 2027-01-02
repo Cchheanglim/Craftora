@@ -67,14 +67,16 @@ export function linkProblem(err: unknown): { text: string; help?: "login" | "pag
   // Said of posts without a video, and by X of videos it hides.
   if (/\bno video (could be|formats) found|\bno video in this\b/i.test(raw))
     return { text: "No video found at this link. If its page has one, open the page, play the video, then click Fetch this video.", help: "page", look: true };
-  if (/unsupported url/i.test(raw)) return { text: "Craftora doesn't know this website yet, but it can find the video while the page plays.", help: "page" };
+  // Douyin's words for everybody: its share page has the video (signin.rs).
+  if (/unsupported url|fresh cookies/i.test(raw))
+    return { text: "Craftora found no video here by itself. Open the page, play the video, then click Fetch this video.", help: "page", look: true };
   // yt-dlp's "[site] id: " before it and its advice for the command line after it are no use here.
   const text = raw.replace(/^\[[\w:.+-]+\] (\S+: )?/, "").replace(/\s*Use --cookies[\s\S]*/, "");
   // yt-dlp asks for a login as "Sign in to confirm…", "log in", "Use --cookies…".
   const login = /sign in|log ?in|cookies|private|members/i.test(raw);
   // X flags ordinary posts as sensitive too, and then gives nothing without an account.
   if (login && raw.startsWith("[twitter]")) return { text: "X hides this post until you log in. Log in once, and Craftora can fetch posts like it.", help: "login", look: true };
-  return login ? { text: text || "This website wants you to log in first.", help: "login" } : { text };
+  return login ? { text: text && !/authentication/i.test(text) ? text : "This website wants you to log in first.", help: "login" } : { text };
 }
 
 /** Who posted what, from the title of a post's page on X ("Zod on X: “words https://t.co/…” / X"), named as its link is. */
@@ -103,6 +105,10 @@ export const signOutEverywhere = () => invoke<void>("sign_out_everywhere");
 export interface SignedInSite {
   site: string;
   used: number | null;
+  /** Surely logged in there (the big websites only, signin.rs `LOGIN_COOKIES`); the others may just have been visited. */
+  loggedIn: boolean;
+  /** When it forgets the user by itself (ms); null: when Craftora closes. */
+  until: number | null;
 }
 export const signedInSites = () => invoke<SignedInSite[]>("signed_in_sites");
 export const signOutOf = (site: string) => invoke<void>("sign_out_of", { site });

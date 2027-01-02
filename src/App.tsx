@@ -985,12 +985,16 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [project, projectId]);
 
-  // Keep every finished export in the history, saved across restarts.
+  // Keep every finished export in the history, saved across restarts. Once each: the queue still has one that was deleted or
+  // moved away since, and would put it back.
+  const keptExports = useRef(new Set<string>());
   useEffect(() => {
     if (!history) return;
-    const known = new Set(history.map((j) => j.id));
+    const known = new Set([...history.map((j) => j.id), ...keptExports.current]);
     // Exports only: downloads for editing aren't exports.
-    const added = queue.jobs.filter((j) => j.status === "finished" && !j.prefetch && !j.record && !known.has(j.id)).map(forHistory);
+    const finished = queue.jobs.filter((j) => j.status === "finished" && !j.prefetch && !j.record);
+    const added = finished.filter((j) => !known.has(j.id)).map(forHistory);
+    for (const j of finished) keptExports.current.add(j.id);
     if (added.length === 0) return;
     const next = [...added, ...history].slice(0, 500);
     setHistory(next);

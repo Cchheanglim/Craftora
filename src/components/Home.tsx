@@ -2,7 +2,7 @@ import type { Job } from "../types";
 import { store, stored } from "../lib/stored";
 import { loadProject, type ProjectEntry } from "../lib/storage";
 import { formatSize } from "../project/exportPlan";
-import { formatClock, formatWhen } from "../lib/timecode";
+import { formatClock, formatDay, formatWhen } from "../lib/timecode";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { errorText, hoverVideo, inDesktopApp, playableFile, revealFile } from "../lib/engine";
 import { PlayFile } from "./PlayFile";
@@ -648,7 +648,10 @@ export function Links({ links }: { links: LinkSettings }) {
       /* not essential */
     }
   };
-  const hiddenCount = sites.filter((s) => hiddenSites.includes(s.site)).length;
+  /** Logged in to for sure: in a part of their own. The others were only visited, or Craftora can't tell. */
+  const loggedIn = sites.filter((s) => s.loggedIn);
+  const others = sites.filter((s) => !s.loggedIn);
+  const hiddenCount = others.filter((s) => hiddenSites.includes(s.site)).length;
   useEffect(() => {
     if (!inDesktopApp) return;
     const refresh = () => void signedInSites().then(setSites).catch(() => {});
@@ -659,7 +662,7 @@ export function Links({ links }: { links: LinkSettings }) {
   }, []);
   const signOutOfSite = async (site: string) => {
     const ok = await ask({
-      title: `Forget ${site}?`,
+      title: loggedIn.some((s) => s.site === site) ? `Log out of ${site}?` : `Forget ${site}?`,
       message: `Craftora forgets what ${site} remembered about you inside Craftora, your login included. Videos there that need a login can't be fetched until you log in again.`,
       confirmLabel: "Log out",
       danger: true,
@@ -728,14 +731,45 @@ export function Links({ links }: { links: LinkSettings }) {
       {dialog}
       <div className="pc-bar">
         <div className="pc-bar__start">
+          <h2>Logged in from browser</h2>
+        </div>
+      </div>
+      <div className="home__about">
+        {loggedIn.length > 0 && (
+          <p className="home__muted">
+            Craftora uses these log-ins when you fetch from these websites, so videos only members can see work too. They stay on this PC, and each
+            website only ever gets its own.
+          </p>
+        )}
+        {loggedIn.length > 0 ? (
+          <ul className="home__sites" aria-label="Websites you're logged in to">
+            {loggedIn.map(({ site, used, until }) => (
+              <li key={site}>
+                <Icon name="check" size={13} />
+                <span className="mono truncate">{site}</span>
+                <span className="home__site-used">{[until ? `stays logged in until ${formatDay(until)}` : "until you close Craftora", used !== null && `used ${formatWhen(used)}`].filter(Boolean).join(" · ")}</span>
+                <button type="button" className="btn btn--ghost" aria-label={`Log out of ${site}`} onClick={() => void signOutOfSite(site)}>
+                  Log out
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="home__muted">Nothing yet. A website you log in to inside Craftora, such as X, shows here.</p>
+        )}
+      </div>
+      <div className="pc-bar">
+        <div className="pc-bar__start">
           <h2>Links</h2>
         </div>
       </div>
       <div className="home__about">
         <div className="home__sites-head">
           <p className="home__muted">
-            {sites.length > 0
+            {others.length > 0
               ? "Websites that remember you inside Craftora (you visited or logged in):"
+              : sites.length > 0
+              ? "No other website remembers you inside Craftora."
               : "You haven't logged in to any website inside Craftora yet. When a link needs a login, Fetch offers to open the website so you can log in."}
           </p>
           <div className="home__about-row">
@@ -750,13 +784,13 @@ export function Links({ links }: { links: LinkSettings }) {
           </div>
         </div>
         {links.signInMessage && <p className="home__muted">{links.signInMessage}</p>}
-        {sites.length > 0 && (
+        {others.length > 0 && (
           <ul className="home__sites" aria-label="Websites with saved cookies">
-            {sites.filter(({ site }) => showHidden || !hiddenSites.includes(site)).map(({ site, used }) => (
+            {others.filter(({ site }) => showHidden || !hiddenSites.includes(site)).map(({ site, used, until }) => (
               <li key={site}>
                 <Icon name="check" size={13} />
                 <span className="mono truncate">{site}</span>
-                {used !== null && <span className="home__site-used">used {formatWhen(used)}</span>}
+                <span className="home__site-used">{[until ? `remembers you until ${formatDay(until)}` : "until you close Craftora", used !== null && `used ${formatWhen(used)}`].filter(Boolean).join(" · ")}</span>
                 <button type="button" className="btn btn--ghost" onClick={() => toggleHidden(site)}>
                   {hiddenSites.includes(site) ? "Unhide" : "Hide"}
                 </button>

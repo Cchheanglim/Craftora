@@ -72,11 +72,11 @@ Windows 10 (version 1809 or later) or Windows 11, 64-bit. 8 GB of memory is reco
   downloads finish or fail. Opening Craftora again carries on with them without downloading twice.
 - **Live streams:** paste the link to a stream that's on right now. Craftora records it while you
   edit, and **Stop recording** turns it into a normal video file.
-- **Links that need a login** (private, age-restricted, members-only): click **Sign in to …** on
+- **Links that need a login** (private, age-restricted, members-only): click **Log in to …** on
   the error. Craftora opens its own small browser window (separate from your own browser); log
   in, then click **Fetch this video**. It finds players embedded from other sites too. The login
-  is remembered and only used for that website, and Settings lists every website that saved
-  cookies, with **Forget** and **Hide**. Ads and trackers are blocked in that window (switch it
+  is remembered and only used for that website. **Settings → Privacy** shows the
+  websites you're logged in to, and every other one that saved cookies, with **Forget** and **Hide**. Ads and trackers are blocked in that window (switch it
   off in **Settings → Privacy** if a site's login stops working).
 - **Sites that block bots** (such as Cloudflare's check): Craftora tries again as a browser and
   edits the downloaded copy.
