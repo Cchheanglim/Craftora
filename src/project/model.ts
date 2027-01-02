@@ -536,6 +536,8 @@ export const TEXT_FONTS = [
     ["young-serif", "Young Serif", "Elegant", "ofl/youngserif/YoungSerif-Regular.ttf", 0.493],
   ] as const).map(([id, label, group, file, width]) => ({ id, label, css: `"Craftora ${label}"`, group, file, width })),
 ] as const;
+/** What a new text is written in, until another is picked (it ships with Craftora). */
+export const NEW_TEXT_FONT = "poppins-bold";
 /** A font from the library (downloaded when picked), not one Windows has. */
 export const libraryFont = (id?: string) => TEXT_FONTS.find((f) => f.id === id && "file" in f) as Extract<(typeof TEXT_FONTS)[number], { file: string }> | undefined;
 

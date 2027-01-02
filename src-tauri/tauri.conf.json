@@ -51,7 +51,12 @@
       "bin/whisper/": "whisper/",
       "bin/deno/": "deno/",
       "bin/craftora-observer/": "craftora-observer/",
-      "bin/models/": "models/",
+      "bin/models/face_landmarker.task": "models/face_landmarker.task",
+      "bin/models/real_esrgan_x4plus.data": "models/real_esrgan_x4plus.data",
+      "bin/models/real_esrgan_x4plus.onnx": "models/real_esrgan_x4plus.onnx",
+      "bin/models/rnnoise.rnnn": "models/rnnoise.rnnn",
+      "bin/models/selfie_multiclass.tflite": "models/selfie_multiclass.tflite",
+      "fonts/": "fonts/",
       "enhance/": "enhance/",
       "bin/onnxruntime/": "onnxruntime/",
       "bin/FFMPEG-LICENSE.txt": "licenses/FFMPEG-LICENSE.txt",
@@ -62,6 +67,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "compression": "zlib",
         "installerIcon": "icons/icon.ico",
         "installerHooks": "windows/hooks.nsh"
       }

@@ -19,6 +19,8 @@
   you know. Pick one in Settings > Appearance > Look; each works in Dark and in Light.
 - **Your own categories**: sort what you brought in the way you like. Stickers, GIFs, Sound FX, frames and LUTs each have Add
   category; import while one is open and it goes in there, or right-click something and pick Move to.
+- **Text styles with real fonts**: each of the 24 styles has a font that fits it, such as Pacifico for Vlog and Anton for Bold, and a
+  new text starts in Poppins. They come with Craftora, so they work without internet. A font you picked yourself stays.
 - **Your own stickers, frames and fonts**: both editors have a Stickers tab, and the Image editor has Frames > Import. They keep
   pictures from this PC (or drop them there), ready for everything you make. In a video, a sticker goes over the picture at the
   playhead. A frame needs a see-through middle; it stretches to fit your
@@ -403,6 +405,11 @@
 
 **Faster**
 
+- **YouTube links in about 2.5 seconds** instead of 6 or 7: Craftora asks only for what it needs to start, and gets the rest while
+  you're already editing, so downloads still have every quality. It also gets ready the moment you click the link box.
+- **Installing and updating take a third of the time** (13 seconds instead of 44 on our PC). The AI that removes backgrounds is no
+  longer part of the download: Craftora gets it (115 MB, once) the first time you use it.
+- **Craftora opens lighter**: checks that don't matter yet wait until the window is there.
 - **4K HDR videos** are ready to edit about four times sooner (9.5 to 2.5 seconds for a 4-second clip).
 - **Painting on big photos no longer fills your PC's memory**: 40 quick strokes on a 12 megapixel photo used to take over 8 GB, and
   the app could close itself. Now it stays around 2.5 GB, and the strokes are saved sooner.

@@ -21,7 +21,9 @@
   <a href="https://github.com/Cchheanglim/Craftora/issues">Report a problem</a>
 </p>
 
-<img src="docs/screenshot.png" width="100%" alt="Craftora's video editor: a snowy camp with a title and a caption in the player, text styles on the right, and captions, three clips with transitions and a song on the timeline below">
+<img src="docs/screenshot.png" width="100%" alt="Craftora's video editor: the film Big Buck Bunny with its title in the player, text styles on the right, and the title and three clips with transitions on the timeline below">
+
+<sub>Shown: <em>Big Buck Bunny</em> © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub>
 
 </div>
 

@@ -60,6 +60,9 @@ const message = errorText;
 
 export const engineStatus = () => invoke<EngineStatus>("engine_status");
 
+/** The user is at the link box: what reads links starts now and waits a minute for one (media.rs). */
+export const warmFetch = () => void (inDesktopApp && invoke("warm_fetch").catch(() => {}));
+
 /** Updates the bundled yt-dlp; resolves with its answer ("Updated yt-dlp to …" or "up to date"). */
 export const updateYtDlp = () => invoke<string>("update_yt_dlp");
 

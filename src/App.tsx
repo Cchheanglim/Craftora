@@ -127,6 +127,7 @@ import { cutModeApplies, formatSize, frameOf, inPlayOrder, planExport, sizeSampl
 import { editsOf, type CopiedEdits } from "./lib/batch";
 import { ManyPictures } from "./components/ManyPictures";
 import {
+  NEW_TEXT_FONT,
   withGroups,
   NO_CROP,
   mainTrack,
@@ -918,8 +919,14 @@ export default function App() {
 
   useEffect(() => {
     if (inDesktopApp) {
-      void engineStatus().then(setEngines);
-      void exportEncoder().then(setFastEncoder).catch(() => setFastEncoder("the processor"));
+      // These start yt-dlp and a few FFmpegs: one after the other, and not while the page is still opening.
+      window.setTimeout(() => {
+        void engineStatus()
+          .then(setEngines)
+          .then(exportEncoder)
+          .then(setFastEncoder)
+          .catch(() => setFastEncoder("the processor"));
+      }, 3000);
       void siteCheckAvailable().then(setSiteChecks).catch(() => {});
     }
     projectsLoad.current = listProjects().catch(() => []);
@@ -3645,7 +3652,7 @@ export default function App() {
   };
 
   /** The Text tab's font for new text, picked before adding one: one per editor (a picture's may be one a video can't use). */
-  const [newTextFonts, setNewTextFonts] = useState<{ image?: TextFont; video?: TextFont }>({});
+  const [newTextFonts, setNewTextFonts] = useState<{ image?: TextFont; video?: TextFont }>({ image: NEW_TEXT_FONT, video: NEW_TEXT_FONT });
   const newTextFont = newTextFonts[imageMode ? "image" : "video"];
   const setNewTextFont = (font?: TextFont) => setNewTextFonts((f) => ({ ...f, [imageMode ? "image" : "video"]: font }));
   /** `at`: the Image editor's Text tool, where the picture was clicked (0..1); else a picture's middle. */

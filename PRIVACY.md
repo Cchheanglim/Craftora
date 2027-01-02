@@ -36,10 +36,10 @@ These are the only times Craftora goes online:
 - **The Remove brush.** The Image editor's Remove brush works on your PC; your photos aren't sent
   anywhere. It needs an AI eraser (208 MB), which Craftora downloads from Hugging Face once, only
   after you say yes. You can delete it in Settings → Privacy.
-- **Cutting out the background.** It works on your PC, with an AI model that comes with Craftora. If that file is missing,
-  Craftora downloads it again from Hugging Face (115 MB); your photos aren't sent anywhere.
-- **Text fonts.** Craftora downloads a font from the Google Fonts collection on GitHub the first time the
-  font list shows it or a text uses it, and keeps it on your PC. Your text isn't sent.
+- **Cutting out the background.** It works on your PC; your photos aren't sent anywhere. The first time you use it,
+  Craftora downloads its AI model from Hugging Face (115 MB, once).
+- **Text fonts.** The fonts of the text styles come with Craftora. It downloads any other from the Google Fonts
+  collection on GitHub the first time the font list shows it or a text uses it, and keeps it on your PC. Your text isn't sent.
 - **Things you bring in from a website.** When you drop a picture, GIF or sound from your browser into
   Craftora, or paste a link to one, it downloads it from that website.
 - **Updating yt-dlp.** Once a week Craftora asks GitHub for the newest yt-dlp, the program that reads links, and

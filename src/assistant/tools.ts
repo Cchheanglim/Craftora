@@ -6,6 +6,7 @@
 import { applyEdit, type ClipPatch, type EditAction } from "../project/actions";
 import { PICTURE_EFFECTS, type PictureEffectId } from "../project/effects";
 import {
+  NEW_TEXT_FONT,
   POSITIONS,
   SPEEDS,
   TRANSITION_KINDS,
@@ -329,11 +330,11 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
       if (typeof args.text !== "string" || !args.text.trim() || !isNum(args.at)) return fail(p, "add_text needs text and at.");
       const id = crypto.randomUUID();
       const actions: EditAction[] = [{ type: "addText", clipId: id, at: args.at, text: args.text.slice(0, 500) }];
-      const patch: ClipPatch = {};
+      const patch: ClipPatch = { font: NEW_TEXT_FONT };
       if (typeof args.place === "string" && args.place in POSITIONS) Object.assign(patch, { x: POSITIONS[args.place as Position].x, y: POSITIONS[args.place as Position].y });
       if (isNum(args.size)) patch.size = Math.min(0.3, Math.max(0.02, args.size));
       if (typeof args.color === "string" && /^#[0-9a-f]{6}$/i.test(args.color)) patch.color = args.color.toLowerCase();
-      if (Object.keys(patch).length) actions.push({ type: "updateClip", clipId: id, patch });
+      actions.push({ type: "updateClip", clipId: id, patch });
       if (isNum(args.duration) && args.duration > 0) actions.push({ type: "trimClip", clipId: id, edge: "end", time: Math.max(0, args.at) + args.duration, settle: true });
       const outcome = edits(actions, `Added the text “${args.text.slice(0, 40)}”`);
       return outcome.result.ok ? { ...outcome, result: { ok: true, clip_id: ids.short(id, "c") } } : outcome;

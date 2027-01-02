@@ -902,7 +902,7 @@ const ANSWER_FILE: &str = ".info.json";
 /// The fetch already read the link's page: its answer spares yt-dlp reading it again before every download. When that
 /// fails (its addresses run out after a while), the page is read as for a link never fetched, going on from the same parts.
 async fn download_once(app: &AppHandle, job_id: &str, request: &Download<'_>, dir: &Path, stem: &str, skip_missing: bool) -> Result<PathBuf, String> {
-    if let Some(answer) = crate::media::kept_answer(request.url) {
+    if let Some(answer) = crate::media::kept_answer(request.url, true) {
         let file = dir.join(format!("{stem}{ANSWER_FILE}"));
         let written = std::fs::write(&file, answer);
         let downloaded = match written {

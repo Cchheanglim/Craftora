@@ -72,7 +72,8 @@ struct Progress {
     percent: f64,
 }
 
-/// Path to the BiRefNet model: the shipped resource when present, else the app-data copy (downloaded if missing).
+/// Path to the BiRefNet model: the app-data copy, downloaded the first time (it was a fifth of the installer); a copy
+/// that came with an older version is used as it is.
 async fn model_path(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(res_dir) = app.path().resource_dir() {
         let bundled = res_dir.join("models").join(FILE);
@@ -140,14 +141,17 @@ async fn download(app: &AppHandle, dir: &std::path::Path, path: &std::path::Path
         }))
         .build()
         .map_err(|e| e.to_string())?;
-    let mut response = client.get(URL).send().await.map_err(|e| format!("Couldn't download the AI model: {e}"))?;
+    let mut response = client.get(URL).send().await.map_err(|e| {
+        crate::diag::note(format!("background AI: {e}"));
+        "Removing a background needs the internet the first time, to get its AI (115 MB). Check your connection, then try again.".to_string()
+    })?;
     if !response.status().is_success() {
         return Err(format!("Couldn't download the AI model: its server answered {}.", response.status()));
     }
     let part = dir.join(format!("{FILE}.part"));
     let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the AI model: {e}"))?;
     let (mut done, mut shown, mut hash) = (0u64, -1.0, Sha256::new());
-    while let Some(chunk) = response.chunk().await.map_err(|e| format!("The AI model stopped downloading: {e}"))? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| "The download of the AI for removing backgrounds stopped. Check your connection, then try again.".to_string())? {
         done += chunk.len() as u64;
         if done > BYTES {
             break;
@@ -163,7 +167,7 @@ async fn download(app: &AppHandle, dir: &std::path::Path, path: &std::path::Path
     drop(file);
     if !genuine(done, &format!("{:x}", hash.finalize())) {
         let _ = std::fs::remove_file(&part);
-        return Err("The AI model didn't download properly. Try again.".into());
+        return Err("The AI for removing backgrounds didn't download properly. Try again.".into());
     }
     std::fs::rename(&part, path).map_err(|e| format!("Couldn't save the AI model: {e}"))
 }
