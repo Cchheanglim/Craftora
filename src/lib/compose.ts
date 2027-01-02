@@ -422,11 +422,18 @@ export function enhanceColours(picture: HTMLCanvasElement): HTMLCanvasElement {
   }
 }
 
-/** AI sharpen (upscale.rs `upscale_picture`): the picture `factor` × bigger with its detail redrawn. */
-export async function aiSharpen(picture: HTMLCanvasElement, factor: number, job = ""): Promise<HTMLCanvasElement> {
+/** AI sharpen's own AI, downloaded the first time (MB); its progress is `onSpeechProgress` "model" for `SHARPEN_ID`. */
+export const SHARPEN_MB = 62;
+export const SHARPEN_ID = "sharpen";
+
+/**
+ * AI sharpen (upscale.rs `upscale_picture`): the picture `factor` × bigger with its detail redrawn. `atOnce`: fails when its
+ * AI isn't on this PC yet, rather than wait for the download (which starts).
+ */
+export async function aiSharpen(picture: HTMLCanvasElement, factor: number, job = "", atOnce = false): Promise<HTMLCanvasElement> {
   const { width: w, height: h } = picture;
   const pixels = picture.getContext("2d")!.getImageData(0, 0, w, h).data;
-  const head = new TextEncoder().encode(JSON.stringify({ id: job, width: w, height: h, factor }));
+  const head = new TextEncoder().encode(JSON.stringify({ id: job, width: w, height: h, factor, at_once: atOnce }));
   // A little-endian length, the JSON, then the RGBA pixels.
   const body = new Uint8Array(4 + head.length + pixels.length);
   new DataView(body.buffer).setUint32(0, head.length, true);

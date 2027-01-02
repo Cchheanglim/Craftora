@@ -1,8 +1,9 @@
 //! AI sharpen (Export picture): Real-ESRGAN x4plus (BSD-3-Clause, Xintao Wang et al.; ONNX build by Qualcomm AI Hub),
-//! shipped with Craftora in bin/models (the graph and, beside it, its weights). The model takes 128 × 128 pieces and
+//! downloaded the first time it's used (the graph and, beside it, its weights). The model takes 128 × 128 pieces and
 //! gives them back 4× bigger with detail redrawn; the picture goes through piece by piece with an overlap so the seams
 //! don't show, then each piece comes down to the size asked for. DirectML when it works, else the processor.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 
@@ -14,7 +15,20 @@ use serde::Deserialize;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::speech::{self, SpeechModel};
+
 const FILE: &str = "real_esrgan_x4plus.onnx";
+/// The model's two files and their sizes.
+const FILES: [(&str, u64); 2] = [(FILE, 3_060_406), ("real_esrgan_x4plus.data", 66_737_664)];
+/// What they come in, two folders deep.
+const PACK: SpeechModel = SpeechModel {
+    id: "sharpen",
+    repo: "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_x4plus/releases/v0.67.0",
+    file: "real_esrgan_x4plus-onnx-float.zip",
+    bytes: 62_171_800,
+    sha256: "2ac78e1073a67a7577116ac5c44af78f6cce9642efca3c8e62675d68255fa91c",
+    dtw: "",
+};
 /// The model's fixed piece size (in) and its 4× (out).
 const TILE: usize = 128;
 const OUT: usize = TILE * 4;
@@ -47,15 +61,47 @@ struct Head {
     height: usize,
     /// How much bigger the result is: 1, 2 or 4 (1 and 2 are the 4× result brought down, sharper than the picture).
     factor: usize,
+    /// Not worth a wait for the download (the Remove brush): refused this time, and there for the next.
+    #[serde(default)]
+    at_once: bool,
 }
 
-fn model_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    let path = app.path().resource_dir().map_err(|e| e.to_string())?.join("models").join(FILE);
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err("AI sharpen isn't installed with this copy of Craftora.".into())
+/// Both files, whole.
+fn complete(dir: &Path) -> bool {
+    FILES.iter().all(|(name, bytes)| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() == *bytes))
+}
+
+/// Where the model is, and whether it's there: up to 0.7.1 it came with Craftora, and those files are used as they are.
+fn on_disk(app: &AppHandle) -> Result<(PathBuf, bool), String> {
+    let shipped = app.path().resource_dir().map_err(|e| e.to_string())?.join("models");
+    if complete(&shipped) {
+        return Ok((shipped.join(FILE), true));
     }
+    let dir = speech::on_disk(app, &PACK)?.0.with_file_name("sharpen");
+    Ok((dir.join(FILE), complete(&dir)))
+}
+
+/// The model, downloaded the first time; `speech-progress` "model" goes by the id "sharpen".
+pub(crate) async fn model(app: &AppHandle) -> Result<PathBuf, String> {
+    // One download, whoever asks meanwhile (the before/after does at every drag).
+    static GETTING: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let _one = GETTING.lock().await;
+    let (path, there) = on_disk(app)?;
+    if there {
+        return Ok(path);
+    }
+    let pack = speech::model(app, PACK.id, &PACK).await.map_err(|e| {
+        crate::diag::note(format!("AI sharpen: {e}"));
+        "AI sharpen needs the internet the first time, to get its AI (62 MB). Check your connection, then try again.".to_string()
+    })?;
+    let dir = path.parent().ok_or("AI sharpen has no folder.")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make a folder for AI sharpen: {e}"))?;
+    let unpacked = crate::engine::unpack(app, &pack, dir, 2).await;
+    let _ = std::fs::remove_file(&pack);
+    if unpacked.is_err() || !complete(dir) {
+        return Err("The AI for sharpening couldn't be unpacked. Try again.".into());
+    }
+    Ok(path)
 }
 
 fn build_session(model: &std::path::Path) -> Result<Cached, String> {
@@ -195,7 +241,11 @@ pub async fn upscale_picture(app: AppHandle, request: Request<'_>) -> Result<Res
     };
     let head: Head = serde_json::from_slice(head).map_err(|_| "Couldn't read the picture.".to_string())?;
     check(&head, rgba.len())?;
-    let model = model_path(&app)?;
+    if head.at_once && !on_disk(&app)?.1 {
+        tauri::async_runtime::spawn(async move { model(&app).await });
+        return Err("AI sharpen isn't on this PC yet.".into());
+    }
+    let model = model(&app).await?;
     let rgba = rgba.to_vec();
     let app2 = app.clone();
     let made = tauri::async_runtime::spawn_blocking(move || sharpen_blocking(&app2, &head, &rgba, &model)).await;
@@ -243,12 +293,26 @@ mod tests {
     }
 
     #[test]
+    fn only_both_whole_files_count_as_the_model() {
+        let dir = std::env::temp_dir().join(format!("craftora-sharpen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: u64| std::fs::File::create(dir.join(name)).unwrap().set_len(bytes).unwrap();
+        file(FILES[0].0, FILES[0].1);
+        assert!(!complete(&dir), "its weights are missing");
+        file(FILES[1].0, FILES[1].1 - 1);
+        assert!(!complete(&dir), "cut short");
+        file(FILES[1].0, FILES[1].1);
+        assert!(complete(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn sizes_are_checked() {
-        let ok = Head { id: String::new(), width: 10, height: 10, factor: 2 };
+        let ok = Head { id: String::new(), width: 10, height: 10, factor: 2, at_once: false };
         assert!(check(&ok, 400).is_ok());
         assert!(check(&ok, 399).is_err());
         assert!(check(&Head { factor: 3, ..ok }, 400).is_err());
-        let huge = Head { id: String::new(), width: 4000, height: 4000, factor: 4 };
+        let huge = Head { id: String::new(), width: 4000, height: 4000, factor: 4, at_once: false };
         assert!(check(&huge, 4000 * 4000 * 4).is_err());
     }
 }

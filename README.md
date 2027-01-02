@@ -218,7 +218,7 @@ picture or a photo on your PC.
   paint back missed parts; **Restore** removes the mask.
 - **Export picture:** save as **PNG** (with optional see-through background) or **JPG** (quality
   slider), scale `0.5×` to `2×` (or `4×` with **AI sharpen**), with one-click **Enhance colours** and
-  **AI sharpen** (runs on your PC, graphics card when it can, no internet) and a draggable
+  **AI sharpen** (runs on your PC, graphics card when it can; internet only the first time) and a draggable
   before/after preview.
 
 **AI assistant** (optional): describe an edit in your own words, or click **AI edit** on the timeline

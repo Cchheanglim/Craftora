@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { ExportSettings } from "../types";
 import { stillSize } from "../project/exportPlan";
-import { aiSharpen, enhanceColours } from "../lib/compose";
-import { errorText, inDesktopApp } from "../lib/engine";
+import { aiSharpen, enhanceColours, SHARPEN_ID, SHARPEN_MB } from "../lib/compose";
+import { errorText, inDesktopApp, onSpeechProgress } from "../lib/engine";
 import { setPreference } from "../lib/preferences";
 import { EXPORT_PRESETS, applyLook, keepExportPresets, lookOf, sameLook, savedExportPresets, type ExportLook, type ExportPreset } from "../lib/exportPresets";
 import { Slider } from "./Inspector";
@@ -44,6 +44,13 @@ export function ImageExportOptions({
   const scale = settings.imageScale === 4 && !ai ? 2 : (settings.imageScale ?? 1);
   const { width: w, height: h, capped } = stillSize({ ...settings, imageAi: ai }, image);
   const [mine, setMine] = useState(savedExportPresets);
+  /** How much of AI sharpen's AI is downloaded (%), the first time it's used. */
+  const [getting, setGetting] = useState(100);
+  useEffect(() => {
+    if (!inDesktopApp) return;
+    const stop = onSpeechProgress((p) => p.id === SHARPEN_ID && setGetting(p.percent));
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
   const keep = (next: ExportPreset[]) => {
     setMine(next);
     keepExportPresets(next);
@@ -179,14 +186,16 @@ export function ImageExportOptions({
           <input type="checkbox" checked={ai} disabled={!inDesktopApp} onChange={(e) => choose("imageAi", e.target.checked)} />
           <span>AI sharpen</span>
         </label>
-        <p className="image-export__hint">
+        <p className="image-export__hint" role="status">
           {!inDesktopApp
             ? "AI sharpen needs the desktop app."
+            : ai && getting < 100
+              ? `Getting the AI for this (${SHARPEN_MB} MB, only this once)… ${getting}%`
             : ai
               ? "Redraws the detail with AI on this PC, sharper at every size (and up to 4×). It takes a while: the picture is made in the Queue."
               : "Enhance colours: brighter shadows, softer brights, a little more contrast, colour and sharpness."}
         </p>
-        {(enhance || ai) && picture && <EnhancePreview picture={picture} enhance={enhance} ai={ai} />}
+        {(enhance || ai) && picture && <EnhancePreview picture={picture} enhance={enhance} ai={ai} getting={getting} />}
       </fieldset>
     </div>
   );
@@ -202,7 +211,7 @@ function lookName(preset: ExportLook) {
 const PIECE = 112;
 
 /** Enhance's before/after: a square piece of the picture at full size; drag it to look at another part. */
-function EnhancePreview({ picture, enhance, ai }: { picture: () => Promise<HTMLCanvasElement>; enhance: boolean; ai: boolean }) {
+function EnhancePreview({ picture, enhance, ai, getting }: { picture: () => Promise<HTMLCanvasElement>; enhance: boolean; ai: boolean; getting: number }) {
   const [source, setSource] = useState<HTMLCanvasElement | null>(null);
   const [at, setAt] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
@@ -288,7 +297,7 @@ function EnhancePreview({ picture, enhance, ai }: { picture: () => Promise<HTMLC
       </div>
       <div className="enhance-preview__pane">
         <canvas ref={after} />
-        <span className="enhance-preview__label">{busy ? "Sharpening…" : "After"}</span>
+        <span className="enhance-preview__label">{busy ? (getting < 100 ? `Getting the AI… ${getting}%` : "Sharpening…") : "After"}</span>
       </div>
       <p className="image-export__hint enhance-preview__hint">{error ?? "Drag the left picture to look at another part."}</p>
     </div>

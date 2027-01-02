@@ -109,7 +109,7 @@ export async function erase(picture: ImageData, hole: Uint8Array): Promise<Uint8
     const pctx = part.getContext("2d")!;
     pctx.putImageData(new ImageData(filled, SIDE, SIDE), -box[0], -box[1]);
     // Without it the fill is only softer.
-    const big = await aiSharpen(part, 4).catch(() => null);
+    const big = await aiSharpen(part, 4, "", true).catch(() => null);
     if (big) crisp = { px: big.getContext("2d")!.getImageData(0, 0, big.width, big.height).data, box };
   }
   return healLater({ rgba, w, h, answer: { filled, side: SIDE, hole: missing, crisp } });

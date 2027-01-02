@@ -21,6 +21,7 @@ use crate::local::{normalize, OpenedFiles};
 pub(crate) struct SpeechModel {
     /// What the page calls it (`speech_models`, `make_captions`).
     pub(crate) id: &'static str,
+    /// On Hugging Face, or the whole address of the folder `file` is in.
     pub(crate) repo: &'static str,
     pub(crate) file: &'static str,
     pub(crate) bytes: u64,
@@ -132,7 +133,7 @@ pub(crate) async fn model(app: &AppHandle, id: &str, model: &SpeechModel) -> Res
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let url = format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file);
+    let url = if model.repo.starts_with("https://") { format!("{}/{}", model.repo, model.file) } else { format!("https://huggingface.co/{}/resolve/main/{}", model.repo, model.file) };
     let part = dir.join(format!("{}.part", model.file));
     let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save the AI file: {e}"))?;
     let mut shown = -1.0;

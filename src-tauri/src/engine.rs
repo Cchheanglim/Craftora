@@ -347,6 +347,18 @@ impl Drop for TempCleanup {
     }
 }
 
+/// Unpacks a zip into a folder with Windows' own tar, leaving out the outer `strip` folders.
+pub(crate) async fn unpack(app: &AppHandle, zip: &std::path::Path, into: &std::path::Path, strip: u32) -> Result<(), String> {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let tar = PathBuf::from(system_root).join("System32").join("tar.exe");
+    // Spawn through shell().command like deno in warm_up so no console window flashes.
+    let mut command: std::process::Command =
+        app.shell().command(tar).args(["-xf", &zip.to_string_lossy(), "-C", &into.to_string_lossy(), "--strip-components", &strip.to_string()]).into();
+    command.stdin(std::process::Stdio::null());
+    let output = tauri::async_runtime::spawn_blocking(move || command.output()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    if output.status.success() { Ok(()) } else { Err("Windows couldn't read it.".into()) }
+}
+
 /// Downloads yt-dlp's latest unpacked Windows build (`yt-dlp_win.zip`) into local app data,
 /// keeping the fast 0.7 s startup and avoiding the read-only resource folder in Store installs.
 async fn install_latest(app: &AppHandle) -> Result<String, String> {
@@ -467,20 +479,7 @@ async fn install_latest_inner(app: &AppHandle) -> Result<String, String> {
     }
 
     std::fs::create_dir_all(&part_dir).map_err(|e| format!("Couldn't prepare the yt-dlp folder: {e}"))?;
-    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let tar = PathBuf::from(system_root).join("System32").join("tar.exe");
-    let zip_arg = zip_path.to_string_lossy().into_owned();
-    let part_arg = part_dir.to_string_lossy().into_owned();
-    // Spawn through shell().command like deno in warm_up so no console window flashes.
-    let mut command: std::process::Command = app.shell().command(tar).args(["-xf", &zip_arg, "-C", &part_arg]).into();
-    command.stdin(std::process::Stdio::null());
-    let output = tauri::async_runtime::spawn_blocking(move || command.output())
-        .await
-        .map_err(|e| format!("Couldn't unpack the yt-dlp update: {e}"))?
-        .map_err(|e| format!("Couldn't unpack the yt-dlp update: {e}"))?;
-    if !output.status.success() {
-        return Err("Couldn't unpack the yt-dlp update.".into());
-    }
+    unpack(app, &zip_path, &part_dir, 0).await.map_err(|e| format!("Couldn't unpack the yt-dlp update: {e}"))?;
     if !part_dir.join("yt-dlp.exe").is_file() {
         return Err("The yt-dlp update didn't contain yt-dlp.exe.".into());
     }

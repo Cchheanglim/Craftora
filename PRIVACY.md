@@ -36,9 +36,11 @@ These are the only times Craftora goes online:
   downloads a model (67 MB) that takes the music out, the first time.
 - **The Remove brush.** The Image editor's Remove brush works on your PC; your photos aren't sent
   anywhere. It needs an AI eraser (208 MB), which Craftora downloads from Hugging Face once, only
-  after you say yes. You can delete it in Settings → Privacy.
+  after you say yes. You can delete it in Settings → Privacy. With it comes the AI of AI sharpen, if it isn't there yet.
 - **Cutting out the background.** It works on your PC; your photos aren't sent anywhere. The first time you use it,
   Craftora downloads its AI model from Hugging Face (115 MB, once).
+- **AI sharpen.** It works on your PC; your pictures aren't sent anywhere. The first time you use it, Craftora downloads its AI
+  from Qualcomm AI Hub, which publishes it (62 MB, once).
 - **Text fonts.** The fonts of the text styles come with Craftora. It downloads any other from the Google Fonts
   collection on GitHub the first time the font list shows it or a text uses it, and keeps it on your PC. Your text isn't sent.
 - **Things you bring in from a website.** When you drop a picture, GIF or sound from your browser into

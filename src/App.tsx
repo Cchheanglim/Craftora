@@ -230,7 +230,7 @@ import { ColourSquares } from "./components/ColourSquares";
 import { PaintOptions } from "./components/PaintOptions";
 import { SelectOptions } from "./components/SelectOptions";
 import { SelectModifyDialog, type ModifyKind } from "./components/SelectModifyDialog";
-import { composeCanvas, composeImage, composeThumbnail, photo, type ComposeOptions } from "./lib/compose";
+import { composeCanvas, composeImage, composeThumbnail, photo, SHARPEN_MB, type ComposeOptions } from "./lib/compose";
 import { mergedPicture, mergePlan } from "./lib/merge";
 import { blankMask, clipMaskBox, cutoutMask, greyHex, greysOf, invertedMask, lumaToAlpha, maskAffine, mirroredMask, remapMask, shapeMask, usedMask } from "./lib/mask";
 import { SHAPES, shapeBox } from "./project/shapes";
@@ -1428,7 +1428,7 @@ export default function App() {
     if (typeof eraser === "number") return;
     const ok = await askClose({
       title: "Get the AI eraser?",
-      message: `The Remove brush uses it to make up what's behind the thing you remove. It's a ${ERASER_MB} MB download, just once, and it works on this PC: your photos stay here.`,
+      message: `The Remove brush uses it to make up what's behind the thing you remove. It's a ${ERASER_MB + SHARPEN_MB} MB download at most, just once, and it works on this PC: your photos stay here.`,
       confirmLabel: "Download",
       note: "You can delete it again in Settings, Privacy.",
     });

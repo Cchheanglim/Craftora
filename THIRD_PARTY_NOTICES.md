@@ -102,8 +102,8 @@ who someone is. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 
 ## Real-ESRGAN models: x4plus and general x4v3 (BSD-3-Clause)
 
-The AI sharpen model in Export picture ships with Craftora as `models/real_esrgan_x4plus.onnx` and
-`models/real_esrgan_x4plus.data`. Real-ESRGAN is by Xintao Wang et al. ("Real-ESRGAN: Training Real-World Blind
+Craftora downloads the AI sharpen model of Export picture (`real_esrgan_x4plus.onnx` and `real_esrgan_x4plus.data`) the first
+time it's used. Real-ESRGAN is by Xintao Wang et al. ("Real-ESRGAN: Training Real-World Blind
 Super-Resolution with Pure Synthetic Data", [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)), BSD-3-Clause
 licence, Copyright (c) 2021, Xintao Wang. The ONNX conversion is published by
 [Qualcomm AI Hub](https://github.com/quic/ai-hub-models) (release v0.67.0).

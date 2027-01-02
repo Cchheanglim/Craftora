@@ -412,8 +412,8 @@
 - **Links are read in half the time**: what reads them is ready the moment you click a link box, on Home and in the top bar. YouTube takes
   about 2.5 seconds instead of 6 or 7 (only what's needed to start is asked for, the rest comes while you're already editing, so
   downloads still have every quality), a post on X 1.5 instead of 3. A link straight to a video file is asked for directly.
-- **Installing takes half the time**: Windows' virus scan no longer has to unpack everything before the installer may start. The AI that removes backgrounds is no
-  longer part of the download: Craftora gets it (115 MB, once) the first time you use it.
+- **Installing takes half the time**: Windows' virus scan no longer has to unpack everything before the installer may start. The download
+  is smaller too: the AI that removes backgrounds (115 MB) and the one of AI sharpen (62 MB) come the first time you use them.
 - **Editors open sooner**, most of all on a slow laptop: picture filters that few projects use are made ready after the editor shows.
 - **Craftora opens lighter**: checks that don't matter yet wait until the window is there.
 - **4K HDR videos** are ready to edit about four times sooner (9.5 to 2.5 seconds for a 4-second clip).

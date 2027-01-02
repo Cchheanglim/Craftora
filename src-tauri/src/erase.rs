@@ -41,6 +41,9 @@ pub fn eraser_ready(app: AppHandle) -> bool {
 /// Downloads the AI eraser; `speech-progress` "model" and `cancel_captions` go by the id "eraser".
 #[tauri::command]
 pub async fn get_eraser(app: AppHandle) -> Result<(), String> {
+    // What makes its filling sharp, meanwhile (without it the filling is only softer).
+    let sharpen = app.clone();
+    tauri::async_runtime::spawn(async move { crate::upscale::model(&sharpen).await });
     speech::cancellable(ERASER.id, async move { speech::model(&app, ERASER.id, &ERASER).await.map(|_| ()) }).await
 }
 
