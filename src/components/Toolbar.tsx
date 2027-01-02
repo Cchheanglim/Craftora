@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { checkSite, errorText } from "../lib/engine";
+import { checkSite, errorText, warmFetch } from "../lib/engine";
 import { siteVerdict, type Verdict } from "./Home";
 import { usePreference } from "../lib/preferences";
 import { Icon } from "./Icon";
@@ -263,6 +263,7 @@ export function Toolbar({
               setVerdict(null);
               onFetch(link);
             }}
+            onFocus={warmFetch}
             placeholder="Paste a video or audio link"
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? "media-url-error" : undefined}

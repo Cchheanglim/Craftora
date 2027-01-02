@@ -396,6 +396,11 @@ async fn web_cookies(app: &AppHandle) -> Vec<Cookie<'static>> {
         .collect()
 }
 
+/// Whether the user has logged in to YouTube here (the cookie yt-dlp tells it by, too).
+pub(crate) async fn logged_in_to_youtube(app: &AppHandle) -> bool {
+    web_cookies(app).await.iter().any(|c| c.domain().is_some_and(|d| site_of(d) == "youtube.com") && c.name().ends_with("SAPISID"))
+}
+
 /// The Netscape cookie file format that yt-dlp reads.
 fn netscape(cookies: &[Cookie]) -> String {
     let mut text = String::from("# Netscape HTTP Cookie File\n");

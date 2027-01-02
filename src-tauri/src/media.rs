@@ -551,9 +551,104 @@ async fn read_link_engine(app: &AppHandle, url: &str) -> Option<Info> {
     None
 }
 
-/// What yt-dlp says a link contains. A site whose bot check turns yt-dlp away is tried once more
-/// with yt-dlp posing as a browser (and remembered, so downloads from it do the same).
+/// YouTube has a puzzle in JavaScript solved before it gives all its addresses. What it gives without is the same picture
+/// and sound in half the time (3.2 s, not 6.0) and a fifth of the memory; only surround sound is missing.
+const QUICKLY: [&str; 10] =
+    ["--dump-single-json", "--no-quiet", "--no-playlist", "--no-warnings", "--encoding", "utf-8", "--extractor-args", "youtube:player_skip=js;skip=hls", "--batch-file", "-"];
+
+/// A yt-dlp that has started and waits for its link: starting takes it a second, and several on a slow PC.
+struct Waiting {
+    child: std::process::Child,
+    tied: crate::engine::Tied,
+    proxy: Option<String>,
+}
+static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
+/// How long one waits before it ends and gives its memory back.
+const WAIT: Duration = Duration::from_secs(60);
+
+fn start_waiting(app: &AppHandle) -> Result<Waiting, String> {
+    let mut command: std::process::Command = crate::engine::command(app, YT_DLP)?.args(QUICKLY).into();
+    command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let child = command.spawn().map_err(|e| format!("Could not start {YT_DLP}: {e}"))?;
+    Ok(Waiting { tied: crate::engine::tie(child.id()), child, proxy: crate::privacy::proxy() })
+}
+
+/// The user is at the link box: yt-dlp starts now, so the link they paste next is read a second sooner.
+#[tauri::command]
+pub async fn warm_fetch(app: AppHandle) {
+    let mut waiting = WAITING.lock().unwrap();
+    if waiting.is_some() {
+        return;
+    }
+    let Ok(started) = start_waiting(&app) else { return };
+    let id = started.child.id();
+    *waiting = Some(started);
+    std::thread::spawn(move || {
+        std::thread::sleep(WAIT);
+        let mut waiting = WAITING.lock().unwrap();
+        if waiting.as_ref().is_some_and(|w| w.child.id() == id)
+            && let Some(mut unused) = waiting.take()
+        {
+            let _ = unused.child.kill();
+            let _ = unused.child.wait();
+        }
+    });
+}
+
+fn is_youtube(url: &str) -> bool {
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") && host != "music.youtube.com"
+}
+
+/// What yt-dlp says a link contains: YouTube's videos the quick way, if that has all it takes to edit one.
 async fn read_link_yt_dlp(app: &AppHandle, url: &str) -> Result<Info, String> {
+    // Logged in, YouTube gives nothing without its puzzle.
+    if is_youtube(url)
+        && !crate::signin::logged_in_to_youtube(app).await
+        && let Some(info) = read_quickly(app, url).await
+    {
+        return Ok(info);
+    }
+    read_link_fully(app, url, false).await
+}
+
+async fn read_quickly(app: &AppHandle, url: &str) -> Option<Info> {
+    let started = Instant::now();
+    let waiting = WAITING.lock().unwrap().take().filter(|w| w.proxy == crate::privacy::proxy());
+    let was_ready = waiting.is_some();
+    let Waiting { mut child, tied, .. } = waiting.map_or_else(|| start_waiting(app), Ok).ok()?;
+    // Dropped right after: the end of the list, and yt-dlp begins.
+    std::io::Write::write_all(&mut child.stdin.take()?, format!("{url}\n").as_bytes()).ok()?;
+    let output = read_steps(app, url, child, tied, false).await.ok().filter(|o| o.status.success())?;
+    let info: Info = serde_json::from_slice(&output.stdout).ok()?;
+    // A live video plays from what was left out here.
+    let enough = info.is_live != Some(true) && info.formats.iter().any(|f| f.url.is_some() && f.has_audio()) && info.formats.iter().any(|f| f.url.is_some() && f.height.is_some());
+    crate::diag::note(format!("yt-dlp read {url} quickly in {:.1}s{}{}", started.elapsed().as_secs_f64(), if was_ready { ", was ready" } else { "" }, if enough { "" } else { ", not enough" }));
+    enough.then(|| {
+        keep_answer(url, output.stdout, false);
+        info
+    })
+}
+
+/// Reads the rest of a link `read_quickly` read, behind the user's back: a download then has every format, and doesn't
+/// wait for its page. One at a time, and giving way to the editor.
+fn read_rest_later(app: &AppHandle, url: &str) {
+    static READING: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    if answer_is_whole(url) != Some(false) {
+        return;
+    }
+    let (app, url) = (app.clone(), url.to_string());
+    tauri::async_runtime::spawn(async move {
+        let _one = READING.lock().await;
+        if answer_is_whole(&url) == Some(false) {
+            let _ = read_link_fully(&app, &url, true).await;
+        }
+    });
+}
+
+/// A site whose bot check turns yt-dlp away is tried once more with yt-dlp posing as a browser (and remembered, so
+/// downloads from it do the same). `later`: nobody waits for it.
+async fn read_link_fully(app: &AppHandle, url: &str, later: bool) -> Result<Info, String> {
     let mut retried = false;
     let mut hiccup = false;
     let mut with_origin = false;
@@ -564,14 +659,14 @@ async fn read_link_yt_dlp(app: &AppHandle, url: &str) -> Result<Info, String> {
         args.extend(link);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let started = std::time::Instant::now();
-        let output = run_with_steps(app, url, &args).await?;
+        let output = run_with_steps(app, url, &args, later).await?;
         // Timed in "Copy report", so a slow fetch shows which step is slow.
         crate::diag::note(format!("yt-dlp read {url} in {:.1}s", started.elapsed().as_secs_f64()));
         if output.status.success() {
             let info: Info = serde_json::from_slice(&output.stdout).map_err(|e| format!("Unexpected answer from yt-dlp: {e}"))?;
             // A live video's addresses only reach the moment it was asked.
             if !info.formats.is_empty() && info.is_live != Some(true) {
-                keep_answer(url, output.stdout);
+                keep_answer(url, output.stdout, true);
             }
             return Ok(info);
         }
@@ -610,6 +705,8 @@ static ANSWERS: Mutex<Vec<Answer>> = Mutex::new(Vec::new());
 
 struct Answer {
     url: String,
+    /// Not one of `read_quickly`'s, which leave formats out.
+    whole: bool,
     read: Instant,
     json: Vec<u8>,
 }
@@ -619,19 +716,29 @@ const ANSWER_AGE: Duration = Duration::from_secs(30 * 60);
 /// All answers together: about ten of YouTube's.
 const ANSWERS_BYTES: usize = 6 * 1024 * 1024;
 
-fn keep_answer(url: &str, mut json: Vec<u8>) {
+fn keep_answer(url: &str, mut json: Vec<u8>, whole: bool) {
     json.shrink_to_fit();
     let mut answers = ANSWERS.lock().unwrap();
-    answers.retain(|a| a.url != url && a.read.elapsed() < ANSWER_AGE);
-    answers.push(Answer { url: url.to_string(), read: Instant::now(), json });
+    answers.retain(|a| a.read.elapsed() < ANSWER_AGE);
+    // The link fetched again the quick way: the whole answer is still good.
+    if !whole && answers.iter().any(|a| a.url == url && a.whole) {
+        return;
+    }
+    answers.retain(|a| a.url != url);
+    answers.push(Answer { url: url.to_string(), whole, read: Instant::now(), json });
     while answers.iter().map(|a| a.json.len()).sum::<usize>() > ANSWERS_BYTES {
         answers.remove(0);
     }
 }
 
-/// What yt-dlp said about `url` a moment ago, as it reads it back (`--load-info-json`).
-pub(crate) fn kept_answer(url: &str) -> Option<Vec<u8>> {
-    ANSWERS.lock().unwrap().iter().find(|a| a.url == url && a.read.elapsed() < ANSWER_AGE).map(|a| a.json.clone())
+/// What yt-dlp said about `url` a moment ago, as it reads it back (`--load-info-json`); `whole`: only with every format.
+pub(crate) fn kept_answer(url: &str, whole: bool) -> Option<Vec<u8>> {
+    ANSWERS.lock().unwrap().iter().find(|a| a.url == url && (a.whole || !whole) && a.read.elapsed() < ANSWER_AGE).map(|a| a.json.clone())
+}
+
+/// Whether the answer kept for `url` has every format; None without one.
+fn answer_is_whole(url: &str) -> Option<bool> {
+    ANSWERS.lock().unwrap().iter().find(|a| a.url == url && a.read.elapsed() < ANSWER_AGE).map(|a| a.whole)
 }
 
 /// Forgets the answer for `url` (its addresses don't work any more), or every one (a log-out).
@@ -672,13 +779,25 @@ fn step_words(line: &str) -> Option<&'static str> {
 }
 
 /// `run_to_end` for yt-dlp, telling the wait each step it prints (stdout lines before its JSON line).
-async fn run_with_steps(app: &AppHandle, url: &str, args: &[&str]) -> Result<std::process::Output, String> {
-    use std::io::{BufRead, Read};
+async fn run_with_steps(app: &AppHandle, url: &str, args: &[&str], later: bool) -> Result<std::process::Output, String> {
     let mut command: std::process::Command = crate::engine::command(app, YT_DLP)?.args(args).into();
+    #[cfg(windows)]
+    if later {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("Could not start {YT_DLP}: {e}"))?;
-    // Held here, not in the reading thread: a caller that stops waiting (Cancel) ends yt-dlp too.
-    let _tied = crate::engine::tie(child.id());
+    let child = command.spawn().map_err(|e| format!("Could not start {YT_DLP}: {e}"))?;
+    let tied = crate::engine::tie(child.id());
+    read_steps(app, url, child, tied, later).await
+}
+
+/// yt-dlp's answer, its steps shown meanwhile. `_tied` is held here, not in the reading thread: a caller that stops waiting
+/// (Cancel) ends yt-dlp too.
+async fn read_steps(app: &AppHandle, url: &str, mut child: std::process::Child, _tied: crate::engine::Tied, later: bool) -> Result<std::process::Output, String> {
+    use std::io::{BufRead, Read};
     let (stdout, mut stderr) = (child.stdout.take(), child.stderr.take());
     let (app, url) = (app.clone(), url.to_string());
     let read = tauri::async_runtime::spawn_blocking(move || {
@@ -693,7 +812,7 @@ async fn run_with_steps(app: &AppHandle, url: &str, args: &[&str]) -> Result<std
         for line in stdout.map(|s| std::io::BufReader::new(s).split(b'\n')).into_iter().flatten().map_while(Result::ok) {
             if line.first() == Some(&b'{') {
                 json = line;
-            } else if let Some(step) = step_words(&String::from_utf8_lossy(&line)).filter(|step| *step != last) {
+            } else if let Some(step) = step_words(&String::from_utf8_lossy(&line)).filter(|step| !later && *step != last) {
                 last = step;
                 note_step(&app, &url, step);
             }
@@ -739,7 +858,7 @@ pub(crate) fn is_bot_check(error: &str) -> bool {
 
 /// The answer kept for `url`, if the website still hands out what it lists: one small request instead of reading the page.
 async fn still_good(url: &str) -> Option<Info> {
-    let info: Info = serde_json::from_slice(&kept_answer(url)?).ok()?;
+    let info: Info = serde_json::from_slice(&kept_answer(url, false)?).ok()?;
     let page = crate::signin::split_referer(url).1.or_else(|| info.formats.iter().find_map(|f| f.http_headers.get("Referer").map(String::as_str)));
     let file = info.formats.iter().rev().find_map(|f| f.url.as_deref())?;
     served(file, page).await.is_some_and(|code| code < 400).then_some(info)
@@ -772,6 +891,10 @@ pub async fn fetch_media(app: AppHandle, url: String, height: Option<u32>, engin
             return Err(e);
         }
     };
+    // A project that opens its links again reads no more than it needs: a download of one reads its page itself.
+    if again != Some(true) {
+        read_rest_later(&app, &url);
+    }
     // Behind a bot check only yt-dlp (posing as a browser) gets through: there's no length probe
     // or preview, so the video is downloaded first and edits as a file on this PC.
     let bot_checked = crate::signin::bot_checked(&url);
@@ -1111,25 +1234,41 @@ mod tests {
     }
 
     #[test]
+    fn knows_youtube() {
+        for url in ["https://www.youtube.com/watch?v=a", "https://youtu.be/a", "https://m.youtube.com/shorts/a"] {
+            assert!(super::is_youtube(url), "{url}");
+        }
+        for url in ["https://music.youtube.com/watch?v=a", "https://notyoutube.com/a", "https://example.com/?u=youtube.com", "youtube"] {
+            assert!(!super::is_youtube(url), "{url}");
+        }
+    }
+
+    #[test]
     fn keeps_the_last_answers_only() {
-        let kept = |url: &str| super::kept_answer(url).map(|json| json.len());
-        super::keep_answer("https://a.example/1", vec![b'1'; 10]);
-        super::keep_answer("https://a.example/2", vec![b'2'; 20]);
-        super::keep_answer("https://a.example/1", vec![b'3'; 30]);
+        let kept = |url: &str| super::kept_answer(url, true).map(|json| json.len());
+        super::keep_answer("https://a.example/1", vec![b'1'; 10], true);
+        super::keep_answer("https://a.example/2", vec![b'2'; 20], true);
+        super::keep_answer("https://a.example/1", vec![b'3'; 30], true);
         assert_eq!((kept("https://a.example/1"), kept("https://a.example/2"), kept("https://a.example/3")), (Some(30), Some(20), None));
         super::forget_answers(Some("https://a.example/1"));
         assert_eq!((kept("https://a.example/1"), kept("https://a.example/2")), (None, Some(20)));
         // Too much together: the oldest goes; more than all may take isn't kept.
-        super::keep_answer("https://a.example/3", vec![b'4'; super::ANSWERS_BYTES - 10]);
+        super::keep_answer("https://a.example/3", vec![b'4'; super::ANSWERS_BYTES - 10], true);
         assert_eq!((kept("https://a.example/2"), kept("https://a.example/3")), (None, Some(super::ANSWERS_BYTES - 10)));
-        super::keep_answer("https://a.example/4", vec![b'5'; super::ANSWERS_BYTES + 1]);
+        super::keep_answer("https://a.example/4", vec![b'5'; super::ANSWERS_BYTES + 1], true);
         assert_eq!((kept("https://a.example/3"), kept("https://a.example/4")), (None, None));
         // Run out (a PC on for less than half an hour can't look back that far).
         if let Some(read) = std::time::Instant::now().checked_sub(super::ANSWER_AGE) {
-            super::ANSWERS.lock().unwrap().push(super::Answer { url: "https://a.example/5".into(), read, json: vec![1] });
+            super::ANSWERS.lock().unwrap().push(super::Answer { url: "https://a.example/5".into(), whole: true, read, json: vec![1] });
             assert_eq!(kept("https://a.example/5"), None);
         }
-        super::keep_answer("https://a.example/6", vec![b'6']);
+        // A quick answer isn't for downloads, and never takes a whole one's place.
+        super::keep_answer("https://a.example/5", vec![b'6'; 5], false);
+        assert_eq!((kept("https://a.example/5"), super::kept_answer("https://a.example/5", false).map(|j| j.len()), super::answer_is_whole("https://a.example/5")), (None, Some(5), Some(false)));
+        super::keep_answer("https://a.example/5", vec![b'6'; 7], true);
+        super::keep_answer("https://a.example/5", vec![b'6'; 5], false);
+        assert_eq!((kept("https://a.example/5"), super::answer_is_whole("https://a.example/5")), (Some(7), Some(true)));
+        super::keep_answer("https://a.example/6", vec![b'6'], true);
         super::forget_answers(None);
         assert_eq!(kept("https://a.example/6"), None);
     }

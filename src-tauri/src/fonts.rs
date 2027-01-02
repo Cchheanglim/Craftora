@@ -1,5 +1,5 @@
 //! The text font library: free fonts from Google's collection (OFL or Apache licensed), downloaded the first time one is
-//! picked and kept in the app's data folder. The preview loads their bytes (`font_file`); the export draws with the same
+//! picked and kept in the app's data folder; the text styles' fonts ship with Craftora (`fonts`). The preview loads their bytes (`font_file`); the export draws with the same
 //! file (project.rs `font_path`). Also the fonts installed on this PC (`pc_fonts`), which the page draws by name, and font
 //! files the user adds (`add_font`), which it draws from their bytes.
 
@@ -15,9 +15,14 @@ const SOURCE: &str = "https://raw.githubusercontent.com/google/fonts/main/";
 const MAX_BYTES: usize = 5_000_000;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// The fonts that ship with Craftora.
+static SHIPPED: OnceLock<PathBuf> = OnceLock::new();
 
-/// Remembers the fonts folder, at start-up.
+/// Remembers the fonts folders, at start-up.
 pub(crate) fn init(app: &AppHandle) {
+    if let Ok(resources) = app.path().resource_dir() {
+        let _ = SHIPPED.set(resources.join("fonts"));
+    }
     if let Ok(data) = app.path().app_data_dir() {
         let _ = DIR.set(data.join("fonts"));
     }
@@ -25,8 +30,10 @@ pub(crate) fn init(app: &AppHandle) {
 
 /// A library font's file on this PC, if it's there (`id` checked).
 pub(crate) fn installed(id: &str) -> Option<PathBuf> {
-    let file = DIR.get()?.join(format!("{id}.ttf"));
-    (valid_id(id) && file.is_file()).then_some(file)
+    if !valid_id(id) {
+        return None;
+    }
+    [&SHIPPED, &DIR].into_iter().filter_map(OnceLock::get).map(|dir| dir.join(format!("{id}.ttf"))).find(|file| file.is_file())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -57,7 +64,7 @@ pub async fn font_file(id: String, path: String) -> Result<Response, String> {
     }
     let dir = DIR.get().ok_or("Craftora can't find its data folder.")?;
     let file = dir.join(format!("{id}.ttf"));
-    if let Ok(bytes) = std::fs::read(&file)
+    if let Some(bytes) = installed(&id).and_then(|there| std::fs::read(there).ok())
         && is_font(&bytes)
     {
         return Ok(Response::new(bytes));

@@ -52,6 +52,7 @@
       "bin/deno/": "deno/",
       "bin/craftora-observer/": "craftora-observer/",
       "bin/models/": "models/",
+      "fonts/": "fonts/",
       "enhance/": "enhance/",
       "bin/onnxruntime/": "onnxruntime/",
       "bin/FFMPEG-LICENSE.txt": "licenses/FFMPEG-LICENSE.txt",
@@ -62,6 +63,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "compression": "zlib",
         "installerIcon": "icons/icon.ico",
         "installerHooks": "windows/hooks.nsh"
       }

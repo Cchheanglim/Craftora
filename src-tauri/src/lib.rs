@@ -279,9 +279,11 @@ pub fn run() {
                 media_cache::clean(&handle);
             });
             tauri::async_runtime::spawn(live::finish_leftovers(app.handle().clone()));
-            // Find the fastest encoder now, so the first export doesn't wait for it.
+            // Find the fastest encoder soon, so the first export doesn't wait for it: up to three FFmpegs, which would
+            // slow the window's opening down on a small PC.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
                 encoders::hardware(&handle).await;
             });
             let handle = app.handle().clone();
@@ -299,6 +301,7 @@ pub fn run() {
             engine::engine_status,
             engine::update_yt_dlp,
             media::fetch_media,
+            media::warm_fetch,
             diag::diagnostics,
             diag::note_diagnostic,
             live::record_live,

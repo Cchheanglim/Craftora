@@ -1,6 +1,7 @@
 import { BehindField, type BehindSettings } from "./BehindField";
 import { MaskShapePanel } from "./MaskShapePanel";
 import { Fragment, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { loadFont } from "../lib/fonts";
 import { KeyBar, KeyContext, KeyDiamond } from "./KeyDiamond";
 import type { KeyGroup } from "../project/keyframes";
 import type { ClipPatch } from "../project/actions";
@@ -1349,50 +1350,56 @@ export function RemoveColour({ clip, onChange, onCheckpoint, onPick }: { clip: C
   );
 }
 
-/** Text style presets: the letters' colour and their edge (Preview.css draws them, project.rs the same in the export). */
-const TEXT_STYLES: { label: string; patch: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize" | "glow" | "glowColor"> }[] = [
+/** Text style presets: a font, the letters' colour and their edge (Preview.css draws them, project.rs the same in the
+ * export). The fonts ship with Craftora (src-tauri/fonts), Impact comes with Windows. */
+const TEXT_STYLES: { label: string; font: string; patch: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize" | "glow" | "glowColor"> }[] = [
   // Rows of four; the four that glow last, as captions leave them out.
-  { label: "Classic", patch: { color: "#ffffff", edge: undefined, edgeColor: undefined, edgeSize: undefined } },
-  { label: "Outline", patch: { color: "#ffffff", edge: "outline", edgeColor: undefined, edgeSize: undefined } },
-  { label: "Subtitle", patch: { color: "#ffffff", edge: "box", edgeColor: undefined, edgeSize: undefined } },
-  { label: "Paper", patch: { color: "#111111", edge: "box", edgeColor: "#ffffff", edgeSize: undefined } },
-  { label: "Bold", patch: { color: "#ffd60a", edge: "outline", edgeColor: "#000000", edgeSize: 2 } },
-  { label: "Meme", patch: { color: "#ffffff", edge: "outline", edgeColor: "#000000", edgeSize: 3 } },
-  { label: "Pop", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d78", edgeSize: 2 } },
-  { label: "Cut-out", patch: { color: "#111111", edge: "outline", edgeColor: "#ffffff", edgeSize: 3 } },
-  { label: "3D", patch: { color: "#ffffff", edge: undefined, edgeColor: "#d81e3a", edgeSize: 1.5 } },
-  { label: "Retro", patch: { color: "#ffd60a", edge: undefined, edgeColor: "#2b59c3", edgeSize: 2 } },
-  { label: "Arcade", patch: { color: "#00e5ff", edge: undefined, edgeColor: "#c2187a", edgeSize: 2 } },
-  { label: "Vlog", patch: { color: "#fff1d6", edge: "outline", edgeColor: "#7a4a2b", edgeSize: 2 } },
-  { label: "Label", patch: { color: "#111111", edge: "box", edgeColor: "#ffd60a", edgeSize: undefined } },
-  { label: "Sticker", patch: { color: "#ffffff", edge: "box", edgeColor: "#d81e3a", edgeSize: undefined } },
-  { label: "News", patch: { color: "#ffffff", edge: "box", edgeColor: "#0b4fb3", edgeSize: undefined } },
-  { label: "Taxi", patch: { color: "#ffd60a", edge: "box", edgeColor: "#111111", edgeSize: undefined } },
-  { label: "Candy", patch: { color: "#ff6fae", edge: "outline", edgeColor: "#ffffff", edgeSize: 2 } },
-  { label: "Mint", patch: { color: "#0f5a3c", edge: "box", edgeColor: "#c8f5dc", edgeSize: undefined } },
-  { label: "Gaming", patch: { color: "#7dff3a", edge: "outline", edgeColor: "#2b0a4f", edgeSize: 2 } },
-  { label: "Fire", patch: { color: "#ff9a1f", edge: "outline", edgeColor: "#8a1200", edgeSize: 2 } },
-  { label: "Neon", patch: { color: "#ffffff", edge: "outline", edgeColor: "#00d8ff", edgeSize: undefined, glow: 0.3, glowColor: "#00d8ff" } },
-  { label: "Hot pink", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d9b", edgeSize: undefined, glow: 0.3, glowColor: "#ff2d9b" } },
-  { label: "Laser", patch: { color: "#ffffff", edge: "outline", edgeColor: "#19e34a", edgeSize: undefined, glow: 0.3, glowColor: "#19e34a" } },
-  { label: "Glow", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ffffff", edgeSize: 0.5, glow: 0.4, glowColor: "#ffffff" } },
+  { label: "Classic", font: "poppins-bold", patch: { color: "#ffffff", edge: undefined, edgeColor: undefined, edgeSize: undefined } },
+  { label: "Outline", font: "archivo-black", patch: { color: "#ffffff", edge: "outline", edgeColor: undefined, edgeSize: undefined } },
+  { label: "Subtitle", font: "lato-bold", patch: { color: "#ffffff", edge: "box", edgeColor: undefined, edgeSize: undefined } },
+  { label: "Paper", font: "dm-serif-display", patch: { color: "#111111", edge: "box", edgeColor: "#ffffff", edgeSize: undefined } },
+  { label: "Bold", font: "anton", patch: { color: "#ffd60a", edge: "outline", edgeColor: "#000000", edgeSize: 2 } },
+  { label: "Meme", font: "impact", patch: { color: "#ffffff", edge: "outline", edgeColor: "#000000", edgeSize: 3 } },
+  { label: "Pop", font: "bangers", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d78", edgeSize: 2 } },
+  { label: "Cut-out", font: "archivo-black", patch: { color: "#111111", edge: "outline", edgeColor: "#ffffff", edgeSize: 3 } },
+  { label: "3D", font: "alfa-slab-one", patch: { color: "#ffffff", edge: undefined, edgeColor: "#d81e3a", edgeSize: 1.5 } },
+  { label: "Retro", font: "righteous", patch: { color: "#ffd60a", edge: undefined, edgeColor: "#2b59c3", edgeSize: 2 } },
+  { label: "Arcade", font: "russo-one", patch: { color: "#00e5ff", edge: undefined, edgeColor: "#c2187a", edgeSize: 2 } },
+  { label: "Vlog", font: "pacifico", patch: { color: "#fff1d6", edge: "outline", edgeColor: "#7a4a2b", edgeSize: 2 } },
+  { label: "Label", font: "barlow-condensed", patch: { color: "#111111", edge: "box", edgeColor: "#ffd60a", edgeSize: undefined } },
+  { label: "Sticker", font: "kanit-bold", patch: { color: "#ffffff", edge: "box", edgeColor: "#d81e3a", edgeSize: undefined } },
+  { label: "News", font: "barlow-condensed", patch: { color: "#ffffff", edge: "box", edgeColor: "#0b4fb3", edgeSize: undefined } },
+  { label: "Taxi", font: "bebas-neue", patch: { color: "#ffd60a", edge: "box", edgeColor: "#111111", edgeSize: undefined } },
+  { label: "Candy", font: "lobster", patch: { color: "#ff6fae", edge: "outline", edgeColor: "#ffffff", edgeSize: 2 } },
+  { label: "Mint", font: "poppins-bold", patch: { color: "#0f5a3c", edge: "box", edgeColor: "#c8f5dc", edgeSize: undefined } },
+  { label: "Gaming", font: "black-ops-one", patch: { color: "#7dff3a", edge: "outline", edgeColor: "#2b0a4f", edgeSize: 2 } },
+  { label: "Fire", font: "bangers", patch: { color: "#ff9a1f", edge: "outline", edgeColor: "#8a1200", edgeSize: 2 } },
+  { label: "Neon", font: "pacifico", patch: { color: "#ffffff", edge: "outline", edgeColor: "#00d8ff", edgeSize: undefined, glow: 0.3, glowColor: "#00d8ff" } },
+  { label: "Hot pink", font: "lobster", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ff2d9b", edgeSize: undefined, glow: 0.3, glowColor: "#ff2d9b" } },
+  { label: "Laser", font: "russo-one", patch: { color: "#ffffff", edge: "outline", edgeColor: "#19e34a", edgeSize: undefined, glow: 0.3, glowColor: "#19e34a" } },
+  { label: "Glow", font: "bebas-neue", patch: { color: "#ffffff", edge: "outline", edgeColor: "#ffffff", edgeSize: 0.5, glow: 0.4, glowColor: "#ffffff" } },
 ];
 
 /** Text tab: the style presets as tiles, each "Aa" drawn in its style. `glow`: whether the text can glow (captions can't):
- * then Neon shows, and the other styles turn the glow off. */
-export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize"> & Partial<Pick<Clip, "glow" | "glowColor">>; onChange: (patch: ClipPatch) => void; glow?: boolean }) {
+ * then Neon shows, and the other styles turn the glow off. Captions keep their own font too: it's for reading. */
+export function TextStyles({ clip, onChange, glow = false }: { clip: Pick<Clip, "color" | "edge" | "edgeColor" | "edgeSize"> & Partial<Pick<Clip, "glow" | "glowColor" | "font">>; onChange: (patch: ClipPatch) => void; glow?: boolean }) {
+  useEffect(() => {
+    if (glow) TEXT_STYLES.forEach((s) => void loadFont(s.font).catch(() => {}));
+  }, [glow]);
+  // A font the user picked from the list stays; one that came with a style goes with it.
+  const ownFont = clip.font && !TEXT_STYLES.some((s) => s.font === clip.font);
   const same = (p: (typeof TEXT_STYLES)[number]["patch"]) =>
     (clip.color ?? "#ffffff") === p.color && clip.edge === p.edge && clip.edgeColor === p.edgeColor && clip.edgeSize === p.edgeSize && (!glow || (clip.glow === p.glow && clip.glowColor === p.glowColor));
   return (
     <fieldset className="insp__group">
       <legend>Style</legend>
       <div className="insp__styles">
-        {TEXT_STYLES.filter((s) => glow || !s.patch.glow).map(({ label, patch }) => (
-          <button key={label} type="button" className="insp__style" aria-pressed={same(patch)} onClick={() => onChange(glow ? { glow: undefined, glowColor: undefined, ...patch } : patch)}>
+        {TEXT_STYLES.filter((s) => glow || !s.patch.glow).map(({ label, font, patch }) => (
+          <button key={label} type="button" className="insp__style" aria-pressed={same(patch)} onClick={() => onChange(glow ? { glow: undefined, glowColor: undefined, ...patch, ...(!ownFont && { font }) } : patch)}>
             <span className="insp__style-stage">
             <span
               className={`insp__style-sample${patch.edge ? ` is-${patch.edge}` : ""}`}
-              style={{ color: patch.color, ...(patch.edgeColor && { "--edge-color": patch.edgeColor }), ...(patch.edgeSize && { "--edge-k": patch.edgeSize }), ...(patch.glow && { filter: `drop-shadow(0 0 ${patch.glow}em ${patch.glowColor})` }) } as CSSProperties}
+              style={{ color: patch.color, ...(glow && { fontFamily: textFontFace(font)?.family, fontWeight: textFontFace(font)?.weight }), ...(patch.edgeColor && { "--edge-color": patch.edgeColor }), ...(patch.edgeSize && { "--edge-k": patch.edgeSize }), ...(patch.glow && { filter: `drop-shadow(0 0 ${patch.glow}em ${patch.glowColor})` }) } as CSSProperties}
             >
               Aa
             </span>
