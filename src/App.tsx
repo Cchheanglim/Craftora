@@ -22,6 +22,9 @@ import {
   localThumbnail,
   audioPeaks,
   errorText,
+  findOnPage,
+  linkProblem,
+  postTitle,
   linkPeaks,
   loadCaptions,
   makeCaptions,
@@ -536,21 +539,23 @@ function gifUrlFromText(raw: string): string | null {
 }
 
 /**
- * Fetches a link; when yt-dlp doesn't know the page ("Unsupported URL"), tries what the page was
- * seen playing instead, titled like the page (a stream's own title is just its file name).
+ * Fetches a link; when yt-dlp doesn't know the page or sees no video there, tries what the page was
+ * seen playing instead (looked at now, if it wasn't yet), titled like the page (a stream's own title is just its file name).
  */
 async function fetchFirst(link: string, found?: FoundPage): Promise<MediaSource> {
   try {
     // With what the page played in hand, the engine reading the page again only adds seconds.
     return await fetchMedia(link, undefined, !found?.media.length);
   } catch (err) {
-    if (!found?.media.length || !/unsupported url/i.test(errorText(err))) throw err;
+    const { help, look } = linkProblem(err);
+    if (look) found ??= (await findOnPage(link).catch(() => null)) ?? undefined;
+    if (!found?.media.length || !(look || help === "page")) throw err;
     let firstProblem: unknown;
     for (const media of found.media) {
       try {
         const source = await fetchMedia(media);
         const thumbnail = source.thumbnail || (found.image ? await keptThumbnail([found.image], found.page) : undefined);
-        return { ...source, title: found.title || source.title, thumbnail };
+        return { ...source, title: found.title || source.title, thumbnail, ...postTitle(found.title) };
       } catch (problem) {
         // An ad or a player that isn't the video: try the next guess.
         firstProblem ??= problem;
@@ -1955,21 +1960,12 @@ export default function App() {
       changeFetchHistory([entry, ...fetchHistory.filter((e) => e.url !== link)].slice(0, 50));
       setUrl("");
     } catch (err) {
-      const text = errorText(err);
-      // yt-dlp asks for a login as "Sign in to confirm…", "log in", "Use --cookies…".
-      const needsLogin = /sign in|log ?in|cookies|private|members/i.test(text);
-      const unsupported = /unsupported url/i.test(text);
+      const { text, help } = linkProblem(err);
       if (found) void tellSignIn("No video found yet. Play the video, then click Fetch this video again.").catch(() => {});
-      setError(
-        unsupported
-          ? found
-            ? notFoundMessage(found)
-            : "Craftora doesn't know this website yet, but it can find the video while the page plays."
-          : text,
-      );
+      setError(help === "page" && found ? notFoundMessage(found) : text);
       const site = siteOf(link);
-      if (inDesktopApp && site && (needsLogin || unsupported)) {
-        setPageAction({ label: needsLogin ? `Log in to ${site}` : "Find the video on the page", link });
+      if (inDesktopApp && site && help) {
+        setPageAction({ label: help === "login" ? `Log in to ${site}` : "Find the video on the page", link });
       }
     } finally {
       setBusy(false);

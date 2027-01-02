@@ -83,8 +83,8 @@ foreach ($item in "craftora.exe", "ffmpeg", "yt-dlp", "deno", "whisper", "crafto
 }
 # Downloaded the first time a background is removed, as with the installer.
 Remove-Item (Join-Path $layout "models\birefnet-lite-fp16.onnx") -ErrorAction SilentlyContinue
-# AI enhance's models are in the repo, not among the downloaded engines.
-Copy-Item (Join-Path $tauri "enhance") $layout -Recurse
+# AI enhance's models and the text styles' fonts are in the repo, not among the downloaded engines.
+Copy-Item (Join-Path $tauri "enhance"), (Join-Path $tauri "fonts") $layout -Recurse
 Copy-Item (Join-Path $release "licenses\*") (Join-Path $layout "licenses")
 foreach ($logo in "StoreLogo", "Square44x44Logo", "Square71x71Logo", "Square150x150Logo") {
   Copy-Item (Join-Path $tauri "icons\$logo.png") (Join-Path $layout "Assets")

@@ -2,11 +2,36 @@ import { expect, test } from "bun:test";
 
 // engine.ts looks at `window` when it loads (desktop app or browser preview).
 (globalThis as { window?: object }).window ??= {};
-const { errorText } = await import("../src/lib/engine");
+const { errorText, linkProblem, postTitle } = await import("../src/lib/engine");
 
 test("errors read as sentences, never as programmer text", () => {
   expect(errorText("This link has expired.")).toBe("This link has expired.");
   expect(errorText(new Error("Couldn't open the project."))).toBe("Couldn't open the project.");
   const slip = errorText(new TypeError("Cannot read properties of undefined (reading 'invoke')"));
   expect(slip).toStartWith("Something went wrong inside Craftora");
+});
+
+test("a link that couldn't be read says what to do in plain words", () => {
+  for (const raw of ["[twitter] 20: No video could be found in this tweet", "[instagram] abc: There is no video in this post", "[generic] abc: No video formats found!; please report this issue on https://made-up.example"]) {
+    expect(linkProblem(raw).help).toBe("page");
+    expect(linkProblem(raw).text).toStartWith("No video found at this link.");
+  }
+  expect(linkProblem(new Error("[generic] Unsupported URL: https://made-up.example/")).help).toBe("page");
+  const login = "Use --cookies-from-browser or --cookies for the authentication. See https://made-up.example for how";
+  // X: its page is looked at first, with the login if there is one.
+  for (const raw of [`[twitter] 20: You are not authorized to view this protected tweet. ${login}`, `[twitter] 20: NSFW tweet requires authentication. ${login}`, "[twitter] 20: Twitter API says: Age-restricted adult content. To view this media, you'll need to log in to X"]) {
+    expect(linkProblem(raw)).toMatchObject({ help: "login", look: true });
+    expect(linkProblem(raw).text).toStartWith("X hides this post until you log in.");
+  }
+  expect(linkProblem("[twitter] 20: No video could be found in this tweet").look).toBe(true);
+  expect(linkProblem(`[made:up] ab-1: ${login}`)).toEqual({ text: "This website wants you to log in first.", help: "login" });
+  expect(linkProblem("[youtube] abc: Video unavailable")).toEqual({ text: "Video unavailable" });
+  expect(linkProblem("That doesn't look like a web link.")).toEqual({ text: "That doesn't look like a web link." });
+});
+
+test("a post's page on X is named as its link would be", () => {
+  expect(postTitle('Made Up on X: "Look at this https://t.co/abc123" / X')).toEqual({ title: "Made Up - Look at this", uploader: "Made Up" });
+  expect(postTitle('(3) Made Up on X: "two\nlines" / X ')).toEqual({ title: "Made Up - two lines", uploader: "Made Up" });
+  expect(postTitle('Made Up on X: "https://t.co/abc123" / X')).toEqual({ title: "Made Up", uploader: "Made Up" });
+  expect(postTitle("A page somewhere else")).toBeUndefined();
 });

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tauri::webview::Cookie;
 use serde::{Deserialize, Serialize};
@@ -150,7 +151,11 @@ const FIND_MEDIA: &str = r#"(() => {
   // A player asks for its stream just before or after it starts loading the video.
   const now = (window.__craftoraStarted || 0) - 3000;
   const pick = (list) => {
-    list.filter((u) => /\.(m3u8|mpd)(\?|$)/i.test(u) || (watched.includes(u) && !/\.(mp4|webm|m4v|mov)(\?|$)/i.test(u))).forEach(add);
+    const streams = list.filter((u) => /\.(m3u8|mpd)(\?|$)/i.test(u) || (watched.includes(u) && !/\.(mp4|webm|m4v|mov)(\?|$)/i.test(u)));
+    // One quality's playlist (often without sound) is in a folder under the whole list's, and may have loaded before it.
+    const folder = (u) => u.split(/[?#]/)[0].replace(/[^/]*$/, "");
+    const part = (u) => streams.some((s) => folder(u) !== folder(s) && folder(u).startsWith(folder(s)));
+    [...streams.filter((u) => !part(u)), ...streams.filter(part)].forEach(add);
     list.filter((u) => /\.(mp4|webm|m4v|mov)(\?|$)/i.test(u)).forEach(add);
   };
   pick(loaded.filter((u) => loadedAt.get(u) >= now));
@@ -180,10 +185,35 @@ const FIND_MEDIA: &str = r#"(() => {
   return { title, image: /^https?:/.test(image) ? image : "", media: media.slice(0, 5), playing, captions, agent: navigator.userAgent };
 })()"#;
 
+/// Run in a page loaded behind the scenes (`find_on_page`), before `FIND_MEDIA`'s own answer: `{}` while there's nothing yet,
+/// `over` once the page has been done for a while without a video.
+const LOOK: &str = r#"(() => {
+  if (window.__craftoraOld) return {};
+  // A post's page: the replies under it have videos too, so only the post this address names counts.
+  const id = (location.pathname.match(/\/\d+/g) || []).sort((a, b) => b.length - a.length)[0];
+  const post = id && [...document.querySelectorAll("article")].find((a) => a.querySelector(`a[href*="${id}"]`));
+  const video = (post || document).querySelector("video");
+  // X's warning over a post it flagged: the user asked for this very one, so its Show is pressed for them.
+  // shortcut: X in English only; add a language's word when someone logged in with another one needs it.
+  if (post && !video) [...post.querySelectorAll("button, [role=button]")].find((b) => /^(show|view)$/i.test(b.textContent.trim()))?.click();
+  const there = video || (!post && (window.__craftoraMedia || []).length);
+  if (there || document.readyState !== "complete") window.__craftoraQuiet = Date.now();
+  if (!there) return { over: Date.now() - (window.__craftoraQuiet ??= Date.now()) > 5000 };
+  const found = FIND_MEDIA;
+  // The video's picture and its streams share a number there.
+  const name = (video?.poster.match(/\d{8,}/) || [])[0];
+  const mine = name ? found.media.filter((u) => u.includes(name)) : [];
+  if (mine.length) found.media = mine;
+  return found;
+})()"#;
+
 /// What "Fetch this video" sends to the main window.
 #[derive(Deserialize, Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
-struct FoundPage {
+pub struct FoundPage {
+    /// `LOOK`: the page has no video; not sent on.
+    #[serde(default, skip_serializing)]
+    over: bool,
     #[serde(default)]
     page: String,
     #[serde(default)]
@@ -489,14 +519,7 @@ pub async fn open_sign_in(app: AppHandle, site: String, hidden: Option<bool>) ->
             // The page shown now, even after in-page navigation (YouTube changes videos without loading a page).
             let page = browser.url().map(|u| u.to_string()).unwrap_or_default();
             remember_page(&page);
-            let _ = browser.eval_with_callback(FIND_MEDIA, move |json| {
-                let mut found: FoundPage = serde_json::from_str(&json).unwrap_or_default();
-                if !found.agent.is_empty() {
-                    *BROWSER_AGENT.lock().unwrap() = std::mem::take(&mut found.agent);
-                }
-                found.media = found.media.iter().map(|m| format!("{m}{REFERER_MARK}{page}")).collect();
-                remember_captions(&page, std::mem::take(&mut found.captions));
-                found.page = page.clone();
+            read_page(&browser, page, FIND_MEDIA, move |found| {
                 let _ = app.emit("fetch-page", found);
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.set_focus();
@@ -512,6 +535,61 @@ pub async fn open_sign_in(app: AppHandle, site: String, hidden: Option<bool>) ->
         *PRELOADED.lock().unwrap() = link;
     }
     Ok(())
+}
+
+/// What `page`, shown in the sign-in window, plays (`script`: `FIND_MEDIA`, or `LOOK` round it), handed to `then`.
+fn read_page(browser: &tauri::WebviewWindow, page: String, script: &str, then: impl Fn(FoundPage) + Send + 'static) {
+    let _ = browser.eval_with_callback(script, move |json| {
+        let mut found: FoundPage = serde_json::from_str(&json).unwrap_or_default();
+        if !found.agent.is_empty() {
+            *BROWSER_AGENT.lock().unwrap() = std::mem::take(&mut found.agent);
+        }
+        found.media = found.media.iter().map(|m| format!("{m}{REFERER_MARK}{page}")).collect();
+        remember_captions(&page, std::mem::take(&mut found.captions));
+        found.page = page.clone();
+        then(found);
+    });
+}
+
+/// "Fetch this video" without the window: `link`'s page is loaded behind the scenes, muted and with the user's logins, and what
+/// it plays is taken. None when it plays nothing, or while the user has the sign-in window open themselves.
+#[tauri::command]
+pub async fn find_on_page(app: AppHandle, link: String) -> Result<Option<FoundPage>, String> {
+    let link = link.trim().to_string();
+    crate::media::note_step(&app, &link, "Looking for the video on its page");
+    // An earlier link's page may still be there for a moment.
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.eval("window.__craftoraOld = true");
+    }
+    open_sign_in(app.clone(), link.clone(), Some(true)).await?;
+    let script = LOOK.replace("FIND_MEDIA", FIND_MEDIA);
+    let (tell, mut told) = tauri::async_runtime::channel(4);
+    let started = Instant::now();
+    let mut seen = false;
+    while started.elapsed() < Duration::from_secs(15) {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        // Closed or shown to the user meanwhile: theirs.
+        let Some(window) = app.get_webview_window(WINDOW).filter(|w| !w.is_visible().unwrap_or(true) && *PRELOADED.lock().unwrap() == link) else {
+            return Ok(None);
+        };
+        let page = window.url().map(|u| u.to_string()).unwrap_or_default();
+        let tell = tell.clone();
+        read_page(&window, page, &script, move |found| {
+            let _ = tell.try_send(found);
+        });
+        let Ok(Some(found)) = tokio::time::timeout(Duration::from_secs(2), told.recv()).await else { continue };
+        if found.over {
+            break;
+        }
+        // Once more after the first sight of it: its whole list of qualities may come a moment later.
+        if !found.media.is_empty() && std::mem::replace(&mut seen, true) {
+            crate::diag::note(format!("found on {link}'s page in {:.1}s", started.elapsed().as_secs_f64()));
+            close_sign_in_preload(app);
+            return Ok(Some(found));
+        }
+    }
+    crate::diag::note(format!("nothing found on {link}'s page in {:.1}s", started.elapsed().as_secs_f64()));
+    Ok(None)
 }
 
 /// Closes the sign-in window loaded behind the scenes (`open_sign_in` with `hidden`) when its button

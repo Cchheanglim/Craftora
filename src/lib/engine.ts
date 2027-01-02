@@ -58,6 +58,33 @@ export function errorText(err: unknown): string {
 }
 const message = errorText;
 
+/**
+ * Why a link couldn't be read, in plain words, and what its own page can do about it: `login` when the website asks for
+ * one, `page` when the video may still be found while the page plays. `look`: Craftora looks there by itself first.
+ */
+export function linkProblem(err: unknown): { text: string; help?: "login" | "page"; look?: boolean } {
+  const raw = errorText(err);
+  // Said of posts without a video, and by X of videos it hides.
+  if (/\bno video (could be|formats) found|\bno video in this\b/i.test(raw))
+    return { text: "No video found at this link. If its page has one, open the page, play the video, then click Fetch this video.", help: "page", look: true };
+  if (/unsupported url/i.test(raw)) return { text: "Craftora doesn't know this website yet, but it can find the video while the page plays.", help: "page" };
+  // yt-dlp's "[site] id: " before it and its advice for the command line after it are no use here.
+  const text = raw.replace(/^\[[\w:.+-]+\] (\S+: )?/, "").replace(/\s*Use --cookies[\s\S]*/, "");
+  // yt-dlp asks for a login as "Sign in to confirm…", "log in", "Use --cookies…".
+  const login = /sign in|log ?in|cookies|private|members/i.test(raw);
+  // X flags ordinary posts as sensitive too, and then gives nothing without an account.
+  if (login && raw.startsWith("[twitter]")) return { text: "X hides this post until you log in. Log in once, and Craftora can fetch posts like it.", help: "login", look: true };
+  return login ? { text: text || "This website wants you to log in first.", help: "login" } : { text };
+}
+
+/** Who posted what, from the title of a post's page on X ("Zod on X: “words https://t.co/…” / X"), named as its link is. */
+export function postTitle(title: string): { title: string; uploader: string } | undefined {
+  const [, who, words] = /^(?:\(\d+\+?\) )?(.+?) on X: "([\s\S]*)" \/ X\s*$/.exec(title) ?? [];
+  if (!who) return undefined;
+  const said = words.replace(/\s*https:\/\/t\.co\/\S+/g, "").replace(/\s+/g, " ").trim();
+  return { title: said ? `${who} - ${said}` : who, uploader: who };
+}
+
 export const engineStatus = () => invoke<EngineStatus>("engine_status");
 
 /** The user is at the link box: what reads links starts now and waits a minute for one (media.rs). */
@@ -95,6 +122,9 @@ export interface FoundPage {
    */
   playing?: string[];
 }
+
+/** What `link`'s page plays, looked at without showing it (signin.rs); null when it plays nothing. */
+export const findOnPage = (link: string) => invoke<FoundPage | null>("find_on_page", { link });
 
 export const onFetchPage = (handler: (found: FoundPage) => void): Promise<UnlistenFn> =>
   listen<FoundPage>("fetch-page", (e) => handler(e.payload));

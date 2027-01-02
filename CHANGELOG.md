@@ -442,6 +442,9 @@
 - **Safer with files and links from strangers**: a packed project made by someone else can't run anything in Craftora, look for
   files on another computer or put a program in your folder, and a website can't point Craftora at files on your PC. Logins
   that a crash left in a temporary file are deleted at the next start.
+- **Posts on X that said "No video could be found in this tweet"**: Craftora now looks at the post's page by itself, out of sight, and
+  shows you the video as usual. For posts X flags as sensitive, log in to X once in Craftora; the warning over them is
+  clicked away for you. "Fetch this video" on a page no longer picks a version of a video without its sound.
 - **Exact cuts from very wide videos**: cutting a part out of a website's video wider than 4K failed on PCs with an NVIDIA
   card.
 - **Projects with many 4K clips** no longer ask for more memory than the PC has when they're exported, and 60 fps HDR videos in

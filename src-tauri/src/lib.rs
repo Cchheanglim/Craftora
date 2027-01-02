@@ -408,6 +408,7 @@ pub fn run() {
             media::fetch_thumbnail,
             signin::open_sign_in,
             signin::close_sign_in_preload,
+            signin::find_on_page,
             signin::sign_out_everywhere,
             signin::signed_in_sites,
             signin::sign_out_of,
