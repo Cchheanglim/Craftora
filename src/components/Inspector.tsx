@@ -1255,7 +1255,7 @@ function RemoveBackground({
     // Only when it's asked for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start]);
-  // "Getting the cut-out tool (170 MB, once)… 62%": the download as a bar too.
+  // "Getting the AI for this (115 MB, only this once)… 62%": the download as a bar too.
   const percent = status ? Number(/(\d+)%/.exec(status)?.[1] ?? NaN) : NaN;
   return (
     <fieldset className="insp__group">

@@ -81,6 +81,8 @@ foreach ($item in "craftora.exe", "ffmpeg", "yt-dlp", "deno", "whisper", "crafto
   # engine (pages yt-dlp can't read) are folders the app runs from next to itself.
   Copy-Item $source $layout -Recurse
 }
+# Downloaded the first time a background is removed, as with the installer.
+Remove-Item (Join-Path $layout "models\birefnet-lite-fp16.onnx") -ErrorAction SilentlyContinue
 # AI enhance's models are in the repo, not among the downloaded engines.
 Copy-Item (Join-Path $tauri "enhance") $layout -Recurse
 Copy-Item (Join-Path $release "licenses\*") (Join-Path $layout "licenses")

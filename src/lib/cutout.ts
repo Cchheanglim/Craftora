@@ -35,18 +35,24 @@ export async function removeBackground(path: string, onStatus: (text: string) =>
   onStatus("Removing the background… this can take up to 20 seconds");
   // A project reopened after a restart hasn't let this file be read yet.
   await allowLocal(path);
+  // The first time ever, its AI is downloaded.
+  const getting = await listen<{ percent: number }>("cutout-progress", ({ payload: { percent } }) =>
+    onStatus(percent < 100 ? `Getting the AI for this (115 MB, only this once)… ${percent}%` : "Removing the background… this can take up to 20 seconds"),
+  );
   try {
     return await invoke<string>("cutout_run", { path });
   } catch (err) {
     const msg = typeof err === "string" ? err : err instanceof Error ? err.message : "";
     if (!/couldn't load the ai (?:model|runtime)/i.test(msg)) throw err;
+  } finally {
+    getting();
   }
 
   const ort = await import("onnxruntime-web/webgpu");
   ort.env.wasm.wasmPaths = { wasm, mjs };
   session ??= (async () => {
     onStatus("Getting the AI model ready…");
-    const stop = await listen<{ percent: number }>("cutout-progress", (e) => onStatus(`Getting the cut-out tool (115 MB, once)… ${e.payload.percent}%`));
+    const stop = await listen<{ percent: number }>("cutout-progress", (e) => onStatus(`Getting the AI for this (115 MB, only this once)… ${e.payload.percent}%`));
     const model = new Uint8Array(await invoke<ArrayBuffer>("cutout_model").finally(stop));
     onStatus("Starting the AI…");
     return ort.InferenceSession.create(model, { executionProviders: "gpu" in navigator ? ["webgpu", "wasm"] : ["wasm"] });

@@ -80,8 +80,8 @@ licence ships as `onnxruntime/DIRECTML-LICENSE.txt`.
 
 ## BiRefNet "lite" model (MIT)
 
-The `birefnet-lite-fp16.onnx` background-removal model (MIT licence) ships with Craftora in
-`models/birefnet-lite-fp16.onnx`. BiRefNet is by Peng Zheng et al. ("Bilateral Reference for
+Craftora downloads the `birefnet-lite-fp16.onnx` background-removal model (MIT licence) the first time a background is
+removed. BiRefNet is by Peng Zheng et al. ("Bilateral Reference for
 High-Resolution Dichotomous Image Segmentation", [ZhengPeng7/BiRefNet](https://github.com/ZhengPeng7/BiRefNet));
 the ONNX conversion is published by [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
 on Hugging Face. Craftora runs it with steps of its own that need less memory (`src-tauri/cutout/birefnet-lite.onnx`,
@@ -152,6 +152,9 @@ The app's own lettering, the same two files Blender 5.3 ships (src/assets/fonts)
 - [DejaVu Sans Mono](https://github.com/dejavu-fonts/dejavu-fonts): Bitstream Vera glyphs Copyright (c) 2003 by
   Bitstream, Inc.; Arev glyphs Copyright (c) 2006 by Tavmjong Bah; DejaVu changes are in the public domain. Arev Fonts
   License and Bitstream Vera Fonts License.
+
+The text styles' 15 fonts (`src-tauri/fonts`: Poppins, Anton, Pacifico and others) are from Google's font collection, unchanged, under the
+SIL Open Font License 1.1; their copyright lines and the licence ship beside them as `fonts/OFL.txt`.
 
 The licence texts in full:
 
